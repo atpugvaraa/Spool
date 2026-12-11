@@ -100,8 +100,8 @@ use std::rc::Rc;
 
 use figcraft_doc::color::Color;
 use figcraft_doc::proto::{
-    Action, DeviceRotation, Direction, Easing, Flow, Interaction, Overflow, OverlayPosition,
-    PrototypeSettings, ScrollPosition, Transition, Trigger,
+    Action, DeviceRotation, Direction, Easing, Flow, Interaction, Overflow, OverlayAnchor,
+    OverlayPosition, PrototypeSettings, ScrollPosition, Transition, Trigger,
 };
 use figcraft_doc::{Document, Node, NodeId, NodeKind};
 use figcraft_engine::ViewState;
@@ -635,13 +635,18 @@ impl ProtoModel {
                 dest: self.scroll_targets.first().map(|target| target.id)?,
                 offset: [0.0, 0.0],
             }),
-            "Open link" => Some(Action::OpenUrl { url: String::new() }),
+            "Open link" => Some(Action::OpenUrl {
+                url: String::new(),
+                // figcraft's default: a link opens in a new tab.
+                new_tab: true,
+            }),
             "Open overlay" => Some(Action::OpenOverlay {
                 dest: frame_dest?,
                 position: OverlayPosition::Center,
                 close_on_outside: true,
                 background: None,
                 offset: None,
+                anchor: OverlayAnchor::Screen,
             }),
             "Swap overlay" => Some(Action::SwapOverlay { dest: frame_dest? }),
             "Close overlay" => Some(Action::CloseOverlay),
@@ -744,12 +749,14 @@ pub fn trigger_kind(trigger: &Trigger) -> &'static str {
         Trigger::OnDrag => "On drag",
         Trigger::OnHover => "While hovering",
         Trigger::OnPress => "While pressing",
-        Trigger::KeyPress { .. } => "Key/Gamepad",
+        Trigger::KeyPress { .. } | Trigger::KeyRelease { .. } => "Key/Gamepad",
         Trigger::MouseEnter => "Mouse enter",
         Trigger::MouseLeave => "Mouse leave",
         Trigger::MouseDown => "Mouse down",
         Trigger::MouseUp => "Mouse up",
         Trigger::AfterDelay { .. } => "After delay",
+        Trigger::AfterVideoEnds => "After video ends",
+        Trigger::VideoTime { .. } => "Video reaches a time",
     }
 }
 
@@ -764,7 +771,9 @@ pub fn trigger_of(kind: &str, current: &Trigger) -> Trigger {
         "While hovering" => Trigger::OnHover,
         "While pressing" => Trigger::OnPress,
         "Key/Gamepad" => match current {
-            Trigger::KeyPress { key } => Trigger::KeyPress { key: key.clone() },
+            // A press and a release are both the key trigger: switching to
+            // the kind again keeps which of the two it is.
+            Trigger::KeyPress { .. } | Trigger::KeyRelease { .. } => current.clone(),
             _ => Trigger::KeyPress { key: String::new() },
         },
         "Mouse enter" => Trigger::MouseEnter,
@@ -787,7 +796,13 @@ pub fn trigger_summary(trigger: &Trigger) -> String {
         // A controller button names itself ("Gamepad A").
         Trigger::KeyPress { key } if figcraft_doc::proto::is_gamepad_button(key) => key.clone(),
         Trigger::KeyPress { key } => format!("Key/Gamepad {key}"),
+        Trigger::KeyRelease { key } if key.is_empty() => "Key/Gamepad release".to_owned(),
+        Trigger::KeyRelease { key } if figcraft_doc::proto::is_gamepad_button(key) => {
+            format!("{key} release")
+        }
+        Trigger::KeyRelease { key } => format!("Key/Gamepad release {key}"),
         Trigger::AfterDelay { ms } => format!("After delay {ms}ms"),
+        Trigger::VideoTime { secs } => format!("Video reaches {secs}s"),
         other => trigger_kind(other).to_owned(),
     }
 }
@@ -824,7 +839,7 @@ pub fn transition_of(kind: &str, current: Transition) -> Transition {
 pub fn action_summary(doc: &Document, action: &Action) -> String {
     let vars = &doc.variables;
     match action {
-        Action::OpenUrl { url } if !url.is_empty() => format!("Open link {url}"),
+        Action::OpenUrl { url, .. } if !url.is_empty() => format!("Open link {url}"),
         Action::SetVariable { variable, expr, .. } => {
             let name = vars
                 .get(variable)
@@ -1217,8 +1232,11 @@ pub enum ProtoField {
     FlowName(NodeId),
     /// A flow's description.
     FlowDescription(NodeId),
-    /// An interaction's link.
-    Url(usize),
+    /// An interaction's link, and whether it opens in a new tab.
+    ///
+    /// Both live in one action, and the command replaces the action whole: a
+    /// patch without `newTab` would put the engine's default back.
+    Url { index: usize, new_tab: bool },
     /// The prototype's background, as hex.
     Background,
     /// An interaction's duration, in milliseconds.
@@ -1367,16 +1385,17 @@ impl ProtoPanelState {
                     },
                 })
             }
-            ProtoField::Url(_) => {
-                let index = draft.index?;
-                Some(ProtoAction::PatchInteraction {
-                    ids: draft.ids,
-                    index,
-                    patch: json!({
-                        "action": { "type": "openUrl", "url": draft.text.trim() }
-                    }),
-                })
-            }
+            ProtoField::Url { index, new_tab } => Some(ProtoAction::PatchInteraction {
+                ids: draft.ids,
+                index,
+                patch: json!({
+                    "action": {
+                        "type": "openUrl",
+                        "url": draft.text.trim(),
+                        "newTab": new_tab,
+                    }
+                }),
+            }),
             ProtoField::Duration(_) => {
                 let index = draft.index?;
                 let ms = draft.text.trim().parse::<f64>().ok()?;
@@ -1412,10 +1431,17 @@ impl ProtoPanelState {
             ProtoField::Key(_) => {
                 let index = draft.index?;
                 let key = draft.text.trim().to_owned();
+                // Editing the key keeps a release trigger a release.
+                let trigger = match draft.trigger {
+                    Some(Trigger::KeyRelease { .. }) => {
+                        json!({ "type": "keyRelease", "key": key })
+                    }
+                    _ => json!({ "type": "keyPress", "key": key }),
+                };
                 Some(ProtoAction::PatchInteraction {
                     ids: draft.ids,
                     index,
-                    patch: json!({ "trigger": { "type": "keyPress", "key": key } }),
+                    patch: json!({ "trigger": trigger }),
                 })
             }
         }
@@ -1944,7 +1970,7 @@ fn interaction_editor<T: ProtoHost>(
                 cx,
             ));
         }
-        Trigger::KeyPress { key } => {
+        Trigger::KeyPress { key } | Trigger::KeyRelease { key } => {
             let editing = is_editing(state, ProtoField::Key(index));
             let draft = ProtoDraft {
                 field: ProtoField::Key(index),
@@ -2006,8 +2032,15 @@ fn interaction_editor<T: ProtoHost>(
                 let ids = model.targets.clone();
                 let mut list = menu_box();
                 for button in GAMEPAD_BUTTONS {
-                    let next = Trigger::KeyPress {
-                        key: button.to_owned(),
+                    // A release trigger stays a release when its button changes.
+                    let next = if matches!(interaction.trigger, Trigger::KeyRelease { .. }) {
+                        Trigger::KeyRelease {
+                            key: button.to_owned(),
+                        }
+                    } else {
+                        Trigger::KeyPress {
+                            key: button.to_owned(),
+                        }
                     };
                     list = list.child(menu_item(
                         button,
@@ -2350,6 +2383,7 @@ fn action_fields<T: ProtoHost>(
                 }
                 block = block.child(list);
             }
+            let next = with_close_on_outside(action);
             block = block.child(checkbox_row(
                 "Close when clicking outside",
                 *close_on_outside,
@@ -2358,12 +2392,7 @@ fn action_fields<T: ProtoHost>(
                     ids: model.targets.clone(),
                     index,
                     patch: json!({
-                        "action": {
-                            "type": "openOverlay",
-                            "dest": dest,
-                            "position": position,
-                            "closeOnOutside": !close_on_outside,
-                        }
+                        "action": serde_json::to_value(&next).unwrap_or(Value::Null)
                     }),
                 },
                 cx,
@@ -2374,12 +2403,15 @@ fn action_fields<T: ProtoHost>(
         | Action::ScrollTo { dest, .. } => {
             block = block.child(destination_field(model, index, action, *dest, state, cx));
         }
-        Action::OpenUrl { url } => {
+        Action::OpenUrl { url, new_tab } => {
             block = block.child(field_row(
                 "Link",
                 url,
                 format!("proto-interaction-url-{index}"),
-                ProtoField::Url(index),
+                ProtoField::Url {
+                    index,
+                    new_tab: *new_tab,
+                },
                 url.clone(),
                 model.targets.clone(),
                 index,
@@ -2387,13 +2419,31 @@ fn action_fields<T: ProtoHost>(
                 state,
                 cx,
             ));
+            block = block.child(checkbox_row(
+                "Open in new tab",
+                *new_tab,
+                &format!("proto-interaction-new-tab-{index}"),
+                ProtoAction::PatchInteraction {
+                    ids: model.targets.clone(),
+                    index,
+                    patch: json!({
+                        "action": {
+                            "type": "openUrl",
+                            "url": url,
+                            "newTab": !new_tab,
+                        }
+                    }),
+                },
+                cx,
+            ));
         }
-        // Back and Close overlay have no settings, and the set-variable and
-        // conditional actions have their own editors in figcraft, which this
-        // slice does not port.
+        // Back and Close overlay have no settings, and the set-variable,
+        // conditional and video actions have their own editors in figcraft,
+        // which this slice does not port (Spool has no video layers yet).
         Action::SetVariable { .. }
         | Action::SetVariableMode { .. }
         | Action::Conditional { .. }
+        | Action::Video { .. }
         | Action::Back
         | Action::CloseOverlay => {}
     }
@@ -2482,6 +2532,7 @@ fn with_dest(action: &Action, dest: NodeId) -> Action {
             close_on_outside,
             background,
             offset,
+            anchor,
             ..
         } => Action::OpenOverlay {
             dest,
@@ -2489,6 +2540,7 @@ fn with_dest(action: &Action, dest: NodeId) -> Action {
             close_on_outside: *close_on_outside,
             background: *background,
             offset: *offset,
+            anchor: *anchor,
         },
         Action::ScrollTo { offset, .. } => Action::ScrollTo {
             dest,
@@ -2506,6 +2558,7 @@ fn with_overlay_position(action: &Action, position: OverlayPosition) -> Action {
             close_on_outside,
             background,
             offset,
+            anchor,
             ..
         } => Action::OpenOverlay {
             dest: *dest,
@@ -2513,6 +2566,29 @@ fn with_overlay_position(action: &Action, position: OverlayPosition) -> Action {
             close_on_outside: *close_on_outside,
             background: *background,
             offset: *offset,
+            anchor: *anchor,
+        },
+        other => other.clone(),
+    }
+}
+
+/// The overlay action, its outside click flipped.
+fn with_close_on_outside(action: &Action) -> Action {
+    match action {
+        Action::OpenOverlay {
+            dest,
+            position,
+            close_on_outside,
+            background,
+            offset,
+            anchor,
+        } => Action::OpenOverlay {
+            dest: *dest,
+            position: *position,
+            close_on_outside: !close_on_outside,
+            background: *background,
+            offset: *offset,
+            anchor: *anchor,
         },
         other => other.clone(),
     }
