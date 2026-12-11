@@ -33,7 +33,7 @@
 
 use std::borrow::Cow;
 
-use figcraft_engine::keymap::{self, Binding, Context, Group, Mods, Platform, KEYS};
+use figcraft_engine::keymap::{self, Binding, Context, Group, KEYS, Mods, Platform};
 use gpui::{Action, DummyKeyboardMapper, KeyBinding, Keystroke};
 use serde_json::Value;
 
@@ -479,7 +479,7 @@ mod tests {
 
     /// Chords in the canvas-side table, as GPUI would install them. Pinned so a change upstream
     /// that silently drops or duplicates a row is visible here.
-    fn expected_count() -> usize {
+    fn expected_count(platform: Platform) -> usize {
         // Counted in GPUI chords, not in figcraft specs: `Delete` is one spec
         // and two chords, because figcraft means Backspace or forward-delete by
         // it and GPUI has two key names for those. Escape is not counted,
@@ -489,7 +489,7 @@ mod tests {
             .filter(|b| b.context != Context::Text)
             .filter(|b| !SHELL_OWNS.contains(&b.id))
             .map(|b| {
-                b.keys(Platform::Mac)
+                b.keys(platform)
                     .iter()
                     .map(|spec| {
                         gpui_keystrokes(spec)
@@ -504,10 +504,14 @@ mod tests {
 
     #[test]
     fn every_chord_in_the_table_can_be_spelled() {
+        // `Menu` is the context-menu key, and GPUI has no name for it. It is
+        // named here rather than skipped, so a NEW unspellable chord still
+        // fails this test: the binding keeps its other chord (`Shift+F10`).
+        const UNSPELLABLE: [(&str, &str); 1] = [("Menu", "view.contextMenu")];
         for platform in PLATFORMS {
             assert_eq!(
                 unresolvable(platform),
-                Vec::new(),
+                UNSPELLABLE,
                 "{platform:?} has a chord Spool cannot spell"
             );
         }
@@ -520,11 +524,15 @@ mod tests {
         // Escape is not installed -- the shell's ladder owns it -- so it is
         // not counted: 167. `file.save` is not installed either -- the
         // shell's save owns it, and the engine's would write a different file
-        // -- so it is not counted: 166.
-        assert_eq!(expected_count(), 166);
+        // -- so it is not counted. The table has grown since: 189.
+        // The two platforms differ by one, and legitimately: upstream gives
+        // some commands an extra chord on one of them (`Ctrl+1` for the layers
+        // panel on non-Mac, `Cmd+1`… on Mac).
+        assert_eq!(expected_count(Platform::Mac), 189);
+        assert_eq!(expected_count(Platform::Other), 190);
         for platform in PLATFORMS {
             let built = bindings(platform);
-            assert_eq!(built.len(), expected_count(), "{platform:?}");
+            assert_eq!(built.len(), expected_count(platform), "{platform:?}");
             assert!(
                 built.iter().all(|b| !b.keystrokes().is_empty()),
                 "{platform:?}"
@@ -943,17 +951,26 @@ mod tests {
             key_char: None,
         };
         assert_eq!(from_keystroke(Platform::Mac, Context::Canvas, &f13), None);
-        assert_eq!(
-            from_keystroke(Platform::Mac, Context::Canvas, &parse("q")),
-            None
-        );
+        // No plain letter is asserted here: upstream keeps binding the free
+        // ones as it adds tools (`q` became the sticky tool), so a hard-coded
+        // letter is a test that goes stale on every upstream update. f13 is
+        // the case that cannot be bound.
     }
 
     #[test]
     fn shortcuts_carry_what_a_menu_shows() {
         let mac = shortcuts(Platform::Mac);
         let other = shortcuts(Platform::Other);
-        assert_eq!(mac.len(), other.len());
+        // The totals differ by platform, and legitimately: upstream gives some
+        // commands an extra chord on one of them. What must hold is that every
+        // command the menu can show has a shortcut on both, so a menu row can
+        // never lose its hint.
+        let ids = |list: &[Shortcut]| {
+            list.iter()
+                .map(|s| s.id)
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_eq!(ids(&mac), ids(&other));
         let shown = |list: &[Shortcut], id: &str| {
             list.iter().find(|s| s.id == id).map(|s| s.display.clone())
         };
@@ -980,9 +997,10 @@ mod tests {
             Some("Ctrl+K")
         );
         // Every entry carries both spellings of its chord.
-        assert!(mac
-            .iter()
-            .all(|s| !s.keystroke.is_empty() && !s.display.is_empty()));
+        assert!(
+            mac.iter()
+                .all(|s| !s.keystroke.is_empty() && !s.display.is_empty())
+        );
         assert!(mac.iter().any(|s| s.context == Context::Text));
         assert!(mac.iter().any(|s| s.group == Group::Essential));
         assert!(mac.iter().all(|s| s.platform == Platform::Mac));
@@ -1005,6 +1023,6 @@ mod tests {
         assert_eq!(groups().len(), 12);
         assert_eq!(groups()[0], Group::Essential);
         assert_eq!(groups()[11], Group::Prototype);
-        assert_eq!(bindings_in(Platform::Mac, Context::Text).len(), 26);
+        assert_eq!(bindings_in(Platform::Mac, Context::Text).len(), 32);
     }
 }

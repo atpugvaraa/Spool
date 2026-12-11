@@ -58,7 +58,7 @@ use figcraft_doc::{
     TextAlignH, TextAlignV, TextAutoResize, TextCase, TextData, TextDecoration, TextStyle,
 };
 use gpui::{
-    div, prelude::*, px, rgb, AnyElement, Context, Div, FontWeight, IntoElement, SharedString,
+    AnyElement, Context, Div, FontWeight, IntoElement, SharedString, div, prelude::*, px, rgb,
 };
 use serde_json::{Map, Value as JsonValue};
 
@@ -2661,11 +2661,7 @@ fn field_chrome(label: &str, value: &str, dimmed: bool) -> Div {
                 .text_color(rgb(theme::TEXT_SECONDARY))
                 .child(value.to_owned()),
         );
-    if dimmed {
-        field.opacity(0.55)
-    } else {
-        field
-    }
+    if dimmed { field.opacity(0.55) } else { field }
 }
 
 /// A field that opens a menu.
@@ -3039,7 +3035,7 @@ mod tests {
     use figcraft_doc::{NodeKind, TextData};
     use figcraft_engine::Session;
     use gpui::{
-        point, size, AppContext, Entity, Render, TestAppContext, VisualTestContext, Window,
+        AppContext, Entity, Render, TestAppContext, VisualTestContext, Window, point, size,
     };
 
     /// A document with one text layer on it.
@@ -3049,7 +3045,7 @@ mod tests {
         let id = doc
             .create(
                 page,
-                NodeKind::Text(TextData::new(characters)),
+                NodeKind::Text(TextData::new(characters).into()),
                 "Text",
                 0.0,
                 0.0,
@@ -3757,7 +3753,7 @@ mod tests {
         let small = doc
             .create(
                 page,
-                NodeKind::Text(TextData::new("Small")),
+                NodeKind::Text(TextData::new("Small").into()),
                 "Small",
                 0.0,
                 0.0,
@@ -3768,7 +3764,7 @@ mod tests {
         let large = doc
             .create(
                 page,
-                NodeKind::Text(TextData::new("Large")),
+                NodeKind::Text(TextData::new("Large").into()),
                 "Large",
                 0.0,
                 40.0,

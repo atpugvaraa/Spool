@@ -17,11 +17,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use figcraft_doc::{Document, NodeId, NodeKind};
-use figcraft_engine::tools::{Cursor, PointerEvent, PointerKind, ToolId};
 use figcraft_engine::Session;
+use figcraft_engine::tools::{Cursor, PointerEvent, PointerKind, ToolId};
 use figcraft_geom::Point;
 use figcraft_render::{Options, Retained, View, Work};
-use gpui::{point, px, Hsla};
+use gpui::{Hsla, point, px};
 use serde_json::json;
 
 use super::*;
@@ -520,10 +520,10 @@ fn a_click_on_empty_canvas_deselects() {
     assert!(session.selection().is_empty());
 }
 
-/// Escape walks out: the selection, then its parent, then nothing. One key, three states, all the
-/// engine's.
+/// Escape clears the selection, whatever its nesting. The engine's rule, measured in Figma: it
+/// never selects the parent.
 #[test]
-fn escape_walks_out_of_the_selection_and_then_clears_it() {
+fn escape_clears_the_selection() {
     let mut doc = Document::new("canvas-escape");
     let page = doc.first_page().expect("a new document has a page");
     let group = doc
@@ -536,9 +536,10 @@ fn escape_walks_out_of_the_selection_and_then_clears_it() {
     session.set_selection(vec![inner]);
 
     session.escape().expect("escape is not an error");
-    assert_eq!(session.selection(), vec![group]);
-    session.escape().expect("escape is not an error");
-    assert!(session.selection().is_empty());
+    assert!(
+        session.selection().is_empty(),
+        "escape clears a nested selection rather than selecting its parent"
+    );
 }
 
 /// The tool the canvas reports and the tool the engine acts with are the same value: a panel that
@@ -657,9 +658,11 @@ fn releasing_the_drag_clears_the_marquee() {
     session.pointer(&mv).expect("a move is not an error");
     let up = at_page(&cam(&session), PointerKind::Up, 200.0, 200.0);
     session.pointer(&up).expect("a release is not an error");
-    assert!(OverlayView::from_overlay(&session.tool.overlay)
-        .marquee
-        .is_none());
+    assert!(
+        OverlayView::from_overlay(&session.tool.overlay)
+            .marquee
+            .is_none()
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1019,9 +1022,11 @@ fn an_unusable_view_renders_nothing() {
         width: 200,
         height: 150,
     };
-    assert!(retained
-        .render(&doc, page, &view, &Options::default())
-        .is_none());
+    assert!(
+        retained
+            .render(&doc, page, &view, &Options::default())
+            .is_none()
+    );
 }
 
 /// The same view twice costs one render and one upload: `Work::Reused` is the only answer that
@@ -1037,9 +1042,11 @@ fn an_unchanged_view_is_reported_as_reused() {
         width: 120,
         height: 90,
     };
-    assert!(retained
-        .render(&doc, page, &view, &Options::default())
-        .is_some());
+    assert!(
+        retained
+            .render(&doc, page, &view, &Options::default())
+            .is_some()
+    );
     let work = retained
         .render(&doc, page, &view, &Options::default())
         .map(|(_, _, work)| work);
@@ -1129,7 +1136,9 @@ fn the_renderer_publishes_a_frame_of_the_requested_size() {
 #[test]
 fn a_frame_that_arrived_while_painting_needs_another_frame() {
     assert!(
-        super::needs_repaint(/* drawn */ 4, /* current */ 5, /* awaiting */ 5, false),
+        super::needs_repaint(
+            /* drawn */ 4, /* current */ 5, /* awaiting */ 5, false
+        ),
         "a frame the canvas has not drawn must be drawn"
     );
 }
@@ -1138,7 +1147,9 @@ fn a_frame_that_arrived_while_painting_needs_another_frame() {
 #[test]
 fn a_request_in_flight_needs_another_frame() {
     assert!(
-        super::needs_repaint(/* drawn */ 5, /* current */ 5, /* awaiting */ 6, false),
+        super::needs_repaint(
+            /* drawn */ 5, /* current */ 5, /* awaiting */ 6, false
+        ),
         "the answer to a request in flight must be drawn"
     );
 }
@@ -1147,7 +1158,9 @@ fn a_request_in_flight_needs_another_frame() {
 #[test]
 fn nothing_new_needs_no_frame() {
     assert!(
-        !super::needs_repaint(/* drawn */ 5, /* current */ 5, /* awaiting */ 5, false),
+        !super::needs_repaint(
+            /* drawn */ 5, /* current */ 5, /* awaiting */ 5, false
+        ),
         "a canvas with the newest frame on the screen must not ask for another"
     );
 }
@@ -1156,7 +1169,9 @@ fn nothing_new_needs_no_frame() {
 #[test]
 fn a_faulted_renderer_needs_no_frame() {
     assert!(
-        !super::needs_repaint(/* drawn */ 0, /* current */ 0, /* awaiting */ 9, true),
+        !super::needs_repaint(
+            /* drawn */ 0, /* current */ 0, /* awaiting */ 9, true
+        ),
         "a faulted renderer must not keep the canvas asking for frames"
     );
 }

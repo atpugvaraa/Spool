@@ -27,13 +27,13 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use figcraft_doc::{BoolOp, Document, LayoutMode, NodeId, NodeKind};
-use figcraft_engine::{booleans, components, Session};
+use figcraft_engine::{Session, booleans, components};
 use gpui::{
-    canvas, div, px, rgb, svg, AnyElement, ClickEvent, Context, FocusHandle, FontWeight,
-    InteractiveElement, IntoElement, Keystroke, Modifiers, MouseButton, ParentElement, Render,
-    ScrollDelta, SharedString, StatefulInteractiveElement, Styled, Subscription, Svg, Window,
+    AnyElement, ClickEvent, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement,
+    Keystroke, Modifiers, MouseButton, ParentElement, Render, ScrollDelta, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, Svg, Window, canvas, div, px, rgb, svg,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::theme;
 
@@ -1101,11 +1101,7 @@ impl Viewport {
             return None;
         }
         let i = (rel / PITCH) as usize;
-        if i < len {
-            Some(i)
-        } else {
-            None
-        }
+        if i < len { Some(i) } else { None }
     }
 
     /// Where in its row a pointer at window `y` is, as 0 at the row's top edge and 1 at its bottom.
@@ -4256,7 +4252,7 @@ mod tests {
         let t = doc
             .create(
                 page,
-                NodeKind::Text(figcraft_doc::TextData::default()),
+                NodeKind::Text(figcraft_doc::TextData::default().into()),
                 "T",
                 0.0,
                 0.0,
@@ -4516,10 +4512,12 @@ mod tests {
     fn collapse_all_is_a_ui_request_not_a_mutation() {
         let mut session = Session::new();
         session.execute("layers.collapseAll", &json!({})).unwrap();
-        assert!(session
-            .ui_requests
-            .iter()
-            .any(|r| r.kind == "layers.collapseAll"));
+        assert!(
+            session
+                .ui_requests
+                .iter()
+                .any(|r| r.kind == "layers.collapseAll")
+        );
     }
 
     #[test]
@@ -4529,11 +4527,13 @@ mod tests {
         session
             .execute("object.rename", &json!({"ids": [ids[0]]}))
             .unwrap();
-        assert!(session.ui_requests.iter().any(|r| r.kind == "layers.rename"
-            && r.data["ids"]
-                .as_array()
-                .map(|a| a.len() == 1)
-                .unwrap_or(false)));
+        assert!(session.ui_requests.iter().any(|r| {
+            r.kind == "layers.rename"
+                && r.data["ids"]
+                    .as_array()
+                    .map(|a| a.len() == 1)
+                    .unwrap_or(false)
+        }));
     }
 
     #[test]

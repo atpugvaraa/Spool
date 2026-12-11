@@ -12,7 +12,7 @@
 
 use figcraft_engine::catalog::MENU;
 use figcraft_engine::keymap::Platform;
-use figcraft_engine::{all_commands, Session};
+use figcraft_engine::{Session, all_commands};
 use serde_json::Value;
 
 use super::keymap;
@@ -142,9 +142,11 @@ mod tests {
                 spec.id
             );
         }
-        assert!(offered
-            .iter()
-            .all(|e| !e.id.is_empty() && !e.label.is_empty()));
+        assert!(
+            offered
+                .iter()
+                .all(|e| !e.id.is_empty() && !e.label.is_empty())
+        );
     }
 
     #[test]
@@ -176,7 +178,8 @@ mod tests {
 
     #[test]
     fn a_query_returns_the_expected_subset() {
-        // `copy` reaches the copy commands and the copy-*as* commands, and nothing else.
+        // `copy` reaches the copy commands, the copy-*as* commands, and `edit.paste`,
+        // whose own description is about the copies it places.
         let copies = ids("copy");
         for id in [
             "edit.copy",
@@ -186,7 +189,10 @@ mod tests {
         ] {
             assert!(copies.contains(&id), "`{id}` should match `copy`");
         }
-        assert!(!copies.contains(&"edit.paste"));
+        assert!(
+            copies.contains(&"edit.paste"),
+            "paste describes the copies it places"
+        );
         assert!(!copies.contains(&"edit.undo"));
         // Only the commands that really mention it.
         let everything: Vec<&'static str> = entries().into_iter().map(|e| e.id).collect();

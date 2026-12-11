@@ -78,8 +78,8 @@
 use figcraft_doc::{Document, HandleMirroring, NodeId, NodeKind, StrokeCap, StrokeJoin};
 use figcraft_engine::vectoredit::{self, VTool, VectorEdit};
 use figcraft_geom::Point;
-use gpui::{div, prelude::*, px, rgb, AnyElement, Div, SharedString};
-use serde_json::{json, Map, Value};
+use gpui::{AnyElement, Div, SharedString, div, prelude::*, px, rgb};
+use serde_json::{Map, Value, json};
 
 use crate::theme;
 
@@ -805,7 +805,7 @@ mod tests {
 
     use figcraft_doc::{NodeKind, Segment, VectorNetwork, Vertex, WidthProfile};
     use figcraft_engine::Session;
-    use gpui::{point, size, Entity, VisualTestContext};
+    use gpui::{Entity, VisualTestContext, point, size};
 
     // ── The engine's own model ───────────────────────────────────────────────
 
@@ -827,7 +827,9 @@ mod tests {
         let id = doc
             .create(
                 page,
-                NodeKind::Vector { network },
+                NodeKind::Vector {
+                    network: network.into(),
+                },
                 "Path",
                 0.0,
                 0.0,
@@ -891,7 +893,8 @@ mod tests {
                 ],
                 segments: vec![Segment::line(0, 1)],
                 regions: vec![],
-            },
+            }
+            .into(),
         };
         let ve = editing(id, &[0, 1]);
         let model = VectorModel::read(&doc, &ve);
@@ -929,7 +932,8 @@ mod tests {
                 ],
                 segments: vec![Segment::line(0, 1)],
                 regions: vec![],
-            },
+            }
+            .into(),
         };
         let model = VectorModel::read(&doc, &editing(id, &[0, 1]));
 
@@ -963,7 +967,8 @@ mod tests {
                 ],
                 segments: vec![Segment::line(0, 1)],
                 regions: vec![],
-            },
+            }
+            .into(),
         };
         let model = VectorModel::read(&doc, &editing(id, &[0, 1]));
         assert_eq!(model.radius, None, "no agreed radius");

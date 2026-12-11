@@ -23,7 +23,7 @@
 //! resolving is a failing test rather than a dead menu item.
 
 use figcraft_engine::catalog::{MENU, SEP};
-use figcraft_engine::{find_command, Session};
+use figcraft_engine::{Session, find_command};
 use serde_json::Value;
 
 use super::keymap;
@@ -40,6 +40,7 @@ pub const UI_COMMANDS: &[&str] = &[
     "edit.copyAsSvg",
     "edit.copyAsPng",
     "edit.copyLink",
+    "file.copyId",
     "file.open",
     "file.import",
     "file.placeImage",
@@ -446,9 +447,9 @@ mod tests {
                 .filter(|m| m.label != SEP && !is_ui_command(m.id) && find_command(m.id).is_some())
                 .count()
         );
-        // 13 ids, each named exactly once in the catalog, and the shell answers for all of them.
-        assert_eq!(c.ui, 13);
-        assert_eq!(UI_COMMANDS.len(), 13);
+        // 14 ids, each named exactly once in the catalog, and the shell answers for all of them.
+        assert_eq!(c.ui, 14);
+        assert_eq!(UI_COMMANDS.len(), 14);
         for id in UI_COMMANDS {
             assert_eq!(
                 ids().iter().filter(|i| *i == id).count(),
@@ -649,8 +650,9 @@ mod tests {
             _ => None,
         });
         assert!(
-            booleans.is_some_and(|items| items.len() == 5),
-            "Union, Subtract, Intersect, Exclude, Flatten"
+            booleans.is_some_and(|items| items.len() == 7),
+            "Union, Subtract, Intersect, Exclude, Subtract top layer from each, \
+             Intersect each with top layer, Flatten"
         );
 
         let outlines = menu("View").into_iter().find_map(|n| match n {

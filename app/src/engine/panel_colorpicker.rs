@@ -75,9 +75,9 @@
 use figcraft_doc::color::{ColorProfile, Hsb, Hsl, Paint};
 use figcraft_doc::{Document, Node, NodeId};
 use gpui::{
-    canvas, checkerboard, div, linear_color_stop, linear_gradient, point, prelude::*, px, rgb,
-    rgba, size, AnyElement, Bounds, Context, Corners, Entity, Hsla, MouseButton, PaintQuad, Pixels,
-    Point, SharedString,
+    AnyElement, Bounds, Context, Corners, Entity, Hsla, MouseButton, PaintQuad, Pixels, Point,
+    SharedString, canvas, checkerboard, div, linear_color_stop, linear_gradient, point, prelude::*,
+    px, rgb, rgba, size,
 };
 use serde_json::Value as JsonValue;
 use std::cell::RefCell;
@@ -111,8 +111,7 @@ pub const NOT_SET: &str = "Not set";
 /// Said out loud rather than hidden: the value is real, it is shown, and the
 /// user is told the one thing they cannot do with it. The Inspector's
 /// **Opacity** row is the answer — the source carries *that*.
-pub const ALPHA_NOT_SAVED: &str =
-    "This alpha does not survive a save: the source has no spelling for a fill's transparency yet. Opacity does.";
+pub const ALPHA_NOT_SAVED: &str = "This alpha does not survive a save: the source has no spelling for a fill's transparency yet. Opacity does.";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // The three states
@@ -1749,7 +1748,7 @@ fn apply<T: ColorHost>(
 mod tests {
     use super::*;
     use figcraft_doc::{NodeKind, TextData};
-    use gpui::{point, size, IntoElement, TestAppContext, VisualTestContext, Window};
+    use gpui::{IntoElement, TestAppContext, VisualTestContext, Window, point, size};
 
     /// A document with one rectangle on it, painted with a colour.
     fn document_with_a_filled_rectangle() -> (Document, NodeId) {
@@ -1887,10 +1886,13 @@ mod tests {
         let id = doc
             .create(
                 page,
-                NodeKind::Text(TextData {
-                    characters: "Headline".to_owned(),
-                    ..Default::default()
-                }),
+                NodeKind::Text(
+                    TextData {
+                        characters: "Headline".to_owned(),
+                        ..Default::default()
+                    }
+                    .into(),
+                ),
                 "Text",
                 0.0,
                 0.0,

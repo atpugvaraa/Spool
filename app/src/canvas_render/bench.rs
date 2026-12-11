@@ -31,8 +31,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use figcraft_doc::{Document, NodeKind};
-use figcraft_engine::tools::{PointerEvent, PointerKind};
 use figcraft_engine::Session;
+use figcraft_engine::tools::{PointerEvent, PointerKind};
 use figcraft_render::Options;
 use serde_json::json;
 
@@ -401,6 +401,7 @@ fn measure_gesture(gesture: Gesture) -> GestureNumbers {
     };
     let press = PointerEvent {
         kind: PointerKind::Down,
+        space: false,
         x: px,
         y: py,
         sx: px,
@@ -421,6 +422,7 @@ fn measure_gesture(gesture: Gesture) -> GestureNumbers {
         let started = Instant::now();
         let ev = PointerEvent {
             kind: PointerKind::Move,
+            space: false,
             x: px + f64::from(step) * 2.0,
             y: py + f64::from(step) * 2.0,
             sx: px + f64::from(step) * 2.0,
@@ -455,6 +457,7 @@ fn measure_gesture(gesture: Gesture) -> GestureNumbers {
     // The release: the gesture's own undo step.
     let up = PointerEvent {
         kind: PointerKind::Up,
+        space: false,
         x: px + 40.0,
         y: py + 40.0,
         sx: px + 40.0,
@@ -544,11 +547,7 @@ fn convert_integers(pixmap: &figcraft_render::Pixmap) -> Vec<u8> {
         // tiny-skia's `f32` division produces, for every channel.
         let scale = |c: u8| -> u8 {
             let v = u32::from(c) * 255 / alpha;
-            if v > 255 {
-                255
-            } else {
-                v as u8
-            }
+            if v > 255 { 255 } else { v as u8 }
         };
         chunk[0] = scale(pixel.blue());
         chunk[1] = scale(pixel.green());

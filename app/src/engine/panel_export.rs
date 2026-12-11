@@ -46,8 +46,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use figcraft_doc::{Document, ExportFormat, ExportSetting, ExportSize, NodeId, PrintSettings};
-use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Div, SharedString};
-use serde_json::{json, Value};
+use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*, px, rgb};
+use serde_json::{Value, json};
 
 use crate::theme;
 
@@ -1504,7 +1504,7 @@ mod tests {
     use super::*;
     use figcraft_doc::{NodeKind, TextData};
     use figcraft_engine::Session;
-    use gpui::{point, size, Entity, IntoElement, Render, TestAppContext, VisualTestContext};
+    use gpui::{Entity, IntoElement, Render, TestAppContext, VisualTestContext, point, size};
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -2176,10 +2176,13 @@ mod tests {
         let id = doc
             .create(
                 page,
-                NodeKind::Text(TextData {
-                    characters: "Hello".to_owned(),
-                    ..Default::default()
-                }),
+                NodeKind::Text(
+                    TextData {
+                        characters: "Hello".to_owned(),
+                        ..Default::default()
+                    }
+                    .into(),
+                ),
                 "Text",
                 0.0,
                 0.0,

@@ -40,7 +40,7 @@
 use figcraft_doc::color::Color as EngineColor;
 use figcraft_doc::color::Paint as EnginePaint;
 use figcraft_doc::{Document, Node, NodeId};
-use gpui::{point, size, Point, Size};
+use gpui::{Point, Size, point, size};
 use serde_json::Value;
 
 /// The engine's identity for a layer.
@@ -857,7 +857,15 @@ mod tests {
             ..Default::default()
         };
         let id = doc
-            .create(page, NodeKind::Text(text), "Text", 0.0, 0.0, 100.0, 30.0)
+            .create(
+                page,
+                NodeKind::Text(text.into()),
+                "Text",
+                0.0,
+                0.0,
+                100.0,
+                30.0,
+            )
             .expect("a text layer");
         let object = object(&doc, id).expect("the layer");
         assert_eq!(object.text_content.as_deref(), Some("Headline"));
@@ -1231,7 +1239,15 @@ mod tests {
             ..Default::default()
         };
         let id = doc
-            .create(page, NodeKind::Text(text), "Text", 0.0, 0.0, 100.0, 30.0)
+            .create(
+                page,
+                NodeKind::Text(text.into()),
+                "Text",
+                0.0,
+                0.0,
+                100.0,
+                30.0,
+            )
             .expect("a text layer");
         let mut session = Session::with_document(doc);
 

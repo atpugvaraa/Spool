@@ -214,9 +214,7 @@ pub enum ReadError {
         selector: String,
     },
 
-    #[error(
-        "node {id} binds with selector {selector:?}, which matches {count} elements in {file}"
-    )]
+    #[error("node {id} binds with selector {selector:?}, which matches {count} elements in {file}")]
     AmbiguousBinding {
         id: u64,
         file: String,
@@ -245,7 +243,9 @@ pub enum ReadError {
     #[error("node {id} has a parent chain that loops back on itself")]
     HierarchyCycle { id: u64 },
 
-    #[error("node {id} has {property} declared `!important`, whose precedence this cascade does not implement")]
+    #[error(
+        "node {id} has {property} declared `!important`, whose precedence this cascade does not implement"
+    )]
     AmbiguousCascade { id: u64, property: String },
 
     #[error("the engine refused node {id}: {detail}")]
@@ -2701,7 +2701,10 @@ mod tests {
         // An inline declaration outranks both sheets, whichever of them wins.
         assert_eq!(
             width_of(&[
-                ("index.html", "<link rel=\"stylesheet\" href=\"first.css\">\n<link rel=\"stylesheet\" href=\"second.css\">\n<div id=\"hero\" class=\"theme card\" data-spool-id=\"card\" style=\"width: 8px\"></div>"),
+                (
+                    "index.html",
+                    "<link rel=\"stylesheet\" href=\"first.css\">\n<link rel=\"stylesheet\" href=\"second.css\">\n<div id=\"hero\" class=\"theme card\" data-spool-id=\"card\" style=\"width: 8px\"></div>"
+                ),
                 ("first.css", by_id),
                 ("second.css", by_class),
             ]),
@@ -2749,8 +2752,14 @@ mod tests {
             read(
                 &manifest,
                 &files(&[
-                    ("index.html", "<link rel=\"stylesheet\" href=\"theme.css\">\n<div id=\"hero\" class=\"theme card\" data-spool-id=\"card\"></div>"),
-                    ("theme.css", ".theme { width: 40px !important; } #hero { width: 320px; }"),
+                    (
+                        "index.html",
+                        "<link rel=\"stylesheet\" href=\"theme.css\">\n<div id=\"hero\" class=\"theme card\" data-spool-id=\"card\"></div>"
+                    ),
+                    (
+                        "theme.css",
+                        ".theme { width: 40px !important; } #hero { width: 320px; }"
+                    ),
                 ]),
             ),
             Err(ReadError::AmbiguousCascade {
@@ -2765,8 +2774,14 @@ mod tests {
             read(
                 &manifest,
                 &files(&[
-                    ("index.html", "<link rel=\"stylesheet\" href=\"theme.css\">\n<div id=\"hero\" class=\"theme card\" data-spool-id=\"card\"></div>"),
-                    ("theme.css", "#hero { width: 320px; } .theme { width: 40px !important; }"),
+                    (
+                        "index.html",
+                        "<link rel=\"stylesheet\" href=\"theme.css\">\n<div id=\"hero\" class=\"theme card\" data-spool-id=\"card\"></div>"
+                    ),
+                    (
+                        "theme.css",
+                        "#hero { width: 320px; } .theme { width: 40px !important; }"
+                    ),
                 ]),
             ),
             Err(ReadError::AmbiguousCascade {
@@ -3332,6 +3347,7 @@ mod tests {
         manifest.nodes[0].corners = Some(Corners {
             radii: [9.0; 4],
             smoothing: 0.6,
+            ..Default::default()
         });
         let read = read_with_diagnostics(&manifest, &sources).expect("compiles");
         let node = node_of(&read.document, 1);
@@ -3457,9 +3473,10 @@ mod tests {
         };
         let read =
             read_with_diagnostics(&manifest, &files(&[("index.html", html)])).expect("compiles");
-        assert!(read
-            .unresolved_property("stylesheet")
-            .any(|u| u.detail.contains("missing.css")));
+        assert!(
+            read.unresolved_property("stylesheet")
+                .any(|u| u.detail.contains("missing.css"))
+        );
     }
 
     #[test]
