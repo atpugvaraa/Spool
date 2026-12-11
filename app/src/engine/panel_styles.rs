@@ -1481,7 +1481,9 @@ fn style_row<T: StylesHost>(
         .rounded_md()
         .text_xs();
     match &style.kind {
-        StyleKind::Text { style: definition } => {
+        StyleKind::Text {
+            style: definition, ..
+        } => {
             let size = definition.font_size.clamp(6.0, 16.0) as f32;
             let meta = format!(
                 "{}/{}",
@@ -1633,7 +1635,9 @@ fn grid_cell<T: StylesHost>(
 ) -> AnyElement {
     let applied = model.link(slot).value().map(String::as_str) == Some(style.id.as_str());
     let cell = match &style.kind {
-        StyleKind::Text { style: definition } => {
+        StyleKind::Text {
+            style: definition, ..
+        } => {
             let size = definition.font_size.clamp(6.0, 24.0) as f32;
             div()
                 .flex()
@@ -1872,8 +1876,21 @@ fn properties<T: StylesHost>(
                 column = column.child(row);
             }
         }
-        StyleKind::Text { style: definition } => {
+        StyleKind::Text {
+            style: definition, ..
+        } => {
             column = column.child(text_properties(editing, definition, state, cx));
+        }
+        // A Motion clip's kind, timing and easing, the engine's own words.
+        StyleKind::Animation { animation } => {
+            let label = format!(
+                "{} · {} ms · delay {} ms · {}",
+                animation.kind.name(),
+                animation.duration_ms,
+                animation.delay_ms,
+                animation.easing.name()
+            );
+            column = column.child(property_row(&label, None));
         }
     }
     column.into_any_element()
@@ -2252,6 +2269,15 @@ fn preview(kind: &StyleKind) -> Div {
             .h(px(14.0))
             .text_color(rgb(theme::TEXT_MUTED))
             .child("T"),
+        // The engine marks an animation style with a play icon.
+        StyleKind::Animation { .. } => div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(14.0))
+            .h(px(14.0))
+            .text_color(rgb(theme::TEXT_MUTED))
+            .child("▶"),
     }
 }
 
@@ -2336,6 +2362,7 @@ mod tests {
                     font_size: 16.0,
                     ..TextStyle::default()
                 },
+                paragraph: Box::default(),
             },
             bound: BTreeMap::new(),
         }
