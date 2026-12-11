@@ -852,6 +852,9 @@ fn corners_facts(node: &Node) -> Option<figcraft_doc::Corners> {
     Some(figcraft_doc::Corners {
         radii: [0.0; 4],
         smoothing: node.corners.smoothing,
+        // The radii are CSS's and only the smoothing is this record's. The corner style has no
+        // source representation yet (`corner-shape` is not read), so it stays the default.
+        style: figcraft_geom::CornerStyle::default(),
     })
 }
 
