@@ -370,13 +370,20 @@ impl AssetsModel {
         let images = doc
             .images
             .iter()
-            .map(|(hash, data)| AssetEntry {
-                hash: hash.clone(),
-                width: data.width,
-                height: data.height,
-                format: format_of(&data.bytes),
-                bytes: Arc::clone(&data.bytes),
-                used: used.get(hash).copied().unwrap_or(0),
+            .filter_map(|(hash, data)| {
+                // The engine loads an image's bytes on demand, and a lazy one
+                // whose backing store cannot be read has none. Such an image
+                // has no format to name and no bytes to place, so it is left
+                // out rather than shown as an empty tile.
+                let bytes = data.bytes()?;
+                Some(AssetEntry {
+                    hash: hash.clone(),
+                    width: data.width,
+                    height: data.height,
+                    format: format_of(&bytes),
+                    bytes,
+                    used: used.get(hash).copied().unwrap_or(0),
+                })
             })
             .collect();
         Self {
@@ -1197,11 +1204,7 @@ mod tests {
     fn add_image(doc: &mut Document, hash: &str) {
         doc.images.insert(
             hash.to_owned(),
-            ImageData {
-                bytes: Arc::new(PNG.to_vec()),
-                width: 4,
-                height: 2,
-            },
+            ImageData::new(Arc::new(PNG.to_vec()), 4, 2),
         );
     }
 
