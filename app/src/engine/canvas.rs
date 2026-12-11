@@ -744,10 +744,11 @@ pub fn resize_cursor(degrees: f64) -> CursorStyle {
 
 /// What the engine's [`Cursor`] is as a GPUI cursor style.
 ///
-/// GPUI has no drawn cursors, so the four figcraft draws — the rotate arc, the pen's four states,
-/// the eyedropper and the comment pin — come back as `None` and [`draw_cursor_glyph`] paints them
-/// instead. Every cursor figcraft draws as a glyph is one where the system's arrow would say
-/// nothing: a rotate cursor turned to its corner, or what a pen click does here.
+/// GPUI has no drawn cursors, so the ones figcraft draws — the rotate arc, the pen's states, the
+/// ink tip, the vector handle arrow, the eyedropper and the comment pin — come back as `None` and
+/// [`draw_cursor_glyph`] paints them instead. Every cursor figcraft draws as a glyph is one where
+/// the system's arrow would say nothing: a rotate cursor turned to its corner, or what a pen click
+/// does here.
 pub fn cursor_style(cursor: Cursor) -> Option<CursorStyle> {
     match cursor {
         Cursor::Default | Cursor::Move => Some(CursorStyle::Arrow),
@@ -761,7 +762,7 @@ pub fn cursor_style(cursor: Cursor) -> Option<CursorStyle> {
         Cursor::Pen(_) => None,
         Cursor::Copy => Some(CursorStyle::DragCopy),
         Cursor::Pointer => Some(CursorStyle::PointingHand),
-        Cursor::Eyedropper | Cursor::Comment => None,
+        Cursor::Eyedropper | Cursor::Comment | Cursor::Ink | Cursor::Handle { .. } => None,
         Cursor::NotAllowed => Some(CursorStyle::OperationNotAllowed),
     }
 }
@@ -803,11 +804,15 @@ pub fn cursor_name(cursor: Cursor) -> String {
             PenCursor::Close => "pen-close".into(),
             PenCursor::Add => "pen-add".into(),
             PenCursor::Bend => "pen-bend".into(),
+            PenCursor::Delete => "pen-delete".into(),
         },
         Cursor::Copy => "copy".into(),
         Cursor::Pointer => "pointer".into(),
         Cursor::Eyedropper => "eyedropper".into(),
         Cursor::Comment => "comment".into(),
+        Cursor::Ink => "ink".into(),
+        Cursor::Handle { one: true } => "handle-one".into(),
+        Cursor::Handle { one: false } => "handle".into(),
         Cursor::NotAllowed => "not-allowed".into(),
     }
 }
@@ -1703,27 +1708,8 @@ impl EngineCanvas {
     /// The toolbar asks this rather than keeping its own answer, so the
     /// highlighted tool is the engine's and cannot drift from it.
     pub fn active_tool(&self) -> &'static str {
-        use figcraft_engine::tools::ToolId;
-        match self.session.borrow().tool.tool {
-            ToolId::Move => "move",
-            ToolId::Scale => "scale",
-            ToolId::Hand => "hand",
-            ToolId::Frame => "frame",
-            ToolId::Section => "section",
-            ToolId::Slice => "slice",
-            ToolId::Rectangle => "rectangle",
-            ToolId::Line => "line",
-            ToolId::Arrow => "arrow",
-            ToolId::Ellipse => "ellipse",
-            ToolId::Polygon => "polygon",
-            ToolId::Star => "star",
-            ToolId::Pen => "pen",
-            ToolId::Pencil => "pencil",
-            ToolId::Text => "text",
-            ToolId::Comment => "comment",
-            ToolId::Eyedropper => "eyedropper",
-            ToolId::ShapeBuilder => "shapeBuilder",
-        }
+        // The engine's own id, so a tool added upstream is named here without a second table.
+        self.session.borrow().tool.tool.id()
     }
 
     /// Run one engine command, and report what it did.
@@ -1770,12 +1756,12 @@ impl EngineCanvas {
     ///
     /// Dev Mode is a MODE as well as a panel: while it is open the canvas
     /// draws the annotations' callouts, and the engine measures distances on
-    /// hover without Alt held -- `tool.redlines`, which is what
+    /// hover without Alt held -- `tool.dev_mode`, which is what
     /// `figcraft_engine::distance::hover_lines` answers.
     pub fn set_dev_mode(&mut self, active: bool, cx: &mut gpui::Context<Self>) {
         if self.dev_mode != active {
             self.dev_mode = active;
-            self.session.borrow_mut().tool.redlines = active;
+            self.session.borrow_mut().tool.dev_mode = active;
             cx.notify();
         }
     }
@@ -2065,6 +2051,16 @@ impl EngineCanvas {
             skip: Vec::new(),
             solo: ds.focused(),
             lod: true,
+            // The canvas is a preview: an image shown smaller than its pixels is drawn from a
+            // smaller copy, as figcraft's own canvas does.
+            magnified_image_pixels: true,
+            // The dot grid is a board's, drawn on its background; Spool's design canvas has none.
+            dots: None,
+            // Spool's interface is dark (see `theme`), so sections draw their preset colours in
+            // dark tones.
+            dark_sections: true,
+            // Nothing plays here: shaders read time 0 and no pointer, as in an export.
+            live: figcraft_render::Live::default(),
         }
     }
 
@@ -3321,6 +3317,8 @@ impl EngineCanvas {
             let text = match hint.handle {
                 ShapeHandle::Radius { .. } => format!("Radius {}", fmt(hint.value)),
                 ShapeHandle::Ratio => format!("Ratio {}%", fmt(hint.value)),
+                ShapeHandle::Count => format!("Count {}", fmt(hint.value)),
+                ShapeHandle::FontSize => format!("Font size {}", fmt(hint.value)),
             };
             ov.pill(
                 &text,
@@ -3794,8 +3792,8 @@ fn page_background(doc: &Document, page: NodeId) -> Option<Hsla> {
 // Cursor glyphs
 // ---------------------------------------------------------------------------
 
-/// The glyphs GPUI has no cursor for: the rotate arc, the pen's four states, the eyedropper and
-/// the comment pin. Drawn from lines, as figcraft draws them.
+/// The glyphs GPUI has no cursor for: the rotate arc, the pen's states, the ink tip, the vector
+/// handle arrow, the eyedropper and the comment pin. Drawn from lines, as figcraft draws them.
 ///
 /// Dark lines over a light edge, so the glyph reads on any artwork.
 fn draw_cursor_glyph(ov: &mut Overlays<'_>, at: GPoint<f32>, cursor: Cursor) {
@@ -3880,7 +3878,24 @@ fn draw_cursor_glyph(ov: &mut Overlays<'_>, at: GPoint<f32>, cursor: Cursor) {
                         .collect();
                     stroke(ov, bend);
                 }
+                PenCursor::Delete => {
+                    stroke(ov, vec![point(b.0 - 3.5, b.1), point(b.0 + 3.5, b.1)]);
+                }
             }
+        }
+        Cursor::Ink => {
+            // The tip ink is drawn with: a round dot. Spool has no brush UI, so it is the
+            // canvas's ink at a fixed size rather than the engine's brush width.
+            ov.dot(at, 3.0, ink, Some(edge));
+        }
+        Cursor::Handle { one } => {
+            // A triangle with its tip on the pointer, leaning left; filled, or outlined when
+            // the handle moves alone (Alt).
+            let arrow = [at, point(at.x, at.y + 13.5), point(at.x + 9.5, at.y + 9.5)];
+            ov.fill_poly(&arrow, if one { edge } else { ink });
+            let mut outline = arrow.to_vec();
+            outline.push(at);
+            ov.stroke_poly(&outline, 1.0, ink, false);
         }
         Cursor::Eyedropper => {
             let c = (at.x - 2.5, at.y - 13.5);

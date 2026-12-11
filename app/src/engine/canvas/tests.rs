@@ -89,7 +89,18 @@ fn fitted(mut view: ViewState) -> ViewState {
 /// A pointer event at page `(x, y)` for a viewport whose origin is `(0, 0)`.
 fn at_page(view: &ViewState, kind: PointerKind, x: f64, y: f64) -> PointerEvent {
     let at = page_to_screen(view, viewport(), x, y);
-    pointer_event(view, viewport(), kind, at, false, false, false, false, false, None)
+    pointer_event(
+        view,
+        viewport(),
+        kind,
+        at,
+        false,
+        false,
+        false,
+        false,
+        false,
+        None,
+    )
 }
 
 /// The session's camera, which lives in its `DocState` — the canvas never has a copy.
