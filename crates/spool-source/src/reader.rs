@@ -60,7 +60,7 @@ use figcraft_doc::geom::Affine;
 use figcraft_doc::proto::ScrollPosition;
 use figcraft_doc::{
     AutoLayout, ChildLayout, Corners, CrossAlign, Document, LayoutMode, MainAlign, Node, NodeId,
-    NodeKind, StrokeProps, TextAlignH, TextData,
+    NodeKind, Shared, StrokeProps, TextAlignH, TextData,
 };
 
 use crate::css::Stylesheet;
@@ -1290,7 +1290,8 @@ fn page_node() -> Node {
             background: Color::DEFAULT_PAGE,
             flows: Vec::new(),
             prototype: Default::default(),
-            guides: Vec::new(),
+            opening: false,
+            audio: Default::default(),
         },
         PAGE_NAME,
         0.0,
@@ -1454,10 +1455,16 @@ fn node_kind(
             inner_ratio: 0.5,
         },
         "line" => NodeKind::Line,
-        "text" => NodeKind::Text(text_data(record, element, declarations, unresolved)),
+        "text" => NodeKind::Text(Shared::new(text_data(
+            record,
+            element,
+            declarations,
+            unresolved,
+        ))),
         "component" => NodeKind::Component {
             description: String::new(),
             props: BTreeMap::new(),
+            prop_order: Vec::new(),
         },
         "componentset" => NodeKind::ComponentSet {
             description: String::new(),
