@@ -6,10 +6,11 @@ the open-source Rust Figma-class design editor that Spool adopts as its engine.
 | | |
 |---|---|
 | Upstream | `https://github.com/storytold/figcraft` |
-| Imported revision | `9e28e119548745adf9dbf09e96588ce79a9d83d9` |
-| Upstream commit date | 2026-10-17 |
-| Upstream commit subject | `M3: number variables in the text content picker (#629) (#725)` |
-| Upstream version | `0.6.0` |
+| Imported revision | `5d9000fb51f9f57c79f9e705cb4f5b2bf853c428` |
+| Upstream commit date | 2026-12-12 |
+| Upstream commit subject | `feat: Draw the bottom toolbar over the sidebars (#3600)` |
+| Upstream version | `0.20.0` |
+| Previously imported | `9e28e119548745adf9dbf09e96588ce79a9d83d9` (2026-10-17, `0.6.0`) |
 | License | MIT **OR** Apache-2.0 (dual) |
 
 ## Why it is here
@@ -54,7 +55,7 @@ The directories are kept intact rather than deleted, so that
 
 ## Local modifications
 
-Exactly one, and it is mechanical:
+Exactly two, and both are mechanical:
 
 - `Cargo.toml` renamed to `Cargo.toml.figcraft-upstream`. Figcraft's root manifest
   declares its own workspace; two workspace roots cannot nest. Spool's root
@@ -67,13 +68,45 @@ layer are additive and live in Spool-owned crates that depend on these.
 
 ## Updating
 
+The preferred form, when upstream history is small enough to split:
+
 ```sh
 # from the Spool repository root
 git subtree pull --prefix vendor/figcraft figcraft <new-sha>
 ```
 
-Re-apply the two mechanical modifications above if the new revision changed
-`Cargo.toml` or reintroduced `plugins/`, then verify:
+When it is not -- the subtree has no local cache, so a pull re-splits the
+whole upstream history first, and the local modifications above guarantee
+conflicts at the end of it -- replace the tree with a verbatim export
+instead. The end state is identical and the diff is one commit:
+
+```sh
+git fetch figcraft
+git rm -r vendor/figcraft
+mkdir vendor/figcraft
+git archive figcraft/main | tar -x -C vendor/figcraft
+rm -rf vendor/figcraft/plugins
+mv vendor/figcraft/Cargo.toml vendor/figcraft/Cargo.toml.figcraft-upstream
+# restore UPSTREAM.md (it is Spool's own file, not upstream's), update its table
+```
+
+Re-apply the mechanical modifications if the new revision changed
+`Cargo.toml` or reintroduced `plugins/`.
+
+### The workspace inheritance
+
+Upstream's crates inherit from its workspace root (`version.workspace = true`,
+`chrono.workspace = true`, …). Since that manifest is renamed and not used,
+Spool's root `Cargo.toml` must supply every inherited field and dependency:
+`[workspace.package]` needs `version`, `edition`, `license`, `rust-version`
+(and `repository` if a crate inherits it), and `[workspace.dependencies]` needs
+every name a vendored crate writes as `<dep>.workspace = true`, with upstream's
+internal `path = "crates/X"` rewritten to `path = "vendor/figcraft/crates/X"`.
+A new upstream crate that is pulled in by the engine also needs a
+`vendor/figcraft/crates/<name>` workspace member. `cargo check` reports the
+first missing one by name.
+
+Then verify:
 
 ```sh
 cargo check -p figcraft-engine --all-targets
