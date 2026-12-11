@@ -479,7 +479,12 @@ impl CommentsModel {
         let mut list: Vec<&CommentThread> = self
             .threads
             .iter()
-            .filter(|thread| filter.keeps(&thread.comment, &self.user))
+            // The third argument is figcraft's alias for a profile that was
+            // renamed away from the old default author ("You"): its threads
+            // still count as that user's. Spool's panel reads a document and a
+            // user name, not the session's preference history, so there is no
+            // alias to offer and `None` is the honest answer.
+            .filter(|thread| filter.keeps(&thread.comment, &self.user, None))
             .filter(|thread| needle.is_empty() || thread.matches(&needle))
             .collect();
         match sort {
