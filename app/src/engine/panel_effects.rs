@@ -72,7 +72,7 @@ pub const NOT_SET: &str = "Not set";
 
 /// One kind of effect.
 ///
-/// The seven the engine offers, in the order the engine's Design panel lists
+/// The eight the engine offers, in the order the engine's Design panel lists
 /// them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EffectType {
@@ -83,6 +83,7 @@ pub enum EffectType {
     Noise,
     Texture,
     Glass,
+    Shader,
 }
 
 impl EffectType {
@@ -90,7 +91,7 @@ impl EffectType {
     ///
     /// The order is the engine's: an effect list is read from the bottom up,
     /// and the panel draws them in that order.
-    pub const ALL: [EffectType; 7] = [
+    pub const ALL: [EffectType; 8] = [
         EffectType::DropShadow,
         EffectType::InnerShadow,
         EffectType::LayerBlur,
@@ -98,6 +99,7 @@ impl EffectType {
         EffectType::Noise,
         EffectType::Texture,
         EffectType::Glass,
+        EffectType::Shader,
     ];
 
     /// The type's label, as the engine's table spells it.
@@ -110,6 +112,7 @@ impl EffectType {
             EffectType::Noise => "Noise",
             EffectType::Texture => "Texture",
             EffectType::Glass => "Glass",
+            EffectType::Shader => "Shader",
         }
     }
 
@@ -123,6 +126,7 @@ impl EffectType {
             EffectType::Noise => "noise",
             EffectType::Texture => "texture",
             EffectType::Glass => "glass",
+            EffectType::Shader => "shader",
         }
     }
 
@@ -136,6 +140,7 @@ impl EffectType {
             EffectKind::Noise(_) => EffectType::Noise,
             EffectKind::Texture(_) => EffectType::Texture,
             EffectKind::Glass(_) => EffectType::Glass,
+            EffectKind::Shader(_) => EffectType::Shader,
         }
     }
 
@@ -1655,6 +1660,12 @@ impl EffectsPanel {
             }
             EffectRowKind::Same(EffectType::Glass) => {
                 body = self.glass_settings(row, cx);
+            }
+            // A shader's pattern, scale, angle and colours have no field in
+            // this panel yet. The row still turns it on and off, removes it
+            // and changes its type, and says what is missing.
+            EffectRowKind::Same(EffectType::Shader) => {
+                body = body.child(muted("Shader settings are not editable here yet."));
             }
             EffectRowKind::Mixed => {
                 body = body.child(muted("The selected layers have different effects here."));
