@@ -2486,7 +2486,7 @@ mod tests {
         let id = doc
             .create(
                 page,
-                NodeKind::Text(figcraft_doc::TextData::new("abcdef")),
+                NodeKind::Text(figcraft_doc::TextData::new("abcdef").into()),
                 "Note",
                 0.0,
                 0.0,
@@ -2526,7 +2526,7 @@ mod tests {
         let id = doc
             .create(
                 page,
-                NodeKind::Text(figcraft_doc::TextData::new("abcdef")),
+                NodeKind::Text(figcraft_doc::TextData::new("abcdef").into()),
                 "Note",
                 0.0,
                 0.0,
