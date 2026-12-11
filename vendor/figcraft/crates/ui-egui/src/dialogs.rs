@@ -1,17 +1,49 @@
 //! Dialogs: About, Preferences, keyboard shortcuts, find & replace, rename layers, variables,
 //! export.
 
-use egui::{Align2, Color32, Context, CornerRadius, RichText, Sense, Stroke, vec2};
+use std::path::Path;
+
+use egui::{Align2, Context, CornerRadius, RichText, Sense, Stroke, vec2};
 use figcraft_color::ColorProfile;
 use figcraft_doc::{ExportFormat, ExportSetting, ExportSize, NodeId};
 use figcraft_engine::cmd::file::{export_jobs, exportable_layers};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::FigApp;
-use crate::export_panel::{export_layers, save_one, suggested_name};
+use crate::export_panel::{export_files, export_layers, save_one, suggested_name};
 use crate::i18n::{self, tr, tr_noop, trf, trn};
-use crate::icons::{self, Icon};
-use crate::theme::{ACCENT, Tokens, regular, semibold};
+use crate::theme::{Tokens, regular, semibold};
+
+mod batch_rename;
+mod color_profile;
+mod export;
+mod find;
+mod menu_input;
+
+pub use batch_rename::BatchRenameUi;
+use batch_rename::batch_rename_dialog;
+#[cfg(test)]
+pub(crate) use batch_rename::batch_rename_params;
+pub(crate) use batch_rename::open_batch_rename;
+use color_profile::color_profile_dialog;
+use export::export_dialog;
+pub(crate) use export::{fig_exported, file_saved};
+use find::find_dialog;
+pub use find::{FindResult, FindUi};
+#[cfg(test)]
+pub(crate) use find::{replace_picked, search, step_to};
+use menu_input::menu_input_dialog;
+pub use menu_input::{MenuInput, SIMPLIFY_DEFAULT, simplify_tolerance};
+pub mod branch_ui;
+pub mod check_designs;
+pub mod credits;
+pub mod import_report;
+pub mod missing_fonts;
+pub mod plugins_ui;
+pub mod sampled_color;
+pub mod updates_ui;
+pub mod variables_panel;
+pub mod version_compare;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -20,9 +52,15 @@ const ISSUES: &str = "https://github.com/storytold/figcraft/issues";
 
 /// What the desktop app says when its window couldn't open with `error` (no frame was drawn: the
 /// language is the one [`i18n::set`] picked from the preferences). `backend_set`: `WGPU_BACKEND`
-/// named the graphics API, so the hint is to unset it rather than to try another one.
-pub fn window_failed(error: &str, backend_set: bool) -> String {
-    let hint = if backend_set {
+/// named the graphics API, so the hint is to unset it rather than to try another one. `tried`: the
+/// graphics APIs the app already started again with, so naming another one wouldn't help.
+pub fn window_failed(error: &str, backend_set: bool, tried: Option<&str>) -> String {
+    let hint = if let Some(apis) = tried {
+        trf(
+            "FigCraft tried {apis}, then again with lower requirements on the power-saving GPU. Updating the graphics driver often helps.",
+            &[("apis", &apis)],
+        )
+    } else if backend_set {
         tr("WGPU_BACKEND is set and names the graphics API to use; unsetting it lets FigCraft choose.").to_string()
     } else if cfg!(windows) {
         // Direct3D 12 and OpenGL are both offered, but wgpu keeps the Direct3D 12 adapter it picked
@@ -59,7 +97,30 @@ pub(crate) fn floating<'a>(title: &'a str, ctx: &Context) -> egui::Window<'a> {
     egui::Window::new(title)
         .collapsible(false)
         .resizable(false)
-        .frame(egui::Frame::window(&ctx.global_style()).fill(t.panel).inner_margin(egui::Margin::same(20)))
+        .frame(egui::Frame::window(&ctx.global_style()).fill(t.panel).inner_margin(egui::Margin::same(DIALOG_MARGIN)))
+}
+
+/// A dialog's padding on every side, in points.
+const DIALOG_MARGIN: i8 = 20;
+
+/// What a dialog needs around its body, top to bottom: its title row, its padding and a gap to the
+/// app window's edges, in points.
+const DIALOG_CHROME: f32 = 2.0 * DIALOG_MARGIN as f32 + 36.0 + 2.0 * 16.0;
+
+/// The tallest a dialog's body is drawn in the app window `screen`; the rest scrolls.
+fn max_body_height(screen: egui::Rect) -> f32 {
+    (screen.height() - DIALOG_CHROME).max(64.0)
+}
+
+/// The body of a dialog that can be taller than the app window (Preferences, About): as tall as
+/// its content while the window holds it, scrolling once it doesn't. A larger interface size or a
+/// short window leaves fewer points; a centred dialog taller than the window grew past both edges,
+/// and its title row and close button went off the top (#2339). The minimum is the same as the
+/// limit: a scroll area in a window that sizes itself to its content otherwise only gets the
+/// height the window had last frame, and the dialog never grew to its content.
+pub(crate) fn scrolling_body<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let h = max_body_height(ui.ctx().content_rect());
+    egui::ScrollArea::vertical().min_scrolled_height(h).max_height(h).show(ui, add).inner
 }
 
 /// The About window's tabs.
@@ -96,7 +157,7 @@ pub(crate) fn tab_strip<T: Copy + PartialEq>(ui: &mut egui::Ui, t: &Tokens, tabs
             let active = *current == tab;
             let galley = ui.painter().layout_no_wrap(label.into(), semibold(11.0), if active { t.text } else { t.text_secondary });
             let (r, resp) = ui.allocate_exact_size(vec2(galley.size().x + 16.0, 24.0), Sense::click());
-            resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, label));
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
             if active || resp.hovered() {
                 ui.painter().rect_filled(r, CornerRadius::same(5), t.hover);
             }
@@ -112,11 +173,19 @@ pub(crate) fn tab_strip<T: Copy + PartialEq>(ui: &mut egui::Ui, t: &Tokens, tabs
 fn about_body(ui: &mut egui::Ui, t: &Tokens) {
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::hover());
-        ui.painter().rect_filled(r, CornerRadius::same(10), ACCENT);
-        icons::paint(ui.painter(), r.shrink(10.0), Icon::Logo, Color32::WHITE);
+        crate::theme::paint_app_icon(ui, r);
         ui.vertical(|ui| {
-            ui.label(RichText::new("FigCraft").font(semibold(18.0)));
-            ui.label(RichText::new(trf("Version {version}", &[("version", &VERSION)])).color(t.text_secondary));
+            let (wordmark, _) = ui.allocate_exact_size(vec2(130.0, 23.0), Sense::hover());
+            crate::theme::paint_wordmark(ui.painter(), egui::pos2(wordmark.min.x, wordmark.center().y), 18.0, t);
+            let version = crate::channel::version();
+            ui.label(RichText::new(trf("Version {version}", &[("version", &version)])).color(t.text_secondary));
+            // Which channel this is, and where to report a problem with it: a Nightly is not the
+            // stable app, and its reports need the commit it was built from.
+            if crate::channel::is_nightly() {
+                let build = crate::channel::describe();
+                ui.label(RichText::new(build).color(t.text_secondary).font(regular(11.0)));
+                ui.hyperlink_to("Report a problem", "https://github.com/storytold/figcraft/issues/new/choose");
+            }
         });
     });
     ui.add_space(12.0);
@@ -133,21 +202,27 @@ fn about_body(ui: &mut egui::Ui, t: &Tokens) {
 }
 
 /// Escape closes the topmost simple dialog (one without menus of its own), before the canvas's
-/// shortcuts see it (it doesn't deselect), like a system dialog: from one of its fields too.
+/// shortcuts see it (it doesn't deselect), like a system dialog: from one of its fields too. A menu
+/// open over the dialog (Preferences ▸ Interface size) takes the first Escape and closes alone.
 pub fn keys(app: &mut FigApp, ctx: &Context) {
-    let u = &mut app.ui;
-    let open = u.color_profile.is_some()
-        || u.find.is_some()
-        || u.batch_rename.is_some()
-        || u.confirm_close
-        || u.export_preview
-        || u.shortcuts_panel
-        || u.preferences
-        || u.about;
-    if !open || !ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+    if !app.ui.fig_import_retries.is_empty() || egui::Popup::is_any_open(ctx) {
         return;
     }
-    if u.color_profile.take().is_some() || u.find.take().is_some() || u.batch_rename.take().is_some() {
+    if !open(&app.ui) || !ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        return;
+    }
+    let u = &mut app.ui;
+    if u.menu_input.take().is_some()
+        || u.color_profile.take().is_some()
+        || u.find.take().is_some()
+        || u.batch_rename.take().is_some()
+        || u.import_report.take().is_some()
+        || u.missing_fonts.take().is_some()
+    {
+        return;
+    }
+    if matches!(u.close_tab, Some(crate::windows::TabClose::Ask(_))) {
+        u.close_tab = None;
         return;
     }
     for flag in [&mut u.confirm_close, &mut u.export_preview, &mut u.shortcuts_panel, &mut u.preferences, &mut u.about] {
@@ -157,9 +232,34 @@ pub fn keys(app: &mut FigApp, ctx: &Context) {
     }
 }
 
+/// Whether one of the dialogs Escape closes ([`keys`]) is open.
+pub(crate) fn open(u: &crate::UiState) -> bool {
+    u.color_profile.is_some()
+        || u.menu_input.is_some()
+        || u.find.is_some()
+        || u.batch_rename.is_some()
+        || u.import_report.is_some()
+        || !u.fig_import_retries.is_empty()
+        || u.missing_fonts.is_some()
+        || u.confirm_close
+        || matches!(u.close_tab, Some(crate::windows::TabClose::Ask(_)))
+        || u.export_preview
+        || u.shortcuts_panel
+        || u.preferences
+        || u.about
+}
+
+/// Draw the app's dialogs and cards: pending opens/imports/missing fonts, About,
+/// Preferences, shortcuts, find/replace, batch rename, menu input, variables, dev compare,
+/// branch, export preview, colour profile, plugin, live join/publish, online dialogs and
+/// close confirmation.
 pub fn show(app: &mut FigApp, ctx: &Context) {
     // Dropped files waiting to open: their card, then (once it has shown) the files.
     crate::pending_open::pending_opens(app, ctx);
+    crate::import_report::show(app, ctx);
+    crate::missing_fonts::show(app, ctx);
+    crate::sampled_color::show(app, ctx);
+    crate::check_designs::show(app, ctx);
     let t = Tokens::get(ctx);
     if app.ui.about {
         let mut open = true;
@@ -167,11 +267,11 @@ pub fn show(app: &mut FigApp, ctx: &Context) {
             ui.set_width(ABOUT_WIDTH);
             tab_strip(ui, &t, &AboutTab::ALL, AboutTab::label, &mut app.ui.about_tab);
             ui.add_space(12.0);
-            match app.ui.about_tab {
+            scrolling_body(ui, |ui| match app.ui.about_tab {
                 AboutTab::About => about_body(ui, &t),
                 AboutTab::Contributors => crate::credits::contributors_ui(ui),
                 AboutTab::Models => crate::credits::models_ui(ui),
-            }
+            });
         });
         if !open {
             app.ui.about = false;
@@ -180,150 +280,172 @@ pub fn show(app: &mut FigApp, ctx: &Context) {
     if app.ui.preferences {
         let mut open = true;
         window(tr("Preferences"), ctx).open(&mut open).show(ctx, |ui| {
-            ui.set_width(360.0);
-            let prefs = app.session.prefs.clone();
-            let mut toggles = vec![];
-            for (label, val, cmd) in [
-                (tr("Keep tool selected after use"), prefs.keep_tool, "pref.keepTool"),
-                (tr("Highlight layers on hover"), prefs.highlight_on_hover, "pref.highlightHover"),
-                (tr("Rename duplicated layers"), prefs.rename_duplicates, "pref.renameDuplicates"),
-                (tr("Show dimensions on objects"), prefs.show_dimensions, "pref.showDimensions"),
-                (tr("Use number keys for opacity"), prefs.number_keys_opacity, "pref.numberKeysOpacity"),
-                (tr("Reduce motion"), prefs.reduce_motion, "pref.reduceMotion"),
-            ] {
-                if crate::widgets::checkbox(ui, val, label) {
-                    toggles.push(cmd);
-                }
-            }
-            if app.services.reduce_motion() {
-                crate::widgets::label(ui, tr("Your system asks for reduced motion: animations stay off."), t.text_secondary);
-            }
-            // The browser has no files to save to.
-            if !cfg!(target_arch = "wasm32") && crate::widgets::checkbox(ui, prefs.auto_save, tr("Save files automatically")) {
-                toggles.push("pref.autoSave");
-            }
-            for c in toggles {
-                app.run(c, json!({}));
-            }
-            // Where the app registers itself as the opener of invite links (Windows).
-            if let Some(on) = app.session.invite_links_on() {
-                if crate::widgets::checkbox(ui, on, tr("Open invite links in FigCraft")) {
-                    app.run("collab.registerLinks", json!({"on": !on}));
-                }
-                crate::widgets::label(
-                    ui,
-                    tr("figcraft:// links from a browser, chat or email open this app and join the session."),
-                    t.text_secondary,
-                );
-            }
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.label(tr("Your name in comments"));
-                if let Some(name) = crate::widgets::text_field(ui, egui::Id::new("pref_user_name"), &prefs.user_name, 160.0, tr("You")) {
-                    app.run("pref.userName", json!({"name": name}));
-                }
-            });
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.label(tr("Server for online sharing"));
-                // Where Share ▸ Online keeps files and join codes are asked; no key here
-                // (preferences are saved as text).
-                let name = tr("Server for online sharing");
-                if let Some(url) = crate::widgets::text_field_named(ui, egui::Id::new("pref_publish_server"), &prefs.publish_server, 220.0, name) {
-                    app.run("pref.publishServer", json!({"url": url}));
-                }
-                let usual = prefs.publish_server == figcraft_engine::live::DEFAULT_SERVER;
-                if crate::widgets::button(ui, tr("Reset"), false, !usual).on_hover_text(tr("Back to the FigCraft server")).clicked() {
-                    app.run("pref.publishServer", json!({}));
-                }
-            });
-            if prefs.publish_server.is_empty() {
-                crate::widgets::label(ui, tr("Online sharing is off: files are shared on the local network only."), t.text_secondary);
-            }
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.label(tr("Nudge amount"));
-                let mut small = prefs.nudge_small;
-                let mut big = prefs.nudge_big;
-                let a = ui.add(egui::DragValue::new(&mut small).range(0.1..=100.0));
-                let b = ui.add(egui::DragValue::new(&mut big).range(1.0..=1000.0));
-                if a.changed() || b.changed() {
-                    app.run("pref.nudge", json!({"small": small, "big": big}));
-                }
-            });
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.label(tr("Theme"));
-                for (l, c) in [(tr_noop("Light"), "view.themeLight"), (tr_noop("Dark"), "view.themeDark"), (tr_noop("System"), "view.themeSystem")] {
-                    if ui.selectable_label(app.session.prefs.theme.eq_ignore_ascii_case(l), tr(l)).clicked() {
-                        app.run(c, json!({}));
+            scrolling_body(ui, |ui| {
+                ui.set_width(360.0);
+                let prefs = app.session.prefs.clone();
+                let mut toggles = vec![];
+                for (label, val, cmd) in [
+                    (tr("Keep tool selected after use"), prefs.keep_tool, "pref.keepTool"),
+                    (tr("New shapes use the selected layer's color"), prefs.shape_color_from_selection, "pref.shapeColorFromSelection"),
+                    (tr("Highlight layers on hover"), prefs.highlight_on_hover, "pref.highlightHover"),
+                    (tr("Rename duplicated layers"), prefs.rename_duplicates, "pref.renameDuplicates"),
+                    (tr("Show dimensions on objects"), prefs.show_dimensions, "pref.showDimensions"),
+                    (tr("Use number keys for opacity"), prefs.number_keys_opacity, "pref.numberKeysOpacity"),
+                    (tr("Redraw layers while dragging"), prefs.live_drag, "pref.liveDrag"),
+                    (tr("Scroll wheel zoom"), prefs.scroll_wheel_zoom, "pref.scrollWheelZoom"),
+                    (tr("Invert zoom direction"), prefs.invert_zoom, "pref.invertZoom"),
+                    (tr("Scroll wheel changes number fields"), prefs.wheel_steps_fields, "pref.wheelStepsFields"),
+                    (tr("Reduce motion"), prefs.reduce_motion, "pref.reduceMotion"),
+                ] {
+                    if crate::widgets::checkbox(ui, val, label) {
+                        toggles.push(cmd);
                     }
                 }
-            });
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.label(tr("Language"));
-                // Each language by its own name; System follows the OS (the browser on the web).
-                let langs = i18n::languages().iter().filter(|l| crate::cjk::can_show(l.code)).map(|l| (l.code, l.name));
-                for (code, name) in [("system", tr("System"))].into_iter().chain(langs) {
-                    if ui.selectable_label(app.session.prefs.language.eq_ignore_ascii_case(code), name).clicked() {
+                if app.services.reduce_motion() {
+                    crate::widgets::label(ui, tr("Your system asks for reduced motion: animations stay off."), t.text_secondary);
+                }
+                // The browser has no files to save to.
+                if !cfg!(target_arch = "wasm32") && crate::widgets::checkbox(ui, prefs.auto_save, tr("Save files automatically")) {
+                    toggles.push("pref.autoSave");
+                }
+                if !cfg!(target_arch = "wasm32") && crate::widgets::checkbox(ui, prefs.start_on_home, tr("Start on the Home screen")) {
+                    toggles.push("pref.startOnHome");
+                }
+                if !cfg!(target_arch = "wasm32") && crate::widgets::checkbox(ui, prefs.keep_unsaved, tr("Keep unsaved files when quitting")) {
+                    toggles.push("pref.keepUnsaved");
+                }
+                if !cfg!(target_arch = "wasm32") && prefs.keep_unsaved {
+                    let note = if app.services.keeps_unsaved() {
+                        tr("Quitting doesn't ask to save: files with unsaved changes open again at the next start, still unsaved.")
+                    } else {
+                        tr("Unsaved files can't be kept on this computer right now: quitting asks to save them.")
+                    };
+                    crate::widgets::label(ui, note, t.text_secondary);
+                }
+                for c in toggles {
+                    app.run(c, json!({}));
+                }
+                // Where the app registers itself as the opener of invite links (Windows).
+                if let Some(on) = app.session.invite_links_on() {
+                    if crate::widgets::checkbox(ui, on, tr("Open invite links in FigCraft")) {
+                        app.run("collab.registerLinks", json!({"on": !on}));
+                    }
+                    crate::widgets::label(
+                        ui,
+                        tr("figcraft:// links from a browser, chat or email open this app and join the session."),
+                        t.text_secondary,
+                    );
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.label(tr("Your name"));
+                    crate::live::name_field(app, ui, egui::Id::unique("pref_user_name"), 160.0);
+                });
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.label(tr("Server for online sharing"));
+                    // Where Share ▸ Online keeps files and join codes are asked; no key here
+                    // (preferences are saved as text).
+                    let name = tr("Server for online sharing");
+                    if let Some(url) =
+                        crate::widgets::text_field_named(ui, egui::Id::unique("pref_publish_server"), &prefs.publish_server, 220.0, name)
+                    {
+                        app.run("pref.publishServer", json!({"url": url}));
+                    }
+                    let usual = prefs.publish_server == figcraft_engine::live::DEFAULT_SERVER;
+                    if crate::widgets::button(ui, tr("Reset"), false, !usual).on_hover_text(tr("Back to the FigCraft server")).clicked() {
+                        app.run("pref.publishServer", json!({}));
+                    }
+                });
+                if prefs.publish_server.is_empty() {
+                    crate::widgets::label(ui, tr("Online sharing is off: files are shared on the local network only."), t.text_secondary);
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.label(tr("Nudge amount"));
+                    let mut small = prefs.nudge_small;
+                    let mut big = prefs.nudge_big;
+                    let a = ui.add(egui::DragValue::new(&mut small).range(0.1..=100.0));
+                    let b = ui.add(egui::DragValue::new(&mut big).range(1.0..=1000.0));
+                    if a.changed() || b.changed() {
+                        app.run("pref.nudge", json!({"small": small, "big": big}));
+                    }
+                });
+                ui.add_space(8.0);
+                #[cfg(not(target_arch = "wasm32"))]
+                crate::design_paste::preferences(app, ui);
+                interface_size(app, ui, prefs.ui_scale);
+                ui.add_space(8.0);
+                crate::board_bar::grid_settings(app, ui);
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.label(tr("Theme"));
+                    for (l, c) in
+                        [(tr_noop("Light"), "view.themeLight"), (tr_noop("Dark"), "view.themeDark"), (tr_noop("System"), "view.themeSystem")]
+                    {
+                        if ui.selectable_label(app.session.prefs.theme.eq_ignore_ascii_case(l), tr(l)).clicked() {
+                            app.run(c, json!({}));
+                        }
+                    }
+                });
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.label(tr("Language"));
+                    // Each language by its own name; System follows the OS (the browser on the web).
+                    let langs = || {
+                        [("system", tr("System"))]
+                            .into_iter()
+                            .chain(i18n::languages().iter().filter(|l| crate::cjk::can_show(l.code)).map(|l| (l.code, l.name)))
+                    };
+                    let on = |code: &str| app.session.prefs.language.eq_ignore_ascii_case(code);
+                    let selected = langs().find(|(code, _)| on(code)).map_or(tr("System"), |(_, name)| name);
+                    let resp = crate::widgets::dropdown(ui, selected, 220.0, None);
+                    let mut pick = None;
+                    // Vertical-only fallback: keep the menu anchored to the dropdown's start edge.
+                    let alt = if ui.style().right_to_left { &[egui::RectAlign::TOP_END] } else { &[egui::RectAlign::TOP_START] };
+                    crate::right::menu_popup(&resp).align_alternatives(alt).show(|ui| {
+                        egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                            for (code, name) in langs() {
+                                if crate::right::menu_check(ui, on(code), name, "") {
+                                    pick = Some(code);
+                                    ui.close();
+                                }
+                            }
+                        });
+                    });
+                    if let Some(code) = pick {
                         app.run("pref.language", json!({"language": code}));
                         ui.ctx().request_repaint();
                     }
+                });
+                if let Some(lang) = i18n::current().filter(|l| l.draft) {
+                    let note = trf("{language}: draft translation, waiting for a native speaker's review.", &[("language", &lang.name)]);
+                    crate::widgets::label(ui, &note, t.text_secondary);
                 }
-            });
-            if let Some(lang) = i18n::current().filter(|l| l.draft) {
-                let note = trf("{language}: draft translation, waiting for a native speaker's review.", &[("language", &lang.name)]);
-                crate::widgets::label(ui, &note, t.text_secondary);
-            }
+                // Whether agents may use the open window and what they may do, in a window of its own.
+                #[cfg(not(target_arch = "wasm32"))]
+                if app.agents.is_some() {
+                    ui.add_space(8.0);
+                    if crate::widgets::button(ui, tr("AI agents…"), false, true).clicked() {
+                        app.ui.agent_settings = true;
+                    }
+                }
+            })
         });
         if !open {
             app.ui.preferences = false;
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    agent_settings(app, ctx);
     crate::shortcuts_panel::show(app, ctx);
-    if let Some((mut find, mut replace)) = app.ui.find.clone() {
-        let mut open = true;
-        let mut action = None;
-        egui::Window::new(tr("Find and replace"))
-            .id(egui::Id::new("Find and replace"))
-            .open(&mut open)
-            .anchor(Align2::LEFT_TOP, vec2(260.0, 120.0))
-            .resizable(false)
-            .show(ctx, |ui| {
-                ui.set_width(280.0);
-                let r = ui.add(egui::TextEdit::singleline(&mut find).hint_text(tr("Find")).desired_width(260.0));
-                crate::widgets::select_all_on_focus(ui, &r, &find);
-                let r = ui.add(egui::TextEdit::singleline(&mut replace).hint_text(tr("Replace with")).desired_width(260.0));
-                crate::widgets::select_all_on_focus(ui, &r, &replace);
-                ui.horizontal(|ui| {
-                    if ui.button(tr("Find")).clicked() {
-                        action = Some(false);
-                    }
-                    if ui.button(tr("Replace all")).clicked() {
-                        action = Some(true);
-                    }
-                });
-            });
-        if let Some(rep) = action
-            && !find.is_empty()
-        {
-            let r = if rep {
-                app.run("edit.findReplace", json!({"find": find, "replace": replace, "layerNames": false}))
-            } else {
-                app.run("edit.findReplace", json!({"find": find, "layerNames": true}))
-            };
-            if let Some(v) = r {
-                let n = v["matches"].as_array().map(|a| a.len()).unwrap_or(0);
-                app.toast(trn("{n} matches", n, &[]));
-            }
-        }
-        app.ui.find = if open { Some((find, replace)) } else { None };
-    }
+    find_dialog(app, ctx);
     batch_rename_dialog(app, ctx);
+    menu_input_dialog(app, ctx);
     crate::variables_panel::show(app, ctx);
     crate::dev_compare::show(app, ctx);
     crate::branch_ui::show(app, ctx);
+    crate::version_compare::show(app, ctx);
     if app.ui.export_preview {
         export_dialog(app, ctx);
     }
@@ -332,298 +454,221 @@ pub fn show(app: &mut FigApp, ctx: &Context) {
     crate::live::join_dialog(app, ctx);
     crate::live::publish_dialog(app, ctx);
     crate::online::dialogs(app, ctx);
+    crate::home_projects::dialogs(app, ctx);
     crate::windows::confirm_close(app, ctx);
+    crate::windows::confirm_close_tab(app, ctx);
+    crate::import_report::show_retry(app, ctx);
 }
 
-/// The Rename layers dialog's fields.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct BatchRenameUi {
-    /// The layers, in stacking order (bottom first), as numbered.
-    pub ids: Vec<NodeId>,
-    /// Match: empty renames the whole name.
-    pub find: String,
-    pub regex: bool,
-    /// Rename to.
-    pub to: String,
-    /// Where up numbers start and down numbers stop.
-    pub start: u32,
-}
-
-/// Layers whose new names the dialog previews.
-const PREVIEW_ROWS: usize = 5;
-
-/// Open the Rename layers dialog for `ids` (several layers: Cmd/Ctrl+R, F2, the context menu).
-pub(crate) fn open_batch_rename(app: &mut FigApp, ids: &[NodeId]) {
-    let Ok(doc) = app.session.doc() else { return };
-    let ids = figcraft_engine::cmd::edit::z_sorted(doc, ids);
-    app.ui.batch_rename = Some(BatchRenameUi { ids, start: 1, ..Default::default() });
-}
-
-/// The rename the fields describe: a match replaced, or (no match) the whole name.
-pub(crate) fn batch_rename_params(b: &BatchRenameUi) -> serde_json::Value {
-    let mut p = json!({"ids": b.ids, "regex": b.regex, "start": b.start});
-    if b.find.is_empty() {
-        p["name"] = json!(b.to);
-    } else {
-        p["find"] = json!(b.find);
-        p["replace"] = json!(b.to);
-    }
-    p
-}
-
-/// Rename layers: Match, Rename to with buttons for the current name and numbers, where numbers
-/// start, a preview of the first new names, then one `object.batchRename`.
-fn batch_rename_dialog(app: &mut FigApp, ctx: &Context) {
-    let Some(mut b) = app.ui.batch_rename.clone() else { return };
-    let t = Tokens::get(ctx);
-    let find = (!b.find.is_empty()).then_some(b.find.as_str());
-    let rename = figcraft_engine::rename::BatchRename::new(find, b.regex, &b.to, find.is_none().then_some(b.to.as_str()), Some(f64::from(b.start)));
-    let n = b.ids.len();
-    let ready = rename.is_ok() && !(b.find.is_empty() && b.to.is_empty());
-    let preview: Vec<(String, String)> = match (&rename, app.session.doc()) {
-        (Ok(r), Ok(doc)) if ready => b
-            .ids
-            .iter()
-            .enumerate()
-            .take(PREVIEW_ROWS)
-            .filter_map(|(k, i)| doc.node(*i).map(|node| (node.name.clone(), r.apply(&node.name, k, n))))
-            .collect(),
-        _ => Vec::new(),
-    };
-    let mut open = true;
-    let mut cancel = false;
-    let mut apply = false;
-    window(tr("Rename layers"), ctx).id(egui::Id::new("Rename layers")).open(&mut open).show(ctx, |ui| {
-        ui.set_width(320.0);
-        ui.label(RichText::new(trn("{n} layers", n, &[])).color(t.text_secondary));
-        ui.add_space(6.0);
-        let r = ui.add(egui::TextEdit::singleline(&mut b.find).hint_text(tr("Match (empty: the whole name)")).desired_width(300.0));
-        crate::widgets::select_all_on_focus(ui, &r, &b.find);
-        if crate::widgets::checkbox(ui, b.regex, tr("Regular expression")) {
-            b.regex = !b.regex;
-        }
-        let to = ui.add(egui::TextEdit::singleline(&mut b.to).hint_text(tr("Rename to")).desired_width(300.0));
-        crate::widgets::select_all_on_focus(ui, &to, &b.to);
-        ui.horizontal(|ui| {
-            for (label, code) in [(tr("Current name"), "$&"), (tr("Number ↑"), "$n"), (tr("Number ↓"), "$N")] {
-                if ui.button(label).clicked() {
-                    b.to.push_str(code);
-                    to.request_focus();
-                }
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.label(tr("Start ascending from / stop descending at"));
-            ui.add(egui::DragValue::new(&mut b.start).range(0..=1_000_000));
-        });
-        ui.add_space(8.0);
-        match &rename {
-            Err(e) => {
-                ui.label(RichText::new(e).color(t.danger));
-            }
-            Ok(_) => {
-                for (old, new) in &preview {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(old).color(t.text_secondary));
-                        ui.label("→");
-                        ui.label(new);
-                    });
-                }
-                if ready && n > PREVIEW_ROWS {
-                    ui.label(RichText::new(trn("and {n} more", n - PREVIEW_ROWS, &[])).color(t.text_secondary));
-                }
-            }
-        }
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            cancel = crate::widgets::button(ui, tr("Cancel"), false, true).clicked();
-            let enter = to.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            apply = (crate::widgets::button(ui, tr("Rename"), true, ready).clicked() || enter) && ready;
-        });
-    });
-    if apply {
-        app.run("object.batchRename", batch_rename_params(&b));
-    }
-    app.ui.batch_rename = (open && !cancel && !apply).then_some(b);
-}
-
-/// File ▸ Color profile: pick sRGB or Display P3, then keep the colours' appearance (convert the
-/// values) or keep the values (reinterpret them in the new space).
-fn color_profile_dialog(app: &mut FigApp, ctx: &Context) {
-    let Some(mut chosen) = app.ui.color_profile else { return };
-    let Ok(current) = app.session.doc().map(|d| d.color_profile) else {
-        app.ui.color_profile = None;
+/// Preferences › AI agents…: the shared Agents page over the saved agent settings. Without the
+/// suite's `AI-MCP` flag the person's own consent comes first (*Let AI agents use this window*,
+/// `connectAgents`, off by default, as PhotoCraft saves it), then the page's Allow Agent Control and
+/// Control Port. With the flag the ArtCraft Launcher's switch decides (the page has no switch of
+/// its own) and the page adds the folders, When FigCraft is closed and
+/// the servers agents can reach. A change runs `pref.agents`, which keeps it in the preferences,
+/// where `figcraft-cli mcp` reads it too.
+#[cfg(not(target_arch = "wasm32"))]
+fn agent_settings(app: &mut FigApp, ctx: &Context) {
+    use craft_automation::ui::agents::AgentsPage;
+    use craft_ui::patterns::preferences::SettingsDraft;
+    const PAGE: &str = "agents";
+    let Some((status, mcp_flag)) = app.agents.as_ref().map(|a| (a.status().clone(), a.mcp_flag())) else {
+        app.ui.agent_settings = false;
         return;
     };
-    let t = Tokens::get(ctx);
+    if !app.ui.agent_settings {
+        return;
+    }
+    let settings = app.session.prefs.agents.clone();
+    let consent = figcraft_engine::agents_consent(app.session.prefs.connect_agents);
+    let mut next_consent = None;
+    // A list the command refused stays in the field to be corrected, rather than going back to the saved one.
+    let refused = egui::Id::unique("agent_servers_refused");
+    let servers = ctx.data(|d| d.get_temp::<String>(refused)).unwrap_or_else(|| app.session.prefs.agent_servers.join("\n"));
+    let mut next = None;
+    let mut next_servers = None;
     let mut open = true;
-    let mut apply = None;
-    window(tr("Color profile"), ctx).open(&mut open).show(ctx, |ui| {
-        ui.set_width(340.0);
-        ui.label(RichText::new(tr("Color values in this file are in this color space.")).color(t.text_secondary).font(regular(11.0)));
-        ui.add_space(8.0);
-        for p in ColorProfile::ALL {
-            let label = if p == current { trf("{profile} (current)", &[("profile", &p.label())]) } else { p.label().to_string() };
-            if crate::widgets::radio(ui, chosen == p, &label) {
-                chosen = p;
-            }
-        }
-        ui.add_space(8.0);
-        if chosen == current {
-            ui.label(RichText::new(tr("Choose another profile to change it.")).color(t.text_secondary).font(regular(11.0)));
+    window(tr("AI agents"), ctx).open(&mut open).show(ctx, |ui| {
+        ui.set_width(420.0);
+        let mut draft = SettingsDraft::default();
+        if draft.replace(&json!({ PAGE: &settings })).is_err() {
             return;
         }
-        ui.label(
-            RichText::new(trf(
-                "Keep appearance converts every color value to {profile} so colors look the same. Keep values leaves the numbers as they are, so colors shift.",
-                &[("profile", &chosen.label())],
-            ))
-            .font(regular(11.0)),
-        );
-        if !chosen.is_srgb() {
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(tr("The canvas previews colors in sRGB; exported PNG, JPG and WebP files are tagged Display P3."))
-                    .color(t.text_secondary)
-                    .font(regular(11.0)),
-            );
+        if !mcp_flag && crate::widgets::checkbox(ui, consent, tr("Let AI agents use this window")) {
+            next_consent = Some(!consent);
         }
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            if crate::widgets::button(ui, tr("Keep appearance"), true, true).clicked() {
-                apply = Some(true);
+        if AgentsPage::new(PAGE, &mut draft, &status).mcp_flag(mcp_flag).show(ui).changed {
+            next = draft.get::<figcraft_engine::AgentSettings>(PAGE).filter(|next| *next != settings);
+        }
+        if !mcp_flag {
+            return;
+        }
+        // The collaboration servers agents may join and publish to, as `--automation-allow-server`
+        // gives them to `figcraft-cli mcp`; none unless the person adds them.
+        ui.add_space(8.0);
+        ui.label(tr("Servers agents can reach"));
+        next_servers = crate::widgets::multiline_field(
+            ui,
+            egui::Id::unique("agent_servers"),
+            &servers,
+            tr("One ws:// or wss:// address per line, without a key"),
+            3,
+        );
+        let t = Tokens::get(ui.ctx());
+        crate::widgets::label(ui, tr("Agents can join and publish only on these servers. None: agents can't reach any server."), t.text_secondary);
+    });
+    if let Some(text) = next_servers {
+        let list: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        let kept = app.run("pref.agents", json!({ "allowedServers": list })).is_some();
+        ctx.data_mut(|d| {
+            d.remove::<String>(refused);
+            if !kept {
+                d.insert_temp(refused, text);
             }
-            if crate::widgets::button(ui, tr("Keep values"), false, true).clicked() {
-                apply = Some(false);
+        });
+    }
+    if let Some(connect) = next_consent {
+        app.run("pref.agents", json!({ "connectAgents": connect }));
+    }
+    if let Some(next) = next {
+        app.run(
+            "pref.agents",
+            json!({"allowAgentControl": next.allow_agent_control, "controlPort": next.control_port, "readRoot": next.read_root, "writeRoot": next.write_root, "whenAppClosed": next.when_app_closed}),
+        );
+    }
+    if !open {
+        app.ui.agent_settings = false;
+        ctx.data_mut(|d| d.remove::<String>(refused));
+    }
+}
+
+/// Preferences ▸ Interface size: a size relative to the system's display scale (100 % is the
+/// system's own), as a drop-down that takes effect at once. The browser has its own zoom, so there
+/// the row only says so.
+fn interface_size(app: &mut FigApp, ui: &mut egui::Ui, chosen: f64) {
+    let t = Tokens::get(ui.ctx());
+    if cfg!(target_arch = "wasm32") {
+        ui.label(tr("Interface size"));
+        crate::widgets::label(ui, tr("Use your browser's zoom to change the interface size."), t.text_secondary);
+        return;
+    }
+    let percent = |size: f64| trf("{percent}%", &[("percent", &crate::ui_scale::percent(size as f32))]);
+    let shown = percent(chosen);
+    ui.horizontal(|ui| {
+        ui.label(tr("Interface size"));
+        let resp = crate::widgets::dropdown(ui, &shown, 120.0, None);
+        crate::a11y::combo(&resp, tr("Interface size"), &shown, crate::a11y::menu_open(&resp));
+        crate::right::menu_popup(&resp).show(|ui| {
+            let focused = ui.memory(|memory| memory.focused());
+            let step = ui.input(|input| {
+                if input.key_pressed(egui::Key::ArrowDown) || (input.key_pressed(egui::Key::Tab) && !input.modifiers.shift) {
+                    1
+                } else if input.key_pressed(egui::Key::ArrowUp) || (input.key_pressed(egui::Key::Tab) && input.modifiers.shift) {
+                    -1
+                } else {
+                    0
+                }
+            });
+            let mut rows = Vec::with_capacity(crate::ui_scale::SIZES.len());
+            for size in crate::ui_scale::SIZES {
+                let label = percent(size);
+                let selected = (chosen - size).abs() < 1e-6;
+                let row = crate::right::menu_row(ui, &format!("{}{label}", if selected { "✓ " } else { "    " }), "", 0.0, |_, _, _| {});
+                crate::a11y::menu_item(&row, &label, "", Some(selected));
+                if row.has_focus() {
+                    ui.memory_mut(|memory| memory.set_focus_lock_filter(row.id, egui::EventFilter { tab: true, ..Default::default() }));
+                }
+                rows.push(row.id);
+                if row.clicked() {
+                    app.run("pref.uiScale", json!({"scale": size}));
+                    ui.close();
+                }
+            }
+            // Spatial focus can jump to a control behind the popup when the menu overlaps the
+            // Preferences window. Once an item is focused, walk the menu's own rows instead.
+            if step != 0
+                && let Some(index) = rows.iter().position(|id| Some(*id) == focused)
+            {
+                let next = index.saturating_add_signed(step).min(rows.len() - 1);
+                ui.memory_mut(|memory| {
+                    memory.request_focus(rows[next]);
+                    memory.move_focus(egui::FocusDirection::None);
+                });
             }
         });
     });
-    app.ui.color_profile = open.then_some(chosen);
-    if let Some(convert) = apply {
-        app.run("file.colorProfile", json!({"profile": chosen.id(), "convert": convert}));
-        app.ui.color_profile = None;
+    crate::widgets::label(
+        ui,
+        tr("Relative to your system's display scaling (100% is the system's own size). Document zoom is separate."),
+        t.text_secondary,
+    );
+    // Said in words, not only by the menu's value: the window is too small for the size chosen.
+    if app.ui.ui_scale.limited {
+        let note = trf(
+            "The window is too small for {size}%, so the interface is drawn at {drawn}%. Make the window larger to use {size}%.",
+            &[("size", &crate::ui_scale::percent(chosen as f32)), ("drawn", &crate::ui_scale::percent(app.ui.ui_scale.zoom))],
+        );
+        crate::widgets::label(ui, &note, t.text_secondary);
     }
 }
 
-/// Save the whole file as `.fig`; the toast says how much was left out.
-fn save_fig(app: &mut FigApp, name: &str) {
-    let filename = format!("{name}.fig");
-    app.pick_save(tr("Export"), &filename, &["fig"], |app, p| {
-        let file = p.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-        if let Some(r) = app.run("file.export", json!({"format": "fig", "path": p.to_string_lossy()})) {
-            let left_out = r["warnings"].as_array().map_or(0, Vec::len);
-            app.toast(match left_out {
-                0 => trf("Exported {name}", &[("name", &file)]),
-                n => trn("Exported {name}; {n} kinds of content were left out", n, &[("name", &file)]),
-            });
-        }
-    });
-}
+#[cfg(test)]
+mod find_window_tests {
+    use egui::accesskit::Role;
+    use egui::pos2;
+    use figcraft_doc::NodeId;
+    use figcraft_engine::Session;
+    use serde_json::json;
 
-/// What the Export dialog was asked to do.
-enum ExportChoice {
-    /// Every layer with export settings, with those settings.
-    Layers,
-    /// The layers together as one file.
-    Once(ExportSetting),
-    /// The whole file as `.fig` (experimental).
-    Fig,
-}
+    use crate::layers_drag_tests::Ui;
 
-/// The Export dialog: the layers' own export settings when they have some, and one-off presets for
-/// the selection (or the page) as one file.
-fn export_dialog(app: &mut FigApp, ctx: &Context) {
-    let t = Tokens::get(ctx);
-    let mut open = true;
-    let sel = app.session.selection();
-    let Ok(ds) = app.session.ds() else {
-        app.ui.export_preview = false;
-        return;
-    };
-    let (doc, page) = (ds.doc.clone(), ds.page);
-    let ids = if sel.is_empty() { doc.node(page).map(|p| p.children.clone()).unwrap_or_default() } else { sel.clone() };
-    // With nothing selected, every layer on the page that has export settings.
-    let with_settings = if sel.is_empty() { exportable_layers(&doc, page) } else { sel };
-    let jobs = export_jobs(&doc, &with_settings);
-    let print = app.ui.pdf_print;
-    let preset = |size: f64, format| ExportSetting { size: ExportSize::Scale { value: size }, format, print, ..Default::default() };
-    let presets = [
-        preset(1.0, ExportFormat::Png),
-        preset(2.0, ExportFormat::Png),
-        preset(3.0, ExportFormat::Png),
-        preset(2.0, ExportFormat::Jpg),
-        preset(2.0, ExportFormat::Webp),
-        preset(1.0, ExportFormat::Svg),
-        preset(1.0, ExportFormat::Pdf),
-    ];
-    let mut choice = None;
-    window(tr("Export"), ctx).open(&mut open).show(ctx, |ui| {
-        ui.set_width(320.0);
-        let caption = |ui: &mut egui::Ui, s: &str| {
-            ui.label(RichText::new(s).font(regular(11.0)).color(t.text_secondary));
-        };
-        let divider = |ui: &mut egui::Ui| {
-            ui.add_space(10.0);
-            let (r, _) = ui.allocate_exact_size(vec2(320.0, 1.0), Sense::hover());
-            ui.painter().line_segment([r.left_center(), r.right_center()], Stroke::new(1.0, t.border));
-            ui.add_space(10.0);
-        };
-        let row = |ui: &mut egui::Ui, label: &str| {
-            let (r, resp) = ui.allocate_exact_size(vec2(320.0, 30.0), Sense::click());
-            if resp.hovered() {
-                ui.painter().rect_filled(r, CornerRadius::same(5), t.hover);
-            }
-            ui.painter().text(r.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, label, regular(12.0), t.text);
-            resp.clicked()
-        };
-        if !jobs.is_empty() {
-            caption(ui, tr("With the layers' export settings"));
-            const SHOWN: usize = 6;
-            for j in jobs.iter().take(SHOWN) {
-                ui.label(RichText::new(&j.file).font(regular(12.0)).color(t.text));
-            }
-            if jobs.len() > SHOWN {
-                caption(ui, &trn("and {n} more", jobs.len() - SHOWN, &[]));
-            }
-            ui.add_space(6.0);
-            let layers = jobs.iter().map(|j| j.id).collect::<std::collections::BTreeSet<_>>().len();
-            let label = trn("Export {n} layers", layers, &[]);
-            if crate::widgets::button(ui, &label, true, true).clicked() {
-                choice = Some(ExportChoice::Layers);
-            }
-            divider(ui);
-        }
-        caption(ui, &trn("{n} layers as one file", ids.len(), &[]));
-        ui.add_space(4.0);
-        for p in &presets {
-            let label = if p.format.is_raster() { format!("{} @{}", p.format.label(), p.size.label()) } else { p.format.label().to_string() };
-            if row(ui, &label) {
-                choice = Some(ExportChoice::Once(p.clone()));
-            }
-        }
-        // The PDF preset's print options.
-        ui.add_space(6.0);
-        caption(ui, tr("PDF print options"));
-        if let Some(next) = crate::export_panel::print_options(ui, egui::Id::new("export_dialog_print"), &print) {
-            app.ui.pdf_print = next;
-        }
-        divider(ui);
-        caption(ui, tr("The whole file"));
-        ui.add_space(4.0);
-        if row(ui, tr(".fig (experimental)")) {
-            choice = Some(ExportChoice::Fig);
-        }
-        caption(ui, tr("Other apps may not open every .fig file exported here."));
-    });
-    let close = choice.is_some() || !open;
-    match choice {
-        Some(ExportChoice::Layers) => export_layers(app, &with_settings, false),
-        Some(ExportChoice::Once(s)) if !ids.is_empty() => save_one(app, &ids, &s, &suggested_name(&doc, &ids, &s, "Export")),
-        Some(ExportChoice::Once(_)) => app.toast(tr("Nothing to export")),
-        Some(ExportChoice::Fig) => save_fig(app, &doc.name),
-        None => {}
+    fn create(s: &mut Session, cmd: &str, p: serde_json::Value) -> NodeId {
+        NodeId(s.execute(cmd, &p).unwrap()["id"].as_u64().unwrap())
     }
-    if close {
-        app.ui.export_preview = false;
+
+    /// Clicks the button named `label`, found in the AccessKit tree.
+    fn click(u: &mut Ui, label: &str) {
+        u.ctx.enable_accesskit();
+        u.frame(vec![]);
+        let nodes = u.frame_output(vec![]).platform_output.accesskit_update.expect("an AccessKit update").nodes;
+        let b = nodes.iter().map(|(_, n)| n).find(|n| n.role() == Role::Button && n.label() == Some(label)).and_then(|n| n.bounds()).expect(label);
+        let p = pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+        u.button(p, true);
+        u.button(p, false);
+        u.frame(vec![]);
+    }
+
+    /// With a frame filter, Replace all renames the frames Find shows and leaves text layers alone.
+    #[test]
+    fn replace_all_changes_the_filtered_layers_find_shows() {
+        let mut s = Session::new();
+        let t = create(&mut s, "text.create", json!({"text": "Card", "x": 0, "y": 0}));
+        let f = create(&mut s, "frame.create", json!({"x": 0, "y": 80, "width": 50, "height": 50, "name": "Card"}));
+        let mut u = Ui::new(s);
+        u.app.ui.find = Some(super::FindUi { find: "card".into(), replace: "Tile".into(), kind: "frame", ..Default::default() });
+        click(&mut u, "Find");
+        assert_eq!(u.app.session.ds().unwrap().selection, vec![f], "Find shows the frame");
+        click(&mut u, "Replace all");
+        let doc = u.app.session.doc().unwrap();
+        assert_eq!(doc.node(f).unwrap().name, "Tile", "Replace all renames what Find showed");
+        assert_eq!(doc.node(t).unwrap().kind.text().unwrap().characters, "Card", "the filter keeps text layers out");
+    }
+
+    /// With All pages the list holds the matches of every page, and stepping to one goes to its page.
+    #[test]
+    fn all_pages_results_step_across_pages() {
+        let mut s = Session::new();
+        let a = create(&mut s, "text.create", json!({"text": "cat", "x": 0, "y": 0}));
+        s.execute("page.add", &json!({"name": "Two"})).unwrap();
+        let b = create(&mut s, "text.create", json!({"text": "a cat", "x": 0, "y": 0}));
+        let mut u = Ui::new(s);
+        let mut f = super::FindUi { find: "cat".into(), all_pages: true, ..Default::default() };
+        super::search(&mut u.app, &mut f, false);
+        assert_eq!(f.results.iter().map(|r| r.id).collect::<Vec<_>>(), vec![a, b]);
+        for (k, i) in [a, b].into_iter().enumerate() {
+            super::step_to(&mut u.app, &mut f, k);
+            assert_eq!(u.app.session.ds().unwrap().selection, vec![i], "step {k} goes to its page and selects it");
+            assert_eq!(f.results.len(), 2, "the list outlives the page change");
+        }
     }
 }

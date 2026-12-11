@@ -1,6 +1,6 @@
 //! Prototype data: interactions (trigger → actions) with transitions, flows and overflow.
 
-use crate::{CollectionId, ModeId, NodeId, Variables};
+use crate::{CollectionId, ModeId, NodeId, VariableId, VariableType, VariableValue, Variables};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -30,8 +30,21 @@ pub enum Trigger {
     AfterDelay {
         ms: u32,
     },
+    /// A key or controller button goes down; with a hold time (the interaction's `delay_ms`),
+    /// once it has been held that long instead (letting go sooner cancels it).
     KeyPress {
         key: String,
+    },
+    /// A key or controller button comes back up; with a hold time (the interaction's
+    /// `delay_ms`), only when it was held at least that long.
+    KeyRelease {
+        key: String,
+    },
+    /// The layer's video came to its end (each time round when it loops).
+    AfterVideoEnds,
+    /// The layer's video reached `secs` seconds in (each time round when it loops).
+    VideoTime {
+        secs: f64,
     },
 }
 
@@ -50,6 +63,18 @@ impl Trigger {
             // A controller button names itself ("Gamepad A").
             Trigger::KeyPress { key } if is_gamepad_button(key) => key.clone(),
             Trigger::KeyPress { key } => format!("Key/Gamepad {key}"),
+            Trigger::KeyRelease { key } if is_gamepad_button(key) => format!("{key} release"),
+            Trigger::KeyRelease { key } => format!("Key/Gamepad release {key}"),
+            Trigger::AfterVideoEnds => "After video ends".into(),
+            Trigger::VideoTime { secs } => format!("Video reaches {secs}s"),
+        }
+    }
+
+    /// The key (a combination, or a controller button) of a key/gamepad press or release trigger.
+    pub fn key(&self) -> Option<&str> {
+        match self {
+            Trigger::KeyPress { key } | Trigger::KeyRelease { key } => Some(key),
+            _ => None,
         }
     }
 
@@ -58,9 +83,22 @@ impl Trigger {
     /// button is a key named from [`GAMEPAD_BUTTONS`], pressed without modifiers.
     pub fn fires_on_key(&self, key: &str, mods: KeyMods) -> bool {
         let Trigger::KeyPress { key: want } = self else { return false };
-        let (m, k) = KeyMods::split(want);
-        m == mods && (k.eq_ignore_ascii_case(key) || key_alias(k) == Some(key))
+        key_matches(want, key, mods)
     }
+
+    /// A key release trigger fires when the key named `key`, pressed with exactly the modifiers
+    /// `mods` (those held as it went down), comes back up: as [`fires_on_key`](Self::fires_on_key).
+    pub fn fires_on_key_release(&self, key: &str, mods: KeyMods) -> bool {
+        let Trigger::KeyRelease { key: want } = self else { return false };
+        key_matches(want, key, mods)
+    }
+}
+
+/// Whether a trigger's key `want` (a combination such as `Shift+K`) is `key` pressed with `mods`.
+fn key_matches(want: &str, key: &str, mods: KeyMods) -> bool {
+    let (m, k) = KeyMods::split(want);
+    // The window uses Right while saved prototypes use ArrowRight; normalize both sides.
+    m == mods && (k.eq_ignore_ascii_case(key) || key_alias(k).is_some_and(|alias| key_alias(key) == Some(alias)))
 }
 
 /// The modifier keys of a key combination.
@@ -129,6 +167,29 @@ pub const GAMEPAD_BUTTONS: [&str; 17] = [
     "Gamepad Home",
 ];
 
+/// What PlayStation and Nintendo Switch controllers call each of [`GAMEPAD_BUTTONS`], in the same
+/// order: the same button by its place on the controller, so a Switch's bottom face button is its
+/// B though it does what "Gamepad A" does. A trigger is stored by place and works on any of them.
+pub const GAMEPAD_NAMES: [(&str, &str); 17] = [
+    ("✕", "B"),
+    ("○", "A"),
+    ("□", "Y"),
+    ("△", "X"),
+    ("L1", "L"),
+    ("R1", "R"),
+    ("L2", "ZL"),
+    ("R2", "ZR"),
+    ("Share", "−"),
+    ("Options", "+"),
+    ("L3", "LS"),
+    ("R3", "RS"),
+    ("Up", "Up"),
+    ("Down", "Down"),
+    ("Left", "Left"),
+    ("Right", "Right"),
+    ("PS", "Home"),
+];
+
 /// The button at standard-layout index `index`, as a key trigger names it.
 pub fn gamepad_button(index: usize) -> Option<&'static str> {
     GAMEPAD_BUTTONS.get(index).copied()
@@ -142,7 +203,7 @@ pub fn is_gamepad_button(key: &str) -> bool {
 /// Whether any layer of `doc` has a key/gamepad trigger on a controller button (the player then
 /// polls controllers).
 pub fn uses_gamepad(doc: &crate::Document) -> bool {
-    doc.nodes().any(|n| n.interactions.iter().any(|it| matches!(&it.trigger, Trigger::KeyPress { key } if is_gamepad_button(key))))
+    doc.nodes().any(|n| n.interactions.iter().any(|it| it.trigger.key().is_some_and(is_gamepad_button)))
 }
 
 /// Alternative spellings people type for keys, as the keys' names.
@@ -507,6 +568,47 @@ impl OverlayPosition {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum OverlayAnchor {
+    #[default]
+    Screen,
+    TriggerInside,
+    TriggerOutside,
+}
+
+impl OverlayAnchor {
+    /// The default (the screen places the overlay), which files and JSON leave out.
+    pub fn is_screen(&self) -> bool {
+        *self == OverlayAnchor::Screen
+    }
+
+    /// Gives None for Screen and for Manual.
+    pub fn offset(self, position: OverlayPosition, trigger: [f64; 2], overlay: [f64; 2]) -> Option<[f64; 2]> {
+        use OverlayPosition as P;
+        let ([tw, th], [ow, oh]) = (trigger, overlay);
+        let outside = match self {
+            OverlayAnchor::Screen => return None,
+            OverlayAnchor::TriggerInside => false,
+            OverlayAnchor::TriggerOutside => true,
+        };
+        let x = match position {
+            P::TopLeft | P::BottomLeft => 0.0,
+            P::Center | P::TopCenter | P::BottomCenter => (tw - ow) / 2.0,
+            P::TopRight | P::BottomRight => tw - ow,
+            P::Manual => return None,
+        };
+        let y = match position {
+            P::TopLeft | P::TopCenter | P::TopRight if outside => -oh,
+            P::TopLeft | P::TopCenter | P::TopRight => 0.0,
+            P::BottomLeft | P::BottomCenter | P::BottomRight if outside => th,
+            P::BottomLeft | P::BottomCenter | P::BottomRight => th - oh,
+            P::Center | P::Manual => (th - oh) / 2.0,
+        };
+        Some([x, y])
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Action {
@@ -538,6 +640,9 @@ pub enum Action {
         /// opened it (x, y). None = right below that layer.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         offset: Option<[f64; 2]>,
+        /// The incumbent has no such option. The .fig export writes it as a manual offset.
+        #[serde(default, skip_serializing_if = "OverlayAnchor::is_screen")]
+        anchor: OverlayAnchor,
     },
     SwapOverlay {
         dest: NodeId,
@@ -545,6 +650,10 @@ pub enum Action {
     CloseOverlay,
     OpenUrl {
         url: String,
+        /// In a new tab or window (the default), or in place of the prototype where the viewer
+        /// can be sent elsewhere (a browser's own tab; the desktop app always opens the browser).
+        #[serde(default = "crate::node::yes", alias = "newTab", alias = "openInNewTab", skip_serializing_if = "is_true")]
+        new_tab: bool,
     },
     /// Change an instance to another variant (interactive components).
     ChangeTo {
@@ -567,6 +676,69 @@ pub enum Action {
     Conditional {
         blocks: Vec<ConditionalBlock>,
     },
+    /// Play, pause, mute or skip the video of layer `dest` (FigCraft plays no sound: mute is
+    /// state only). `secs`: how far a skip goes, or where Skip to goes.
+    Video {
+        dest: NodeId,
+        op: VideoOp,
+        #[serde(default, skip_serializing_if = "is_zero_secs")]
+        secs: f64,
+    },
+}
+
+/// What a video action does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum VideoOp {
+    PlayPause,
+    Play,
+    Pause,
+    MuteUnmute,
+    Mute,
+    Unmute,
+    SkipForward,
+    SkipBackward,
+    SkipTo,
+}
+
+impl VideoOp {
+    pub const ALL: [VideoOp; 9] = [
+        VideoOp::PlayPause,
+        VideoOp::Play,
+        VideoOp::Pause,
+        VideoOp::MuteUnmute,
+        VideoOp::Mute,
+        VideoOp::Unmute,
+        VideoOp::SkipForward,
+        VideoOp::SkipBackward,
+        VideoOp::SkipTo,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            VideoOp::PlayPause => "Play/pause video",
+            VideoOp::Play => "Play video",
+            VideoOp::Pause => "Pause video",
+            VideoOp::MuteUnmute => "Mute/unmute video",
+            VideoOp::Mute => "Mute video",
+            VideoOp::Unmute => "Unmute video",
+            VideoOp::SkipForward => "Skip video forward",
+            VideoOp::SkipBackward => "Skip video backward",
+            VideoOp::SkipTo => "Skip video to time",
+        }
+    }
+
+    /// The op takes a number of seconds.
+    pub fn takes_secs(self) -> bool {
+        matches!(self, VideoOp::SkipForward | VideoOp::SkipBackward | VideoOp::SkipTo)
+    }
+}
+
+/// Most seconds a video trigger or action names (a day).
+pub const MAX_VIDEO_SECS: f64 = 86_400.0;
+
+fn is_zero_secs(v: &f64) -> bool {
+    *v == 0.0
 }
 
 /// One branch of a conditional action.
@@ -672,6 +844,7 @@ impl Action {
             Action::SetVariable { .. } => "Set variable",
             Action::SetVariableMode { .. } => "Set variable mode",
             Action::Conditional { .. } => "Conditional",
+            Action::Video { op, .. } => op.label(),
         }
     }
 
@@ -696,7 +869,8 @@ impl Action {
             | Action::ScrollTo { dest, .. }
             | Action::OpenOverlay { dest, .. }
             | Action::SwapOverlay { dest }
-            | Action::ChangeTo { dest } => Some(*dest),
+            | Action::ChangeTo { dest }
+            | Action::Video { dest, .. } => Some(*dest),
             _ => None,
         }
     }
@@ -713,12 +887,63 @@ pub struct Interaction {
     pub duration_ms: u32,
     #[serde(default)]
     pub easing: Easing,
-    /// Mouse enter, leave, down and up: how long after the gesture the actions run (ms).
+    /// Mouse enter, leave, down and up: how long after the gesture the actions run (ms). Key/gamepad
+    /// press and release: how long the key must be held (ms), see [`Interaction::hold_secs`].
     #[serde(default, alias = "delayMs", skip_serializing_if = "is_zero")]
     pub delay_ms: u32,
+    /// Variables bound to its timing, by [`Interaction::BINDABLE`] field: number variables (ms) for
+    /// `duration` and `delay`, an easing variable for `easing`. Resolving writes their values into
+    /// the fields above, in the modes of the layer that holds it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bound: BTreeMap<String, VariableId>,
 }
 
 impl Interaction {
+    /// The fields a variable can be bound to, with the type of variable each takes.
+    pub const BINDABLE: [(&'static str, VariableType); 3] =
+        [("duration", VariableType::Number), ("delay", VariableType::Number), ("easing", VariableType::Easing)];
+
+    /// The type of variable field `field` takes, None when it takes none.
+    pub fn bindable(field: &str) -> Option<VariableType> {
+        Self::BINDABLE.iter().find(|(f, _)| *f == field).map(|(_, t)| *t)
+    }
+
+    /// Whether it is the same interaction as `other` but for the values its bound variables wrote:
+    /// a bound field's value depends on the modes it was resolved in, not on what was set.
+    pub fn same_definition(&self, other: &Interaction) -> bool {
+        self.bound == other.bound && self.definition() == other.definition()
+    }
+
+    /// A copy with every bound field at its default, for [`Self::same_definition`].
+    fn definition(&self) -> Interaction {
+        let mut d = self.clone();
+        for field in self.bound.keys() {
+            match field.as_str() {
+                "duration" => d.duration_ms = default_duration(),
+                "delay" => d.delay_ms = 0,
+                "easing" => d.easing = Easing::default(),
+                _ => {}
+            }
+        }
+        d
+    }
+
+    /// Write the values its bound variables have in `modes` into its fields (a variable that doesn't
+    /// resolve, or to another type, leaves its field as it is). True when a field changed.
+    pub fn resolve_bound(&mut self, vars: &Variables, modes: &BTreeMap<CollectionId, ModeId>) -> bool {
+        let before = (self.duration_ms, self.delay_ms, self.easing);
+        let ms = |v: f64, max: u32| if v.is_finite() { v.round().clamp(0.0, f64::from(max)) as u32 } else { 0 };
+        for (field, var) in &self.bound {
+            match (field.as_str(), vars.resolve(var, modes)) {
+                ("duration", Some(VariableValue::Number(v))) => self.duration_ms = ms(v, MAX_DURATION_MS),
+                ("delay", Some(VariableValue::Number(v))) => self.delay_ms = ms(v, MAX_DELAY_MS),
+                ("easing", Some(VariableValue::Easing(e))) => self.easing = e,
+                _ => {}
+            }
+        }
+        before != (self.duration_ms, self.delay_ms, self.easing)
+    }
+
     /// Seconds between the gesture and the actions: the delay of a mouse enter, leave, down or up
     /// trigger (other triggers have none; "after delay" times itself).
     pub fn delay_secs(&self) -> f64 {
@@ -727,10 +952,23 @@ impl Interaction {
             _ => 0.0,
         }
     }
+
+    /// Seconds a key or controller button must be held: a key/gamepad press fires once it has
+    /// been held that long (none: as it goes down), a release only after a hold at least that long
+    /// (none: whenever it comes up). Other triggers have none.
+    pub fn hold_secs(&self) -> f64 {
+        match self.trigger {
+            Trigger::KeyPress { .. } | Trigger::KeyRelease { .. } => f64::from(self.delay_ms.min(MAX_DELAY_MS)) / 1000.0,
+            _ => 0.0,
+        }
+    }
 }
 
 /// Longest delay a trigger waits (ms).
 pub const MAX_DELAY_MS: u32 = 600_000;
+
+/// Longest animation an interaction plays (ms).
+pub const MAX_DURATION_MS: u32 = 60_000;
 
 fn default_duration() -> u32 {
     300
@@ -742,6 +980,10 @@ fn is_zero(v: &u32) -> bool {
 
 fn is_false(b: &bool) -> bool {
     !*b
+}
+
+fn is_true(b: &bool) -> bool {
+    *b
 }
 
 fn is_origin(p: &[f64; 2]) -> bool {
@@ -860,7 +1102,35 @@ pub struct Device {
 
 impl PrototypeSettings {
     /// The devices to pick from ("None" presents the frame at its own size).
-    pub const DEVICES: [Device; 6] = [
+    pub const DEVICES: [Device; 19] = [
+        Device {
+            name: "iPhone 17",
+            width: 402.0,
+            height: 874.0,
+            rotates: true,
+            colors: &[c("Black", 0x38, 0x39, 0x3D), c("White", 0xE9, 0xE9, 0xE5)],
+        },
+        Device {
+            name: "iPhone 17 Pro",
+            width: 402.0,
+            height: 874.0,
+            rotates: true,
+            colors: &[c("Black", 0x38, 0x39, 0x3D), c("Silver", 0xD7, 0xD7, 0xD5)],
+        },
+        Device {
+            name: "iPhone 17 Pro Max",
+            width: 440.0,
+            height: 956.0,
+            rotates: true,
+            colors: &[c("Black", 0x38, 0x39, 0x3D), c("Silver", 0xD7, 0xD7, 0xD5)],
+        },
+        Device {
+            name: "iPhone Air",
+            width: 420.0,
+            height: 912.0,
+            rotates: true,
+            colors: &[c("Black", 0x38, 0x39, 0x3D), c("Silver", 0xD7, 0xD7, 0xD5)],
+        },
         Device {
             name: "iPhone 16",
             width: 393.0,
@@ -875,6 +1145,13 @@ impl PrototypeSettings {
             ],
         },
         Device {
+            name: "iPhone 16 Pro",
+            width: 402.0,
+            height: 874.0,
+            rotates: true,
+            colors: &[c("Black", 0x3B, 0x3A, 0x38), c("White", 0xEC, 0xEB, 0xE6)],
+        },
+        Device {
             name: "iPhone 16 Pro Max",
             width: 440.0,
             height: 956.0,
@@ -882,11 +1159,67 @@ impl PrototypeSettings {
             colors: &[c("Black", 0x3B, 0x3A, 0x38), c("White", 0xEC, 0xEB, 0xE6), c("Natural", 0xBF, 0xB9, 0xAF), c("Sand", 0xC6, 0xAC, 0x8F)],
         },
         Device {
+            name: "iPhone 16 Plus",
+            width: 430.0,
+            height: 932.0,
+            rotates: true,
+            colors: &[c("Black", 0x3A, 0x3B, 0x3F), c("White", 0xEE, 0xED, 0xE8)],
+        },
+        Device {
+            name: "iPhone 15 Pro",
+            width: 393.0,
+            height: 852.0,
+            rotates: true,
+            colors: &[c("Black", 0x3B, 0x3A, 0x38), c("Silver", 0xD7, 0xD7, 0xD5)],
+        },
+        Device {
+            name: "iPhone 15 Pro Max",
+            width: 430.0,
+            height: 932.0,
+            rotates: true,
+            colors: &[c("Black", 0x3B, 0x3A, 0x38), c("Silver", 0xD7, 0xD7, 0xD5)],
+        },
+        Device {
+            name: "iPhone 15 Plus",
+            width: 430.0,
+            height: 932.0,
+            rotates: true,
+            colors: &[c("Black", 0x3A, 0x3B, 0x3F), c("White", 0xEE, 0xED, 0xE8)],
+        },
+        Device {
+            name: "iPhone 14 Pro",
+            width: 393.0,
+            height: 852.0,
+            rotates: true,
+            colors: &[c("Black", 0x3B, 0x3A, 0x38), c("Silver", 0xD7, 0xD7, 0xD5)],
+        },
+        Device {
+            name: "iPhone 14 Pro Max",
+            width: 430.0,
+            height: 932.0,
+            rotates: true,
+            colors: &[c("Black", 0x3B, 0x3A, 0x38), c("Silver", 0xD7, 0xD7, 0xD5)],
+        },
+        Device {
+            name: "iPhone 14",
+            width: 390.0,
+            height: 844.0,
+            rotates: true,
+            colors: &[c("Black", 0x3A, 0x3B, 0x3F), c("White", 0xEE, 0xED, 0xE8)],
+        },
+        Device {
             name: "Android Compact",
             width: 412.0,
             height: 917.0,
             rotates: true,
             colors: &[c("Black", 0x2E, 0x2F, 0x33), c("Silver", 0xD6, 0xD8, 0xDB), c("Green", 0xA6, 0xC0, 0xA3)],
+        },
+        Device {
+            name: "Android Medium",
+            width: 700.0,
+            height: 840.0,
+            rotates: true,
+            colors: &[c("Black", 0x2E, 0x2F, 0x33), c("Silver", 0xD6, 0xD8, 0xDB)],
         },
         Device {
             name: "iPad mini",
@@ -912,7 +1245,7 @@ impl PrototypeSettings {
     ];
 
     /// The device whose screen is [`custom_size`](Self::custom_size) (no body is drawn around it).
-    pub const CUSTOM_DEVICE: &'static str = "Custom size";
+    pub const CUSTOM_DEVICE: &str = "Custom size";
     /// A new custom size.
     pub const CUSTOM_DEFAULT: [f64; 2] = [1280.0, 720.0];
     /// The largest side a custom size may have (points).
@@ -951,4 +1284,43 @@ impl PrototypeSettings {
         let d = self.model()?;
         Some(if self.landscape() { Device { width: d.height, height: d.width, ..d } } else { d })
     }
+}
+
+/// Layer names from below `root` down to `id`, joined (the smart-animate matching key).
+pub fn name_path(doc: &crate::Document, root: NodeId, id: NodeId) -> Option<String> {
+    let mut parts: Vec<&str> = Vec::new();
+    let mut cur = id;
+    for _ in 0..1024 {
+        if cur == root {
+            parts.reverse();
+            return Some(parts.join("\u{1f}"));
+        }
+        let n = doc.node(cur)?;
+        parts.push(n.name.as_str());
+        cur = n.parent?;
+    }
+    None
+}
+
+/// Smart-animate pairs `(from layer, to layer)`: same name path below the two roots; repeated
+/// paths pair up in layer order. The player's transition and Motion's keyframes from two states
+/// both pair layers this way.
+pub fn match_layers(from: &crate::Document, from_root: NodeId, to: &crate::Document, to_root: NodeId) -> Vec<(NodeId, NodeId)> {
+    use std::collections::{HashMap, VecDeque};
+    let mut pool: HashMap<String, VecDeque<NodeId>> = HashMap::new();
+    for id in from.subtree(from_root).into_iter().skip(1) {
+        if let Some(p) = name_path(from, from_root, id) {
+            pool.entry(p).or_default().push_back(id);
+        }
+    }
+    let mut out = Vec::new();
+    for id in to.subtree(to_root).into_iter().skip(1) {
+        if let Some(p) = name_path(to, to_root, id)
+            && let Some(q) = pool.get_mut(&p)
+            && let Some(f) = q.pop_front()
+        {
+            out.push((f, id));
+        }
+    }
+    out
 }
