@@ -2428,6 +2428,7 @@ mod tests {
                         default: "Hello".to_owned(),
                     },
                 )]),
+                prop_order: Vec::new(),
             };
         }
         let model = ComponentsModel::read(&doc, &[frame]);
