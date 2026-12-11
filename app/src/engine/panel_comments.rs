@@ -1422,6 +1422,7 @@ mod tests {
             x: 10.0,
             y: 20.0,
             anchor: None,
+            area: None,
             first: Message::new(author, text, created),
             resolved: false,
             replies: Vec::new(),
@@ -1550,6 +1551,7 @@ mod tests {
                     text: query,
                 },
                 "Ada",
+                None,
             )
             .iter()
             .map(|thread| thread.id)
