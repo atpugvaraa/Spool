@@ -2053,7 +2053,7 @@ mod tests {
         let created = document
             .create(
                 hero,
-                NodeKind::Text(figcraft_doc::TextData::default()),
+                NodeKind::Text(figcraft_doc::Shared::new(figcraft_doc::TextData::default())),
                 "Text 1",
                 10.0,
                 20.0,
@@ -2348,7 +2348,7 @@ mod tests {
             .create(
                 hero,
                 NodeKind::Vector {
-                    network: figcraft_doc::VectorNetwork::default(),
+                    network: figcraft_doc::Shared::new(figcraft_doc::VectorNetwork::default()),
                 },
                 "Vector 1",
                 0.0,

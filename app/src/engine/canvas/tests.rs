@@ -1293,10 +1293,10 @@ fn a_text_layout_hit_goes_forward_across_the_box() {
     let id = doc
         .create(
             page,
-            NodeKind::Text(figcraft_doc::TextData {
+            NodeKind::Text(figcraft_doc::Shared::new(figcraft_doc::TextData {
                 characters: String::from("Hello"),
                 ..figcraft_doc::TextData::default()
-            }),
+            })),
             "Text",
             0.0,
             0.0,
