@@ -868,6 +868,7 @@ pub fn kind_label(kind: VariableType) -> &'static str {
         VariableType::Number => "Number",
         VariableType::String => "String",
         VariableType::Boolean => "Boolean",
+        VariableType::Easing => "Easing",
     }
 }
 
@@ -1255,7 +1256,11 @@ fn value_json(value: &VariableValue) -> Value {
         VariableValue::Number(number) => json!(number),
         VariableValue::String(text) => json!(text),
         VariableValue::Boolean(flag) => json!(flag),
+        VariableValue::Easing(easing) => json!(easing),
         VariableValue::Alias(target) => json!({ "alias": target }),
+        // A calculation is not a value the command takes: the panel shows it
+        // read-only (figcraft's editor sends nothing for it either).
+        VariableValue::ColorAlpha { .. } | VariableValue::ColorMix { .. } => Value::Null,
     }
 }
 
@@ -1584,6 +1589,9 @@ fn parse_value(
         }
         VariableType::String => Some(VariableValue::String(text.to_owned())),
         VariableType::Boolean => Some(VariableValue::Boolean(text.trim() == "true")),
+        // An easing is picked from the engine's list, not typed: the value
+        // cell shows it rather than opening a draft.
+        VariableType::Easing => None,
     }
 }
 
@@ -2552,6 +2560,14 @@ fn kind_glyph(variable: &VariableEntry) -> Div {
             .h(px(14.0))
             .text_color(rgb(theme::TEXT_MUTED))
             .child("◐"),
+        VariableType::Easing => div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(14.0))
+            .h(px(14.0))
+            .text_color(rgb(theme::TEXT_MUTED))
+            .child("∿"),
     }
 }
 
@@ -2840,6 +2856,31 @@ fn value_cell<T: VariablesHost>(
                             cx,
                         );
                     })),
+            );
+        }
+        // An easing preset and a colour calculation are shown, not edited:
+        // the panel has no picker for them (figcraft's editor has one for
+        // easings; a calculation is read-only there too).
+        VariableValue::Easing(_)
+        | VariableValue::ColorAlpha { .. }
+        | VariableValue::ColorMix { .. } => {
+            let shown = value.display_with(&|id| {
+                model.variable(id).map_or_else(
+                    || MISSING_VARIABLE.to_owned(),
+                    |variable| variable.name.clone(),
+                )
+            });
+            row = row.child(
+                div()
+                    .flex_1()
+                    .px(px(6.0))
+                    .py(px(4.0))
+                    .rounded_md()
+                    .bg(rgb(theme::SURFACE))
+                    .border_1()
+                    .border_color(rgb(theme::BORDER_SOFT))
+                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .child(shown),
             );
         }
     }
