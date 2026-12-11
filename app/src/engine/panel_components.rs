@@ -549,7 +549,10 @@ fn layer(doc: &Document, node: &Node) -> ComponentsLayer {
     // The slot a layer inside an instance stands for.
     let slot = engine::owning_instance(doc, id)
         .and_then(|_| engine::slot_def(doc, id))
-        .map(|(name, preferred)| SlotView {
+        // The engine also returns the slot's settings (item limits, fill and
+        // outline flags). The panel has no row for them yet, so they are not
+        // carried into the view.
+        .map(|(name, preferred, _settings)| SlotView {
             id,
             name: name.to_owned(),
             edited: engine::slot_edited(doc, id),
@@ -792,7 +795,9 @@ fn default_value(doc: &Document, def: &PropDef) -> PropertyValue {
 /// The components a property offers first.
 fn preferred_of(def: &PropDef) -> Vec<NodeId> {
     match def {
-        PropDef::InstanceSwap { preferred, .. } | PropDef::Slot { preferred } => preferred.clone(),
+        PropDef::InstanceSwap { preferred, .. } | PropDef::Slot { preferred, .. } => {
+            preferred.clone()
+        }
         _ => Vec::new(),
     }
 }
