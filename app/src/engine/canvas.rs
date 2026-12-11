@@ -289,6 +289,8 @@ pub fn page_point(view: &ViewState, viewport: Viewport, at: GPoint<f32>) -> Poin
 /// against the camera's own origin, so the viewport offset must not be in them. `cmd` is Cmd on
 /// macOS and the Windows key elsewhere; `ctrl` is the physical Control key, which figcraft uses as
 /// the line-motion modifier on every platform and as the word modifier while editing text.
+/// `space` is Space held, which keeps a moved layer in its parent instead of dropping it into the
+/// frame under the pointer.
 #[allow(clippy::too_many_arguments)]
 pub fn pointer_event(
     view: &ViewState,
@@ -299,6 +301,7 @@ pub fn pointer_event(
     alt: bool,
     cmd: bool,
     ctrl: bool,
+    space: bool,
     pressure: Option<f32>,
 ) -> PointerEvent {
     let p = page_point(view, viewport, at);
@@ -312,6 +315,7 @@ pub fn pointer_event(
         alt,
         cmd,
         ctrl,
+        space,
         zoom: view.zoom,
         pressure,
     }
@@ -2166,6 +2170,7 @@ impl EngineCanvas {
                 // Control-click did not deep-select on Windows or Linux.
                 m.command(),
                 m.ctrl,
+                self.state.space_pan,
                 pressure,
             )
         };
