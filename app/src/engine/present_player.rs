@@ -1,3 +1,438 @@
 //! Present player: the prototype running full-window, frame to frame.
 //!
-//! Ported from figcraft's `ui-egui/src/present/player.rs`. Slice in progress.
+//! Ported from figcraft's `ui-egui/src/present/player.rs` and `present/navigate.rs`, model
+//! only: this unit owns what the player knows, not what it draws. It keeps the screen it is
+//! on, the screens it came from, which frame each section showed last, which after-delay
+//! interactions already fired, the variables prototype actions set, and the transition clock.
+//!
+//! What runs here:
+//!
+//! - [`PresentPlayer::sync`] follows the editor's document into the player's own copy, and
+//!   [`PresentPlayer::relayout`] plays interactive-component interactions on that copy
+//!   (`proto_run::play_interactions`).
+//! - [`PresentPlayer::step`] runs the model actions: Navigate (through
+//!   `proto_run::navigate_target`, so a section goes to the frame it showed last), Back,
+//!   Conditional (the first block whose condition holds, through `proto_run::branch`),
+//!   SetVariable (`proto_run::set_variable`) and SetVariableMode
+//!   (`proto_run::set_mode_by_id`).
+//! - [`PresentPlayer::key`] runs the key-press interactions of the screen.
+//! - [`PresentPlayer::next_delay`] / [`PresentPlayer::fire_due`] run after-delay timers,
+//!   each once per arrival.
+//! - [`PresentPlayer::advance`] ends a finished transition.
+//!
+//! Declared, not ported in this unit: overlays and their opening/closing transitions,
+//! scrolling and scroll animations, video and audio media, widget fields and widget events,
+//! mouse/pointer input, and every pixel the model will be drawn with. [`PresentPlayer::hotspots`]
+//! is the one geometry query included, because the screen's hotspots are model data; it
+//! reuses `proto_run::hotspots`.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use figcraft_doc::proto::{Action, ConditionalBlock, Interaction, Trigger};
+use figcraft_doc::{Document, NodeId};
+use figcraft_engine::proto_run;
+use figcraft_geom::Rect;
+
+/// One screen the player came from, for [`PresentPlayer::back`].
+///
+/// The transition that led away from it is not kept yet: the transition unit adds the
+/// timing it needs to play the way back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Visit {
+    /// The frame that was on screen.
+    pub frame: NodeId,
+}
+
+/// A transition in flight.
+///
+/// The model only keeps its clock; drawing the two screens is the transition unit's job.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Anim {
+    /// The frame the transition left.
+    pub from: NodeId,
+    /// When it started, in seconds.
+    pub started: f64,
+    /// How long it runs, in seconds (always above zero: instant changes keep no animation).
+    pub duration: f64,
+}
+
+/// What the player shows around the prototype.
+///
+/// Only the flags the model reads live here; the drawing unit extends it with scale,
+/// device frame, comments and the rest.
+#[derive(Clone, Debug)]
+pub struct View {
+    /// Whether [`PresentPlayer::hotspots`] returns the screen's hotspots.
+    pub hotspot_hints: bool,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            hotspot_hints: true,
+        }
+    }
+}
+
+/// What running an action changed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Step {
+    /// Nothing ran, or what ran changed nothing visible.
+    #[default]
+    None,
+    /// Variables or a variable mode changed, and the document was laid out again.
+    Variables,
+    /// The screen changed (a navigation or a back).
+    Screen,
+}
+
+impl Step {
+    /// The furthest-reaching of two steps: a screen change hides a variable change.
+    fn merge(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Screen, _) | (_, Self::Screen) => Self::Screen,
+            (Self::Variables, _) | (_, Self::Variables) => Self::Variables,
+            _ => Self::None,
+        }
+    }
+}
+
+/// The prototype player's model: where it is, where it came from, and what it has run.
+pub struct PresentPlayer {
+    /// The frame the flow started on (or the last one picked).
+    pub start: NodeId,
+    /// The frame on screen.
+    pub current: NodeId,
+    /// The screens left behind, the last one last: Back pops one.
+    pub history: Vec<Visit>,
+    /// Which frame each section showed last (`proto_run::remember_sections`).
+    pub sections: HashMap<NodeId, NodeId>,
+    /// When the screen on show arrived, in seconds: after-delay timers start here.
+    pub arrived: f64,
+    /// The after-delay interactions that already fired on this screen, as (layer, index).
+    pub delays_fired: HashSet<(NodeId, usize)>,
+    /// The transition in flight, if any.
+    pub anim: Option<Anim>,
+    /// What the player shows around the prototype.
+    pub view: View,
+    /// Bumped whenever the shown document or the player's state changes: a cache key.
+    pub rev: u64,
+    /// The document as the editor has it, the source of every restart.
+    source: Option<Arc<Document>>,
+    /// The player's own copy: the source with interactions played and variables set.
+    design: Option<Document>,
+    /// The copy laid out for the screen (in this unit, the design after `play_interactions`).
+    doc: Option<Document>,
+}
+
+impl PresentPlayer {
+    /// A player showing `start` of `doc`.
+    pub fn new(doc: &Arc<Document>, start: NodeId, now: f64) -> Self {
+        let mut player = Self {
+            start,
+            current: start,
+            history: Vec::new(),
+            sections: HashMap::new(),
+            arrived: now,
+            delays_fired: HashSet::new(),
+            anim: None,
+            view: View::default(),
+            rev: 0,
+            source: None,
+            design: None,
+            doc: None,
+        };
+        player.sync(doc, now);
+        player
+    }
+
+    /// The document laid out for the screen, if the player has one.
+    pub fn doc(&self) -> Option<&Document> {
+        self.doc.as_ref()
+    }
+
+    /// Follow the editor's document: copy it the first time and whenever it changed,
+    /// keeping the screen and the history entries that still exist (a deleted screen goes
+    /// back to the start). Runtime state set by prototype actions starts over from the edit.
+    pub fn sync(&mut self, doc: &Arc<Document>, now: f64) {
+        if self
+            .source
+            .as_ref()
+            .is_some_and(|source| Arc::ptr_eq(source, doc))
+        {
+            return;
+        }
+        let first = self.source.is_none();
+        self.source = Some(Arc::clone(doc));
+        self.design = Some(Document::clone(doc));
+        self.relayout();
+        if first {
+            self.arrived = now;
+            return;
+        }
+        if !doc.contains(self.current) {
+            if doc.contains(self.start) {
+                self.restart(self.start, now);
+            }
+            return;
+        }
+        self.history.retain(|visit| doc.contains(visit.frame));
+        self.anim = None;
+        self.rev += 1;
+    }
+
+    /// Lay the player's copy out for the screen: instances play their variants'
+    /// interactions. Responsive sizing and fixed layers are later units.
+    pub fn relayout(&mut self) {
+        let mut design = self.design.clone();
+        if let Some(design) = design.as_mut() {
+            proto_run::play_interactions(design);
+        }
+        self.doc = design;
+        self.rev += 1;
+    }
+
+    /// Show `frame`, remembering the one left, and start its timers.
+    pub fn go(&mut self, frame: NodeId, now: f64) {
+        self.anim = None;
+        self.history.push(Visit {
+            frame: self.current,
+        });
+        self.current = frame;
+        self.relayout();
+        self.arrive(now);
+    }
+
+    /// Go back to the screen before, if any. False with nothing to go back to.
+    pub fn back(&mut self, now: f64) -> bool {
+        let Some(visit) = self.history.pop() else {
+            return false;
+        };
+        self.anim = None;
+        self.current = visit.frame;
+        self.relayout();
+        self.arrive(now);
+        true
+    }
+
+    /// Start over at `start` with the document as the editor has it: no history, no
+    /// remembered sections, no fired timers and no variables set by the run that ends.
+    pub fn restart(&mut self, start: NodeId, now: f64) {
+        self.start = start;
+        self.current = start;
+        self.sections.clear();
+        self.history.clear();
+        self.anim = None;
+        self.design = self.source.as_ref().map(|doc| Document::clone(doc));
+        self.relayout();
+        self.arrive(now);
+    }
+
+    /// Run one prototype action.
+    ///
+    /// Actions this unit does not port (overlays, scroll, media, Change to, open URL,
+    /// widgets) change nothing and return [`Step::None`].
+    pub fn step(&mut self, action: &Action, now: f64) -> Step {
+        match action {
+            Action::Navigate { dest, .. } => match self.navigate_target(*dest) {
+                Some(frame) => {
+                    self.go(frame, now);
+                    Step::Screen
+                }
+                None => Step::None,
+            },
+            Action::Back => {
+                if self.back(now) {
+                    Step::Screen
+                } else {
+                    Step::None
+                }
+            }
+            Action::Conditional { blocks } => {
+                let actions = self.branch(blocks);
+                let mut step = Step::None;
+                for action in &actions {
+                    step = step.merge(self.step(action, now));
+                }
+                step
+            }
+            Action::SetVariable {
+                variable,
+                value,
+                expr,
+            } => {
+                let Some(design) = self.design.as_mut() else {
+                    return Step::None;
+                };
+                if !proto_run::set_variable(design, self.current, variable, value, expr.as_ref()) {
+                    return Step::None;
+                }
+                self.relayout();
+                Step::Variables
+            }
+            Action::SetVariableMode { collection, mode } => {
+                let Some(design) = self.design.as_mut() else {
+                    return Step::None;
+                };
+                if !proto_run::set_mode_by_id(design, self.current, collection, mode) {
+                    return Step::None;
+                }
+                self.relayout();
+                Step::Variables
+            }
+            _ => Step::None,
+        }
+    }
+
+    /// Run the key-press interactions of the screen for `key`.
+    ///
+    /// Hold times, key release and controller buttons belong to the input unit.
+    pub fn key(&mut self, key: &str, now: f64) -> Step {
+        let mut step = Step::None;
+        for (layer, index) in self.key_interactions(key) {
+            let Some(interaction) = self
+                .doc
+                .as_ref()
+                .and_then(|doc| doc.node(layer))
+                .and_then(|node| node.interactions.get(index))
+                .cloned()
+            else {
+                continue;
+            };
+            step = step.merge(self.run(&interaction, now));
+        }
+        step
+    }
+
+    /// End a transition whose time is up. Returns the frame it left, for the drawing unit to
+    /// settle, or `None` while there is nothing to end.
+    pub fn advance(&mut self, now: f64) -> Option<NodeId> {
+        let anim = self.anim.as_ref()?;
+        if now < anim.started + anim.duration {
+            return None;
+        }
+        let from = anim.from;
+        self.anim = None;
+        self.rev += 1;
+        Some(from)
+    }
+
+    /// The soonest after-delay interaction on the screen that has not fired yet, and the
+    /// seconds until it is due (zero or less: due now).
+    pub fn next_delay(&self, now: f64) -> Option<((NodeId, usize), f64)> {
+        let doc = self.doc.as_ref()?;
+        let mut next: Option<((NodeId, usize), f64)> = None;
+        for id in doc.subtree(self.current) {
+            let Some(node) = doc.node(id) else { continue };
+            for (index, interaction) in node.interactions.iter().enumerate() {
+                if let Trigger::AfterDelay { ms } = &interaction.trigger {
+                    if self.delays_fired.contains(&(id, index)) {
+                        continue;
+                    }
+                    let due = self.arrived + f64::from(*ms) / 1000.0 - now;
+                    if next.is_none_or(|(_, soonest)| due < soonest) {
+                        next = Some(((id, index), due));
+                    }
+                }
+            }
+        }
+        next
+    }
+
+    /// Fire the soonest after-delay interaction if it is due, and run its actions. Returns
+    /// whether one fired; each fires once per arrival at the screen.
+    pub fn fire_due(&mut self, now: f64) -> bool {
+        let Some((key, due)) = self.next_delay(now) else {
+            return false;
+        };
+        if due > 0.0 {
+            return false;
+        }
+        self.delays_fired.insert(key);
+        let Some(interaction) = self
+            .doc
+            .as_ref()
+            .and_then(|doc| doc.node(key.0))
+            .and_then(|node| node.interactions.get(key.1))
+            .cloned()
+        else {
+            return true;
+        };
+        self.run(&interaction, now);
+        true
+    }
+
+    /// The hotspots of the screen: its visible layers with interactions and their bounds,
+    /// bottom-most first. Empty while hotspot hints are turned off.
+    pub fn hotspots(&self) -> Vec<(NodeId, Rect)> {
+        let Some(doc) = self.doc.as_ref().filter(|_| self.view.hotspot_hints) else {
+            return Vec::new();
+        };
+        proto_run::hotspots(doc, self.current)
+    }
+
+    /// The screen arrived: remember the section frames it belongs to, start the after-delay
+    /// timers from `now`, and forget the ones the screen left behind.
+    fn arrive(&mut self, now: f64) {
+        if let Some(doc) = self.doc.as_ref() {
+            proto_run::remember_sections(doc, self.current, &mut self.sections);
+        }
+        self.arrived = now;
+        self.delays_fired.clear();
+        self.rev += 1;
+    }
+
+    /// Where "Navigate to" `dest` goes: a section's remembered frame, else the first frame
+    /// in reading order.
+    fn navigate_target(&self, dest: NodeId) -> Option<NodeId> {
+        self.doc
+            .as_ref()
+            .and_then(|doc| proto_run::navigate_target(doc, dest, &self.sections))
+    }
+
+    /// The actions of the conditional's first block that holds.
+    fn branch(&self, blocks: &[ConditionalBlock]) -> Vec<Action> {
+        self.doc
+            .as_ref()
+            .map(|doc| proto_run::branch(doc, self.current, blocks))
+            .unwrap_or_default()
+    }
+
+    /// Run an interaction's actions, and record its transition when the screen changed.
+    fn run(&mut self, interaction: &Interaction, now: f64) -> Step {
+        let from = self.current;
+        let mut step = Step::None;
+        for action in &interaction.actions {
+            step = step.merge(self.step(action, now));
+        }
+        let duration = f64::from(interaction.duration_ms) / 1000.0;
+        if duration > 0.0 && self.current != from {
+            self.anim = Some(Anim {
+                from,
+                started: now,
+                duration,
+            });
+        }
+        step
+    }
+
+    /// The key-press interactions of the screen for `key`, as (layer, index).
+    fn key_interactions(&self, key: &str) -> Vec<(NodeId, usize)> {
+        let Some(doc) = self.doc.as_ref() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for id in doc.subtree(self.current) {
+            let Some(node) = doc.node(id) else { continue };
+            for (index, interaction) in node.interactions.iter().enumerate() {
+                if matches!(&interaction.trigger, Trigger::KeyPress { key: pressed } if pressed.as_str() == key)
+                {
+                    out.push((id, index));
+                }
+            }
+        }
+        out
+    }
+}
+
