@@ -21,8 +21,8 @@
 //!
 //! # The three states, per property
 //!
-//! A value, a disagreement, and an absence. [`TypographyValue`] is the fold, and
-//! it is folded **per property**: one differing font size must not hide the line
+//! A value, a disagreement, and an absence. [`Fold`] is the fold, and it is
+//! folded **per property**: one differing font size must not hide the line
 //! height, the letter spacing and the alignment, which the selection still
 //! agrees about. "Mixed" is the word for a disagreement and "Not set" the word
 //! for an absence — figcraft's words.
@@ -63,6 +63,7 @@ use gpui::{
 use serde_json::{Map, Value as JsonValue};
 
 use crate::inspector::draft::{KeyOutcome, TextDraft};
+use crate::inspector::fold::Fold;
 use crate::theme;
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -99,88 +100,19 @@ pub const NO_INDENT: &str = "Paragraph indent applies to left-aligned text";
 /// The decoration has no colour of its own, so it takes the text's.
 pub const INHERITED_COLOUR: &str = "Takes the text's colour";
 
-// ═══════════════════════════════════════════════════════════════════════════
-// The three states
-// ═══════════════════════════════════════════════════════════════════════════
-
-/// One property of the selection's typography, in one of three states.
+/// The word a fold is shown as.
 ///
-/// Three states, never two: a value every selected layer agrees on, no value
-/// at all, and a disagreement. The Inspector's own properties have the same
-/// three and the same words, so "Mixed" means one thing in the panel.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum TypographyValue<T> {
-    /// Every selected layer agrees on this value.
-    Set(T),
-    /// No selected layer has this value.
-    #[default]
-    Unset,
-    /// The selected layers disagree.
-    Mixed,
+/// The value in the panel's own words, "Not set" for an absence, "Mixed" for
+/// a disagreement. One place, so no row can invent a fourth word.
+trait FoldLabel<T> {
+    fn label(&self, label: impl Fn(&T) -> String) -> String;
 }
 
-impl<T: PartialEq> TypographyValue<T> {
-    /// Fold a selection's readings into the one state that is honest for all
-    /// of them.
-    ///
-    /// `None` for a layer means "this property is not set on that layer",
-    /// which is an answer rather than missing data — so the fold is over
-    /// `Option<T>` and never has to invent a default.
-    pub fn across(readings: impl IntoIterator<Item = Option<T>>) -> Self {
-        let mut readings = readings.into_iter();
-        // An empty selection has no reading at all. `Unset` is the honest
-        // answer: nothing is set, and nothing claims to be.
-        let Some(first) = readings.next() else {
-            return Self::Unset;
-        };
-        readings.fold(Self::from(first), |state, next| {
-            let next = Self::from(next);
-            match (state, next) {
-                // A disagreement can only ever widen. Once two layers differ,
-                // no later agreement can make the selection uniform again.
-                (Self::Mixed, _) | (_, Self::Mixed) => Self::Mixed,
-                (state, next) if state == next => state,
-                _ => Self::Mixed,
-            }
-        })
-    }
-
-    fn from(reading: Option<T>) -> Self {
-        match reading {
-            Some(value) => Self::Set(value),
-            None => Self::Unset,
-        }
-    }
-
-    /// Whether the selection disagrees about this property.
-    pub fn is_mixed(&self) -> bool {
-        matches!(self, Self::Mixed)
-    }
-
-    /// Whether no selected layer has this value.
-    pub fn is_unset(&self) -> bool {
-        matches!(self, Self::Unset)
-    }
-
-    /// The value, when the selection agrees on one.
-    pub fn set(&self) -> Option<&T> {
+impl<T> FoldLabel<T> for Fold<T> {
+    fn label(&self, label: impl Fn(&T) -> String) -> String {
         match self {
-            Self::Set(value) => Some(value),
-            _ => None,
-        }
-    }
-}
-
-impl<T> TypographyValue<T> {
-    /// The word this value is shown as.
-    ///
-    /// The value itself, "Not set" for an absence, "Mixed" for a
-    /// disagreement. One place, so no row can invent a fourth word.
-    pub fn label(&self, label: impl Fn(&T) -> String) -> String {
-        match self {
-            Self::Set(value) => label(value),
-            Self::Unset => NOT_SET.to_owned(),
-            Self::Mixed => MIXED.to_owned(),
+            Fold::One(value) => label(value),
+            _ => self.word().unwrap_or("").to_owned(),
         }
     }
 }
@@ -362,63 +294,63 @@ pub struct TypographyModel {
     /// selected text layer.
     pub styles: Vec<TextStyle>,
     /// The text the layers hold.
-    pub characters: TypographyValue<String>,
+    pub characters: Fold<String>,
     /// The font family.
-    pub font_family: TypographyValue<String>,
+    pub font_family: Fold<String>,
     /// The font style: "Regular", "Bold", "Semi Bold Italic"…
-    pub font_style: TypographyValue<String>,
+    pub font_style: Fold<String>,
     /// The font size, in points.
-    pub font_size: TypographyValue<f64>,
+    pub font_size: Fold<f64>,
     /// The line height: automatic, a number of pixels, or a percentage.
-    pub line_height: TypographyValue<LineHeight>,
+    pub line_height: Fold<LineHeight>,
     /// The letter spacing: a number of pixels, or a percentage.
-    pub letter_spacing: TypographyValue<LetterSpacing>,
+    pub letter_spacing: Fold<LetterSpacing>,
     /// The space between the paragraphs.
-    pub paragraph_spacing: TypographyValue<f64>,
+    pub paragraph_spacing: Fold<f64>,
     /// The indent of the paragraphs.
-    pub paragraph_indent: TypographyValue<f64>,
+    pub paragraph_indent: Fold<f64>,
     /// The list style of the paragraphs.
-    pub list_style: TypographyValue<ListStyle>,
+    pub list_style: Fold<ListStyle>,
     /// The space between the items of a list.
-    pub list_spacing: TypographyValue<f64>,
+    pub list_spacing: Fold<f64>,
     /// Whether the punctuation at a line's edge sits outside the box.
-    pub hanging_punctuation: TypographyValue<bool>,
+    pub hanging_punctuation: Fold<bool>,
     /// Whether the list markers sit outside the box.
-    pub hanging_list: TypographyValue<bool>,
+    pub hanging_list: Fold<bool>,
     /// What bounds the text box vertically.
-    pub leading_trim: TypographyValue<LeadingTrim>,
+    pub leading_trim: Fold<LeadingTrim>,
     /// The number of lines the text is cut to, when truncating.
-    pub max_lines: TypographyValue<u32>,
+    pub max_lines: Fold<u32>,
     /// The horizontal alignment.
-    pub text_align: TypographyValue<TextAlignH>,
+    pub text_align: Fold<TextAlignH>,
     /// The vertical alignment.
-    pub text_align_vertical: TypographyValue<TextAlignV>,
+    pub text_align_vertical: Fold<TextAlignV>,
     /// How the text box resizes as its content changes.
-    pub text_auto_resize: TypographyValue<TextAutoResize>,
+    pub text_auto_resize: Fold<TextAutoResize>,
     /// The decoration: none, an underline or a strikethrough.
-    pub decoration: TypographyValue<TextDecoration>,
+    pub decoration: Fold<TextDecoration>,
     /// How the decoration is drawn.
-    pub decoration_style: TypographyValue<DecorationStyle>,
+    pub decoration_style: Fold<DecorationStyle>,
     /// How wide the decoration is.
-    pub decoration_thickness: TypographyValue<LineHeight>,
+    pub decoration_thickness: Fold<LineHeight>,
     /// Where the decoration sits, from the baseline down to its top edge.
-    pub decoration_offset: TypographyValue<LineHeight>,
+    pub decoration_offset: Fold<LineHeight>,
     /// Whether the decoration breaks around descenders.
-    pub decoration_skip_ink: TypographyValue<bool>,
+    pub decoration_skip_ink: Fold<bool>,
     /// The decoration's own colour; `None` when it takes the text's.
-    pub decoration_color: TypographyValue<Option<Color>>,
+    pub decoration_color: Fold<Option<Color>>,
     /// The letter case.
-    pub text_case: TypographyValue<TextCase>,
+    pub text_case: Fold<TextCase>,
     /// The OpenType feature overrides the engine records, per tag.
-    pub features: BTreeMap<String, TypographyValue<bool>>,
+    pub features: BTreeMap<String, Fold<bool>>,
     /// The variable font axis overrides the engine records, per tag.
-    pub variations: BTreeMap<String, TypographyValue<f64>>,
+    pub variations: BTreeMap<String, Fold<f64>>,
     /// Whether the text follows a path.
-    pub on_path: TypographyValue<bool>,
+    pub on_path: Fold<bool>,
     /// Where the text starts along the path.
-    pub path_start: TypographyValue<f64>,
+    pub path_start: Fold<f64>,
     /// Whether the text runs on the other side of the path.
-    pub path_flip: TypographyValue<bool>,
+    pub path_flip: Fold<bool>,
     /// Whether a text layer and a path layer are both selected, so the text
     /// can be put on the path.
     pub can_put_on_path: bool,
@@ -451,11 +383,14 @@ impl TypographyModel {
 
         // The OpenType features the engine records an override for. A tag the
         // engine does not record is not set: the font's own default applies.
-        let mut features: BTreeMap<String, TypographyValue<bool>> = BTreeMap::new();
+        let mut features: BTreeMap<String, Fold<bool>> = BTreeMap::new();
         for (tag, _, _) in FEATURES {
             features.insert(
                 tag.to_owned(),
-                TypographyValue::across(texts.iter().map(|(_, t)| t.features.get(tag).copied())),
+                texts
+                    .iter()
+                    .map(|(_, t)| t.features.get(tag).copied())
+                    .collect(),
             );
         }
         // The variable font axes the engine records an override for.
@@ -463,11 +398,14 @@ impl TypographyModel {
         for style in &styles {
             axis_tags.extend(style.variations.keys().cloned());
         }
-        let mut variations: BTreeMap<String, TypographyValue<f64>> = BTreeMap::new();
+        let mut variations: BTreeMap<String, Fold<f64>> = BTreeMap::new();
         for tag in &axis_tags {
             variations.insert(
                 tag.clone(),
-                TypographyValue::across(styles.iter().map(|s| s.variations.get(tag).copied())),
+                styles
+                    .iter()
+                    .map(|s| s.variations.get(tag).copied())
+                    .collect(),
             );
         }
 
@@ -475,9 +413,9 @@ impl TypographyModel {
         // read from the layers rather than from the styles.
         let paths: Vec<Option<&figcraft_doc::TextPath>> =
             texts.iter().map(|(_, t)| t.path.as_deref()).collect();
-        let on_path = TypographyValue::across(paths.iter().map(|p| Some(p.is_some())));
-        let path_start = TypographyValue::across(paths.iter().map(|p| p.map(|p| p.start())));
-        let path_flip = TypographyValue::across(paths.iter().map(|p| p.map(|p| p.flip)));
+        let on_path = paths.iter().map(|p| Some(p.is_some())).collect();
+        let path_start = paths.iter().map(|p| p.map(|p| p.start())).collect();
+        let path_flip = paths.iter().map(|p| p.map(|p| p.flip)).collect();
 
         // A text layer and a path layer, both selected: the text can be put
         // on the path.
@@ -571,16 +509,16 @@ impl TypographyModel {
 fn fold_styles<T: PartialEq>(
     styles: &[TextStyle],
     read: impl Fn(&TextStyle) -> Option<T>,
-) -> TypographyValue<T> {
-    TypographyValue::across(styles.iter().map(read))
+) -> Fold<T> {
+    styles.iter().map(read).collect()
 }
 
 /// Fold the text layers' readings of one property.
 fn fold_texts<T: PartialEq>(
     texts: &[(NodeId, &TextData)],
     read: impl Fn(NodeId, &TextData) -> Option<T>,
-) -> TypographyValue<T> {
-    TypographyValue::across(texts.iter().map(|(id, t)| read(*id, t)))
+) -> Fold<T> {
+    texts.iter().map(|(id, t)| read(*id, t)).collect()
 }
 
 /// The character styles the panel shows: the edited range's spans, else every
@@ -1282,7 +1220,7 @@ pub fn section<T: TypographyHost>(
     if state.borrow().open == Some(TypographyMenu::Settings) {
         column = column.child(settings_block(model, state, cx));
     }
-    if model.on_path.set().is_some() || model.can_put_on_path {
+    if model.on_path.value().is_some() || model.can_put_on_path {
         column = column.child(path_row(model, state, cx));
     }
     column.into_any_element()
@@ -1377,10 +1315,7 @@ fn family_item<T: TypographyHost>(
     state: &Rc<RefCell<TypographyPanelState>>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
-    let current = model
-        .font_family
-        .set()
-        .is_some_and(|f| f.eq_ignore_ascii_case(family));
+    let current = matches!(&model.font_family, Fold::One(f) if f.eq_ignore_ascii_case(family));
     let target = model.target();
     let chosen = family.to_owned();
     let shared = Rc::clone(state);
@@ -1463,7 +1398,7 @@ fn style_menu<T: TypographyHost>(
         .border_1()
         .border_color(rgb(theme::BORDER));
     // A style belongs to a family: with no family, there is no list to show.
-    let Some(family) = model.font_family.set() else {
+    let Fold::One(family) = &model.font_family else {
         column = column.child(note("Pick one font family first"));
         return column;
     };
@@ -1472,7 +1407,10 @@ fn style_menu<T: TypographyHost>(
         column = column.child(note("Font not installed"));
         return column;
     }
-    let current = model.font_style.set().cloned();
+    let current = match &model.font_style {
+        Fold::One(style) => Some(style.clone()),
+        _ => None,
+    };
     for style in styles {
         let chosen = style.clone();
         let label = style.clone();
@@ -1528,9 +1466,9 @@ fn size_row<T: TypographyHost>(model: &TypographyModel, cx: &mut Context<T>) -> 
     let property = crate::inspector::Property::FontSize;
     let spec = property.spec();
     let value = match model.font_size {
-        TypographyValue::Set(size) => crate::inspector::format_number(size as f32, spec),
-        TypographyValue::Unset => NOT_SET.to_owned(),
-        TypographyValue::Mixed => MIXED.to_owned(),
+        Fold::One(size) => crate::inspector::format_number(size as f32, spec),
+        Fold::Unset => NOT_SET.to_owned(),
+        Fold::Mixed => MIXED.to_owned(),
     };
     let editable = !model.ids.is_empty();
     let mut row = div()
@@ -1613,7 +1551,7 @@ fn spacing_row<T: TypographyHost>(
                 id: "typography-line-height",
                 label: "Line height",
                 field: TypographyField::LineHeight,
-                unit: unit_of(model.line_height.set()),
+                unit: unit_of(model.line_height.value().as_ref()),
             },
             &line_height,
             model,
@@ -1625,7 +1563,7 @@ fn spacing_row<T: TypographyHost>(
                 id: "typography-letter-spacing",
                 label: "Letter spacing",
                 field: TypographyField::LetterSpacing,
-                unit: spacing_unit_of(model.letter_spacing.set()),
+                unit: spacing_unit_of(model.letter_spacing.value().as_ref()),
             },
             &letter_spacing,
             model,
@@ -1643,7 +1581,7 @@ fn paragraph_row<T: TypographyHost>(
     let spacing = model
         .paragraph_spacing
         .label(|spacing| figcraft_doc::trim_num(*spacing));
-    let resize = model.text_auto_resize.set().copied();
+    let resize = model.text_auto_resize.value();
     let active = resize.map(|resize| match resize {
         TextAutoResize::WidthAndHeight => 0,
         TextAutoResize::Height => 1,
@@ -1704,14 +1642,14 @@ fn alignment_row<T: TypographyHost>(
     state: &Rc<RefCell<TypographyPanelState>>,
     cx: &mut Context<T>,
 ) -> Div {
-    let align = model.text_align.set().copied();
+    let align = model.text_align.value();
     let active = align.map(|align| match align {
         TextAlignH::Left => 0,
         TextAlignH::Center => 1,
         TextAlignH::Right => 2,
         TextAlignH::Justified => 3,
     });
-    let vertical = model.text_align_vertical.set().copied();
+    let vertical = model.text_align_vertical.value();
     let vertical_active = vertical.map(|align| match align {
         TextAlignV::Top => 0,
         TextAlignV::Middle => 1,
@@ -1884,7 +1822,7 @@ fn basics_block<T: TypographyHost>(
     let target = Rc::new(model.target());
 
     // The decoration, and how it is drawn.
-    let decoration = model.decoration.set().copied();
+    let decoration = model.decoration.value();
     let active = decoration.map(|decoration| match decoration {
         TextDecoration::None => 0,
         TextDecoration::Underline => 1,
@@ -1921,7 +1859,7 @@ fn basics_block<T: TypographyHost>(
     if let Some(decoration @ (TextDecoration::Underline | TextDecoration::Strikethrough)) =
         decoration
     {
-        let style_active = model.decoration_style.set().map(|style| match style {
+        let style_active = model.decoration_style.value().map(|style| match style {
             DecorationStyle::Solid => 0,
             DecorationStyle::Dotted => 1,
             DecorationStyle::Wavy => 2,
@@ -1995,7 +1933,7 @@ fn basics_block<T: TypographyHost>(
                 state,
                 cx,
             ));
-            let skip = model.decoration_skip_ink.set().copied();
+            let skip = model.decoration_skip_ink.value();
             column = column.child(checkbox(
                 "typography-skip-ink",
                 "Skip ink",
@@ -2020,13 +1958,13 @@ fn basics_block<T: TypographyHost>(
         // line takes the text's colour, and the panel says so.
         let colour = decoration_colour_label(&model.decoration_color);
         column = column.child(field_chrome("Colour", &colour, false));
-        if matches!(model.decoration_color, TypographyValue::Set(None)) {
+        if matches!(model.decoration_color, Fold::One(None)) {
             column = column.child(disabled_note(INHERITED_COLOUR));
         }
     }
 
     // The letter case.
-    let case = model.text_case.set().copied();
+    let case = model.text_case.value();
     let case_active = case.map(|case| match case {
         TextCase::Original => 0,
         TextCase::Upper => 1,
@@ -2070,7 +2008,7 @@ fn basics_block<T: TypographyHost>(
     ));
 
     // The list.
-    let list = model.list_style.set().copied();
+    let list = model.list_style.value();
     let list_active = list.map(|list| match list {
         ListStyle::None => 0,
         ListStyle::Bulleted => 1,
@@ -2123,8 +2061,8 @@ fn basics_block<T: TypographyHost>(
         .label(|indent| figcraft_doc::trim_num(*indent));
     let start_aligned = model
         .text_align
-        .set()
-        .is_some_and(|align| *align != TextAlignH::Center && *align != TextAlignH::Justified);
+        .value()
+        .is_some_and(|align| align != TextAlignH::Center && align != TextAlignH::Justified);
     let indent_field = spacing_field(
         TypedField {
             id: "typography-paragraph-indent",
@@ -2148,7 +2086,7 @@ fn basics_block<T: TypographyHost>(
     }
 
     // The hanging punctuation and the hanging list.
-    let hanging_punctuation = model.hanging_punctuation.set().copied();
+    let hanging_punctuation = model.hanging_punctuation.value();
     column = column.child(checkbox(
         "typography-hanging-punctuation",
         "Hanging punctuation",
@@ -2168,7 +2106,7 @@ fn basics_block<T: TypographyHost>(
         },
         cx,
     ));
-    let hanging_list = model.hanging_list.set().copied();
+    let hanging_list = model.hanging_list.value();
     column = column.child(checkbox(
         "typography-hanging-list",
         "Hanging list",
@@ -2190,7 +2128,7 @@ fn basics_block<T: TypographyHost>(
     ));
 
     // The vertical trim.
-    let trim = model.leading_trim.set().copied();
+    let trim = model.leading_trim.value();
     let trim_active = trim.map(|trim| usize::from(trim == LeadingTrim::CapHeight));
     column = column.child(caption("Vertical trim"));
     column = column.child(segmented(
@@ -2220,7 +2158,7 @@ fn basics_block<T: TypographyHost>(
     ));
 
     // The truncation.
-    let resize = model.text_auto_resize.set().copied();
+    let resize = model.text_auto_resize.value();
     let truncate_active = resize.map(|resize| usize::from(resize == TextAutoResize::Truncate));
     column = column.child(caption("Truncate text"));
     column = column.child(segmented(
@@ -2279,35 +2217,28 @@ fn details_block<T: TypographyHost>(model: &TypographyModel, cx: &mut Context<T>
     let mut column = div().flex().flex_col().gap_1();
     // The face the text is set in, and "Mixed fonts" when the selection does
     // not agree on one.
-    let face_name = model
-        .font_family
-        .set()
-        .zip(model.font_style.set())
-        .map(|(family, style)| format!("{family} {style}"))
-        .unwrap_or_else(|| MIXED.to_owned());
+    let face_name = match (&model.font_family, &model.font_style) {
+        (Fold::One(family), Fold::One(style)) => format!("{family} {style}"),
+        _ => MIXED.to_owned(),
+    };
     column = column.child(
         div()
             .text_xs()
             .text_color(rgb(theme::TEXT_SECONDARY))
             .child(face_name),
     );
-    let face = model
-        .font_family
-        .set()
-        .zip(model.font_style.set())
-        .and_then(|(family, style)| figcraft_text::find_face(family, style));
+    let face = match (&model.font_family, &model.font_style) {
+        (Fold::One(family), Fold::One(style)) => figcraft_text::find_face(family, style),
+        _ => None,
+    };
     let target = Rc::new(model.target());
     for (tag, label, default_on) in FEATURES {
-        let value = model
-            .features
-            .get(tag)
-            .copied()
-            .unwrap_or(TypographyValue::Unset);
+        let value = model.features.get(tag).copied().unwrap_or(Fold::Unset);
         // A feature the engine does not record is the font's own default.
         let on = match value {
-            TypographyValue::Set(on) => Some(on),
-            TypographyValue::Unset => Some(default_on),
-            TypographyValue::Mixed => None,
+            Fold::One(on) => Some(on),
+            Fold::Unset => Some(default_on),
+            Fold::Mixed => None,
         };
         // A font that does not have the feature cannot turn it on.
         let supported = match face.as_ref() {
@@ -2370,13 +2301,12 @@ fn variable_block<T: TypographyHost>(
     // has moved.
     if !face.instances.is_empty() {
         let open = state.borrow().open == Some(TypographyMenu::Instance);
-        let current = model
-            .font_style
-            .set()
-            .map(|style| style.to_owned())
-            .unwrap_or_else(|| MIXED.to_owned());
+        let current = match &model.font_style {
+            Fold::One(style) => style.clone(),
+            _ => MIXED.to_owned(),
+        };
         let label = match model.variations.values().collect::<Vec<_>>() {
-            values if values.iter().all(|v| matches!(v, TypographyValue::Unset)) => current,
+            values if values.iter().all(|v| matches!(v, Fold::Unset)) => current,
             _ => "Custom".to_owned(),
         };
         let mut block = div().flex().flex_col().gap_1();
@@ -2501,8 +2431,14 @@ fn axis_value(
 
 /// The variable font the shown styles use, if any.
 fn variable_face(model: &TypographyModel) -> Option<Arc<figcraft_text::Face>> {
-    let family = model.font_family.set()?.clone();
-    let style = model.font_style.set()?.clone();
+    let family = match &model.font_family {
+        Fold::One(family) => family.clone(),
+        _ => return None,
+    };
+    let style = match &model.font_style {
+        Fold::One(style) => style.clone(),
+        _ => return None,
+    };
     let face = figcraft_text::find_face(&family, &style)?;
     (face.is_variable() && face.family.eq_ignore_ascii_case(&family)).then_some(face)
 }
@@ -2516,7 +2452,7 @@ fn path_row<T: TypographyHost>(
     cx: &mut Context<T>,
 ) -> impl IntoElement {
     let target = Rc::new(model.target());
-    if !model.on_path.set().copied().unwrap_or(false) {
+    if !model.on_path.value().unwrap_or(false) {
         // With a text layer and a path layer both selected, the text can go on
         // the path.
         let edit = TypographyEdit::PutOnPath;
@@ -2549,7 +2485,7 @@ fn path_row<T: TypographyHost>(
     let start = model
         .path_start
         .label(|start| format!("{}%", figcraft_doc::trim_num(start * 100.0)));
-    let flip = model.path_flip.set().copied();
+    let flip = model.path_flip.value();
     let mut row = div().flex().gap_2();
     row = row.child(spacing_field(
         TypedField {
@@ -2963,11 +2899,11 @@ fn menu_header(text: &'static str) -> Div {
 /// A decoration with no colour of its own takes the text's, and the engine
 /// records no colour for it: the panel says "Not set" rather than showing a
 /// colour the user never chose.
-pub fn decoration_colour_label(value: &TypographyValue<Option<Color>>) -> String {
+pub fn decoration_colour_label(value: &Fold<Option<Color>>) -> String {
     match value {
-        TypographyValue::Set(Some(colour)) => format!("#{}", colour.to_hex()),
-        TypographyValue::Set(None) | TypographyValue::Unset => NOT_SET.to_owned(),
-        TypographyValue::Mixed => MIXED.to_owned(),
+        Fold::One(Some(colour)) => format!("#{}", colour.to_hex()),
+        Fold::One(None) | Fold::Unset => NOT_SET.to_owned(),
+        Fold::Mixed => MIXED.to_owned(),
     }
 }
 
@@ -3130,77 +3066,44 @@ mod tests {
         // The character properties.
         assert!(model.has_text);
         assert_eq!(model.ids, vec![id]);
-        assert_eq!(
-            model.characters,
-            TypographyValue::Set("Headline".to_owned())
-        );
-        assert_eq!(model.font_family, TypographyValue::Set("Inter".to_owned()));
-        assert_eq!(model.font_style, TypographyValue::Set("Bold".to_owned()));
-        assert_eq!(model.font_size, TypographyValue::Set(24.0));
-        assert_eq!(
-            model.line_height,
-            TypographyValue::Set(LineHeight::Percent(150.0))
-        );
-        assert_eq!(
-            model.letter_spacing,
-            TypographyValue::Set(LetterSpacing::Percent(2.0))
-        );
-        assert_eq!(
-            model.decoration,
-            TypographyValue::Set(TextDecoration::Underline)
-        );
-        assert_eq!(
-            model.decoration_style,
-            TypographyValue::Set(DecorationStyle::Wavy)
-        );
+        assert_eq!(model.characters, Fold::One("Headline".to_owned()));
+        assert_eq!(model.font_family, Fold::One("Inter".to_owned()));
+        assert_eq!(model.font_style, Fold::One("Bold".to_owned()));
+        assert_eq!(model.font_size, Fold::One(24.0));
+        assert_eq!(model.line_height, Fold::One(LineHeight::Percent(150.0)));
+        assert_eq!(model.letter_spacing, Fold::One(LetterSpacing::Percent(2.0)));
+        assert_eq!(model.decoration, Fold::One(TextDecoration::Underline));
+        assert_eq!(model.decoration_style, Fold::One(DecorationStyle::Wavy));
         assert_eq!(
             model.decoration_thickness,
-            TypographyValue::Set(LineHeight::Pixels(3.0))
+            Fold::One(LineHeight::Pixels(3.0))
         );
         assert_eq!(
             model.decoration_offset,
-            TypographyValue::Set(LineHeight::Percent(10.0))
+            Fold::One(LineHeight::Percent(10.0))
         );
-        assert_eq!(model.decoration_skip_ink, TypographyValue::Set(true));
-        assert_eq!(
-            model.decoration_color,
-            TypographyValue::Set(Some(decoration_colour()))
-        );
-        assert_eq!(model.text_case, TypographyValue::Set(TextCase::Upper));
+        assert_eq!(model.decoration_skip_ink, Fold::One(true));
+        assert_eq!(model.decoration_color, Fold::One(Some(decoration_colour())));
+        assert_eq!(model.text_case, Fold::One(TextCase::Upper));
 
         // The layer properties.
-        assert_eq!(model.paragraph_spacing, TypographyValue::Set(8.0));
-        assert_eq!(model.paragraph_indent, TypographyValue::Set(4.0));
-        assert_eq!(model.list_style, TypographyValue::Set(ListStyle::Bulleted));
-        assert_eq!(model.list_spacing, TypographyValue::Set(2.0));
-        assert_eq!(model.hanging_punctuation, TypographyValue::Set(true));
-        assert_eq!(model.hanging_list, TypographyValue::Set(true));
-        assert_eq!(
-            model.leading_trim,
-            TypographyValue::Set(LeadingTrim::CapHeight)
-        );
-        assert_eq!(model.max_lines, TypographyValue::Set(3));
-        assert_eq!(model.text_align, TypographyValue::Set(TextAlignH::Center));
-        assert_eq!(
-            model.text_align_vertical,
-            TypographyValue::Set(TextAlignV::Middle)
-        );
-        assert_eq!(
-            model.text_auto_resize,
-            TypographyValue::Set(TextAutoResize::Truncate)
-        );
+        assert_eq!(model.paragraph_spacing, Fold::One(8.0));
+        assert_eq!(model.paragraph_indent, Fold::One(4.0));
+        assert_eq!(model.list_style, Fold::One(ListStyle::Bulleted));
+        assert_eq!(model.list_spacing, Fold::One(2.0));
+        assert_eq!(model.hanging_punctuation, Fold::One(true));
+        assert_eq!(model.hanging_list, Fold::One(true));
+        assert_eq!(model.leading_trim, Fold::One(LeadingTrim::CapHeight));
+        assert_eq!(model.max_lines, Fold::One(3));
+        assert_eq!(model.text_align, Fold::One(TextAlignH::Center));
+        assert_eq!(model.text_align_vertical, Fold::One(TextAlignV::Middle));
+        assert_eq!(model.text_auto_resize, Fold::One(TextAutoResize::Truncate));
 
         // The engine's own maps: a tag the engine records is set, and a tag it
         // does not record is not set at all.
-        assert_eq!(
-            model.features.get("tnum"),
-            Some(&TypographyValue::Set(true))
-        );
-        assert_eq!(model.features.get("liga"), Some(&TypographyValue::Unset));
-        assert_eq!(
-            model.variations.get("wght"),
-            Some(&TypographyValue::Set(550.0))
-        );
+        assert_eq!(model.features.get("tnum"), Some(&Fold::One(true)));
+        assert_eq!(model.features.get("liga"), Some(&Fold::Unset));
+        assert_eq!(model.variations.get("wght"), Some(&Fold::One(550.0)));
     }
 
     #[test]
@@ -3782,20 +3685,17 @@ mod tests {
         let model = TypographyModel::from_session(&session);
 
         // The property that differs is mixed...
-        assert_eq!(model.font_size, TypographyValue::Mixed);
+        assert_eq!(model.font_size, Fold::Mixed);
         // ...and the ones that agree are their value, because the fold is per
         // property: one differing size must not hide the rest.
-        assert_eq!(model.font_family, TypographyValue::Set("Inter".to_owned()));
-        assert_eq!(model.text_align, TypographyValue::Set(TextAlignH::Center));
-        assert_eq!(
-            model.text_align_vertical,
-            TypographyValue::Set(TextAlignV::Top)
-        );
+        assert_eq!(model.font_family, Fold::One("Inter".to_owned()));
+        assert_eq!(model.text_align, Fold::One(TextAlignH::Center));
+        assert_eq!(model.text_align_vertical, Fold::One(TextAlignV::Top));
         assert_eq!(
             model.text_auto_resize,
-            TypographyValue::Set(TextAutoResize::WidthAndHeight)
+            Fold::One(TextAutoResize::WidthAndHeight)
         );
-        assert_eq!(model.paragraph_spacing, TypographyValue::Set(0.0));
+        assert_eq!(model.paragraph_spacing, Fold::One(0.0));
     }
 
     #[test]
@@ -3815,7 +3715,7 @@ mod tests {
             )
             .expect("the engine accepts the property");
         let model = TypographyModel::from_session(&session);
-        assert_eq!(model.decoration_color, TypographyValue::Set(None));
+        assert_eq!(model.decoration_color, Fold::One(None));
         assert_eq!(
             decoration_colour_label(&model.decoration_color),
             NOT_SET,
@@ -3829,11 +3729,11 @@ mod tests {
         assert_eq!(MIXED, "Mixed");
         assert_eq!(NOT_SET, "Not set");
         assert_eq!(AUTO, "Auto");
-        let mixed: TypographyValue<f32> = TypographyValue::Mixed;
+        let mixed: Fold<f32> = Fold::Mixed;
         assert_eq!(mixed.label(|value| value.to_string()), MIXED);
-        let unset: TypographyValue<f32> = TypographyValue::Unset;
+        let unset: Fold<f32> = Fold::Unset;
         assert_eq!(unset.label(|value| value.to_string()), NOT_SET);
-        let set: TypographyValue<f32> = TypographyValue::Set(12.0);
+        let set: Fold<f32> = Fold::One(12.0);
         assert_eq!(set.label(|value| value.to_string()), "12");
     }
 
@@ -4065,6 +3965,6 @@ mod tests {
         assert!(model.is_empty());
         assert!(!model.has_text);
         assert!(model.ids.is_empty());
-        assert_eq!(model.font_size, TypographyValue::Unset);
+        assert_eq!(model.font_size, Fold::Unset);
     }
 }
