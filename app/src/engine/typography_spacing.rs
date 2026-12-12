@@ -15,6 +15,7 @@
 //!   and the command a typed value runs.
 //! - [`draft_key`]: one keystroke against the panel's open spacing draft,
 //!   committed through the field's grammar.
+//! - [`spacing`]: the rows, drawn in the Typography panel's field style.
 //!
 //! # What is not here
 //!
@@ -28,15 +29,20 @@
 //! [`Fold`] is the Inspector's three-state fold and [`TextDraft`] is its text
 //! buffer grammar; neither is copied here.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use figcraft_doc::{LetterSpacing, LineHeight};
+use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Div, IntoElement, SharedString};
 use serde_json::Value as JsonValue;
 
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
+use crate::theme;
 
 use super::panel_typography::{
     typography_command, SpacingUnit, TypographyAction, TypographyDraft, TypographyEdit,
-    TypographyField, TypographyModel, TypographyPanelState, TypographyTarget,
+    TypographyField, TypographyHost, TypographyModel, TypographyPanelState, TypographyTarget,
 };
 use super::typography_fields::{Field, FieldId, FieldSpec, FieldUnit};
 
@@ -223,4 +229,180 @@ pub fn draft_key(state: &mut TypographyPanelState, key: &str) -> Option<Typograp
         }
         KeyOutcome::Consumed | KeyOutcome::Ignored => None,
     }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// The drawing
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// The spacing rows of the Typography section.
+///
+/// The line height with the letter spacing, the paragraph spacing with the
+/// indent, and the list spacing, in the reference's order. Each field is drawn
+/// in the panel's field style: its label above a box holding the value, its
+/// unit and its step buttons.
+pub const ROWS: &[&[SpacingId]] = &[
+    &[SpacingId::LineHeight, SpacingId::LetterSpacing],
+    &[SpacingId::ParagraphSpacing, SpacingId::ParagraphIndent],
+    &[SpacingId::ListSpacing],
+];
+
+/// The spacing rows of the Typography section, as an element.
+pub fn spacing<T: TypographyHost>(
+    model: &TypographyModel,
+    state: &Rc<RefCell<TypographyPanelState>>,
+    cx: &mut Context<T>,
+) -> Div {
+    let mut column = div().flex().flex_col().gap_2();
+    for row in ROWS {
+        column = column.child(spacing_row(row, model, state, cx));
+    }
+    column
+}
+
+/// One row of spacing fields.
+fn spacing_row<T: TypographyHost>(
+    ids: &[SpacingId],
+    model: &TypographyModel,
+    state: &Rc<RefCell<TypographyPanelState>>,
+    cx: &mut Context<T>,
+) -> Div {
+    let mut row = div().flex().flex_row().gap_2().items_start();
+    for id in ids {
+        row = row.child(spacing_column(*id, model, state, cx));
+    }
+    row
+}
+
+/// One spacing field: its label and its box.
+fn spacing_column<T: TypographyHost>(
+    id: SpacingId,
+    model: &TypographyModel,
+    state: &Rc<RefCell<TypographyPanelState>>,
+    cx: &mut Context<T>,
+) -> Div {
+    let field = id.read(model);
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .flex_1()
+        .child(spacing_label(id))
+        .child(spacing_box(id, &field, model, state, cx))
+}
+
+/// The field's label, in the panel's small secondary text.
+fn spacing_label(id: SpacingId) -> Div {
+    div()
+        .text_size(px(10.0))
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .child(SharedString::from(id.label()))
+}
+
+/// The field's box: the value, its suffix, and the step buttons.
+///
+/// Clicking the value opens the panel's draft with the text selected, exactly
+/// as the numeric field rows do.
+fn spacing_box<T: TypographyHost>(
+    id: SpacingId,
+    field: &Field,
+    model: &TypographyModel,
+    state: &Rc<RefCell<TypographyPanelState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let draft_text = {
+        let state = state.borrow();
+        state
+            .draft
+            .as_ref()
+            .filter(|draft| SpacingId::of_draft(&draft.field) == Some(id))
+            .map(|draft| draft.text.clone())
+    };
+    let active = draft_text.is_some();
+    let shown = draft_text.unwrap_or_else(|| field.text());
+
+    let field_box = div()
+        .id(id.key())
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_1()
+        .h(px(24.0))
+        .px(px(6.0))
+        .rounded_md()
+        .border_1()
+        .border_color(rgb(if active { theme::ACCENT } else { theme::BORDER }))
+        .bg(rgb(if active {
+            theme::ACCENT_WASH
+        } else {
+            theme::SURFACE
+        }))
+        .text_size(px(11.0))
+        .text_color(rgb(theme::TEXT))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .flex_1()
+                .child(SharedString::from(shown))
+                .child(
+                    div()
+                        .text_color(rgb(theme::TEXT_MUTED))
+                        .child(SharedString::from(field.suffix())),
+                ),
+        )
+        .child(stepper(id, field, -1, "−", model, cx))
+        .child(stepper(id, field, 1, "+", model, cx));
+
+    let field = field.clone();
+    let target = model.target();
+    let state = state.clone();
+    field_box
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .on_click(cx.listener(move |_this, _event, _window, cx| {
+            if let Some(draft) = field.draft(&target) {
+                state.borrow_mut().draft = Some(draft);
+                cx.notify();
+            }
+        }))
+        .into_any_element()
+}
+
+/// One step button: the field's value moved by one step, clamped.
+fn stepper<T: TypographyHost>(
+    id: SpacingId,
+    field: &Field,
+    delta: i32,
+    glyph: &'static str,
+    model: &TypographyModel,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let field = field.clone();
+    let target = model.target();
+    let element_id = SharedString::from(format!("ty-spacing-step-{}-{delta}", id.key()));
+    div()
+        .id(element_id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(14.0))
+        .h(px(14.0))
+        .rounded_md()
+        .text_color(rgb(theme::TEXT_MUTED))
+        .cursor_pointer()
+        .hover(|style| {
+            style
+                .bg(rgb(theme::SURFACE_HOVER))
+                .text_color(rgb(theme::TEXT))
+        })
+        .child(glyph)
+        .on_click(cx.listener(move |this, _event, _window, cx| {
+            if let Some(action) = field.stepped(delta, &target) {
+                this.run_typography_action(action, cx);
+            }
+        }))
 }
