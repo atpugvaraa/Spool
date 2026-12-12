@@ -109,6 +109,7 @@ pub mod typography_axes;
 pub mod typography_fields;
 pub mod typography_glyphs;
 pub mod typography_picker;
+pub mod typography_spacing;
 pub mod widget_board_picker;
 pub mod widget_field_math;
 pub mod widget_font_preview;
