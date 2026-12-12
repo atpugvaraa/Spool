@@ -113,6 +113,7 @@ use serde_json::{json, Value};
 
 use crate::engine::canvas::{Palette, Viewport};
 use crate::inspector::draft::{KeyOutcome, TextDraft};
+use crate::inspector::fold::Fold;
 use crate::theme;
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -162,90 +163,6 @@ pub const FLOW_SOURCE_NOTE: &str =
      stays in the editor's document.";
 
 // ═══════════════════════════════════════════════════════════════════════════
-// The three states
-// ═══════════════════════════════════════════════════════════════════════════
-
-/// One property's state across a selection.
-///
-/// Three states, never two: a value every selected layer agrees on, agreement
-/// that nobody set it, and the absence of agreement. The Inspector's own
-/// properties have the same three, and the same words, so "Mixed" means one
-/// thing in the panel.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub enum ProtoValue<T> {
-    /// Every selected layer has this value, and they agree on it.
-    Set(T),
-    /// No selected layer has this value.
-    #[default]
-    Unset,
-    /// The selected layers disagree.
-    Mixed,
-}
-
-impl<T: PartialEq> ProtoValue<T> {
-    /// Fold a selection's readings into the one state that is honest for all
-    /// of them.
-    ///
-    /// `None` for a layer means "this property is not set on that layer",
-    /// which is an answer rather than missing data — so the fold is over
-    /// `Option<T>` and never has to invent a default.
-    pub fn across(readings: impl IntoIterator<Item = Option<T>>) -> Self {
-        let mut readings = readings.into_iter();
-        // An empty selection has no reading at all. `Unset` is the honest
-        // answer: nothing is set, and nothing claims to be.
-        let Some(first) = readings.next() else {
-            return Self::Unset;
-        };
-        readings.fold(Self::from(first), |state, next| {
-            let next = Self::from(next);
-            match (state, next) {
-                // A disagreement can only ever widen. Once two layers differ,
-                // no later agreement can make the selection uniform again.
-                (Self::Mixed, _) | (_, Self::Mixed) => Self::Mixed,
-                (state, next) if state == next => state,
-                _ => Self::Mixed,
-            }
-        })
-    }
-
-    fn from(reading: Option<T>) -> Self {
-        match reading {
-            Some(value) => Self::Set(value),
-            None => Self::Unset,
-        }
-    }
-
-    /// The value, when the selection agrees on one.
-    pub fn value(&self) -> Option<&T> {
-        match self {
-            Self::Set(value) => Some(value),
-            _ => None,
-        }
-    }
-
-    /// Whether the selection disagrees about this property.
-    pub fn is_mixed(&self) -> bool {
-        matches!(self, Self::Mixed)
-    }
-
-    /// Whether no selected layer has this property set.
-    pub fn is_unset(&self) -> bool {
-        matches!(self, Self::Unset)
-    }
-
-    /// The word the panel shows for a state that is not a value.
-    ///
-    /// Empty for a value: the value says its own name.
-    pub fn word(&self) -> &'static str {
-        match self {
-            Self::Set(_) => "",
-            Self::Unset => NOT_SET,
-            Self::Mixed => MIXED,
-        }
-    }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
 // The model
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -270,13 +187,13 @@ pub struct InteractionRow {
     /// The interaction's index in the layer's list.
     pub index: usize,
     /// The trigger, as the list shows it ("On click", "Key/Gamepad Space").
-    pub trigger: ProtoValue<String>,
+    pub trigger: Fold<String>,
     /// The actions, as the list shows them ("Navigate to Frame 2").
-    pub summary: ProtoValue<String>,
+    pub summary: Fold<String>,
     /// The transition, as the editor shows it.
-    pub transition: ProtoValue<String>,
+    pub transition: Fold<String>,
     /// The transition's duration, in milliseconds.
-    pub duration_ms: ProtoValue<u32>,
+    pub duration_ms: Fold<u32>,
     /// The interaction the editor edits, in the engine's own type.
     ///
     /// The panel's own copy, taken when the model was read: the editor needs
@@ -302,9 +219,9 @@ pub struct ScrollModel {
     /// The layer is a frame: it has an overflow.
     pub is_frame: bool,
     /// The scroll position, across the selection.
-    pub position: ProtoValue<ScrollPosition>,
+    pub position: Fold<ScrollPosition>,
     /// The overflow, across the selection.
-    pub overflow: ProtoValue<Overflow>,
+    pub overflow: Fold<Overflow>,
 }
 
 /// What the Prototype tab shows about the document and the selection.
@@ -333,7 +250,7 @@ pub struct ProtoModel {
     pub free_frame: Option<NodeId>,
     /// The number of interactions the selected layers hold, across the
     /// selection.
-    pub count: ProtoValue<usize>,
+    pub count: Fold<usize>,
     /// The interactions themselves, one row per index.
     pub interactions: Vec<InteractionRow>,
     /// The layers an edit of an interaction applies to.
@@ -386,7 +303,7 @@ impl Default for ProtoModel {
             flow: None,
             is_top_level_frame: false,
             free_frame: None,
-            count: ProtoValue::Unset,
+            count: Fold::Unset,
             interactions: Vec::new(),
             targets: Vec::new(),
             settings: PrototypeSettings::default(),
@@ -416,29 +333,29 @@ impl ProtoModel {
         // The number of interactions, folded across the selection: two layers
         // with a different number of them cannot show one list, so this is the
         // one property that is folded as a whole.
-        let count = ProtoValue::across(nodes.iter().map(|node| Some(node.interactions.len())));
+        let count = Fold::from_iter(nodes.iter().map(|node| Some(node.interactions.len())));
 
         // The interactions themselves, one row per index, every field folded
         // on its own.
         let mut interactions = Vec::new();
-        if let ProtoValue::Set(n) = &count {
+        if let Fold::One(n) = &count {
             for index in 0..*n {
-                let trigger = ProtoValue::across(nodes.iter().map(|node| {
+                let trigger = Fold::from_iter(nodes.iter().map(|node| {
                     node.interactions
                         .get(index)
                         .map(|interaction| trigger_summary(&interaction.trigger))
                 }));
-                let summary = ProtoValue::across(nodes.iter().map(|node| {
+                let summary = Fold::from_iter(nodes.iter().map(|node| {
                     node.interactions
                         .get(index)
                         .map(|interaction| action_summaries(doc, &interaction.actions))
                 }));
-                let transition = ProtoValue::across(nodes.iter().map(|node| {
+                let transition = Fold::from_iter(nodes.iter().map(|node| {
                     node.interactions
                         .get(index)
                         .map(|interaction| interaction.transition.label().to_owned())
                 }));
-                let duration_ms = ProtoValue::across(
+                let duration_ms = Fold::from_iter(
                     nodes
                         .iter()
                         .map(|node| node.interactions.get(index).map(|it| it.duration_ms)),
@@ -542,8 +459,8 @@ impl ProtoModel {
         let scroll = ScrollModel {
             in_frame,
             is_frame,
-            position: ProtoValue::across(nodes.iter().map(|node| Some(node.scroll_position))),
-            overflow: ProtoValue::across(nodes.iter().map(|node| Some(node.overflow))),
+            position: Fold::from_iter(nodes.iter().map(|node| Some(node.scroll_position))),
+            overflow: Fold::from_iter(nodes.iter().map(|node| Some(node.overflow))),
         };
 
         Self {
@@ -1713,7 +1630,7 @@ fn interactions<T: ProtoHost>(
     let mut section = section_header(
         "Interactions",
         actions,
-        matches!(model.count, ProtoValue::Set(0)) || model.count.is_unset(),
+        matches!(model.count, Fold::One(0)) || model.count.is_unset(),
         cx,
     );
     for row in &model.interactions {
@@ -1777,14 +1694,14 @@ fn interaction_row<T: ProtoHost>(
     let node = model.ids.first().copied();
     let open = node.is_some_and(|node| state.borrow().editing == Some((node, index)));
     let trigger = match &row.trigger {
-        ProtoValue::Set(text) => text.clone(),
-        ProtoValue::Unset => NOT_SET.to_owned(),
-        ProtoValue::Mixed => MIXED.to_owned(),
+        Fold::One(text) => text.clone(),
+        Fold::Unset => NOT_SET.to_owned(),
+        Fold::Mixed => MIXED.to_owned(),
     };
     let summary = match &row.summary {
-        ProtoValue::Set(text) => text.clone(),
-        ProtoValue::Unset => NOT_SET.to_owned(),
-        ProtoValue::Mixed => MIXED.to_owned(),
+        Fold::One(text) => text.clone(),
+        Fold::Unset => NOT_SET.to_owned(),
+        Fold::Mixed => MIXED.to_owned(),
     };
     let shared = Rc::clone(state);
     let body = div()
@@ -2588,13 +2505,13 @@ fn scroll_section<T: ProtoHost>(
     let mut section = section_header("Scroll behavior", Vec::new(), false, cx);
     if model.scroll.in_frame {
         let current = match &model.scroll.position {
-            ProtoValue::Set(position) => SCROLL_POSITIONS
+            Fold::One(position) => SCROLL_POSITIONS
                 .iter()
                 .find(|(_, candidate)| candidate == position)
                 .map(|(label, _)| (*label).to_owned())
                 .unwrap_or_else(|| NOT_SET.to_owned()),
-            ProtoValue::Unset => NOT_SET.to_owned(),
-            ProtoValue::Mixed => MIXED.to_owned(),
+            Fold::Unset => NOT_SET.to_owned(),
+            Fold::Mixed => MIXED.to_owned(),
         };
         let open = state.borrow().open == Some(ProtoMenu::ScrollPosition);
         let shared = Rc::clone(state);
@@ -2633,13 +2550,13 @@ fn scroll_section<T: ProtoHost>(
     }
     if model.scroll.is_frame {
         let current = match &model.scroll.overflow {
-            ProtoValue::Set(overflow) => OVERFLOWS
+            Fold::One(overflow) => OVERFLOWS
                 .iter()
                 .find(|(_, candidate)| candidate == overflow)
                 .map(|(label, _)| (*label).to_owned())
                 .unwrap_or_else(|| NOT_SET.to_owned()),
-            ProtoValue::Unset => NOT_SET.to_owned(),
-            ProtoValue::Mixed => MIXED.to_owned(),
+            Fold::Unset => NOT_SET.to_owned(),
+            Fold::Mixed => MIXED.to_owned(),
         };
         let open = state.borrow().open == Some(ProtoMenu::Overflow);
         let shared = Rc::clone(state);
@@ -3687,20 +3604,16 @@ mod tests {
 
         // The selected layer's interaction, as the panel shows it.
         let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
-        assert_eq!(
-            model.count,
-            ProtoValue::Set(1),
-            "the layer holds one interaction"
-        );
+        assert_eq!(model.count, Fold::One(1), "the layer holds one interaction");
         assert_eq!(model.interactions.len(), 1);
         assert_eq!(
             model.interactions[0].trigger,
-            ProtoValue::Set("On click".to_owned()),
+            Fold::One("On click".to_owned()),
             "the trigger is the engine's own, in figcraft's words"
         );
         assert_eq!(
             model.interactions[0].summary,
-            ProtoValue::Set("Navigate to Second".to_owned()),
+            Fold::One("Navigate to Second".to_owned()),
             "and the action names the frame it goes to"
         );
 
@@ -3724,7 +3637,7 @@ mod tests {
         let fixture = fixture();
         let doc = fixture.doc();
         let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
-        assert_eq!(model.count, ProtoValue::Set(0));
+        assert_eq!(model.count, Fold::One(0));
         assert!(
             model.interactions.is_empty(),
             "a layer with no interactions has no rows"
@@ -3777,21 +3690,21 @@ mod tests {
         let model = ProtoModel::read(&doc, fixture.page, &[fixture.button, other]);
         assert_eq!(
             model.count,
-            ProtoValue::Set(1),
+            Fold::One(1),
             "both layers hold one interaction, so there is one row"
         );
         assert_eq!(
             model.interactions[0].trigger,
-            ProtoValue::Mixed,
+            Fold::Mixed,
             "and they disagree about the trigger: {}",
-            model.interactions[0].trigger.word()
+            model.interactions[0].trigger.word().unwrap_or("")
         );
         assert_eq!(
             model.interactions[0].summary,
-            ProtoValue::Set("Navigate to Second".to_owned()),
+            Fold::One("Navigate to Second".to_owned()),
             "but they agree about what it does, so that row is not mixed"
         );
-        assert_eq!(model.interactions[0].trigger.word(), MIXED);
+        assert_eq!(model.interactions[0].trigger.word().unwrap_or(""), MIXED);
     }
 
     #[test]
