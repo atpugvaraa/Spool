@@ -79,6 +79,7 @@ pub mod panel_devmode;
 pub mod panel_effects;
 pub mod panel_export;
 pub mod panel_frame_presets;
+pub mod panel_paints;
 pub mod panel_prototyping;
 pub mod panel_proto_editor;
 pub mod panel_scale;
