@@ -46,9 +46,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use figcraft_doc::{Document, ExportFormat, ExportSetting, ExportSize, NodeId, PrintSettings};
-use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*, px, rgb};
-use serde_json::{Value, json};
+use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Div, SharedString};
+use serde_json::{json, Value};
 
+use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::theme;
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -597,42 +598,22 @@ impl ExportPanelState {
     /// Handle one keystroke.
     ///
     /// Returns the change the key asks for, if the key was the section's own.
-    /// Escape is not claimed: it belongs to the editor's ladder, which walks
-    /// down from the topmost thing, and this draft is one of the rungs the
-    /// ladder knows about.
+    /// The buffer and the selection are [`TextDraft`]'s grammar; Enter commits
+    /// what was typed. Escape is not claimed: it belongs to the editor's
+    /// ladder, which walks down from the topmost thing, and this draft is one
+    /// of the rungs the ladder knows about.
     pub fn handle_key(&mut self, key: &str) -> Option<ExportAction> {
         let draft = self.draft.as_mut()?;
-        match key {
-            "enter" | "return" => {
+        let outcome = TextDraft::edit(&mut draft.text, &mut draft.select_all, key);
+        match outcome {
+            KeyOutcome::Commit => {
                 let draft = self.draft.take()?;
                 commit_draft(&draft)
             }
-            "backspace" => {
-                // With the text selected, Backspace deletes the selection —
-                // the same rule typing follows. Treating it as "delete one
-                // character" would leave the user staring at the rest of the
-                // old value after the key they expected to clear it.
-                if draft.select_all {
-                    draft.text.clear();
-                    draft.select_all = false;
-                } else {
-                    draft.text.pop();
-                }
-                None
-            }
-            // Arrows are not characters. The section has no nudge to make, so
-            // the key is swallowed rather than typed into the field.
-            "up" | "down" | "left" | "right" => None,
-            other if other.chars().count() == 1 => {
-                if draft.select_all {
-                    draft.text.clear();
-                    draft.select_all = false;
-                }
-                draft.text.push_str(other);
-                None
-            }
-            // A modifier combination is an editor shortcut, not a character.
-            _ => None,
+            // Escape is the ladder's, and the keys the buffer did not take are
+            // nobody's here: either way the draft stays open and the section
+            // asks the engine for nothing.
+            KeyOutcome::Cancel | KeyOutcome::Consumed | KeyOutcome::Ignored => None,
         }
     }
 }
@@ -1504,7 +1485,7 @@ mod tests {
     use super::*;
     use figcraft_doc::{NodeKind, TextData};
     use figcraft_engine::Session;
-    use gpui::{Entity, IntoElement, Render, TestAppContext, VisualTestContext, point, size};
+    use gpui::{point, size, Entity, IntoElement, Render, TestAppContext, VisualTestContext};
     use std::cell::RefCell;
     use std::rc::Rc;
 
