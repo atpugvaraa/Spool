@@ -6,6 +6,9 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use crate::engine::dialog_credits::{
+    self as dialog_credits, CreditsHandle, CreditsHost, CreditsState,
+};
 use crate::engine::dialog_find::{self as dialog_find, FindHandle, FindHost, FindState};
 use crate::engine::panel_shortcuts::ShortcutsState;
 use crate::{commands, inspector, project_open, theme, tools};
@@ -341,6 +344,8 @@ pub struct AppShell {
     find_state: FindHandle,
     /// A message the Find dialog asked to show, over the canvas.
     find_toast: Option<SharedString>,
+    /// The Credits dialog's state.
+    credits: CreditsHandle,
     /// The open New Project prompt, when one is.
     new_project: Option<NewProjectPrompt>,
     /// A message shown over the canvas, and whether it reports a failure.
@@ -455,6 +460,7 @@ impl AppShell {
             find_open: false,
             find_state: Rc::new(RefCell::new(FindState::default())),
             find_toast: None,
+            credits: Rc::new(RefCell::new(CreditsState::new())),
             save_status: status,
         }
     }
@@ -505,6 +511,7 @@ impl AppShell {
                 || self.export_open
                 || self.zoom_open
                 || self.find_open
+                || self.credits.borrow().is_open()
                 || self.shortcuts.borrow().is_open(),
             inspector: self
                 .inspector
@@ -523,6 +530,7 @@ impl AppShell {
                 self.zoom_open = false;
                 self.find_open = false;
                 self.find_toast = None;
+                self.credits.borrow_mut().hide();
                 cx.notify();
                 true
             }
@@ -1077,10 +1085,17 @@ impl AppShell {
                     .child("S"),
             )
             .child(
+                // The wordmark opens About until the app menu is ported.
                 div()
+                    .id("about-spool")
                     .text_size(px(15.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(theme::TEXT))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _event, _window, cx| {
+                        this.credits.borrow_mut().show();
+                        cx.notify();
+                    }))
                     .child("Spool"),
             )
             .child(div().w(px(1.0)).h(px(22.0)).bg(rgb(theme::BORDER)))
@@ -1728,8 +1743,16 @@ impl FindHost for AppShell {
     }
 }
 
+impl CreditsHost for AppShell {
+    /// Close the credits: the state owns whether it is open.
+    fn close_credits(&mut self, cx: &mut Context<Self>) {
+        self.credits.borrow_mut().hide();
+        cx.notify();
+    }
+}
+
 impl Render for AppShell {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::diagnostics::count("shell_render", 1);
         let render_start = crate::diagnostics::start();
         let element = div()
@@ -1924,6 +1947,20 @@ impl Render for AppShell {
                             .into_any_element(),
                         None => div().into_any_element(),
                     })
+                    .into_any_element()
+            } else {
+                div().into_any_element()
+            })
+            // The Credits dialog, over everything while it is open.
+            .child(if self.credits.borrow().is_open() {
+                div()
+                    .absolute()
+                    .top(px(72.0))
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .flex()
+                    .justify_center()
+                    .child(dialog_credits::credits_dialog(&self.credits, window, cx))
                     .into_any_element()
             } else {
                 div().into_any_element()
