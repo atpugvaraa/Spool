@@ -4153,12 +4153,18 @@ impl EntityInputHandler for EngineCanvas {
     }
 }
 
+pub mod autopan;
+pub mod background;
 pub mod cursors;
+pub mod drag_sprite;
 pub mod frame_labels;
 pub mod guides;
 pub mod handles;
 pub mod measure;
+pub mod outline;
+pub mod place_queue;
 pub mod selection_spacing;
+pub mod stamp_wheel;
 
 #[cfg(test)]
 mod tests;
