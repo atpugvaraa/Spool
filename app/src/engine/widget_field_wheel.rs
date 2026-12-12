@@ -121,3 +121,151 @@ impl FieldWheel {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::{FieldWheel, Precision, Wheel, WheelSteps, WheelUnit, POINTS_PER_STEP};
+
+    /// A scroll of `delta`, in `unit`, without Shift.
+    fn wheel(delta: f32, unit: WheelUnit) -> Wheel {
+        Wheel {
+            delta,
+            unit,
+            precision: Precision::Small,
+        }
+    }
+
+    /// A mouse wheel turned `delta` notches.
+    fn notch(delta: f32) -> Wheel {
+        wheel(delta, WheelUnit::Notch)
+    }
+
+    /// A trackpad scrolled `delta` points.
+    fn points(delta: f32) -> Wheel {
+        wheel(delta, WheelUnit::Point)
+    }
+
+    const SMALL: f64 = 1.0;
+    const BIG: f64 = 10.0;
+
+    #[test]
+    fn the_wheel_is_off_by_default() {
+        assert!(!WheelSteps::default().is_on());
+        let mut field = FieldWheel::new();
+        assert_eq!(field.step(WheelSteps::Off, [notch(1.0)], SMALL, BIG), None);
+    }
+
+    #[test]
+    fn a_notch_steps_whatever_its_size_and_the_sign_says_which_way() {
+        let mut field = FieldWheel::new();
+        assert_eq!(
+            field.step(WheelSteps::On, [notch(0.2)], SMALL, BIG),
+            Some(SMALL)
+        );
+        assert_eq!(
+            field.step(WheelSteps::On, [notch(5.0)], SMALL, BIG),
+            Some(SMALL),
+            "a notch is a notch"
+        );
+        assert_eq!(
+            field.step(WheelSteps::On, [notch(-5.0)], SMALL, BIG),
+            Some(-SMALL),
+            "down takes away"
+        );
+    }
+
+    #[test]
+    fn shift_takes_the_big_step() {
+        let mut field = FieldWheel::new();
+        let shifted = Wheel {
+            precision: Precision::Big,
+            ..notch(1.0)
+        };
+        let by = field
+            .step(WheelSteps::On, [shifted], SMALL, BIG)
+            .expect("Shift steps");
+        assert_eq!(by, BIG);
+        assert!(by > SMALL);
+    }
+
+    #[test]
+    fn a_trackpad_carries_points_until_a_whole_notch() {
+        let mut field = FieldWheel::new();
+        let almost = POINTS_PER_STEP - 1.0;
+        assert_eq!(
+            field.step(WheelSteps::On, [points(almost)], SMALL, BIG),
+            None,
+            "not enough yet"
+        );
+        assert_eq!(
+            field.step(WheelSteps::On, [points(1.0)], SMALL, BIG),
+            Some(SMALL),
+            "the carried points made the notch"
+        );
+        assert_eq!(
+            field.step(WheelSteps::On, [points(POINTS_PER_STEP * 2.0)], SMALL, BIG),
+            Some(2.0 * SMALL)
+        );
+    }
+
+    #[test]
+    fn a_scroll_while_off_carries_nothing() {
+        let mut field = FieldWheel::new();
+        let half = POINTS_PER_STEP / 2.0;
+        assert_eq!(
+            field.step(WheelSteps::Off, [points(half)], SMALL, BIG),
+            None
+        );
+        assert_eq!(
+            field.step(WheelSteps::On, [points(half)], SMALL, BIG),
+            None,
+            "the scroll made while off was dropped"
+        );
+        assert_eq!(
+            field.step(WheelSteps::On, [points(half)], SMALL, BIG),
+            Some(SMALL)
+        );
+    }
+
+    #[test]
+    fn each_field_carries_its_own_points() {
+        let mut width = FieldWheel::new();
+        let mut height = FieldWheel::new();
+        let half = POINTS_PER_STEP / 2.0;
+        assert_eq!(width.step(WheelSteps::On, [points(half)], SMALL, BIG), None);
+        assert_eq!(
+            height.step(WheelSteps::On, [points(half)], SMALL, BIG),
+            None,
+            "another field shared the points"
+        );
+        assert_eq!(
+            width.step(WheelSteps::On, [points(half)], SMALL, BIG),
+            Some(SMALL)
+        );
+    }
+
+    #[test]
+    fn a_frames_events_add_up() {
+        let mut field = FieldWheel::new();
+        assert_eq!(
+            field.step(WheelSteps::On, [notch(1.0), notch(1.0)], SMALL, BIG),
+            Some(2.0 * SMALL)
+        );
+        assert_eq!(
+            field.step(WheelSteps::On, [notch(1.0), notch(-1.0)], SMALL, BIG),
+            None,
+            "a notch each way cancels"
+        );
+    }
+
+    #[test]
+    fn a_sideways_wheel_uses_the_horizontal_delta() {
+        let unit = WheelUnit::Notch;
+        let precision = Precision::Small;
+        assert_eq!(Wheel::new(1.0, 2.0, unit, precision).delta, 2.0);
+        assert_eq!(
+            Wheel::new(1.0, 0.0, unit, precision).delta,
+            1.0,
+            "Shift turns a wheel sideways on some systems"
+        );
+    }
+}
