@@ -1868,3 +1868,45 @@ fn draw(p: &mut P, icon: Icon) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every icon draws something, and its body is a fragment of the SVG document.
+    #[test]
+    fn every_icon_has_body_data() {
+        for &icon in Icon::ALL {
+            let body = icon.svg_body();
+            assert!(!body.trim().is_empty(), "{icon:?} has body data");
+            assert!(
+                body.contains("<path") || body.contains("<rect") || body.contains("<circle"),
+                "{icon:?} draws at least one element: {body}"
+            );
+            let document = icon.svg_document();
+            assert!(
+                document.starts_with("<svg") && document.ends_with("</svg>"),
+                "{icon:?} is a document"
+            );
+            assert!(document.contains(&body), "{icon:?} embeds its body");
+        }
+    }
+
+    /// Names are unique and round-trip through `from_name`.
+    #[test]
+    fn names_round_trip() {
+        let mut seen = std::collections::HashSet::new();
+        for &icon in Icon::ALL {
+            assert!(seen.insert(icon.name()), "{} is unique", icon.name());
+            assert_eq!(Icon::from_name(icon.name()), Some(icon));
+        }
+        assert_eq!(seen.len(), Icon::ALL.len());
+        assert_eq!(Icon::from_name("NotAnIcon"), None);
+    }
+
+    /// One drawn icon's element builds.
+    #[test]
+    fn a_drawn_icon_builds_an_element() {
+        let _element = icon(Icon::Move, NATIVE_SIZE, gpui::hsla(0.0, 0.0, 0.0, 1.0)).into_element();
+    }
+}
