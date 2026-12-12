@@ -67,6 +67,9 @@ use crate::engine::inspector_model as model;
 use crate::engine::panel_a11y::{
     self as panel_a11y, A11yAction, A11yHost, A11yModel, A11yPanelState,
 };
+use crate::engine::panel_arrange::{
+    self as panel_arrange, ArrangeAction, ArrangeHost, ArrangeModel, ArrangePanelState,
+};
 use crate::engine::panel_assets::{
     self as panel_assets, AssetsAction, AssetsHost, AssetsModel, AssetsPanelState,
 };
@@ -152,7 +155,7 @@ const NO_STROKE: &str = "No stroke to be wide";
 ///
 /// Fixed rather than growable, so a section's slot can be baked into the click
 /// closure that toggles it.
-pub const SECTION_COUNT: usize = 11;
+pub const SECTION_COUNT: usize = 12;
 
 /// A collapsible section, addressed by a slot.
 ///
@@ -176,6 +179,8 @@ impl SectionSlot {
     pub const ASSETS: Self = Self(8);
     pub const A11Y: Self = Self(9);
     pub const SCALE: Self = Self(10);
+    /// The Arrange section: alignment, order, distribution and booleans.
+    pub const ARRANGE: Self = Self(11);
 
     fn index(self) -> usize {
         self.0
@@ -1384,6 +1389,8 @@ pub struct Inspector {
     devmode_state: Rc<RefCell<DevPanelState>>,
     /// The Accessibility section's state: what is being typed into the name.
     a11y_state: Rc<RefCell<A11yPanelState>>,
+    /// The Arrange section's state: which of its menus is open.
+    arrange_state: Rc<RefCell<ArrangePanelState>>,
     /// The Prototype tab's own state: which menu is open, what is being typed
     /// into it, and which interaction's editor is open.
     prototyping_state: Rc<RefCell<ProtoPanelState>>,
@@ -1441,6 +1448,7 @@ impl Inspector {
             devmode_state: Rc::new(RefCell::new(DevPanelState::new())),
             comments_state: Rc::new(RefCell::new(CommentsPanelState::new())),
             a11y_state: Rc::new(RefCell::new(A11yPanelState::default())),
+            arrange_state: Rc::new(RefCell::new(ArrangePanelState::default())),
             assets_state: Rc::new(RefCell::new(AssetsPanelState::default())),
             typography_state: Rc::new(RefCell::new(TypographyPanelState::default())),
             color_state: Rc::new(RefCell::new(ColorPickerState::default())),
@@ -1545,6 +1553,7 @@ impl Inspector {
             || self.assets_state.borrow().is_busy()
             || self.devmode_state.borrow().is_busy()
             || self.a11y_state.borrow().is_busy()
+            || self.arrange_state.borrow().is_busy()
             // The Variables section's field and the Prototype tab's. They are
             // text buffers like any other, and the ladder has to know.
             || self.variables_state.borrow().is_busy()
@@ -1655,6 +1664,11 @@ impl Inspector {
         }
         let a11y_cancelled = self.a11y_state.borrow_mut().cancel();
         if a11y_cancelled {
+            cx.notify();
+            return true;
+        }
+        let arrange_cancelled = self.arrange_state.borrow_mut().cancel();
+        if arrange_cancelled {
             cx.notify();
             return true;
         }
@@ -2002,6 +2016,27 @@ impl Inspector {
             Some(panel) => panel.into_any_element(),
             None => empty_note("No effects yet.").into_any_element(),
         }
+    }
+
+    /// The Arrange section: alignment, order, distribution and booleans.
+    fn arrange_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(engine) = self.engine.clone() else {
+            return empty_note("No selection").into_any_element();
+        };
+        let model: ArrangeModel = engine.read(cx).with_session(|session| {
+            let Ok(doc) = session.doc() else {
+                return ArrangeModel::default();
+            };
+            panel_arrange::selected_arrange(doc, &session.selection())
+        });
+        let state = self.arrange_state.clone();
+        panel_arrange::section(&model, &state, cx).into_any_element()
+    }
+
+    /// Run an arrange change through the engine.
+    fn run_arrange_action(&mut self, action: ArrangeAction, cx: &mut Context<Self>) {
+        let (command, params) = action.command();
+        self.run(&command, params, cx);
     }
 
     /// The export section: the selected layer's export settings.
@@ -2606,6 +2641,13 @@ impl ColorHost for Inspector {
     }
 }
 
+impl ArrangeHost for Inspector {
+    /// Run an arrange change through the engine.
+    fn run_arrange_action(&mut self, action: ArrangeAction, cx: &mut Context<Self>) {
+        Inspector::run_arrange_action(self, action, cx);
+    }
+}
+
 impl ExportHost for Inspector {
     /// Run an export change through the engine.
     fn run_export_action(&mut self, action: ExportAction, cx: &mut Context<Self>) {
@@ -2814,6 +2856,12 @@ impl Inspector {
                         cx,
                     ))
                     .child(self.inspector_section(
+                        "Arrange",
+                        SectionSlot::ARRANGE,
+                        self.arrange_section(cx),
+                        cx,
+                    ))
+                    .child(self.inspector_section(
                         "Typography",
                         SectionSlot::TYPOGRAPHY,
                         typography,
@@ -2872,6 +2920,12 @@ impl Inspector {
                         "Appearance",
                         SectionSlot::APPEARANCE,
                         self.appearance_fields(selected, cx),
+                        cx,
+                    ))
+                    .child(self.inspector_section(
+                        "Arrange",
+                        SectionSlot::ARRANGE,
+                        self.arrange_section(cx),
                         cx,
                     ));
                 // Typography is offered when any selected object has text: a
@@ -4372,6 +4426,7 @@ mod tests {
             SectionSlot::ASSETS,
             SectionSlot::A11Y,
             SectionSlot::SCALE,
+            SectionSlot::ARRANGE,
         ];
         assert_eq!(slots.len(), SECTION_COUNT, "every slot is accounted for");
         for (index, slot) in slots.iter().enumerate() {
