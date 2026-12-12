@@ -18,10 +18,32 @@
 //! (and the ratio it holds while dragging), and the handle being dragged. The
 //! canvas owns it through the bar, so a drag on the canvas and the buttons on
 //! the bar agree on one ratio.
+//!
+//! # The drawing
+//!
+//! [`CropBar::element`] draws the bar under the image: one button per preset,
+//! then the two actions. Each button has a debug selector (`crop-ratio-16-9`,
+//! `crop-fit`, ...) so a window test can find it.
+//!
+//! # What is not here
+//!
+//! The egui bar's zoom slider is not ported: this slice has the ratio buttons
+//! and two actions, one of which resets the zoom to 1. Leaving crop mode is the
+//! canvas's, not a command, so there is no Done button here.
+
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use figcraft_doc::NodeId;
 use figcraft_engine::cmd::image::CROP_ZOOM_MAX;
+use figcraft_engine::Session;
+use gpui::{
+    div, px, rgb, AnyElement, Bounds, Div, Hsla, InteractiveElement, IntoElement,
+    ParentElement, Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled,
+};
 use serde_json::{json, Value};
+
+use crate::theme;
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -33,6 +55,21 @@ const MIN_SIDE: f64 = 0.01;
 
 /// A comparison slack for page-space geometry.
 const EPS: f64 = 1e-9;
+
+/// The gap between the image and the bar, and between the bar's cells.
+const GAP: f32 = 6.0;
+
+/// The bar's padding.
+const PAD: f32 = 6.0;
+
+/// The height of one cell.
+const CELL_H: f32 = 22.0;
+
+/// The corner radius of the bar and its cells.
+const RADIUS: f32 = 6.0;
+
+/// The size of a cell's label.
+const FONT: f32 = 11.0;
 
 // ---------------------------------------------------------------------------
 // Aspect presets
@@ -543,4 +580,171 @@ pub fn zoom_params(id: NodeId, index: usize, zoom: f64) -> Value {
 /// The params sizing layer `id` to the whole image of fill `index`.
 pub fn fit_params(id: NodeId, index: usize) -> Value {
     json!({ "ids": [id], "index": index })
+}
+
+/// Run an engine command. There is no other write path.
+fn run(session: &Rc<RefCell<Session>>, id: &str, params: Value) {
+    let mut session = session.borrow_mut();
+    if let Err(error) = session.execute(id, &params) {
+        eprintln!("spool_engine_command_failed id={id} error={error}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+/// A theme colour as GPUI sees it.
+fn colour(token: u32) -> Hsla {
+    Hsla::from(rgb(token))
+}
+
+/// The crop bar under an image.
+pub struct CropBar {
+    /// The engine, shared with the canvas.
+    session: Rc<RefCell<Session>>,
+    /// The preset and drag the bar remembers.
+    state: Rc<RefCell<CropState>>,
+}
+
+impl CropBar {
+    /// The bar with a state of its own.
+    pub fn new(session: Rc<RefCell<Session>>) -> Self {
+        Self::with_state(session, Rc::new(RefCell::new(CropState::default())))
+    }
+
+    /// The bar with a state the canvas already owns, so a drag on the canvas
+    /// and the bar agree on the ratio.
+    pub fn with_state(session: Rc<RefCell<Session>>, state: Rc<RefCell<CropState>>) -> Self {
+        Self { session, state }
+    }
+
+    /// The bar's state, for a canvas that owns it.
+    pub fn state(&self) -> Rc<RefCell<CropState>> {
+        Rc::clone(&self.state)
+    }
+
+    /// The bar under the image at `at` (the image's bounds on screen), editing
+    /// fill `index` of layer `id`.
+    pub fn element(
+        self,
+        at: Bounds<Pixels>,
+        model: &CropModel,
+        id: NodeId,
+        index: usize,
+    ) -> AnyElement {
+        let chosen = self.state.borrow().aspect;
+        let original = model.original_ratio();
+        let mut bar = div()
+            .id("crop-bar")
+            .debug_selector(|| "crop-bar".to_string())
+            .absolute()
+            .left(at.origin.x)
+            .top(at.origin.y + at.size.height + px(GAP))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(GAP))
+            .p(px(PAD))
+            .rounded(px(RADIUS))
+            .bg(colour(theme::SURFACE_RAISED))
+            .border_1()
+            .border_color(colour(theme::BORDER));
+        for aspect in Aspect::ALL {
+            bar = bar.child(ratio_button(
+                Rc::clone(&self.session),
+                Rc::clone(&self.state),
+                id,
+                index,
+                aspect,
+                aspect == chosen,
+                original,
+            ));
+        }
+        bar = bar.child(divider());
+        bar = bar.child(action_button(
+            Rc::clone(&self.session),
+            "crop-fit",
+            "Resize to fit",
+            "image.resizeToFit",
+            fit_params(id, index),
+        ));
+        bar = bar.child(action_button(
+            Rc::clone(&self.session),
+            "crop-zoom-reset",
+            "Reset zoom",
+            "image.cropZoom",
+            zoom_params(id, index, 1.0),
+        ));
+        bar.into_any_element()
+    }
+}
+
+/// One cell of the bar: a label that reacts to the pointer.
+fn cell(key: &'static str, label: &'static str) -> Stateful<Div> {
+    div()
+        .id(SharedString::from(key))
+        .debug_selector(move || key.to_string())
+        .h(px(CELL_H))
+        .px(px(6.0))
+        .rounded(px(RADIUS))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .text_size(px(FONT))
+        .text_color(colour(theme::TEXT_SECONDARY))
+        .hover(|style| style.bg(colour(theme::SURFACE_HOVER)))
+        .child(label)
+}
+
+/// A ratio preset: clicking it holds its ratio and, unless it is Free, crops
+/// the fill to it.
+fn ratio_button(
+    session: Rc<RefCell<Session>>,
+    state: Rc<RefCell<CropState>>,
+    id: NodeId,
+    index: usize,
+    aspect: Aspect,
+    chosen: bool,
+    original: f64,
+) -> Stateful<Div> {
+    let button = cell(aspect.key(), aspect.label());
+    let button = if chosen {
+        button
+            .bg(colour(theme::ACCENT_WASH))
+            .text_color(colour(theme::ACCENT))
+    } else {
+        button
+    };
+    button.on_click(move |_event, window, _cx| {
+        state.borrow_mut().choose(aspect, original);
+        if let Some(params) = ratio_params(id, index, aspect) {
+            run(&session, "image.cropRatio", params);
+        }
+        window.refresh();
+    })
+}
+
+/// A cell that runs one engine command when clicked.
+fn action_button(
+    session: Rc<RefCell<Session>>,
+    key: &'static str,
+    label: &'static str,
+    command: &'static str,
+    params: Value,
+) -> Stateful<Div> {
+    cell(key, label).on_click(move |_event, window, _cx| {
+        run(&session, command, params.clone());
+        window.refresh();
+    })
+}
+
+/// A divider between the presets and the actions.
+fn divider() -> AnyElement {
+    div()
+        .w(px(1.0))
+        .h(px(16.0))
+        .bg(colour(theme::BORDER))
+        .into_any_element()
 }
