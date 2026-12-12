@@ -851,3 +851,828 @@ fn label<'a>(menu: bool, id: &str, english: &'a str) -> Cow<'a, str> {
         None => Cow::Borrowed(english),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::{
+        current, current_code, decimal_in, decimal_plural, fill, find, languages, local_numbers,
+        local_numbers_in, lookup, menu_item, plural, plural_one, resolve, right_to_left, set, tr,
+        tr_noop, trf, trn, trn_decimal, try_tr, writes_right_to_left, Decimal, Forms, Lang, Plural,
+        Text, LANGS,
+    };
+
+    fn english() -> &'static Lang {
+        LANGS
+            .first()
+            .filter(|l| l.code == "en")
+            .expect("the English catalog is first")
+    }
+
+    fn at(code: &str) -> usize {
+        LANGS
+            .iter()
+            .position(|l| l.code == code)
+            .unwrap_or_else(|| panic!("{code}: no catalog"))
+    }
+
+    fn placeholders(s: &str) -> BTreeSet<&str> {
+        s.split('{')
+            .skip(1)
+            .filter_map(|p| p.split_once('}').map(|(name, _)| name))
+            .collect()
+    }
+
+    fn forms(t: &Text) -> Vec<&'static str> {
+        match t {
+            Text::Plain(s) => vec![s],
+            Text::Plural(Forms {
+                one,
+                few,
+                many,
+                other,
+            }) => one
+                .iter()
+                .chain(few)
+                .chain(many)
+                .copied()
+                .chain([*other])
+                .collect(),
+        }
+    }
+
+    /// A row is a key and a two-word entry, not an entry with room for four strings.
+    #[test]
+    fn a_catalog_row_is_four_words() {
+        assert_eq!(
+            std::mem::size_of::<Text>(),
+            2 * std::mem::size_of::<usize>()
+        );
+        assert_eq!(
+            std::mem::size_of::<(&str, Text)>(),
+            4 * std::mem::size_of::<usize>()
+        );
+    }
+
+    #[test]
+    fn english_text_is_its_key_except_plurals() {
+        for (k, t) in english().ui() {
+            if let Text::Plain(s) = t {
+                // "Fill|sizing": the same English as "Fill", translated apart (a context after `|`).
+                assert_eq!(
+                    k.split('|').next(),
+                    Some(*s),
+                    "an English entry differs from its key (the key is the English text)"
+                );
+            }
+        }
+        assert!(
+            english().commands().is_empty() && english().menu().is_empty(),
+            "English command labels come from the engine"
+        );
+    }
+
+    #[test]
+    fn catalogs_have_known_keys_and_matching_placeholders() {
+        let en = english();
+        for lang in LANGS {
+            assert!(!lang.name.is_empty(), "{}: name is missing", lang.code);
+            for (k, t) in lang.ui() {
+                let src =
+                    find(en.ui(), k).unwrap_or_else(|| panic!("{}: unknown key {k:?}", lang.code));
+                let want = placeholders(forms(src).last().unwrap());
+                for (i, form) in forms(t).iter().enumerate() {
+                    let got = placeholders(form);
+                    // A "one" form may spell the count out ("una capa").
+                    let ok = if matches!(t, Text::Plural(Forms { one: Some(_), .. })) && i == 0 {
+                        got.is_subset(&want)
+                    } else {
+                        got == want
+                    };
+                    assert!(
+                        ok,
+                        "{}: {k:?} has placeholders {got:?}, English has {want:?}",
+                        lang.code
+                    );
+                }
+                assert_eq!(
+                    matches!(t, Text::Plural(_)),
+                    matches!(src, Text::Plural(_)),
+                    "{}: {k:?} plural or not as in English",
+                    lang.code
+                );
+            }
+        }
+    }
+
+    /// Every language resolves a known key: its own entry, else the one it overlays, else English.
+    #[test]
+    fn a_known_key_reads_in_every_language() {
+        for (i, lang) in LANGS.iter().enumerate() {
+            let found = super::chain(i)
+                .find_map(|l| find(l.ui(), "Canvas"))
+                .unwrap_or_else(|| panic!("{}: Canvas", lang.code));
+            let want = find(lang.ui(), "Canvas")
+                .unwrap_or_else(|| find(english().ui(), "Canvas").unwrap());
+            assert!(std::ptr::eq(found, want), "{}", lang.code);
+        }
+        // Every catalog row reads back in its own language.
+        for (i, lang) in LANGS.iter().enumerate() {
+            for (k, t) in lang.ui() {
+                assert!(
+                    matches!(lookup(i, k), Some(x) if std::ptr::eq(x, t)),
+                    "{}: {k:?}",
+                    lang.code
+                );
+            }
+        }
+        assert_eq!(languages().first().map(|l| l.code), Some("en"));
+    }
+
+    #[test]
+    fn lookups_fall_back_to_english_and_fill_placeholders() {
+        assert_eq!(
+            fill("Delete {name}?", &[("name", &"Frame {1}")]),
+            "Delete Frame {1}?"
+        );
+        assert_eq!(fill("{a} and {b", &[("a", &1)]), "1 and {b");
+        assert!(lookup(0, "no such key").is_none());
+        assert_eq!(resolve("system", Some("es_ES.UTF-8")), resolve("es", None));
+        assert_eq!(resolve("system", None), 0);
+        assert_eq!(resolve("xx-YY", None), 0);
+        let es = resolve("es", None);
+        assert_ne!(es, 0, "Spanish is baked in");
+        // A key Spanish lacks reads English; Spanish entries read Spanish.
+        let (k, t) = LANGS[es].ui().first().unwrap();
+        assert!(matches!(lookup(es, k), Some(x) if std::ptr::eq(x, t)));
+        assert_eq!(tr_noop("A key"), "A key");
+        assert_eq!(menu_item("edit.undo", "Undo"), "Undo");
+        assert_eq!(super::command("edit.undo", "Undo…"), "Undo…");
+    }
+
+    #[test]
+    fn system_languages_pick_the_first_one_with_a_catalog() {
+        let code = |pref: &str, system: Option<&str>| LANGS[resolve(pref, system)].code;
+        assert_eq!(code("system", Some("fr-CA")), "fr");
+        assert_eq!(code("system", Some("de_CH.UTF-8")), "de");
+        assert_eq!(code("system", Some("cs_CZ.UTF-8")), "cs");
+        assert_eq!(code("system", Some("cs-CZ,en-US")), "cs");
+        assert_eq!(code("cs", None), "cs");
+        assert_eq!(code("system", Some("pt-BR")), "pt-BR");
+        assert_eq!(code("system", Some("tr_TR.UTF-8")), "tr");
+        assert_eq!(code("system", Some("id_ID.UTF-8")), "id");
+        assert_eq!(code("system", Some("vi_VN.UTF-8")), "vi");
+        // Portugal's Portuguese and a bare "pt" read the Brazilian catalog.
+        assert_eq!(code("system", Some("pt-PT")), "pt-BR");
+        assert_eq!(code("pt", None), "pt-BR");
+        // An OS list: the first language there is a catalog for (English counts). Marathi has no
+        // catalog.
+        assert_eq!(code("system", Some("mr-IN,de-DE,en-US")), "de");
+        assert_eq!(code("system", Some("mr-IN, en-US,fr-FR")), "en");
+        assert_eq!(code("system", Some("mr,da")), "en");
+        assert_eq!(code("system", Some("mr,sv")), "sv");
+        assert_eq!(
+            code("fr", Some("de-DE")),
+            "fr",
+            "a chosen language beats the system's"
+        );
+    }
+
+    #[test]
+    fn italian_is_picked_for_italian_locales() {
+        let code = |pref: &str, system: Option<&str>| LANGS[resolve(pref, system)].code;
+        for tag in ["it", "it-IT", "it-CH", "it_IT.UTF-8"] {
+            assert_eq!(code("system", Some(tag)), "it", "{tag}");
+        }
+        let it = at("it");
+        assert_eq!(LANGS[it].name, "Italiano");
+        assert!(LANGS[it].draft);
+        assert!(!plural_one(it, 0) && plural_one(it, 1) && !plural_one(it, 2));
+    }
+
+    #[test]
+    fn hindi_is_picked_for_hindi_locales() {
+        let code = |pref: &str, system: Option<&str>| LANGS[resolve(pref, system)].code;
+        for tag in ["hi", "hi-IN", "hi_IN.UTF-8", "hi-Deva-IN"] {
+            assert_eq!(code("system", Some(tag)), "hi", "{tag}");
+        }
+        assert_eq!(code("hi", None), "hi", "pref.language hi");
+        let hi = at("hi");
+        assert_eq!(LANGS[hi].name, "हिन्दी");
+        assert!(LANGS[hi].draft);
+        // CLDR: 0 and 1 take "one" in Hindi.
+        assert!(
+            plural_one(hi, 0) && plural_one(hi, 1) && !plural_one(hi, 2) && !plural_one(hi, 11)
+        );
+    }
+
+    #[test]
+    fn swedish_is_picked_for_swedish_locales() {
+        let code = |pref: &str, system: Option<&str>| LANGS[resolve(pref, system)].code;
+        for tag in ["sv", "sv-SE", "sv-FI", "sv_SE.UTF-8"] {
+            assert_eq!(code("system", Some(tag)), "sv", "{tag}");
+        }
+        let sv = at("sv");
+        assert!(!plural_one(sv, 0) && plural_one(sv, 1) && !plural_one(sv, 2));
+    }
+
+    #[test]
+    fn bosnian_tags_and_integer_plurals() {
+        let code = |pref: &str, system: Option<&str>| LANGS[resolve(pref, system)].code;
+        for tag in ["bs", "bs-BA", "bs-Latn-BA", "bs_BA.UTF-8"] {
+            assert_eq!(code("system", Some(tag)), "bs", "{tag}");
+        }
+        let bs = at("bs");
+        assert_eq!(LANGS[bs].name, "Bosanski");
+        assert!(LANGS[bs].draft);
+        for n in [1, 21, 31, 101, 1001] {
+            assert_eq!(plural("bs", n), Plural::One, "{n}");
+        }
+        for n in [2, 3, 4, 22, 24, 102] {
+            assert_eq!(plural("bs", n), Plural::Few, "{n}");
+        }
+        for n in [0, 5, 11, 12, 14, 20, 111, 112] {
+            assert_eq!(plural("bs", n), Plural::Other, "{n}");
+        }
+        // "one" covers 21 and 31 too, so every form keeps the count.
+        for (key, text) in LANGS[bs].ui() {
+            if let Text::Plural(Forms {
+                one, few, other, ..
+            }) = text
+            {
+                for form in [*one, *few, Some(*other)].into_iter().flatten() {
+                    assert!(form.contains("{n}"), "{key}: {form}");
+                }
+            }
+        }
+        let layers = [1, 3, 5, 21].map(|n| fill(super::counted(bs, "{n} layers", n), &[("n", &n)]));
+        assert_eq!(layers, ["1 sloj", "3 sloja", "5 slojeva", "21 sloj"]);
+    }
+
+    #[test]
+    fn latin_american_spanish_overlays_spanish() {
+        let code = |pref: &str, system: Option<&str>| LANGS[resolve(pref, system)].code;
+        for tag in [
+            "es-419",
+            "es-MX",
+            "es-AR",
+            "es_CO.UTF-8",
+            "es-US",
+            "es-Latn-MX",
+        ] {
+            assert_eq!(code("system", Some(tag)), "es-419", "{tag}");
+        }
+        for tag in ["es", "es-ES", "es_ES.UTF-8", "es-GQ"] {
+            assert_eq!(code("system", Some(tag)), "es", "{tag}");
+        }
+        let es = at("es");
+        let la = at("es-419");
+        assert_eq!(LANGS[la].parent, es);
+        assert!(es < la, "the picker lists Español first");
+        // Its own wording, else Spanish's, else English's.
+        for (k, _) in LANGS[es]
+            .ui()
+            .iter()
+            .filter(|(k, _)| find(LANGS[la].ui(), k).is_none())
+        {
+            assert!(
+                lookup(la, k).is_some_and(|t| std::ptr::eq(t, find(LANGS[es].ui(), k).unwrap())),
+                "{k:?}"
+            );
+        }
+        let undo = |i: usize| {
+            super::chain(i)
+                .find_map(|l| find(l.commands(), "edit.undo"))
+                .map(forms)
+        };
+        assert_eq!(undo(la), undo(es), "command labels fall back too");
+        // An overlay lists only what differs from the catalog under it.
+        for lang in LANGS.iter().filter(|l| l.parent != 0) {
+            let under = &LANGS[lang.parent];
+            for (table, base) in [
+                (lang.ui(), under.ui()),
+                (lang.commands(), under.commands()),
+                (lang.menu(), under.menu()),
+            ] {
+                for (k, t) in table {
+                    let same = find(base, k).is_some_and(|b| forms(b) == forms(t));
+                    assert!(!same, "{}: {k:?} reads as in {}", lang.code, under.code);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn french_and_portuguese_count_zero_as_singular() {
+        let one = |code: &str, n: usize| plural_one(at(code), n);
+        for code in ["fr", "pt-BR"] {
+            assert!(one(code, 0) && one(code, 1) && !one(code, 2), "{code}");
+        }
+        for code in ["en", "es", "de", "cs", "pl"] {
+            for n in [0, 1, 2, 3, 4, 5, 21] {
+                assert_eq!(one(code, n), n == 1, "{code}: {n}");
+            }
+        }
+    }
+
+    #[test]
+    fn japanese_korean_chinese_and_vietnamese_have_no_plural_forms() {
+        let code = |pref: &str, system: Option<&str>| LANGS[resolve(pref, system)].code;
+        assert_eq!(code("system", Some("ja-JP")), "ja");
+        assert_eq!(code("system", Some("ko_KR.UTF-8")), "ko");
+        assert_eq!(code("system", Some("vi-VN")), "vi");
+        assert_eq!(code("system", Some("ja,en-US")), "ja");
+        assert_eq!(LANGS[resolve("vi", None)].name, "Tiếng Việt");
+        assert!(LANGS[resolve("vi", None)].draft);
+        for code in ["ja", "ko", "th", "zh-Hans", "zh-Hant", "vi"] {
+            let lang = at(code);
+            assert!(
+                !plural_one(lang, 0) && !plural_one(lang, 1) && !plural_one(lang, 2),
+                "{code}"
+            );
+            let ones: Vec<_> = LANGS[lang]
+                .ui()
+                .iter()
+                .filter(|(_, t)| matches!(t, Text::Plural(Forms { one: Some(_), .. })))
+                .map(|(k, _)| k)
+                .collect();
+            assert!(
+                ones.is_empty(),
+                "{code}: plural entries give only `other`: {ones:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn georgian_is_picked_for_georgian_locales() {
+        let code = |pref: &str, system: Option<&str>| LANGS[resolve(pref, system)].code;
+        for tag in ["ka", "ka-GE", "ka_GE.UTF-8"] {
+            assert_eq!(code("system", Some(tag)), "ka", "{tag}");
+        }
+    }
+
+    #[test]
+    fn arabic_tags_and_count_neutral_forms() {
+        let ar = at("ar");
+        assert_eq!(LANGS[ar].name, "العربية");
+        for tag in ["ar", "ar-SA", "ar_EG.UTF-8", "ar_AE@arabic"] {
+            assert_eq!(resolve("system", Some(tag)), ar, "{tag}");
+            assert_eq!(resolve(tag, None), ar, "{tag}");
+        }
+        let counts = [0, 1, 2, 3, 10, 11, 99, 100, 102, 103, 111, 200, 1000];
+        for (key, text) in LANGS[ar].ui() {
+            if let Text::Plural(Forms {
+                one,
+                few,
+                many,
+                other,
+            }) = text
+            {
+                assert!(
+                    one.is_none() && few.is_none() && many.is_none(),
+                    "{key}: count-neutral wording uses only other"
+                );
+                for n in counts {
+                    assert_eq!(super::counted(ar, key, n), *other, "{key}, {n}");
+                    assert!(fill(other, &[("n", &n)]).contains(&n.to_string()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn right_to_left_languages_mirror_the_window() {
+        for code in ["ar", "ar-SA", "AR", "he", "he-IL", "fa", "ur", "ckb", "yi"] {
+            assert!(writes_right_to_left(code), "{code}");
+        }
+        for code in ["en", "", "es-419", "zh-Hans", "tr", "ru", "arn", "hey"] {
+            assert!(!writes_right_to_left(code), "{code}");
+        }
+        // Every catalog that mirrors is one of them, and the Arabic and Hebrew ones do.
+        assert!(LANGS
+            .iter()
+            .any(|l| l.code == "ar" && writes_right_to_left(l.code)));
+        assert!(LANGS
+            .iter()
+            .any(|l| l.code == "he" && writes_right_to_left(l.code)));
+        assert!(
+            !writes_right_to_left(LANGS[0].code),
+            "English reads left to right"
+        );
+    }
+
+    #[test]
+    fn hebrew_tags_and_plurals() {
+        let he = at("he");
+        assert_eq!(LANGS[he].name, "עברית");
+        for tag in ["he", "he-IL", "he_IL.UTF-8", "iw", "iw-IL", "iw_IL.UTF-8"] {
+            assert_eq!(resolve(tag, None), he, "{tag}");
+            assert_eq!(resolve("system", Some(tag)), he, "{tag}");
+        }
+        assert!(
+            !plural_one(he, 0) && plural_one(he, 1) && !plural_one(he, 2) && !plural_one(he, 5)
+        );
+        let singular = fill(super::counted(he, "{n} layers", 1), &[("n", &1)]);
+        let dual = fill(super::counted(he, "{n} layers", 2), &[("n", &2)]);
+        assert_eq!(singular, "1 שכבה");
+        assert_eq!(dual, "2 שכבות");
+    }
+
+    #[test]
+    fn chinese_tags_pick_simplified_or_traditional() {
+        let code = |pref: &str, system: Option<&str>| LANGS[resolve(pref, system)].code;
+        for tag in [
+            "zh-CN",
+            "zh_CN.UTF-8",
+            "zh-SG",
+            "zh-Hans",
+            "zh-Hans-CN",
+            "zh-Hans-HK",
+            "zh",
+        ] {
+            assert_eq!(code("system", Some(tag)), "zh-Hans", "{tag}");
+        }
+        // Taiwan, Hong Kong, Macau and Hant read Traditional Chinese, never Simplified.
+        for tag in [
+            "zh-TW",
+            "zh-HK",
+            "zh-MO",
+            "zh-Hant",
+            "zh-Hant-TW",
+            "zh_TW.UTF-8",
+            "zh-Hant-HK",
+        ] {
+            assert_eq!(code("system", Some(tag)), "zh-Hant", "{tag}");
+            assert_eq!(code(tag, None), "zh-Hant", "{tag}");
+        }
+        // An explicit Hans still reads Simplified, whatever the region.
+        assert_eq!(code("system", Some("zh-Hans-TW")), "zh-Hans");
+        assert_eq!(code("system", Some("zh-TW,ja-JP")), "zh-Hant");
+        assert_eq!(code("system", Some("ja-JP,zh-TW")), "ja");
+    }
+
+    #[test]
+    fn traditional_chinese_is_a_draft_in_the_taiwan_design_terms() {
+        let zh = at("zh-Hant");
+        assert_eq!(LANGS[zh].name, "繁體中文（台灣）");
+        assert!(
+            LANGS[zh].draft,
+            "a machine-drafted catalog stays a draft until a native speaker reviews it"
+        );
+        // Spot checks for the Taiwan design terms the catalog is written in.
+        assert!(matches!(lookup(zh, "Canvas"), Some(Text::Plain("畫布"))));
+        assert!(matches!(lookup(zh, "Layers"), Some(Text::Plain("圖層"))));
+        assert!(matches!(lookup(zh, "Frame"), Some(Text::Plain("框架"))));
+        assert!(matches!(lookup(zh, "Component"), Some(Text::Plain("元件"))));
+        assert!(matches!(
+            lookup(zh, "Constraints"),
+            Some(Text::Plain("約束"))
+        ));
+        assert!(matches!(lookup(zh, "Fill"), Some(Text::Plain("填色"))));
+        assert!(matches!(lookup(zh, "Stroke"), Some(Text::Plain("邊框"))));
+        assert!(matches!(lookup(zh, "Export"), Some(Text::Plain("匯出"))));
+        assert!(matches!(lookup(zh, "Version"), Some(Text::Plain("版本"))));
+        assert!(matches!(lookup(zh, "Prototype"), Some(Text::Plain("原型"))));
+    }
+
+    #[test]
+    fn czech_integer_plurals() {
+        assert_eq!(plural("cs", 1), Plural::One);
+        for n in [2, 3, 4] {
+            assert_eq!(plural("cs", n), Plural::Few, "{n}");
+        }
+        for n in [0, 5, 11, 12, 21, 22, 100, 1_000_000] {
+            assert_eq!(plural("cs", n), Plural::Other, "{n}");
+        }
+    }
+
+    #[test]
+    fn russian_language_tags_and_integer_plurals() {
+        let ru = at("ru");
+        for tag in ["ru", "ru-RU", "ru_RU.UTF-8", "RU", "ru-BY", "ru-Cyrl-RU"] {
+            assert_eq!(resolve(tag, None), ru, "{tag}");
+            assert_eq!(resolve("system", Some(tag)), ru, "{tag}");
+        }
+        assert_eq!(resolve("system", Some("mr,ru-RU,en-US")), ru);
+        for n in [1, 21, 31, 101, 1_001] {
+            assert_eq!(plural("ru", n), Plural::One, "{n}");
+        }
+        for n in [2, 3, 4, 22, 23, 24, 102, 104, 1_002] {
+            assert_eq!(plural("ru", n), Plural::Few, "{n}");
+        }
+        for n in [
+            0, 5, 10, 11, 12, 13, 14, 19, 20, 25, 100, 111, 112, 114, 1_000_000,
+        ] {
+            assert_eq!(plural("ru", n), Plural::Many, "{n}");
+        }
+    }
+
+    #[test]
+    fn polish_integer_plurals() {
+        assert_eq!(plural("pl", 1), Plural::One);
+        for n in [2, 3, 4, 22, 23, 24, 102, 104, 1_002] {
+            assert_eq!(plural("pl", n), Plural::Few, "{n}");
+        }
+        for n in [
+            0, 5, 10, 11, 12, 13, 14, 19, 20, 21, 25, 31, 100, 101, 111, 112, 114, 1_000_000,
+        ] {
+            assert_eq!(plural("pl", n), Plural::Many, "{n}");
+        }
+    }
+
+    #[test]
+    fn french_spanish_and_portuguese_take_many_for_whole_millions() {
+        for code in ["fr", "es", "es-419", "pt-BR"] {
+            // Whole millions past the 32-bit range too (a `usize` count on the web).
+            for n in [
+                1_000_000,
+                2_000_000,
+                7_000_000,
+                1_000_000_000,
+                5_000_000_000,
+                1_000_000_000_000,
+            ] {
+                assert_eq!(plural(code, n), Plural::Many, "{code}: {n}");
+                assert_eq!(decimal_plural(code, n, 0, 0), Plural::Many, "{code}: {n}");
+                assert_eq!(
+                    Decimal::new(n as f64, 1).plural(code),
+                    Plural::Many,
+                    "{code}: {n}"
+                );
+            }
+            for n in [
+                2,
+                5,
+                999_999,
+                1_000_001,
+                1_500_000,
+                2_000_001,
+                5_000_000_001,
+            ] {
+                assert_eq!(plural(code, n), Plural::Other, "{code}: {n}");
+                assert_eq!(
+                    Decimal::new(n as f64, 1).plural(code),
+                    Plural::Other,
+                    "{code}: {n}"
+                );
+            }
+            // 1,000,000.5 has a fraction: not `many`.
+            assert_ne!(
+                decimal_plural(code, 1_000_000, 1, 5),
+                Plural::Many,
+                "{code}"
+            );
+        }
+        for code in ["fr", "pt-BR"] {
+            assert_eq!(plural(code, 0), Plural::One, "{code}");
+            assert_eq!(plural(code, 1), Plural::One, "{code}");
+        }
+        assert_eq!(plural("es", 0), Plural::Other);
+        assert_eq!(plural("es", 1), Plural::One);
+        // Their catalogs translate every English plural with a `many` form, and 1,000,000 picks it.
+        let english_plurals: Vec<_> = LANGS[0]
+            .ui()
+            .iter()
+            .filter(|(_, t)| matches!(t, Text::Plural(_)))
+            .map(|(k, _)| *k)
+            .collect();
+        assert!(!english_plurals.is_empty());
+        for code in ["fr", "es", "pt-BR"] {
+            for key in &english_plurals {
+                let many = match find(LANGS[at(code)].ui(), key) {
+                    Some(Text::Plural(Forms {
+                        many: Some(many), ..
+                    })) => *many,
+                    _ => panic!("{code}: {key:?} has no plural entry with a `many` form"),
+                };
+                assert_eq!(
+                    super::counted(at(code), key, 1_000_000),
+                    many,
+                    "{code}: {key}"
+                );
+            }
+        }
+        let layers = |code: &str| {
+            [0, 1, 2, 1_000_000, 1_000_001].map(|n| super::counted(at(code), "{n} layers", n))
+        };
+        assert_eq!(
+            layers("fr"),
+            [
+                "{n} calque",
+                "{n} calque",
+                "{n} calques",
+                "{n} de calques",
+                "{n} calques"
+            ]
+        );
+        assert_eq!(
+            layers("es"),
+            [
+                "{n} capas",
+                "{n} capa",
+                "{n} capas",
+                "{n} de capas",
+                "{n} capas"
+            ]
+        );
+        assert_eq!(layers("es-419"), layers("es"));
+        assert_eq!(
+            layers("pt-BR"),
+            [
+                "{n} camada",
+                "{n} camada",
+                "{n} camadas",
+                "{n} de camadas",
+                "{n} camadas"
+            ]
+        );
+        // An entry without `many` reads `other`, as Czech's does.
+        let cs = at("cs");
+        let other = |key: &str| match find(LANGS[cs].ui(), key) {
+            Some(Text::Plural(Forms {
+                many: None, other, ..
+            })) => *other,
+            _ => panic!("{key}: a Czech plural without `many`"),
+        };
+        assert_eq!(
+            super::counted_by(cs, "{n} layers", |_| Plural::Many),
+            other("{n} layers")
+        );
+    }
+
+    #[test]
+    fn plural_fallback_uses_the_language_of_its_catalog() {
+        // A plural es-419 doesn't overlay reads Spanish's entry under Spanish's rule.
+        let es = at("es");
+        let la = at("es-419");
+        for n in [1, 21] {
+            assert_eq!(
+                super::counted(la, "{n} layers", n),
+                super::counted(es, "{n} layers", n),
+                "{n}"
+            );
+        }
+        // Unsupported optional categories use other; existing one/other languages are unchanged.
+        for code in ["en", "es", "de"] {
+            for n in [0, 2, 11, 21, 1_000_001] {
+                assert_eq!(plural(code, n), Plural::Other, "{code}: {n}");
+            }
+            assert_eq!(plural(code, 1), Plural::One, "{code}");
+        }
+        for code in ["en", "de"] {
+            assert_eq!(plural(code, 1_000_000), Plural::Other, "{code}");
+        }
+        assert_eq!(super::counted(0, "{n} layers", 21), "{n} layers");
+        assert_eq!(super::counted(0, "unknown {n}", 21), "unknown {n}");
+    }
+
+    #[test]
+    fn decimal_counts_are_written_with_their_cldr_operands() {
+        let d = |n: f64, decimals: usize| {
+            let d = Decimal::new(n, decimals);
+            (d.text, d.operands)
+        };
+        assert_eq!(d(1.5, 1), ("1.5".into(), Some((1, 1, 5))));
+        assert_eq!(d(1.25, 2), ("1.25".into(), Some((1, 2, 25))));
+        assert_eq!(d(1.04, 2), ("1.04".into(), Some((1, 2, 4))));
+        // Trailing zeros are dropped: a whole count is written as an integer.
+        assert_eq!(d(30.0, 1), ("30".into(), Some((30, 0, 0))));
+        assert_eq!(d(1.50, 2), ("1.5".into(), Some((1, 1, 5))));
+        assert_eq!(d(0.04, 1), ("0".into(), Some((0, 0, 0))));
+        assert_eq!(d(-0.04, 1), ("0".into(), Some((0, 0, 0))));
+        assert_eq!(d(-2.5, 1), ("-2.5".into(), Some((2, 1, 5))));
+        assert_eq!(d(2.0, 0), ("2".into(), Some((2, 0, 0))));
+        assert_eq!(d(1e30, 1).1, Some((u64::MAX, 0, 0)));
+        assert_eq!(d(f64::NAN, 1).1, None);
+        assert_eq!(Decimal::new(f64::INFINITY, 1).plural("ru"), Plural::Other);
+        // The UI language's separator, as `trn_decimal` writes `{n}`.
+        assert_eq!(local_numbers_in(&Decimal::new(1.5, 1).text, "ru"), "1,5");
+        assert_eq!(local_numbers_in(&Decimal::new(1.5, 1).text, "en"), "1.5");
+    }
+
+    /// CLDR's category for each catalog language at 0.5, 1.1, 1.5, 2.3 and 1.12.
+    fn decimal_rule(code: &str) -> Option<[Plural; 5]> {
+        use Plural::{Few, Many, One, Other};
+        Some(match code {
+            "cs" => [Many, Many, Many, Many, Many],
+            "bs" => [Other, One, Other, Few, Other],
+            "fr" | "pt-BR" => [One, One, One, Other, One],
+            "hi" | "bn" | "he" => [One, Other, Other, Other, Other],
+            "en" | "de" | "es" | "es-419" | "it" | "nl" | "sv" | "fi" | "tr" | "ka" | "ta"
+            | "ar" | "id" | "ru" | "pl" | "ja" | "ko" | "th" | "vi" | "zh-Hans" | "zh-Hant" => {
+                [Other, Other, Other, Other, Other]
+            }
+            _ => return None,
+        })
+    }
+
+    #[test]
+    fn every_catalog_language_has_its_decimal_plural_rule() {
+        let counts = [(0.5, 1), (1.1, 1), (1.5, 1), (2.3, 1), (1.12, 2)];
+        for lang in LANGS {
+            let want = decimal_rule(lang.code).unwrap_or_else(|| {
+                panic!(
+                    "{}: add its CLDR decimal rule to `decimal_plural` and this test",
+                    lang.code
+                )
+            });
+            for ((n, decimals), want) in counts.into_iter().zip(want) {
+                assert_eq!(
+                    Decimal::new(n, decimals).plural(lang.code),
+                    want,
+                    "{}: {n}",
+                    lang.code
+                );
+            }
+        }
+        // Bosnian reads the fraction digits like an integer: 0.21 one, 0.22 few, 0.11 and 0.12 other.
+        for (f, want) in [
+            (21, Plural::One),
+            (22, Plural::Few),
+            (11, Plural::Other),
+            (12, Plural::Other),
+            (14, Plural::Other),
+        ] {
+            assert_eq!(decimal_plural("bs", 0, 2, f), want, "0.{f}");
+        }
+    }
+
+    #[test]
+    fn decimal_counts_without_a_fraction_keep_the_integer_rule() {
+        for lang in LANGS {
+            for n in (0..=200).chain([1_000, 1_000_000]) {
+                assert_eq!(
+                    decimal_plural(lang.code, n, 0, 0),
+                    plural(lang.code, n),
+                    "{}: {n}",
+                    lang.code
+                );
+                assert_eq!(
+                    Decimal::new(n as f64, 1).plural(lang.code),
+                    plural(lang.code, n),
+                    "{}: {n}",
+                    lang.code
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn decimal_counts_pick_the_catalog_form() {
+        let key = "{n} layers";
+        let pick =
+            |code: &str, n: f64| super::counted_by(at(code), key, |c| Decimal::new(n, 1).plural(c));
+        assert!(pick("en", 1.5).ends_with("{n} layers"));
+        assert!(pick("en", 1.0).ends_with("{n} layer"));
+        assert!(pick("fr", 1.5).ends_with("{n} calque"));
+        assert!(pick("fr", 2.5).ends_with("{n} calques"));
+        // Czech decimals read `many`; its catalog has no `many`, so `other` shows.
+        assert!(pick("cs", 1.5).ends_with("{n} vrstev"));
+        assert!(pick("cs", 5.0).ends_with("{n} vrstev"));
+    }
+
+    #[test]
+    fn decimal_counts_are_filled_in_the_languages_separator() {
+        let key = "{n} layers";
+        assert_eq!(decimal_in(at("en"), key, 1.5, 1, &[]), "1.5 layers");
+        assert_eq!(decimal_in(at("en"), key, 30.0, 1, &[]), "30 layers");
+        assert_eq!(decimal_in(at("fr"), key, 1.5, 1, &[]), "1,5 calque");
+        assert_eq!(decimal_in(at("cs"), key, 2.25, 2, &[]), "2,25 vrstev");
+        assert_eq!(
+            decimal_in(at("en"), "{n} of {total}", 0.5, 1, &[("total", &2)]),
+            "0.5 of 2"
+        );
+    }
+
+    /// The language switch, an unknown key's fallback and the current-language helpers. The only
+    /// test that touches the global `CURRENT`, so nothing else races it.
+    #[test]
+    fn the_language_switches_and_unknown_keys_read_themselves() {
+        set("es", None);
+        assert_eq!(current_code(), "es");
+        assert_eq!(current().map(|l| l.code), Some("es"));
+        assert_eq!(tr("Delete {name}"), "Eliminar {name}");
+        assert_eq!(
+            trf("Delete {name}", &[("name", &"Frame")]),
+            "Eliminar Frame"
+        );
+        assert_eq!(trn("{n} layers", 2, &[]), "2 capas");
+        assert_eq!(trn_decimal("{n} layers", 1.5, 1, &[]), "1,5 capas");
+        assert_eq!(local_numbers("1.5"), "1,5");
+        assert_eq!(tr("no such key"), "no such key");
+        assert_eq!(try_tr("no such key"), None);
+        assert!(!right_to_left());
+        set("ar", None);
+        assert!(right_to_left());
+        set("system", Some("fr-CA"));
+        assert_eq!(current_code(), "fr");
+        // A key French lacks reads English.
+        assert_eq!(tr("Layers"), "Layers");
+        set("xx-YY", None);
+        assert_eq!(current_code(), "en");
+        assert_eq!(tr("Delete {name}"), "Delete {name}");
+        assert_eq!(trn("{n} layers", 1, &[]), "1 layer");
+        assert!(!right_to_left());
+    }
+}
