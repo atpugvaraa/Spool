@@ -887,6 +887,148 @@ impl TimeAxis {
     }
 }
 
+/// One easing the motion style menu offers for a selection.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StyleEntry {
+    /// The label shown for the entry.
+    pub name: &'static str,
+    /// The easing the entry applies.
+    pub ease: Ease,
+}
+
+/// What the motion style menu offers a selection: the presets in menu order, which of them the
+/// selection uses, and the name its Style row shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Styles {
+    entries: Vec<StyleEntry>,
+    /// Index in `entries` of the selection's easing, when it is exactly a preset.
+    current: Option<usize>,
+    /// Name of the selection's easing, for the dropdown label; `None` with no selection.
+    linked: Option<&'static str>,
+}
+
+impl Styles {
+    /// The entries the menu lists, in dropdown order.
+    pub fn entries(&self) -> &[StyleEntry] {
+        &self.entries
+    }
+
+    /// Index of the entry the selection uses, when its easing is exactly a preset.
+    pub fn current(&self) -> Option<usize> {
+        self.current
+    }
+
+    /// Name of the selection's easing, or `None` when nothing is selected.
+    pub fn linked(&self) -> Option<&'static str> {
+        self.linked
+    }
+
+    /// Whether the entry at `index` is the selection's, i.e. drawn checked.
+    pub fn is_checked(&self, index: usize) -> bool {
+        self.current == Some(index)
+    }
+
+    /// Whether the menu offers Detach: only when something is selected.
+    pub fn can_detach(&self) -> bool {
+        self.linked.is_some()
+    }
+
+    /// The command a menu pick runs; `None` for an out-of-range entry or a Detach with nothing
+    /// selected.
+    pub fn command(&self, pick: Pick) -> Option<MotionCommand> {
+        match pick {
+            Pick::Apply(index) => self
+                .entries
+                .get(index)
+                .map(|e| MotionCommand::SetEase(e.ease)),
+            Pick::Detach if self.can_detach() => Some(MotionCommand::Detach),
+            Pick::Detach => None,
+        }
+    }
+}
+
+/// What the motion style menu picked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    /// Apply the entry at this index.
+    Apply(usize),
+    /// Unlink the selection from its preset, keeping the curve.
+    Detach,
+}
+
+/// The command a motion style pick runs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MotionCommand {
+    /// Set the selection's easing to this curve.
+    SetEase(Ease),
+    /// Keep the curve but make it custom and editable.
+    Detach,
+}
+
+/// The styles the menu offers a selection whose easing is `ease`: the presets, in menu order,
+/// with the one the selection uses marked.
+pub fn styles(ease: Option<Ease>) -> Styles {
+    let entries: Vec<StyleEntry> = Ease::PRESETS
+        .iter()
+        .map(|&(name, ease)| StyleEntry { name, ease })
+        .collect();
+    let current = ease.and_then(|e| entries.iter().position(|entry| entry.ease == e));
+    let linked = ease.map(|e| e.name());
+    Styles {
+        entries,
+        current,
+        linked,
+    }
+}
+
+/// A style's name and family in words, for the screen reader.
+pub fn summary(ease: Ease) -> String {
+    let family = match ease.family() {
+        EaseFamily::Hold => "hold",
+        EaseFamily::Curve => "curve",
+        EaseFamily::Spring => "spring",
+    };
+    format!("{} · {family}", ease.name())
+}
+
+/// The motion style menu's open state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StyleMenu {
+    open: bool,
+}
+
+impl StyleMenu {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn open(&mut self) {
+        self.open = true;
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+    }
+
+    pub fn toggle(&mut self) {
+        self.open = !self.open;
+    }
+
+    /// Picks a row: a pick that runs a command closes the menu, and the command is returned for
+    /// the caller to run.
+    pub fn pick(&mut self, styles: &Styles, pick: Pick) -> Option<MotionCommand> {
+        let command = styles.command(pick);
+        if command.is_some() {
+            self.close();
+        }
+        command
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
