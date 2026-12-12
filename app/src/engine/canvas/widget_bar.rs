@@ -28,10 +28,19 @@
 //! [`WidgetBarLayer`] is an absolute layer inside the canvas: a panel with a border and a shadow,
 //! the items laid out left to right with a divider between each two.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use figcraft_doc::{Document, NodeId};
+use figcraft_engine::Session;
 use figcraft_engine::widgets::{MenuItem, MenuKind, menu_of};
-use gpui::{Point as GPoint, point};
+use gpui::{
+    AnyElement, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
+    Point as GPoint, SharedString, Styled, TextRun, Window, div, point, px, rgb, rgba,
+};
 use serde_json::{Value, json};
+
+use crate::theme;
 
 // ---------------------------------------------------------------------------
 // Geometry
@@ -39,6 +48,9 @@ use serde_json::{Value, json};
 
 /// The bar's height.
 pub const HEIGHT: f32 = 40.0;
+
+/// A text button's height.
+const CELL: f32 = 28.0;
 
 /// A colour swatch's size.
 const SWATCH: f32 = 20.0;
@@ -113,7 +125,7 @@ pub fn target(doc: &Document, selection: &[NodeId], gate: Gate) -> Option<Target
 ///
 /// A colour item is its swatches; a text item is its label, measured by `measure`, and its
 /// padding.
-pub fn width(item: &MenuItem, measure: &dyn Fn(&str) -> f32) -> f32 {
+pub fn width(item: &MenuItem, mut measure: impl FnMut(&str) -> f32) -> f32 {
     match item.kind {
         MenuKind::Color => item.options.len() as f32 * (SWATCH + GAP),
         _ => measure(&item.label) + PAD * 2.0 + GAP,
@@ -121,8 +133,8 @@ pub fn width(item: &MenuItem, measure: &dyn Fn(&str) -> f32) -> f32 {
 }
 
 /// Every item's width, in order.
-pub fn widths(menu: &[MenuItem], measure: &dyn Fn(&str) -> f32) -> Vec<f32> {
-    menu.iter().map(|m| width(m, measure)).collect()
+pub fn widths(menu: &[MenuItem], mut measure: impl FnMut(&str) -> f32) -> Vec<f32> {
+    menu.iter().map(|m| width(m, &mut measure)).collect()
 }
 
 /// The bar's size: the padding, the items, a divider between each two, and 4 points of slack.
@@ -212,4 +224,258 @@ pub fn colour(item: &MenuItem, hex: &str) -> Option<Value> {
 /// `widget.menu`'s params.
 pub fn params(widget: NodeId, item: &str, value: Value) -> Value {
     json!({ "id": widget, "item": item, "value": value })
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+/// The width of an 11 point semibold label, measured in the window's text system.
+fn measure(window: &mut Window, text: &str) -> f32 {
+    let mut font = window.text_style().font();
+    font.weight = FontWeight::SEMIBOLD;
+    let run = TextRun {
+        len: text.len(),
+        font,
+        color: Hsla::from(rgb(theme::TEXT)),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window.text_system().shape_line(
+        SharedString::from(text.to_owned()),
+        px(11.0),
+        &[run],
+        None,
+    );
+    f32::from(line.width())
+}
+
+/// What the bar draws, read from the session in one go.
+struct Read {
+    /// The selected widget and its menu.
+    target: Target,
+    /// The selection's rectangle, in canvas coordinates.
+    selection: Area,
+    /// The canvas.
+    canvas: Area,
+}
+
+/// The session's state, read once. `None` when the bar does not show.
+fn read(session: &Rc<RefCell<Session>>) -> Option<Read> {
+    let session = session.borrow();
+    let ds = session.ds().ok()?;
+    let gate = Gate {
+        busy: session.tool.busy(),
+        read_only: session.active_read_only().is_some(),
+        editing: ds.text_edit.is_some() || ds.vector_edit.is_some(),
+    };
+    let target = target(&ds.doc, &ds.selection, gate)?;
+    let bounds = ds.doc.world_bounds(target.widget)?;
+    let at = |x: f64, y: f64| {
+        let (x, y) = ds.view.page_to_screen(x, y);
+        point(x as f32, y as f32)
+    };
+    Some(Read {
+        selection: Area::new(at(bounds.x0, bounds.y0), at(bounds.x1, bounds.y1)),
+        canvas: Area::new(point(0.0, 0.0), point(ds.view.vw as f32, ds.view.vh as f32)),
+        target,
+    })
+}
+
+/// The widget bar layer: the bar floating over the selected widget.
+pub struct WidgetBarLayer {
+    /// The engine, shared with the canvas.
+    session: Rc<RefCell<Session>>,
+}
+
+impl WidgetBarLayer {
+    /// A layer over the canvas, reading the one session.
+    pub fn new(session: Rc<RefCell<Session>>) -> Self {
+        Self { session }
+    }
+
+    /// The layer's element: the bar, when there is one to show.
+    pub fn element(self, window: &mut Window) -> impl IntoElement {
+        match read(&self.session) {
+            Some(read) if read.selection.intersects(read.canvas) => self.bar(window, read),
+            _ => div(),
+        }
+    }
+
+    /// The bar: a shadow, the panel, and its items.
+    fn bar(&self, window: &mut Window, read: Read) -> Div {
+        let item_widths = widths(&read.target.menu, |label| measure(window, label));
+        let bar_size = size(&item_widths);
+        let at = place(read.selection, bar_size, read.canvas);
+        let session = Rc::clone(&self.session);
+        let widget = read.target.widget;
+        let mut items: Vec<AnyElement> = Vec::new();
+        for (i, (item, w)) in read.target.menu.iter().zip(&item_widths).enumerate() {
+            if i > 0 {
+                items.push(divider());
+            }
+            items.push(match item.kind {
+                MenuKind::Color => swatches(widget, item, *w, &session),
+                _ => button(widget, item, *w, &session),
+            });
+        }
+        div()
+            .absolute()
+            .left(px(at.x))
+            .top(px(at.y))
+            .w(px(bar_size.0))
+            .h(px(bar_size.1))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(-2.0))
+                    .top(px(1.0))
+                    .w(px(bar_size.0 + 4.0))
+                    .h(px(bar_size.1 + 2.0))
+                    .rounded(px(8.0))
+                    .bg(rgba(0x00000012)),
+            )
+            .child(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .px(px(PAD))
+                    .bg(rgb(theme::SURFACE_RAISED))
+                    .border_1()
+                    .border_color(rgb(theme::BORDER))
+                    .rounded(px(6.0))
+                    .children(items),
+            )
+    }
+}
+
+/// The line between two items.
+fn divider() -> AnyElement {
+    div()
+        .w(px(DIVIDER))
+        .h(px(16.0))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(div().w(px(1.0)).h(px(16.0)).bg(rgb(theme::BORDER)))
+        .into_any_element()
+}
+
+/// A text item: an action or a toggle, drawn as a button.
+fn button(
+    widget: NodeId,
+    item: &MenuItem,
+    width: f32,
+    session: &Rc<RefCell<Session>>,
+) -> AnyElement {
+    let on = item.kind == MenuKind::Toggle && item.checked;
+    let value = command(item);
+    let session = Rc::clone(session);
+    let name = item.item.clone();
+    let label = item.label.clone();
+    div()
+        .h(px(CELL))
+        .w(px(width - GAP))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(5.0))
+        .cursor_pointer()
+        .when(on, |button| button.bg(rgb(theme::ACCENT)))
+        .when(!on, |button| {
+            button.hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        })
+        .on_click(move |_event, _window, _cx| {
+            if let Some(value) = value.clone() {
+                run(&session, widget, &name, value);
+            }
+        })
+        .child(
+            div()
+                .text_size(px(11.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(if on { theme::WINDOW } else { theme::TEXT }))
+                .child(SharedString::from(label)),
+        )
+        .into_any_element()
+}
+
+/// A colour item: one swatch per option, the current one ringed.
+fn swatches(
+    widget: NodeId,
+    item: &MenuItem,
+    width: f32,
+    session: &Rc<RefCell<Session>>,
+) -> AnyElement {
+    let mut row = div()
+        .h(px(CELL))
+        .w(px(width))
+        .flex_none()
+        .flex()
+        .items_center();
+    for hex in &item.options {
+        let on = item.value.as_deref() == Some(hex.as_str());
+        let value = colour(item, hex);
+        let session = Rc::clone(session);
+        let name = item.item.clone();
+        let hex = hex.clone();
+        let swatch = div().w(px(SWATCH)).h(px(SWATCH)).rounded(px(5.0));
+        let swatch = match hex_colour(&hex) {
+            Some(ink) => swatch.bg(ink),
+            None => swatch,
+        };
+        row = row.child(
+            div()
+                .w(px(SWATCH + GAP))
+                .h(px(CELL))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.0))
+                .cursor_pointer()
+                .when(on, |ring| ring.border_1().border_color(rgb(theme::TEXT)))
+                .when(!on, |ring| {
+                    ring.hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                })
+                .on_click(move |_event, _window, _cx| {
+                    if let Some(value) = value.clone() {
+                        run(&session, widget, &name, value);
+                    }
+                })
+                .child(swatch),
+        );
+    }
+    row.into_any_element()
+}
+
+/// A CSS hex colour: `#rgb`, `#rrggbb` or `#rrggbbaa`.
+fn hex_colour(hex: &str) -> Option<Hsla> {
+    let hex = hex.strip_prefix('#').unwrap_or(hex);
+    let expanded: String = match hex.len() {
+        3 => hex.chars().flat_map(|c| [c, c]).collect(),
+        _ => hex.to_owned(),
+    };
+    let bytes = expanded.as_bytes();
+    if !bytes.is_ascii() || (bytes.len() != 6 && bytes.len() != 8) {
+        return None;
+    }
+    let byte = |i: usize| u8::from_str_radix(&expanded[i..i + 2], 16).ok();
+    let (r, g, b) = (byte(0)?, byte(2)?, byte(4)?);
+    let a = if bytes.len() == 8 { byte(6)? } else { 255 };
+    Some(Hsla::from(rgba(
+        u32::from(r) << 24 | u32::from(g) << 16 | u32::from(b) << 8 | u32::from(a),
+    )))
+}
+
+/// Run an engine command. There is no other write path.
+fn run(session: &Rc<RefCell<Session>>, widget: NodeId, item: &str, value: Value) {
+    let mut session = session.borrow_mut();
+    if let Err(error) = session.execute("widget.menu", &params(widget, item, value)) {
+        eprintln!("spool_engine_command_failed id=widget.menu error={error}");
+    }
 }
