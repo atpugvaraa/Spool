@@ -105,17 +105,21 @@ pub fn request(id: &str, params: Value) -> UiRequest {
             params,
         };
     };
+    request_static(static_id, params)
+}
+
+/// Sort an id that is already `&'static str` into the kind of thing it is.
+///
+/// The same resolution as [`request`] without the catalog lookup: the palette's ids come from the
+/// engine's own command table, and most of them are not menu rows, so looking them up in [`MENU`]
+/// would call a registered command unknown. A menu click still goes through [`request`] and keeps
+/// resolving against the catalog.
+pub fn request_static(id: &'static str, params: Value) -> UiRequest {
     if is_ui_command(id) {
-        return UiRequest::Shell {
-            id: static_id,
-            params,
-        };
+        return UiRequest::Shell { id, params };
     }
     if find_command(id).is_some() {
-        return UiRequest::Execute {
-            id: static_id,
-            params,
-        };
+        return UiRequest::Execute { id, params };
     }
     UiRequest::Unknown {
         id: id.to_string(),
@@ -177,7 +181,20 @@ impl Outcome {
 /// not have — which is a hole in the catalog, and is [`Outcome::Deferred`] with
 /// [`UiRequest::Unknown`] rather than a silent no-op.
 pub fn invoke(session: &mut Session, id: &str, params: &Value) -> Outcome {
-    match request(id, params.clone()) {
+    dispatch(session, request(id, params.clone()))
+}
+
+/// Run an id that is already `&'static str`, without the catalog lookup.
+///
+/// [`invoke`] for callers whose id came from the engine's registry rather than a menu row: the
+/// palette offers every registered command, and only some of them appear in [`MENU`].
+pub fn invoke_static(session: &mut Session, id: &'static str, params: &Value) -> Outcome {
+    dispatch(session, request_static(id, params.clone()))
+}
+
+/// Carry out a resolved request.
+fn dispatch(session: &mut Session, request: UiRequest) -> Outcome {
+    match request {
         UiRequest::Execute { id, params } => match session.execute(id, &params) {
             Ok(value) => Outcome::Ran(value),
             Err(error) => Outcome::Refused {

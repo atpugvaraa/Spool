@@ -115,9 +115,11 @@ pub fn filter(query: &str) -> Vec<Entry> {
 /// Run a palette entry.
 ///
 /// The same resolution a menu click goes through, so a command cannot behave differently
-/// depending on which surface it was chosen from.
+/// depending on which surface it was chosen from. The entry's id is the engine's own `&'static str`
+/// (or the catalog's, for a UI-only id), so it skips the menu-catalog lookup that would call a
+/// registered command without a menu row unknown.
 pub fn invoke(session: &mut Session, entry: &Entry, params: Value) -> Outcome {
-    menus::invoke(session, entry.id, &params)
+    menus::invoke_static(session, entry.id, &params)
 }
 
 #[cfg(test)]
@@ -288,6 +290,21 @@ mod tests {
                 .deferred()
                 .is_some_and(|r| r.id() == "file.open" && !r.is_engine()),
             "`file.open` should go to the shell, got {outcome:?}"
+        );
+    }
+
+    #[test]
+    fn a_registry_command_without_a_menu_row_still_runs() {
+        // `view.get` is a registered engine command that no menu lists. The palette used to route
+        // it through the menu catalog, which answered `Unknown`, so choosing it did nothing.
+        assert!(figcraft_engine::find_command("view.get").is_some());
+        assert!(!MENU.iter().any(|m| m.id == "view.get"));
+        let mut session = Session::new();
+        let entry = entries().into_iter().find(|e| e.id == "view.get").unwrap();
+        let ran = invoke(&mut session, &entry, Value::Object(Default::default()));
+        assert!(
+            ran.ran(),
+            "a registry-only command should reach the engine, got {ran:?}"
         );
     }
 
