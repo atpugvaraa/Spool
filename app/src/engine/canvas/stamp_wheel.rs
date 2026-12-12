@@ -1087,3 +1087,346 @@ fn paint(
     painter.bursts(&ds.view, viewport, bounds, &ds.emotes, ds.page);
 }
 
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::sync::Arc;
+
+    use figcraft_doc::{BoardItem, Document};
+    use gpui::size;
+
+    /// A board document with a page, and the camera at its origin in a
+    /// 1200x900 window.
+    fn board_session() -> Rc<RefCell<Session>> {
+        let mut session = Session::new();
+        session
+            .execute("file.newBoard", &json!({}))
+            .expect("a board");
+        let session = Rc::new(RefCell::new(session));
+        set_view(&session);
+        session
+    }
+
+    /// A design file with a page, and the same camera.
+    fn design_session() -> Rc<RefCell<Session>> {
+        let doc = Document::new("Project");
+        let session = Rc::new(RefCell::new(Session::with_document(doc)));
+        set_view(&session);
+        session
+    }
+
+    fn set_view(session: &Rc<RefCell<Session>>) {
+        let mut session = session.borrow_mut();
+        let ds = session.ds_mut().expect("a document");
+        ds.view.vw = 1200.0;
+        ds.view.vh = 900.0;
+        ds.view.cx = 0.0;
+        ds.view.cy = 0.0;
+        ds.view.zoom = 1.0;
+    }
+
+    /// The layer's bounds: the whole 1200x900 window.
+    fn viewport() -> Viewport {
+        Viewport::new(Bounds::new(
+            point(px(0.0), px(0.0)),
+            size(px(1200.0), px(900.0)),
+        ))
+    }
+
+    /// A wheel open at the window's middle, with the state to drive it.
+    fn open_wheel(session: &Session) -> WheelState {
+        let mut state = WheelState {
+            viewport: viewport(),
+            ..Default::default()
+        };
+        assert!(
+            state.open(session, point(600.0, 450.0), true, Instant::now()),
+            "the wheel opens on a document"
+        );
+        state
+    }
+
+    fn up(points: f32) -> GPoint<f32> {
+        point(600.0, 450.0 - points)
+    }
+
+    // --- the model ---------------------------------------------------------
+
+    #[test]
+    fn the_segments_lie_on_their_rings() {
+        assert_eq!(
+            slot_at(point(0.0, 0.0), Rings::Board),
+            None,
+            "the middle cancels"
+        );
+        assert_eq!(
+            slot_at(point(0.0, -100.0), Rings::Board),
+            Some(0),
+            "the stamps go round the outside, the first at the top"
+        );
+        assert_eq!(
+            slot_at(point(0.0, -400.0), Rings::Board),
+            Some(0),
+            "past the edge still picks the stamp that way"
+        );
+        assert_eq!(
+            slot_at(point(0.0, -50.0), Rings::Board),
+            Some(Stamp::ALL.len()),
+            "the emotes go round the inside"
+        );
+        let right = slot_at(point(100.0, 0.0), Rings::Board).expect("a segment");
+        assert!(
+            right > 0 && right < Stamp::ALL.len(),
+            "clockwise from the top"
+        );
+        // A design file's wheel is the emotes alone: farther out is still the
+        // emote that way.
+        assert_eq!(slot_at(point(0.0, -50.0), Rings::Design), Some(0));
+        assert_eq!(slot_at(point(0.0, -400.0), Rings::Design), Some(0));
+        assert_eq!(
+            click_at(point(0.0, -100.0), Rings::Design),
+            None,
+            "past its edge a click picks nothing"
+        );
+    }
+
+    #[test]
+    fn a_board_has_the_stamps_and_the_emotes_and_a_design_file_the_emotes() {
+        assert_eq!(Rings::of(true), Rings::Board);
+        assert_eq!(Rings::of(false), Rings::Design);
+        assert_eq!(Rings::Board.count(), Stamp::ALL.len() + Emote::ALL.len());
+        assert_eq!(Rings::Design.count(), Emote::ALL.len());
+        assert!(slots(Rings::Board)
+            .take(Stamp::ALL.len())
+            .all(|s| matches!(s, Slot::Stamp(_))));
+        assert!(slots(Rings::Design).all(|s| matches!(s, Slot::Emote(_))));
+        assert_eq!(
+            angle_of(0, Rings::Board),
+            0.0,
+            "the first segment's middle is straight up"
+        );
+    }
+
+    #[test]
+    fn a_pointer_move_highlights_the_segment_under_it() {
+        let session = board_session();
+        let session = session.borrow();
+        let mut state = open_wheel(&session);
+        state.pointer_moved(point(600.0, 450.0));
+        assert_eq!(
+            state.wheel.and_then(|w| w.hi),
+            None,
+            "the first move only records the pointer: opening under it highlights nothing"
+        );
+        state.pointer_moved(up(100.0));
+        assert_eq!(
+            state.wheel.and_then(|w| w.hi),
+            Some(0),
+            "over the first stamp"
+        );
+        state.pointer_moved(point(600.0, 450.0));
+        assert_eq!(state.wheel.and_then(|w| w.hi), None, "back to the middle");
+    }
+
+    #[test]
+    fn the_keys_move_the_highlight_and_wrap() {
+        let session = board_session();
+        let session = session.borrow();
+        let mut state = open_wheel(&session);
+        assert_eq!(state.key_down("arrowright"), Some(Step::Stay));
+        assert_eq!(state.wheel.and_then(|w| w.hi), Some(0));
+        assert!(state.keyed());
+        state.key_down("arrowright");
+        assert_eq!(state.wheel.and_then(|w| w.hi), Some(1));
+        state.key_down("arrowleft");
+        state.key_down("arrowleft");
+        assert_eq!(
+            state.wheel.and_then(|w| w.hi),
+            Some(Rings::Board.count() - 1),
+            "left from the first wraps to the last"
+        );
+        assert_eq!(
+            state.key_down("enter"),
+            Some(Step::Pick(Some(Rings::Board.count() - 1)))
+        );
+        assert_eq!(state.key_down("escape"), Some(Step::Pick(None)));
+    }
+
+    #[test]
+    fn a_tap_leaves_the_wheel_open_and_a_hold_picks() {
+        let session = board_session();
+        let session = session.borrow();
+        let now = Instant::now();
+        let mut state = WheelState {
+            viewport: viewport(),
+            ..Default::default()
+        };
+        state.open(&session, point(600.0, 450.0), true, now);
+        assert_eq!(
+            state.release(now + Duration::from_millis(100)),
+            Some(Step::Stay),
+            "a quick tap with nothing picked leaves it open for a click"
+        );
+        // Held over a stamp: let go, it picks it.
+        state.open(&session, point(600.0, 450.0), true, now);
+        state.pointer_moved(point(600.0, 450.0));
+        state.pointer_moved(up(100.0));
+        assert_eq!(
+            state.release(now + Duration::from_secs(1)),
+            Some(Step::Pick(Some(0))),
+            "a hold let go picks what it is on"
+        );
+        // Held in the middle: let go, it cancels.
+        state.open(&session, point(600.0, 450.0), true, now);
+        assert_eq!(
+            state.release(now + Duration::from_secs(1)),
+            Some(Step::Pick(None))
+        );
+    }
+
+    #[test]
+    fn a_click_outside_the_wheel_cancels() {
+        let session = board_session();
+        let session = session.borrow();
+        let mut state = open_wheel(&session);
+        assert_eq!(
+            state.click(up(100.0)),
+            Some(Step::Pick(Some(0))),
+            "a click on a stamp picks it"
+        );
+        assert_eq!(
+            state.click(up(400.0)),
+            Some(Step::Pick(None)),
+            "past the edge a click cancels"
+        );
+        assert_eq!(
+            state.click(point(600.0, 450.0)),
+            Some(Step::Pick(None)),
+            "and so does the middle"
+        );
+    }
+
+    #[test]
+    fn switching_pages_closes_the_wheel() {
+        let session = board_session();
+        let state = {
+            let session = session.borrow();
+            let state = open_wheel(&session);
+            assert!(
+                !state.stale(&session),
+                "it is fresh on the page it opened on"
+            );
+            state
+        };
+        session
+            .borrow_mut()
+            .execute("page.add", &json!({}))
+            .expect("a second page");
+        assert!(
+            state.stale(&session.borrow()),
+            "the wheel belongs to the page it opened on"
+        );
+    }
+
+    // --- the commands ------------------------------------------------------
+
+    #[test]
+    fn a_stamp_is_placed_through_the_board_command() {
+        let session = board_session();
+        let steps = session
+            .borrow()
+            .ds()
+            .expect("a document")
+            .history
+            .undo
+            .len();
+        let placed = place(&mut session.borrow_mut(), 0, (100.0, 100.0), Rings::Board);
+        assert!(placed.is_some(), "board.stamp ran");
+        let session = session.borrow();
+        let ds = session.ds().expect("a document");
+        let stamps = ds
+            .doc
+            .nodes()
+            .filter(|n| matches!(n.board, Some(BoardItem::Stamp { .. })))
+            .count();
+        assert_eq!(stamps, 1, "the stamp is on the board");
+        assert_eq!(ds.history.undo.len(), steps + 1, "one undo step");
+    }
+
+    #[test]
+    fn an_emote_on_a_board_plays_without_an_undo_step() {
+        let session = board_session();
+        let (steps, doc) = {
+            let session = session.borrow();
+            let ds = session.ds().expect("a document");
+            (ds.history.undo.len(), ds.doc.clone())
+        };
+        let played = place(
+            &mut session.borrow_mut(),
+            Stamp::ALL.len(),
+            (50.0, 50.0),
+            Rings::Board,
+        );
+        assert!(played.is_some(), "board.emote ran");
+        let session = session.borrow();
+        let ds = session.ds().expect("a document");
+        assert_eq!(
+            ds.emotes.last().map(|b| b.emote),
+            Some(Emote::Heart),
+            "the first emote is the heart"
+        );
+        assert_eq!(ds.history.undo.len(), steps, "an emote is no edit");
+        assert!(
+            Arc::ptr_eq(&ds.doc, &doc),
+            "and it leaves the document alone"
+        );
+    }
+
+    #[test]
+    fn a_design_file_has_no_stamps_to_place() {
+        let session = design_session();
+        assert!(
+            slots(Rings::Design).all(|s| matches!(s, Slot::Emote(_))),
+            "a design file's wheel is the emotes alone"
+        );
+        place(&mut session.borrow_mut(), 0, (10.0, 10.0), Rings::Design);
+        let session = session.borrow();
+        let ds = session.ds().expect("a document");
+        assert!(
+            !ds.doc
+                .nodes()
+                .any(|n| matches!(n.board, Some(BoardItem::Stamp { .. }))),
+            "nothing was stamped"
+        );
+    }
+
+    #[test]
+    fn bursts_that_land_past_the_screen_are_skipped() {
+        let session = board_session();
+        let session = session.borrow();
+        let ds = session.ds().expect("a document");
+        let clip = viewport().bounds();
+        assert!(
+            burst_at(&ds.view, viewport(), clip, 100.0, 100.0).is_some(),
+            "one on the canvas shows"
+        );
+        for (x, y) in [
+            (1e300, 0.0),
+            (0.0, -1e300),
+            (f64::MAX, f64::MAX),
+            (1e7, 1e7),
+            (-1e6, 50.0),
+        ] {
+            assert_eq!(
+                burst_at(&ds.view, viewport(), clip, x, y),
+                None,
+                "({x}, {y}) shows nowhere on screen"
+            );
+        }
+    }
+}
