@@ -288,3 +288,169 @@ pub fn ui_font_size(family: &str, size: f32) -> f32 {
         size
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each script is found in text and tied to its UI language code.
+    #[test]
+    fn scripts_and_languages() {
+        assert_eq!(scripts("Frame 1"), 0);
+        assert_eq!(scripts("ボタン"), KANA);
+        assert_eq!(scripts("버튼"), HANGUL);
+        assert_eq!(scripts("按钮"), HAN);
+        assert_eq!(scripts("বাংলা"), BENGALI);
+        assert_eq!(scripts("หน้าแรก"), THAI);
+        assert_eq!(language("th"), THAI);
+        assert_eq!(scripts("日本語のレイヤー（1）"), KANA | HAN);
+        assert_eq!(language("ja"), KANA | HAN);
+        assert_eq!(language("ko"), HANGUL);
+        assert_eq!(language("zh-Hant"), HAN);
+        assert_eq!(language("zh-Hans"), HAN);
+        assert!(
+            traditional("zh-Hant")
+                && traditional("zh-TW")
+                && traditional("zh-HK")
+                && traditional("zh-MO")
+        );
+        assert!(traditional("zh-Hant-HK") && traditional("zh_TW.UTF-8"));
+        assert!(
+            !traditional("zh-Hans")
+                && !traditional("zh-CN")
+                && !traditional("zh-Hans-TW")
+                && !traditional("zh")
+                && !traditional("ja")
+        );
+        assert_eq!(language("bn"), BENGALI);
+        assert_eq!(language("fr"), 0);
+        assert!(
+            ["en", "es", "es-419", "fr", "de", "pt-BR", "tr", "id", "vi", "bs"]
+                .iter()
+                .all(|c| can_show(c))
+        );
+    }
+
+    /// The desktop finds a system face for every script, so every language is offered.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_desktop_offers_every_language() {
+        assert!(
+            can_show("ka") && can_show("ar") && can_show("he") && can_show("ta") && can_show("hi")
+        );
+    }
+
+    #[test]
+    fn the_web_offers_georgian_only_with_its_face() {
+        let face = figcraft_text::face_with_char('ა', &["Noto Sans Georgian"]).is_some();
+        assert_eq!(can_show_on_web("ka"), face);
+        assert_eq!(can_show_on_web("ka-GE"), face);
+        assert!(can_show_on_web("en") && can_show_on_web("tr"));
+    }
+
+    #[test]
+    fn the_web_offers_arabic_only_with_its_face() {
+        let face = figcraft_text::face_with_char('ع', &["Noto Sans Arabic"]).is_some();
+        assert_eq!(can_show_on_web("ar"), face);
+        assert_eq!(can_show_on_web("ar-SA"), face);
+    }
+
+    #[test]
+    fn the_web_offers_hebrew_only_with_its_face() {
+        let face = figcraft_text::face_with_char('א', &["Noto Sans Hebrew"]).is_some();
+        assert_eq!(can_show_on_web("he"), face);
+        assert_eq!(can_show_on_web("he-IL"), face);
+        assert_eq!(can_show_on_web("iw-IL"), face);
+    }
+
+    #[test]
+    fn the_web_offers_tamil_only_with_its_face() {
+        let face = figcraft_text::face_with_char('த', &["Noto Sans Tamil"]).is_some();
+        assert_eq!(can_show_on_web("ta"), face);
+        assert_eq!(can_show_on_web("ta-IN"), face);
+    }
+
+    #[test]
+    fn the_web_offers_hindi_only_with_its_face() {
+        let face = figcraft_text::face_with_char('ह', &["Noto Sans Devanagari"]).is_some();
+        assert_eq!(can_show_on_web("hi"), face);
+        assert_eq!(can_show_on_web("hi-IN"), face);
+    }
+
+    /// The UI language's script leads the fallback order; the others follow.
+    #[test]
+    fn the_ui_language_script_comes_first() {
+        let order = |need, ui| {
+            samples(need, ui, Han::Simplified)
+                .into_iter()
+                .map(|(c, _)| c)
+                .collect::<String>()
+        };
+        let first_face = |need, ui| {
+            samples(need, ui, Han::Simplified)
+                .first()
+                .and_then(|(_, f)| f.first())
+                .copied()
+        };
+        assert_eq!(order(KANA | HAN | HANGUL, 0), "あ漢한");
+        assert_eq!(
+            order(KANA | HAN | HANGUL | BENGALI, language("bn")),
+            "অあ漢한"
+        );
+        assert_eq!(order(KANA | HAN | HANGUL, KANA | HAN), "あ漢한");
+        assert_eq!(order(KANA | HAN | HANGUL, HANGUL), "한漢あ");
+        assert_eq!(order(HANGUL, 0), "한");
+        assert_eq!(order(THAI, 0), "ก");
+        assert_eq!(order(THAI | KANA, language("th")), "กあ");
+        // A Korean UI draws Hangul in a Korean face before the Thai or Bengali ones.
+        assert_eq!(
+            order(KANA | HAN | HANGUL | BENGALI | THAI, HANGUL),
+            "한漢あঅก"
+        );
+        // Han without kana outside a Japanese or Korean UI reads as Chinese.
+        assert_eq!(order(HAN, 0), "们");
+        assert_eq!(first_face(HAN, 0), Some("Noto Sans CJK SC"));
+        assert_eq!(first_face(HAN, HANGUL), Some("Malgun Gothic"));
+        // A Chinese UI draws Han in a Chinese face first, Japanese names in it too.
+        assert_eq!(order(KANA | HAN | HANGUL, HAN), "们あ한");
+        assert_eq!(order(KANA | HAN, language("zh-Hans")), "们あ");
+        assert!(["Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC"]
+            .iter()
+            .all(|f| samples(HAN, HAN, Han::Simplified)[0].1[..4].contains(f)));
+        // Traditional Chinese puts an installed Noto Sans CJK TC, then Taiwan's faces, first.
+        let order_hant = |need, ui| {
+            samples(need, ui, Han::Traditional)
+                .into_iter()
+                .map(|(c, _)| c)
+                .collect::<String>()
+        };
+        assert_eq!(order_hant(KANA | HAN, language("zh-Hant")), "們あ");
+        assert_eq!(first_face(HAN, HAN), Some("Noto Sans CJK SC"));
+        let hant = samples(HAN, language("zh-Hant"), Han::Traditional);
+        assert_eq!(hant[0].0, '們');
+        assert_eq!(hant[0].1[0], "Noto Sans CJK TC");
+        assert!(["Microsoft JhengHei UI", "PingFang TC", "Noto Sans CJK TC"]
+            .iter()
+            .all(|f| hant[0].1.contains(f)));
+        assert!(faces(0, "en", &|_| false).is_empty());
+        assert!(
+            faces(KANA | HANGUL | HAN | BENGALI, "ja", &|_| true).is_empty(),
+            "nothing is looked up for scripts the UI draws"
+        );
+    }
+
+    /// CJK faces draw one pixel larger at the 11 px body text; Latin faces keep their size.
+    #[test]
+    fn cjk_faces_draw_larger() {
+        assert_eq!(ui_font_size("Inter", 11.0), 11.0);
+        for family in [
+            "Hiragino Sans",
+            "Malgun Gothic",
+            "PingFang SC",
+            "PingFang TC",
+        ] {
+            assert!((ui_font_size(family, 11.0) - 12.0).abs() < 0.01, "{family}");
+            assert!(ui_font_size(family, 22.0) > 22.0, "{family}");
+        }
+    }
+}
