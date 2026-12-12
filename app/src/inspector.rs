@@ -90,6 +90,7 @@ use crate::engine::panel_effects::EffectsPanel;
 use crate::engine::panel_export::{
     self as panel_export, ExportAction, ExportHost, ExportModel, ExportPanelState,
 };
+use crate::engine::panel_menu::{menu_popup, Menu, MenuCommand, MenuHost, MenuState, Size};
 use crate::engine::panel_paints::{
     self as panel_paints, PaintAction, PaintListModel, PaintSlot, PaintsHost, PaintsState,
 };
@@ -1450,6 +1451,11 @@ pub struct Inspector {
     palette: Option<StyleProperty>,
     /// Which layout menu is open, if any.
     layout_menu: Option<LayoutMenu>,
+    /// The right menu's state: which menu is open, where it is anchored, and
+    /// which row is hovered.
+    menu_state: Rc<RefCell<MenuState>>,
+    /// The right menu being shown, if one is open.
+    menu: Option<Menu>,
     /// Repaints that must outlive the constructor.
     ///
     /// The Inspector is a view of the document: an engine edit has to repaint it
@@ -1496,6 +1502,8 @@ impl Inspector {
             rename: None,
             palette: None,
             layout_menu: None,
+            menu_state: Rc::new(RefCell::new(MenuState::default())),
+            menu: None,
             observations: Vec::new(),
         }
     }
@@ -2957,7 +2965,23 @@ impl Render for Inspector {
             _ => self.design_body(&selected, cx),
         };
 
-        div()
+        // The right menu draws over the sections, and nothing draws while no
+        // menu is open.
+        let menu = match self.menu.as_ref() {
+            Some(menu) => menu_popup(
+                "inspector-menu",
+                menu,
+                self.menu_state.clone(),
+                Size {
+                    width: 264.0,
+                    height: f32::from(window.viewport_size().height),
+                },
+                cx,
+            ),
+            None => None,
+        };
+
+        let mut root = div()
             .flex()
             .flex_col()
             .w(px(264.0))
@@ -2974,7 +2998,17 @@ impl Render for Inspector {
                     .flex_1()
                     .overflow_y_scroll()
                     .child(body),
-            )
+            );
+        if let Some(menu) = menu {
+            root = root.child(menu);
+        }
+        root
+    }
+}
+
+impl MenuHost for Inspector {
+    fn run_menu_command(&mut self, command: MenuCommand, cx: &mut Context<Self>) {
+        self.run(command.id.as_ref(), command.params, cx);
     }
 }
 
