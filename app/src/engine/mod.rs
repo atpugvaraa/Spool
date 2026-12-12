@@ -52,6 +52,7 @@
 pub mod canvas;
 pub mod inspector_model;
 pub mod keymap;
+pub mod home_recents;
 pub mod layers;
 #[cfg(test)]
 mod layers_focus_tests;
