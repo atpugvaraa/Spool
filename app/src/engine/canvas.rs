@@ -1638,6 +1638,10 @@ pub struct EngineCanvas {
     spacing_state: Rc<RefCell<selection_spacing::SpacingState>>,
     /// What the frame-labels layer remembers between frames.
     frame_state: Rc<RefCell<frame_labels::FrameLabelsState>>,
+    /// What the board bar remembers between frames.
+    board_state: Rc<RefCell<board_bar::BoardBarState>>,
+    /// What the stamp wheel remembers between frames.
+    stamp_state: Rc<RefCell<stamp_wheel::WheelState>>,
     /// What the prototype editor overlay remembers between frames.
     proto_state: Rc<RefCell<crate::engine::panel_proto_editor::ProtoEditorState>>,
     /// What the cursor layer remembers between frames: where the canvas is, and what the
@@ -1681,6 +1685,8 @@ impl EngineCanvas {
             measure_state: Rc::new(RefCell::new(measure::MeasureState::default())),
             spacing_state: Rc::new(RefCell::new(selection_spacing::SpacingState::default())),
             frame_state: Rc::new(RefCell::new(frame_labels::FrameLabelsState::default())),
+            board_state: Rc::new(RefCell::new(board_bar::BoardBarState::default())),
+            stamp_state: Rc::new(RefCell::new(stamp_wheel::WheelState::default())),
             proto_state: Rc::new(RefCell::new(
                 crate::engine::panel_proto_editor::ProtoEditorState::default(),
             )),
@@ -2352,7 +2358,7 @@ impl EngineCanvas {
     fn on_key_down(
         &mut self,
         event: &KeyDownEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
         // A TEXT FIELD OWNS THE KEYBOARD, so the canvas does not answer keys.
@@ -2367,6 +2373,12 @@ impl EngineCanvas {
         // shell, which routes it to the field's own handler.
         if self.keyboard_claimed {
             cx.propagate();
+            return;
+        }
+        // The stamp wheel, when open, takes the keys before the tools do: it is
+        // a menu over the canvas, so it is above them.
+        if stamp_wheel::key_down(&self.stamp_state, &self.session, event, window) {
+            cx.notify();
             return;
         }
         if !event.is_held {
@@ -2399,12 +2411,11 @@ impl EngineCanvas {
         self.handle_key(&event.keystroke, cx);
     }
 
-    fn on_key_up(
-        &mut self,
-        event: &KeyUpEvent,
-        _window: &mut Window,
-        cx: &mut gpui::Context<Self>,
-    ) {
+    fn on_key_up(&mut self, event: &KeyUpEvent, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        if stamp_wheel::key_up(&self.stamp_state, &self.session, event, window) {
+            cx.notify();
+            return;
+        }
         match event.keystroke.key.as_str() {
             "space" => {
                 self.state.space_pan = false;
@@ -3802,7 +3813,7 @@ fn utf8_range_to_utf16(text: &str, range: Range<usize>) -> Range<usize> {
 // ---------------------------------------------------------------------------
 
 impl Render for EngineCanvas {
-    fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         // THE RULERS ARE ON, because the ruler-guides layer is mounted.
         //
         // The engine's `view.rulers` flag is figcraft's VIEW MENU state: in
@@ -3938,6 +3949,18 @@ impl Render for EngineCanvas {
                     self.frame_state.clone(),
                 )
                 .element(),
+            )
+            // The tool overlays: the ink bar, the board bar, the widget bar and
+            // the stamp wheel.
+            .child(ink_bar::InkBar::new(self.session.clone()).element())
+            .child(
+                board_bar::BoardBarLayer::new(self.session.clone(), self.board_state.clone())
+                    .element(),
+            )
+            .child(widget_bar::WidgetBarLayer::new(self.session.clone()).element(window))
+            .child(
+                stamp_wheel::StampWheelLayer::new(self.session.clone(), self.stamp_state.clone())
+                    .element(),
             )
             // The prototype editor: the wires, their handles and gestures,
             // only while the Prototype tab is open.
@@ -4159,18 +4182,18 @@ pub mod board_bar;
 pub mod crop_bar;
 pub mod cursors;
 pub mod drag_sprite;
-pub mod ink_bar;
-pub mod mind_handles;
-pub mod reflow;
-pub mod widget_bar;
 pub mod frame_labels;
 pub mod guides;
 pub mod handles;
+pub mod ink_bar;
 pub mod measure;
+pub mod mind_handles;
 pub mod outline;
 pub mod place_queue;
+pub mod reflow;
 pub mod selection_spacing;
 pub mod stamp_wheel;
+pub mod widget_bar;
 
 #[cfg(test)]
 mod tests;
