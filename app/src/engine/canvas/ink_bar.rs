@@ -766,6 +766,7 @@ fn wheel_dots() -> Div {
 #[cfg(test)]
 mod tests {
     use figcraft_doc::Document;
+    use gpui::{Context, Modifiers, Render, TestAppContext, VisualTestContext, Window};
 
     use super::*;
 
@@ -886,5 +887,95 @@ mod tests {
         assert!(!model.draws(), "the eraser does not draw ink");
         assert_eq!(model.eraser, EraserMode::Point);
         assert_eq!(model.eraser_size, figcraft_engine::board::ERASER_SIZES[2].1);
+    }
+
+    // --- the bar, in a real window -----------------------------------------
+
+    /// The bar on its own, in a window.
+    struct BarView {
+        session: Rc<RefCell<Session>>,
+    }
+
+    impl Render for BarView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(1200.0))
+                .h(px(400.0))
+                .child(InkBar::new(self.session.clone()).element())
+        }
+    }
+
+    /// The bar, drawn in a window of its own.
+    fn open_bar(cx: &mut TestAppContext, session: Rc<RefCell<Session>>) -> &mut VisualTestContext {
+        let (view, window) = cx.add_window_view(move |_, _| BarView { session });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(1200.0), px(400.0)),
+            |_, _| view.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        window
+    }
+
+    #[gpui::test]
+    fn the_ink_bar_is_drawn_and_a_colour_chip_sets_the_ink(cx: &mut TestAppContext) {
+        let session = Rc::new(RefCell::new(Session::with_document(Document::new(
+            "Project",
+        ))));
+        session.borrow_mut().tool.tool = ToolId::Marker;
+        let window = open_bar(cx, session.clone());
+        assert!(
+            window.debug_bounds("ink-bar").is_some(),
+            "the ink bar is drawn while the marker is the tool"
+        );
+        let before = session.borrow().tool.board.marker;
+        let chip = window.debug_bounds("ink-color-red").expect("the red chip");
+        let at = chip.center();
+        window.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        window.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        let after = session.borrow().tool.board.marker;
+        assert_ne!(after, before, "the click changed the ink in hand");
+        let red = INK_COLORS
+            .iter()
+            .find(|(name, _)| *name == "red")
+            .map(|(_, c)| *c);
+        assert_eq!(Some(after), red, "and it is the red the chip stands for");
+    }
+
+    #[gpui::test]
+    fn the_eraser_bar_offers_its_sizes_only_for_the_point_eraser(cx: &mut TestAppContext) {
+        let session = Rc::new(RefCell::new(Session::with_document(Document::new(
+            "Project",
+        ))));
+        {
+            let mut session = session.borrow_mut();
+            session.tool.tool = ToolId::Eraser;
+            session.tool.board.eraser = EraserMode::Stroke;
+        }
+        let window = open_bar(cx, session.clone());
+        assert!(
+            window.debug_bounds("eraser-bar").is_some(),
+            "the eraser bar is drawn"
+        );
+        assert!(
+            window.debug_bounds("ink-eraser-size-small").is_none(),
+            "the stroke eraser has no sizes"
+        );
+        let mode = window
+            .debug_bounds("ink-eraser-point")
+            .expect("the point eraser's cell");
+        let at = mode.center();
+        window.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        window.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        window.run_until_parked();
+        assert_eq!(
+            session.borrow().tool.board.eraser,
+            EraserMode::Point,
+            "the click chose the point eraser"
+        );
+        assert!(
+            window.debug_bounds("ink-eraser-size-small").is_some(),
+            "and its sizes are drawn"
+        );
     }
 }
