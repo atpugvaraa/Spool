@@ -73,7 +73,7 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 |---|---|---|---|
 | inspector model | `right.rs`, `right/inspect.rs` | `engine/inspector_model.rs` | ✅ |
 | effects | `right/effects.rs` | `panel_effects.rs` | ✅ |
-| paints / stroke / menu | `right/paints.rs`, `right/stroke.rs`, `right/menu.rs` | `inspector.rs` inline? | 🔧 audit |
+| paints / stroke / menu | `right/paints.rs`, `right/stroke.rs`, `right/menu.rs` | `panel_paints.rs`, `panel_stroke.rs`, `panel_menu.rs` | ✅ paints `a0a335d`/`ef36981`/`e813682` (28 tests), stroke `983739d`/`d5d8db3`/`013cea4` (27), menu `0062c01`/`17a5248`/`71dfe9d` (12); mounted `067a1af`, menu `eae3a80` with no trigger |
 | arrange | part of `right.rs` | `panel_arrange.rs` | ✅ mounted `7d746b2` after Appearance (the old 7 field-test failures were layout: the section pushed the colour trigger out of the window) |
 | section header / shared row | `panels/section_panel.rs` | `inspector_section` in `inspector.rs` | 🔧 audit |
 | layout panel | `panels/layout_panel.rs` | `inspector.rs` layout section | 🔧 audit |
@@ -119,8 +119,8 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 | unit | reference | state |
 |---|---|---|
 | app shell + frame/files/commands/control/clipboard/ime | `app.rs`, `app/*` | ⬜ (Spool's `shell.rs` is its own shell; audit what already exists) |
-| tabs | `tabs.rs` | ⬜ |
-| toolbar | `toolbar.rs` | ⬜ |
+| tabs | `tabs.rs` | ✅ `d3423ad`/`4e1bfe7`/`592df0d` (6 tests), mounted `1efc195` |
+| toolbar | `toolbar.rs` | ✅ `83ed9a8`/`3db96ab`/`051c43b` (15 tests), mounted `bf7cbda` |
 | windows / open / restore / pending open | `windows.rs`, `open.rs`, `restore.rs`, `pending_open.rs` | ⬜ audit |
 | state, services, notices, packed, view-only | `state.rs`, `services.rs`, `notices.rs`, `packed.rs`, `view_only.rs` | ⬜ audit |
 | theme / ui scale / i18n / bidi / cjk / icons / clock / timer | `theme.rs`, `ui_scale.rs`, `i18n.rs`, `bidi.rs`, `cjk.rs`, `icons.rs`, `clock.rs`, `timer_music.rs` | ⬜ audit (Spool has `theme.rs`) |
@@ -145,6 +145,7 @@ Reference: `dialogs.rs` + `dialogs/*`.
 - ✅ `check_designs` (`dialog_check_designs.rs`, `8b07e2b`/`d19acaf`/`e90353c`, 10 tests)
 - ✅ `export` (`dialog_export.rs`, `eb00641`/`f16250b`/`6319251`, 22 tests)
 - ✅ `missing_fonts` (`dialog_missing_fonts.rs`, model `051aa47`, drawing + 8 tests)
+- ✅ the dialogs base (`dialogs.rs`, registry + shared chrome + dispatch, `197b2f4`/`4842716`/`89d4946`, 6 tests); the shell still draws Find and Credits individually
 - ⛔ `plugins_ui` (the wasm plugin sandbox is deferred)
 - ⬜ `branch_ui`, `color_profile`, `import_report`, `menu_input`, `sampled_color`, `updates_ui`, `variables_panel`, `version_compare`
 
@@ -169,7 +170,7 @@ Reference: `present.rs` + `present/*`.
 | font preview | `widgets/font_preview.rs` | ⬜ |
 | plugin tile | `widgets/plugin_tile.rs` | ⛔ plugin sandbox deferred |
 | video fill | `widgets/video_fill.rs` | ⬜ |
-| motion timeline + easing + inspector + style menu + sound | `motion/*` | ⬜ (motion/audio may be out of scope; audit) |
+| motion timeline + easing + inspector + style menu + sound | `motion/*` | ✅ easing `b99254f`/`9998336`, timeline `6ea7902`/`d5244de`, drawing `19e96a6`/`afa6e53`, style menu `d4052da`/`e438853`, inspector `52d3e29`/`8b84554`, sound `99cf2e6`/`9c4edd0` |
 
 ## I. Live, agents, chat
 
