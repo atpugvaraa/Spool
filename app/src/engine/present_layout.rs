@@ -18,7 +18,11 @@
 //!   device presets ([`devices`]).
 //!
 //! All of it is pure maths over kurbo rectangles, so the layout is testable
-//! without a window; the drawing is a separate layer over it.
+//! without a window. The drawing is a separate layer over it
+//! ([`PresentChromeLayer`]): the device's body behind the screen
+//! ([`PresentLayout::paint_body`]), the glass over it
+//! ([`PresentLayout::paint_glass`]), or both at once
+//! ([`PresentLayout::paint`]).
 //!
 //! # What is not here
 //!
@@ -33,6 +37,10 @@
 
 use figcraft_doc::proto::{Device, DeviceColor, DeviceRotation, PrototypeSettings};
 use figcraft_geom::{Point, Rect, Size, Vec2};
+use gpui::{
+    canvas, div, point, px, rgb, size, Bounds, Corners, Edges, Hsla, InteractiveElement,
+    IntoElement, PaintQuad, ParentElement, PathBuilder, Pixels, Point as GPoint, Styled, Window,
+};
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -731,4 +739,192 @@ fn expand(r: Rect, by: f64) -> Rect {
 fn shrink(r: Rect, by: f64) -> Rect {
     let by = by.min(r.width() * 0.5).min(r.height() * 0.5);
     expand(r, -by)
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+/// A model colour as GPUI sees it.
+fn ink([r, g, b]: Rgb) -> Hsla {
+    Hsla::from(rgb((u32::from(r) << 16)
+        | (u32::from(g) << 8)
+        | u32::from(b)))
+}
+
+/// Corner radii clockwise from the top-left, as GPUI corners.
+fn corners(radii: [f64; 4]) -> Corners<Pixels> {
+    Corners {
+        top_left: px(radii[0] as f32),
+        top_right: px(radii[1] as f32),
+        bottom_right: px(radii[2] as f32),
+        bottom_left: px(radii[3] as f32),
+    }
+}
+
+/// The device frame's painter: the model's geometry in, GPUI primitives out.
+struct ChromePainter<'a> {
+    window: &'a mut Window,
+    /// Where the layer is in the window.
+    origin: GPoint<f32>,
+}
+
+impl ChromePainter<'_> {
+    /// A model point in the window.
+    fn at(&self, p: Point) -> GPoint<Pixels> {
+        point(
+            px(p.x as f32 + self.origin.x),
+            px(p.y as f32 + self.origin.y),
+        )
+    }
+
+    /// A model rectangle in the window.
+    fn bounds(&self, r: Rect) -> Bounds<Pixels> {
+        Bounds::new(
+            self.at(Point::new(r.x0, r.y0)),
+            size(px(r.width() as f32), px(r.height() as f32)),
+        )
+    }
+
+    /// A filled rounded rectangle.
+    fn fill(&mut self, slab: &Slab) {
+        let bounds = self.bounds(slab.rect);
+        if bounds.size.width <= px(0.0) || bounds.size.height <= px(0.0) {
+            return;
+        }
+        self.window.paint_quad(PaintQuad {
+            bounds,
+            corner_radii: corners(slab.radii),
+            background: ink(slab.color).into(),
+            border_widths: Edges::all(px(0.0)),
+            border_color: ink(slab.color).alpha(0.0),
+            border_style: Default::default(),
+        });
+    }
+
+    /// A rounded-rectangle outline, drawn inside its bounds.
+    fn outline(&mut self, outline: &Outline) {
+        let bounds = self.bounds(outline.rect);
+        if bounds.size.width <= px(0.0) || bounds.size.height <= px(0.0) {
+            return;
+        }
+        self.window.paint_quad(PaintQuad {
+            bounds,
+            corner_radii: corners(outline.radii),
+            background: ink(outline.color).alpha(0.0).into(),
+            border_widths: Edges::all(px(outline.width as f32)),
+            border_color: ink(outline.color),
+            border_style: Default::default(),
+        });
+    }
+
+    /// One corner's glass fan: the corner and its arc as a filled polygon.
+    fn mask(&mut self, mask: &CornerMask) {
+        let Some((corner, arc)) = mask.points.split_first() else {
+            return;
+        };
+        if arc.len() < 2 {
+            return;
+        }
+        let mut path = PathBuilder::fill();
+        path.move_to(self.at(*corner));
+        for p in arc {
+            path.line_to(self.at(*p));
+        }
+        path.close();
+        if let Ok(path) = path.build() {
+            self.window.paint_path(path, ink(GLASS));
+        }
+    }
+}
+
+impl DeviceChrome {
+    /// The body behind the screen: every fill and outline, in paint order.
+    pub fn paint_body(&self, origin: GPoint<f32>, window: &mut Window) {
+        let mut painter = ChromePainter { window, origin };
+        for fill in &self.fills {
+            painter.fill(fill);
+        }
+        for outline in &self.outlines {
+            painter.outline(outline);
+        }
+    }
+
+    /// The glass over the screen: its rounded corners and the camera pill.
+    pub fn paint_glass(&self, origin: GPoint<f32>, window: &mut Window) {
+        let mut painter = ChromePainter { window, origin };
+        for mask in &self.glass.corners {
+            painter.mask(mask);
+        }
+        if let Some(pill) = &self.glass.pill {
+            painter.fill(pill);
+        }
+    }
+
+    /// The body and the glass together, for a frame with nothing between.
+    pub fn paint(&self, origin: GPoint<f32>, window: &mut Window) {
+        self.paint_body(origin, window);
+        self.paint_glass(origin, window);
+    }
+}
+
+impl PresentLayout {
+    /// The device's body behind the screen, when one is drawn.
+    pub fn paint_body(&self, origin: GPoint<f32>, window: &mut Window) {
+        if let Some(chrome) = &self.chrome {
+            chrome.paint_body(origin, window);
+        }
+    }
+
+    /// The glass over the screen, when a device is drawn.
+    pub fn paint_glass(&self, origin: GPoint<f32>, window: &mut Window) {
+        if let Some(chrome) = &self.chrome {
+            chrome.paint_glass(origin, window);
+        }
+    }
+
+    /// The device frame on its own: the body, then the glass.
+    pub fn paint(&self, origin: GPoint<f32>, window: &mut Window) {
+        if let Some(chrome) = &self.chrome {
+            chrome.paint(origin, window);
+        }
+    }
+}
+
+/// The device frame alone, as an element: the body and glass around a screen
+/// the caller draws.
+///
+/// A plain element rather than an entity, like the canvas layers: it holds one
+/// layout and draws it in its bounds, and the presenter mounts it under its
+/// screen's content.
+pub struct PresentChromeLayer {
+    layout: PresentLayout,
+}
+
+impl PresentChromeLayer {
+    /// A layer drawing `layout`'s device frame.
+    pub fn new(layout: PresentLayout) -> Self {
+        Self { layout }
+    }
+
+    /// The layer's element: the whole device, drawn in its bounds.
+    pub fn element(self) -> impl IntoElement {
+        let layout = self.layout;
+        div()
+            .id("present-chrome")
+            .debug_selector(|| "present-chrome".to_string())
+            .absolute()
+            .size_full()
+            .child(
+                canvas(
+                    move |bounds, _window, _app| bounds,
+                    move |bounds, _prepainted, window, _app| {
+                        let origin = point(f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+                        layout.paint(origin, window);
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+    }
 }
