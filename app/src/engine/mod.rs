@@ -66,6 +66,7 @@ pub mod panel_components;
 pub mod panel_devmode;
 pub mod panel_effects;
 pub mod panel_export;
+pub mod panel_frame_presets;
 pub mod panel_prototyping;
 pub mod panel_shortcuts;
 pub mod panel_styles;

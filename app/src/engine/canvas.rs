@@ -4316,6 +4316,7 @@ impl EntityInputHandler for EngineCanvas {
 }
 
 pub mod guides;
+pub mod measure;
 
 #[cfg(test)]
 mod tests;
