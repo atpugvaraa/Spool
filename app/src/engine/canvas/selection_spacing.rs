@@ -23,21 +23,38 @@
 //! [`available`] is figcraft's `available`: the Design tab is open with no
 //! picker over the canvas, the Move tool is active and not busy, and no text
 //! or vector is being edited. The layer is told the Design-tab part by the
-//! canvas (`active` on the layer, once it is drawn).
+//! canvas (`active` on the layer).
 //!
 //! # What is not here
 //!
 //! The reference file also draws the smart selection's reorder rings and runs
 //! the reorder drag. That is a separate slice (`selection_reorder`), not
 //! spacing, and is not ported here.
+//!
+//! Nor is the gap drag: this layer draws each grip and takes the press that
+//! would start one, but it writes nothing. The reference turns the press into
+//! an `arrange.spacing` command on every move (quantised by the modifiers,
+//! divided by the zoom) and commits the interaction on the release. That
+//! needs a gesture in the state ([`SpacingState::grab`] is its first half),
+//! the engine's command with `fromGesture`, and the canvas's pointer capture
+//! to keep the moves coming.
+
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use figcraft_doc::Document;
 use figcraft_engine::selection_spacing::Axis;
 use figcraft_engine::{Session, ToolId, ViewState};
 use figcraft_geom::Rect;
-use gpui::{point, px, size, Bounds, Pixels, Point as GPoint};
+use gpui::{
+    canvas, div, point, px, rgb, size, App, Bounds, Corners, CursorStyle, Hitbox, HitboxBehavior,
+    Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, PaintQuad,
+    ParentElement, Pixels, Point as GPoint, ShapedLine, SharedString, Styled, TextAlign, TextRun,
+    Window,
+};
 
 use super::{page_to_screen, Viewport};
+use crate::theme;
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -206,6 +223,368 @@ pub fn fmt_num(v: f64) -> String {
     } else {
         format!("{r}")
     }
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+/// figcraft's `handles::PINK`: the grip's colour.
+const GRIP_HEX: u32 = 0xf2488c;
+
+/// The grip's long side, across the gap, in logical pixels at full size: the
+/// press target is 24 across, so the pill stays inside it.
+const GRIP_LONG: f32 = 20.0;
+
+/// The grip's thickness, along the gap, in logical pixels at full size: the
+/// press target is 10 along, so the pill stays inside it.
+const GRIP_SHORT: f32 = 8.0;
+
+/// The corner radius of a grip's pill, at full size.
+const GRIP_RADIUS: f32 = 4.0;
+
+/// The space between a grip and its value, in logical pixels at full size.
+const LABEL_GAP: f32 = 4.0;
+
+/// The size of a grip's value, in points at full size.
+const LABEL_PT: f32 = 10.0;
+
+/// A value's line box, as a multiple of the point size.
+const LABEL_LINE: f32 = 1.2;
+
+/// The pill drawn for `h`: centred on its handle, its long side across the
+/// gap (the way the press target lies) and its size from the handle's scale.
+///
+/// A row gap's pill lies wide in the band between the rows; a column gap's
+/// stands tall between the columns, where a wide one would cover them.
+pub fn grip(h: &SpacingHandle) -> Bounds<Pixels> {
+    let (w, ht) = if h.vertical {
+        (GRIP_LONG, GRIP_SHORT)
+    } else {
+        (GRIP_SHORT, GRIP_LONG)
+    };
+    Bounds::centered_at(
+        point(px(h.center.x), px(h.center.y)),
+        size(px(w * h.scale), px(ht * h.scale)),
+    )
+}
+
+/// Where `h`'s value leaves its pill: the middle of the pill's right edge for
+/// a row gap, of its top edge for a column gap, so the value reads out of the
+/// gap rather than over the layers beside it. Scaled with the grip.
+pub fn label(h: &SpacingHandle) -> GPoint<f32> {
+    if h.vertical {
+        point(h.center.x + GRIP_LONG / 2.0 * h.scale, h.center.y)
+    } else {
+        point(h.center.x, h.center.y - GRIP_LONG / 2.0 * h.scale)
+    }
+}
+
+/// The cursor a grip asks for: up and down across a row gap, left and right
+/// across a column gap.
+fn cursor(h: &SpacingHandle) -> CursorStyle {
+    if h.vertical {
+        CursorStyle::ResizeUpDown
+    } else {
+        CursorStyle::ResizeLeftRight
+    }
+}
+
+/// Every grip to draw this frame: both axes' handles when spacing is
+/// available, and none when it is not.
+pub fn on_screen(session: &Session, design: bool, viewport: Viewport) -> Vec<SpacingHandle> {
+    if !available(session, design) {
+        return Vec::new();
+    }
+    let Ok(ds) = session.ds() else {
+        return Vec::new();
+    };
+    let layout = figcraft_engine::selection_spacing::selection_spacing(&ds.doc, &ds.selection);
+    [layout.horizontal.as_ref(), layout.vertical.as_ref()]
+        .into_iter()
+        .flatten()
+        .flat_map(|axis| handles(&ds.doc, axis, &ds.view, viewport))
+        .collect()
+}
+
+/// The grip under `at`, if any: the first whose press target contains it.
+pub fn hit<'a>(handles: &'a [SpacingHandle], at: GPoint<f32>) -> Option<&'a SpacingHandle> {
+    handles
+        .iter()
+        .find(|h| h.hit.contains(&point(px(at.x), px(at.y))))
+}
+
+// ---------------------------------------------------------------------------
+// The layer
+// ---------------------------------------------------------------------------
+
+/// What the spacing layer remembers between frames.
+#[derive(Clone, Debug)]
+pub struct SpacingState {
+    /// Where the canvas is: the layer's own bounds.
+    pub viewport: Viewport,
+    /// The layer's hitbox: the cursor is set on it and a press captures it.
+    pub hitbox: Option<Hitbox>,
+    /// The grip a press grabbed, until the release. A drag would drive the gap
+    /// from here; this layer only holds the press.
+    pub grab: Option<SpacingHandle>,
+}
+
+impl Default for SpacingState {
+    fn default() -> Self {
+        Self {
+            viewport: Viewport::empty(),
+            hitbox: None,
+            grab: None,
+        }
+    }
+}
+
+/// The selection-spacing layer: the gap grips over the canvas, and the press
+/// that grabs one.
+///
+/// A plain element rather than an entity, for the same reason as the measure
+/// layer: it is mounted over the canvas and must be drawn again whenever the
+/// canvas is (a pan moves every grip), so it must not be cached the way an
+/// entity's element is. What it remembers between frames lives in a cell the
+/// canvas owns ([`SpacingState`]).
+///
+/// It writes nothing: the grips are read from the selection, and a press only
+/// grabs. The gap drag the reference runs is not here (see the module docs).
+pub struct SelectionSpacingLayer {
+    /// The engine, shared with the canvas.
+    session: Rc<RefCell<Session>>,
+    /// Where the canvas is, and the grip a press grabbed.
+    state: Rc<RefCell<SpacingState>>,
+    /// Whether the Design tab is open with no picker over the canvas.
+    design: bool,
+}
+
+impl SelectionSpacingLayer {
+    /// A layer over the canvas with a state of its own.
+    pub fn new(session: Rc<RefCell<Session>>) -> Self {
+        Self::with_state(session, Rc::new(RefCell::new(SpacingState::default())))
+    }
+
+    /// A layer over the canvas with a state the canvas already owns.
+    pub fn with_state(session: Rc<RefCell<Session>>, state: Rc<RefCell<SpacingState>>) -> Self {
+        Self {
+            session,
+            state,
+            design: false,
+        }
+    }
+
+    /// Whether the Design tab is open with no picker over the canvas: the
+    /// half of [`available`] the canvas knows.
+    pub fn active(mut self, active: bool) -> Self {
+        self.design = active;
+        self
+    }
+
+    /// The layer's state, for a canvas that owns it.
+    pub fn state(&self) -> Rc<RefCell<SpacingState>> {
+        Rc::clone(&self.state)
+    }
+
+    /// The layer's element: the grips, their cursor, and the press that grabs
+    /// one.
+    pub fn element(self) -> impl IntoElement {
+        let design = self.design;
+        let down_session = Rc::clone(&self.session);
+        let down_state = Rc::clone(&self.state);
+        let move_session = Rc::clone(&self.session);
+        let move_state = Rc::clone(&self.state);
+        let up_state = Rc::clone(&self.state);
+        let prepaint_state = Rc::clone(&self.state);
+        let paint_session = Rc::clone(&self.session);
+        let paint_state = Rc::clone(&self.state);
+        div()
+            .id("selection-spacing-layer")
+            .debug_selector(|| "selection-spacing-layer".to_string())
+            .absolute()
+            .size_full()
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                on_mouse_down(&down_session, design, &down_state, event, window, cx);
+            })
+            .on_mouse_move(move |event, window, _cx| {
+                on_mouse_move(&move_session, design, &move_state, event, window);
+            })
+            .on_mouse_up(MouseButton::Left, move |_event, window, cx| {
+                on_mouse_up(&up_state, window, cx);
+            })
+            .child(
+                canvas(
+                    move |bounds, window, _app| {
+                        // The layer's own hitbox: the cursor is set on it, and
+                        // a grip press captures the pointer on it.
+                        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+                        let mut state = prepaint_state.borrow_mut();
+                        state.viewport = Viewport::new(bounds);
+                        state.hitbox = Some(hitbox);
+                        bounds
+                    },
+                    move |_bounds, _prepainted, window, app| {
+                        paint(&paint_session, design, &paint_state, window, app);
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+    }
+}
+
+/// The grips under `at` in `session`, if spacing is available.
+fn grips_at(
+    session: &Rc<RefCell<Session>>,
+    design: bool,
+    viewport: Viewport,
+    at: GPoint<f32>,
+) -> Option<SpacingHandle> {
+    let session = session.borrow();
+    let handles = on_screen(&session, design, viewport);
+    hit(&handles, at).cloned()
+}
+
+/// A press on a grip grabs it: the canvas must not start a move or a marquee
+/// under it. The drag that would set the gap is not here, so nothing is
+/// written: the grab is the press's whole effect.
+fn on_mouse_down(
+    session: &Rc<RefCell<Session>>,
+    design: bool,
+    state: &Rc<RefCell<SpacingState>>,
+    event: &MouseDownEvent,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let at = point(f32::from(event.position.x), f32::from(event.position.y));
+    let (viewport, hitbox) = {
+        let state = state.borrow();
+        (state.viewport, state.hitbox.clone())
+    };
+    let Some(grip) = grips_at(session, design, viewport, at) else {
+        return;
+    };
+    state.borrow_mut().grab = Some(grip);
+    if let Some(hitbox) = hitbox {
+        window.capture_pointer(hitbox.id);
+    }
+    cx.stop_propagation();
+    window.refresh();
+}
+
+/// The pointer over a grip asks for that grip's cursor.
+fn on_mouse_move(
+    session: &Rc<RefCell<Session>>,
+    design: bool,
+    state: &Rc<RefCell<SpacingState>>,
+    event: &MouseMoveEvent,
+    window: &mut Window,
+) {
+    let at = point(f32::from(event.position.x), f32::from(event.position.y));
+    let (viewport, hitbox) = {
+        let state = state.borrow();
+        (state.viewport, state.hitbox.clone())
+    };
+    let Some(hitbox) = hitbox else {
+        return;
+    };
+    if let Some(grip) = grips_at(session, design, viewport, at) {
+        window.set_cursor_style(cursor(&grip), &hitbox);
+    }
+}
+
+/// The release ends the press. A drag would commit its interaction here.
+fn on_mouse_up(state: &Rc<RefCell<SpacingState>>, window: &mut Window, cx: &mut App) {
+    if state.borrow_mut().grab.take().is_none() {
+        return;
+    }
+    window.release_pointer();
+    cx.stop_propagation();
+    window.refresh();
+}
+
+/// Draw the grips: a rounded pill per handle, lit under the pointer or while
+/// grabbed, with its gap value beside it.
+fn paint(
+    session: &Rc<RefCell<Session>>,
+    design: bool,
+    state: &Rc<RefCell<SpacingState>>,
+    window: &mut Window,
+    app: &mut App,
+) {
+    let (viewport, grab) = {
+        let state = state.borrow();
+        (state.viewport, state.grab.clone())
+    };
+    let handles = {
+        let session = session.borrow();
+        on_screen(&session, design, viewport)
+    };
+    if handles.is_empty() {
+        return;
+    }
+    let pointer = window.mouse_position();
+    let hovering = hit(&handles, point(f32::from(pointer.x), f32::from(pointer.y)));
+    let pink = Hsla::from(rgb(GRIP_HEX));
+    let accent = Hsla::from(rgb(theme::ACCENT));
+    let clear = pink.alpha(0.0);
+    for h in &handles {
+        let hot = grab.as_ref() == Some(h) || hovering == Some(h);
+        let pill = grip(h);
+        if pill.size.width <= px(0.0) || pill.size.height <= px(0.0) {
+            continue;
+        }
+        window.paint_quad(PaintQuad {
+            bounds: pill,
+            corner_radii: Corners::all(px(GRIP_RADIUS * h.scale)),
+            background: if hot { accent } else { pink }.into(),
+            border_widths: Default::default(),
+            border_color: clear,
+            border_style: Default::default(),
+        });
+        let text = fmt_num(h.value);
+        if text.is_empty() {
+            continue;
+        }
+        let line = shape(&text, window, h.scale);
+        let at = label(h);
+        let height = LABEL_PT * LABEL_LINE * h.scale;
+        let (x, y) = if h.vertical {
+            (at.x + LABEL_GAP * h.scale, at.y - height / 2.0)
+        } else {
+            (
+                at.x - f32::from(line.width()) / 2.0,
+                at.y - LABEL_GAP * h.scale - height,
+            )
+        };
+        let _ = line.paint(
+            point(px(x), px(y)),
+            px(height),
+            TextAlign::Left,
+            None,
+            window,
+            app,
+        );
+    }
+}
+
+/// `text` shaped at a grip's size for `scale`, in white.
+fn shape(text: &str, window: &mut Window, scale: f32) -> ShapedLine {
+    let run = TextRun {
+        len: text.len(),
+        font: window.text_style().font(),
+        color: Hsla::from(rgb(0xffffff)).into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window.text_system().shape_line(
+        SharedString::from(text.to_owned()),
+        px(LABEL_PT * scale),
+        &[run],
+        None,
+    )
 }
 
 // ---------------------------------------------------------------------------
