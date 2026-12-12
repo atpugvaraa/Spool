@@ -4328,6 +4328,7 @@ pub mod cursors;
 pub mod guides;
 pub mod handles;
 pub mod measure;
+pub mod selection_spacing;
 
 #[cfg(test)]
 mod tests;
