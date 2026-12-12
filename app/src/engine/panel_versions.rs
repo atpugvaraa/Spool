@@ -569,11 +569,15 @@ impl VersionsPanelState {
                 return None;
             }
             // Enter submits from the name field; from the description only
-            // with the command modifier, as in the reference.
+            // with the command modifier, as in the reference (a plain Enter
+            // belongs to the description text).
             if key == "enter" && form.focus == FormField::Name {
                 return Some(VersionAction::Submit);
             }
-            if matches!(key, "enter" | "cmd-enter") && form.focus == FormField::Description {
+            if key == "enter" && form.focus == FormField::Description {
+                return None;
+            }
+            if key == "cmd-enter" && form.focus == FormField::Description {
                 return Some(VersionAction::Submit);
             }
             let draft = match form.focus {
@@ -1779,6 +1783,12 @@ mod tests {
             .as_str()
             .expect("an id")
             .to_owned();
+        // Creating a branch opens its tab and switches to it. The panel reads the
+        // version history of the tab in front, and a branch tab keeps its own
+        // history (one "Created" version), so go back to the file's tab.
+        session
+            .execute("doc.switch", &json!({"index": 0}))
+            .expect("back to the file's tab");
         (session, vec![first, second], branch)
     }
 
@@ -2018,12 +2028,18 @@ mod tests {
         // Typing goes into the focused field.
         assert!(state.handle_key("a").is_none());
         assert_eq!(state.form.as_ref().unwrap().name.text(), "a");
-        // Tab moves to the description; Enter there submits only with cmd.
+        // Tab moves to the description; Enter there submits only with cmd,
+        // as in the reference.
         state.handle_key("tab");
         assert_eq!(state.form.as_ref().unwrap().focus, FormField::Description);
-        assert_eq!(state.handle_key("enter"), Some(VersionAction::Submit));
-        // Escape gives the form up.
-        state.apply(VersionAction::New, &rows());
+        assert_eq!(
+            state.handle_key("enter"),
+            None,
+            "a plain Enter belongs to the description text"
+        );
+        assert_eq!(state.handle_key("cmd-enter"), Some(VersionAction::Submit));
+        // Escape gives the form up. (The form is still open: `handle_key` only
+        // reports the action; the caller applies it.)
         assert_eq!(state.handle_key("escape"), Some(VersionAction::CancelForm));
 
         // With nothing open, Escape is the editor ladder's.
