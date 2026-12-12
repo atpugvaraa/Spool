@@ -82,9 +82,9 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 | markdown panel | `panels/markdown_panel.rs` | | ⬜ |
 | mind outline | `panels/mind_outline.rs` | | ⬜ |
 | proto media | `panels/proto_media.rs` | | ⬜ |
-| selection colors | `panels/selection_colors.rs` | `panel_selection_colors.rs` | ✅ model `fc56b23`, drawing + 13 tests `136fae3`; not mounted |
+| selection colors | `panels/selection_colors.rs` | `panel_selection_colors.rs` | ✅ model `fc56b23`, drawing + 13 tests `136fae3`, mounted `2904a1e` (picker actions not wired) |
 | usage chart | `panels/usage_chart.rs` | | ⬜ |
-| versions | `panels/versions.rs` | | ⬜ |
+| versions | `panels/versions.rs` | `panel_versions.rs` | 🔧 declared `5223db1`, slice running |
 | typography base | `panels/typography.rs` | `panel_typography.rs` | ✅ |
 | typography axes/fields/picker/spacing | `panels/typography/*` | | ⬜ |
 | typography glyphs | `panels/typography/glyphs.rs` | `typography_glyphs.rs` | ✅ `2bc62a8`/`0e2c5a4`/`638fe08`, 6 tests |
@@ -138,7 +138,7 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 Reference: `dialogs.rs` + `dialogs/*`. All ⬜:
 
 `batch_rename`, `branch_ui`, `check_designs`, `color_profile`, `credits`,
-`export`, `find`, `import_report`, `menu_input`, `missing_fonts`,
+`export`, `find` (`dialog_find.rs`, declared `5223db1`, slice running), `import_report`, `menu_input`, `missing_fonts`,
 `plugins_ui` (⛔ wasm plugin sandbox is deferred), `sampled_color`,
 `updates_ui`, `variables_panel`, `version_compare`.
 
