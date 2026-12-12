@@ -32,11 +32,14 @@
 //! not ported either: this module has no GPUI drag harness, so the tests drive
 //! the model and the integration directly through the engine's `Session`.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
 use figcraft_doc::{Document, NodeId};
+use figcraft_engine::{DocState, Session};
 use figcraft_geom::{translation, Affine, Vec2};
 
 // ---------------------------------------------------------------------------
@@ -277,4 +280,70 @@ fn carried(doc: &Document, id: NodeId, moves: &HashMap<NodeId, Vec2>) -> Vec2 {
         up = doc.node(p).and_then(|n| n.parent);
     }
     Vec2::ZERO
+}
+
+// ---------------------------------------------------------------------------
+// The integration
+// ---------------------------------------------------------------------------
+
+/// The auto layout frames a move rearranges: those that place the dragged
+/// layers now, and those they started in (dragged out, the rest close the gap).
+///
+/// Read off the engine's gesture, never off the pointer: only a Move or a
+/// Duplicate preview rearranges a layout, and the frames are the ones whose
+/// children the layout re-places.
+fn moved_frames(ds: &DocState) -> Vec<NodeId> {
+    let Some(it) = ds
+        .interaction
+        .as_ref()
+        .filter(|it| it.label == "Move" || it.label == "Duplicate")
+    else {
+        return Vec::new();
+    };
+    let placed = |doc: &Document, id: NodeId| {
+        doc.node(id)
+            .and_then(|n| n.parent)
+            .filter(|p| ds.doc.node(*p).is_some_and(|f| f.layout.is_some()))
+    };
+    let mut frames: Vec<NodeId> = Vec::new();
+    let now = ds.selection.iter().filter_map(|i| placed(&ds.doc, *i));
+    let then = it.selection.iter().filter_map(|i| placed(&it.doc, *i));
+    for f in now.chain(then) {
+        if !frames.contains(&f) {
+            frames.push(f);
+        }
+    }
+    frames
+}
+
+/// Follow the session's document for one frame: start the glides a layout move
+/// began, and make the document drawn this frame.
+///
+/// Returns whether another frame is needed: a layer still on its way. The
+/// canvas draws [`Reflow::shown`] (the live document when there is none) and,
+/// while this is true, asks for the next frame.
+pub fn step(
+    reflow: &mut Reflow,
+    session: &Rc<RefCell<Session>>,
+    now: Instant,
+    motion: Motion,
+) -> bool {
+    let borrowed = session.borrow();
+    let Ok(ds) = borrowed.ds() else {
+        *reflow = Reflow::default();
+        return false;
+    };
+    let frames = moved_frames(ds);
+    let before = ds.interaction.as_ref().map(|it| it.doc.as_ref());
+    reflow.track(
+        (ds.uid, ds.page),
+        &ds.doc,
+        before,
+        &frames,
+        &ds.selection,
+        now,
+        motion,
+    );
+    reflow.build(&ds.doc, now);
+    reflow.gliding(now)
 }
