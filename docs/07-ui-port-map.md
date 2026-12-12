@@ -84,16 +84,16 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 | section header / shared row | `panels/section_panel.rs` | `inspector_section` in `inspector.rs` | 🔧 audit |
 | layout panel | `panels/layout_panel.rs` | `inspector.rs` layout section | 🔧 audit |
 | design map | `panels/design_map.rs` | `panel_design_map.rs` | ✅ `dd1e52e`/`f4c0f2b`/`d50ebc7` (9 tests); not mounted |
-| icons panel | `panels/icons_panel.rs` | | ⬜ |
-| list drag | `panels/list_drag.rs` | | ⬜ |
-| markdown panel | `panels/markdown_panel.rs` | | ⬜ |
+| icons panel | `panels/icons_panel.rs` | `panel_icons.rs` | 🟡 `3579815`: model only |
+| list drag | `panels/list_drag.rs` | `panel_list_drag.rs` | ✅ `f33be80` (11 tests) |
+| markdown panel | `panels/markdown_panel.rs` | `panel_markdown.rs` | ✅ `e95e88b` (8 tests, 2 ignored on the blur-commit path) |
 | mind outline | `panels/mind_outline.rs` | | ⬜ |
 | proto media | `panels/proto_media.rs` | | ⬜ |
 | selection colors | `panels/selection_colors.rs` | `panel_selection_colors.rs` | ✅ model `fc56b23`, drawing + 13 tests `136fae3`, mounted `2904a1e` (picker actions not wired) |
 | usage chart | `panels/usage_chart.rs` | `panel_usage_chart.rs` | ✅ `f9ab2c2`/`a1570b0`/`b086a65` (13 tests); not mounted |
 | versions | `panels/versions.rs` | `panel_versions.rs` | ✅ `31951e7`/`84c3519` (22 tests), mounted `8165891` |
 | typography base | `panels/typography.rs` | `panel_typography.rs` | ✅ |
-| typography axes/fields/picker/spacing | `panels/typography/*` | `typography_picker.rs` | 🟡 picker `9c80c40`/`b3407e9`/`8c05447` (8 tests); axes/fields/spacing ⬜ |
+| typography axes/fields/picker/spacing | `panels/typography/*` | `typography_picker.rs`, `typography_fields.rs`, `typography_axes.rs`, `typography_spacing.rs` | ✅ picker `9c80c40`/`b3407e9`/`8c05447` (8 tests), fields `1769ba5`/`654b899`/`e3d55d8` (11), axes `518a89a`/`4b6a777`/`a356dfc` (16), spacing `0b870d9`/`771053c`/`6df3e02` (12) |
 | typography glyphs | `panels/typography/glyphs.rs` | `typography_glyphs.rs` | ✅ `2bc62a8`/`0e2c5a4`/`638fe08`, 6 tests |
 | vector panel | `panels/vector_panel.rs` | `panel_vector.rs` | ✅ (read-only where source has no spelling) |
 | variables | `panels/variable_ui.rs`, `dialogs/variables_panel.rs` | `panel_variables.rs` | 🔧 audit |
@@ -103,7 +103,7 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 | assets | `panels/assets_panel.rs` | `panel_assets.rs` | ✅ |
 | components | `panels/component_panel.rs` | `panel_components.rs` | ✅ |
 | dev mode | `panels/dev_mode.rs` | `panel_devmode.rs` | ✅ |
-| dev compare | `panels/dev_compare.rs` | | ⬜ |
+| dev compare | `panels/dev_compare.rs` | `panel_dev_compare.rs` | ✅ `c2f381c` |
 | shortcuts panel | `panels/shortcuts_panel.rs` | `panel_shortcuts.rs` | ✅ |
 | a11y | `a11y.rs` | `panel_a11y.rs` | ✅ |
 | proto editor | `panels/proto_editor.rs` | `panel_proto_editor.rs` | ✅ mounted `718d8c1` |
