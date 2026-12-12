@@ -1029,6 +1029,671 @@ impl StyleMenu {
     }
 }
 
+/// A section of the Motion inspector, in the order the panel stacks them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    Transform,
+    Layout,
+    Appearance,
+    Text,
+    Gradient,
+}
+
+impl Section {
+    /// Every section, in panel order.
+    pub const ALL: [Section; 5] = [
+        Section::Transform,
+        Section::Layout,
+        Section::Appearance,
+        Section::Text,
+        Section::Gradient,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Section::Transform => "Transform",
+            Section::Layout => "Layout",
+            Section::Appearance => "Appearance",
+            Section::Text => "Text",
+            Section::Gradient => "Gradient",
+        }
+    }
+}
+
+/// One animatable property the Motion inspector shows.
+///
+/// A vector property has one scalar [`Track`] per component; a colour property is drawn as a
+/// swatch field instead of a number field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnimProperty {
+    Position,
+    Scale,
+    Rotation,
+    Width,
+    Height,
+    Opacity,
+    CornerRadius,
+    FontSize,
+    LineHeight,
+    LetterSpacing,
+    GradientStopPosition(u8),
+    GradientStopColor(u8),
+    GradientStart,
+    GradientEnd,
+    GradientWidth,
+}
+
+impl AnimProperty {
+    /// The name a keyframe command takes for this property.
+    pub fn name(self) -> &'static str {
+        match self {
+            AnimProperty::Position => "position",
+            AnimProperty::Scale => "scale",
+            AnimProperty::Rotation => "rotation",
+            AnimProperty::Width => "width",
+            AnimProperty::Height => "height",
+            AnimProperty::Opacity => "opacity",
+            AnimProperty::CornerRadius => "cornerRadius",
+            AnimProperty::FontSize => "fontSize",
+            AnimProperty::LineHeight => "lineHeight",
+            AnimProperty::LetterSpacing => "letterSpacing",
+            AnimProperty::GradientStopPosition(_) => "gradientStopPosition",
+            AnimProperty::GradientStopColor(_) => "gradientStopColor",
+            AnimProperty::GradientStart => "gradientStart",
+            AnimProperty::GradientEnd => "gradientEnd",
+            AnimProperty::GradientWidth => "gradientWidth",
+        }
+    }
+
+    /// The label above the property's row.
+    pub fn label(self) -> &'static str {
+        match self {
+            AnimProperty::Position => "Position",
+            AnimProperty::Scale => "Scale",
+            AnimProperty::Rotation => "Rotation",
+            AnimProperty::Width => "Width",
+            AnimProperty::Height => "Height",
+            AnimProperty::Opacity => "Opacity",
+            AnimProperty::CornerRadius => "Corner radius",
+            AnimProperty::FontSize => "Font size",
+            AnimProperty::LineHeight => "Line height",
+            AnimProperty::LetterSpacing => "Letter spacing",
+            AnimProperty::GradientStopPosition(_) | AnimProperty::GradientStopColor(_) => "Stop",
+            AnimProperty::GradientStart => "Start",
+            AnimProperty::GradientEnd => "End",
+            AnimProperty::GradientWidth => "Width",
+        }
+    }
+
+    /// The stop index a gradient stop property carries, for a "Stop N" label.
+    pub fn stop(self) -> Option<u8> {
+        match self {
+            AnimProperty::GradientStopPosition(i) | AnimProperty::GradientStopColor(i) => Some(i),
+            _ => None,
+        }
+    }
+
+    /// The section the property's row sits in.
+    pub fn section(self) -> Section {
+        match self {
+            AnimProperty::Position | AnimProperty::Scale | AnimProperty::Rotation => {
+                Section::Transform
+            }
+            AnimProperty::Width | AnimProperty::Height => Section::Layout,
+            AnimProperty::Opacity | AnimProperty::CornerRadius => Section::Appearance,
+            AnimProperty::FontSize | AnimProperty::LineHeight | AnimProperty::LetterSpacing => {
+                Section::Text
+            }
+            AnimProperty::GradientStopPosition(_)
+            | AnimProperty::GradientStopColor(_)
+            | AnimProperty::GradientStart
+            | AnimProperty::GradientEnd
+            | AnimProperty::GradientWidth => Section::Gradient,
+        }
+    }
+
+    /// How many scalar tracks one value of this property holds.
+    pub fn components(self) -> usize {
+        match self {
+            AnimProperty::Position
+            | AnimProperty::Scale
+            | AnimProperty::GradientStart
+            | AnimProperty::GradientEnd
+            | AnimProperty::GradientWidth => 2,
+            _ => 1,
+        }
+    }
+
+    /// The short text before a component's number.
+    pub fn component_label(self, index: usize) -> &'static str {
+        match self {
+            AnimProperty::Position
+            | AnimProperty::Scale
+            | AnimProperty::GradientStart
+            | AnimProperty::GradientEnd
+            | AnimProperty::GradientWidth => {
+                if index == 0 {
+                    "X"
+                } else {
+                    "Y"
+                }
+            }
+            AnimProperty::Rotation => "°",
+            AnimProperty::Width => "W",
+            AnimProperty::Height => "H",
+            AnimProperty::Opacity => "%",
+            AnimProperty::CornerRadius => "R",
+            AnimProperty::FontSize => "px",
+            AnimProperty::LineHeight | AnimProperty::LetterSpacing => "%",
+            AnimProperty::GradientStopPosition(_) => "%",
+            AnimProperty::GradientStopColor(_) => "",
+        }
+    }
+
+    /// Whether the property is a colour, drawn as a swatch instead of a number.
+    pub fn is_color(self) -> bool {
+        matches!(self, AnimProperty::GradientStopColor(_))
+    }
+
+    /// Whether the property belongs to a gradient fill.
+    pub fn is_gradient(self) -> bool {
+        matches!(
+            self,
+            AnimProperty::GradientStopPosition(_)
+                | AnimProperty::GradientStopColor(_)
+                | AnimProperty::GradientStart
+                | AnimProperty::GradientEnd
+                | AnimProperty::GradientWidth
+        )
+    }
+
+    /// The factor a stored scalar is shown with: a fraction as a percentage.
+    pub fn display_factor(self) -> f64 {
+        if self.is_gradient() || self == AnimProperty::Opacity {
+            100.0
+        } else {
+            1.0
+        }
+    }
+
+    /// The factor a stored vector part is shown with: only gradient handles are percentages.
+    pub fn vector_factor(self) -> f64 {
+        if self.is_gradient() {
+            self.display_factor()
+        } else {
+            1.0
+        }
+    }
+
+    /// The stored value a shown field value maps back to.
+    pub fn stored(self, index: usize, shown: f64) -> f64 {
+        let _ = index;
+        let factor = if self.components() == 2 {
+            self.vector_factor()
+        } else {
+            self.display_factor().max(1e-6)
+        };
+        shown / factor
+    }
+}
+
+/// The factor a component's stored value is shown with.
+fn component_factor(property: AnimProperty) -> f64 {
+    if property.components() == 2 {
+        property.vector_factor()
+    } else {
+        property.display_factor()
+    }
+}
+
+/// What one field of the Motion inspector shows at the playhead.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FieldReading {
+    value: Option<f64>,
+    keyed: bool,
+}
+
+impl FieldReading {
+    /// The value in display units; `None` when the field is mixed or unset.
+    pub fn value(&self) -> Option<f64> {
+        self.value
+    }
+
+    /// Whether the field has no single value to show.
+    pub fn is_mixed(&self) -> bool {
+        self.value.is_none()
+    }
+
+    /// Whether a keyframe sits at the playhead for this component.
+    pub fn is_keyed(&self) -> bool {
+        self.keyed
+    }
+}
+
+/// Whether a property is keyed at a time, across its component tracks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KeyState {
+    /// No component has a keyframe there.
+    #[default]
+    Unkeyed,
+    /// Every component has one.
+    Keyed,
+    /// Only some components do.
+    Mixed,
+}
+
+impl KeyState {
+    /// Whether every component is keyed.
+    pub fn has_key(self) -> bool {
+        self == KeyState::Keyed
+    }
+
+    pub fn is_mixed(self) -> bool {
+        self == KeyState::Mixed
+    }
+}
+
+/// The diamond's state across a property's component tracks at `time_ms`.
+pub fn key_state(tracks: &[Track], time_ms: u32) -> KeyState {
+    let keyed = tracks
+        .iter()
+        .filter(|t| t.key_at(time_ms).is_some())
+        .count();
+    if keyed == 0 {
+        KeyState::Unkeyed
+    } else if keyed == tracks.len() {
+        KeyState::Keyed
+    } else {
+        KeyState::Mixed
+    }
+}
+
+/// An edit the Motion inspector makes at the playhead: exactly one per field or diamond edit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum InspectorCommand {
+    /// Write a keyframe with this stored value.
+    SetKey {
+        property: AnimProperty,
+        component: usize,
+        time_ms: u32,
+        value: f32,
+    },
+    /// Add a keyframe, taking the value the field shows.
+    AddKey {
+        property: AnimProperty,
+        time_ms: u32,
+    },
+    /// Remove the keyframe at the time.
+    RemoveKey {
+        property: AnimProperty,
+        time_ms: u32,
+    },
+}
+
+impl InspectorCommand {
+    pub fn property(self) -> AnimProperty {
+        match self {
+            InspectorCommand::SetKey { property, .. }
+            | InspectorCommand::AddKey { property, .. }
+            | InspectorCommand::RemoveKey { property, .. } => property,
+        }
+    }
+
+    pub fn time_ms(self) -> u32 {
+        match self {
+            InspectorCommand::SetKey { time_ms, .. }
+            | InspectorCommand::AddKey { time_ms, .. }
+            | InspectorCommand::RemoveKey { time_ms, .. } => time_ms,
+        }
+    }
+}
+
+/// One row of a clip's timing settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipField {
+    Duration,
+    Delay,
+    Easing,
+    Direction,
+    Iterations,
+    Fill,
+}
+
+impl ClipField {
+    /// Every row, in panel order.
+    pub const ALL: [ClipField; 6] = [
+        ClipField::Duration,
+        ClipField::Delay,
+        ClipField::Easing,
+        ClipField::Direction,
+        ClipField::Iterations,
+        ClipField::Fill,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ClipField::Duration => "Duration",
+            ClipField::Delay => "Delay",
+            ClipField::Easing => "Easing",
+            ClipField::Direction => "Direction",
+            ClipField::Iterations => "Iterations",
+            ClipField::Fill => "Fill",
+        }
+    }
+}
+
+/// Which way an iteration runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Direction {
+    #[default]
+    Normal,
+    Reverse,
+    Alternate,
+    AlternateReverse,
+}
+
+impl Direction {
+    pub const ALL: [Direction; 4] = [
+        Direction::Normal,
+        Direction::Reverse,
+        Direction::Alternate,
+        Direction::AlternateReverse,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Direction::Normal => "Normal",
+            Direction::Reverse => "Reverse",
+            Direction::Alternate => "Alternate",
+            Direction::AlternateReverse => "Alternate reverse",
+        }
+    }
+
+    /// The direction with this label, ignoring case.
+    pub fn parse(text: &str) -> Option<Direction> {
+        let text = text.trim();
+        Direction::ALL
+            .into_iter()
+            .find(|direction| direction.label().eq_ignore_ascii_case(text))
+    }
+}
+
+/// What a clip shows before and after the time it runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FillMode {
+    #[default]
+    None,
+    Forwards,
+    Backwards,
+    Both,
+}
+
+impl FillMode {
+    pub const ALL: [FillMode; 4] = [
+        FillMode::None,
+        FillMode::Forwards,
+        FillMode::Backwards,
+        FillMode::Both,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FillMode::None => "None",
+            FillMode::Forwards => "Forwards",
+            FillMode::Backwards => "Backwards",
+            FillMode::Both => "Both",
+        }
+    }
+
+    /// The fill mode with this label, ignoring case.
+    pub fn parse(text: &str) -> Option<FillMode> {
+        let text = text.trim();
+        FillMode::ALL
+            .into_iter()
+            .find(|fill| fill.label().eq_ignore_ascii_case(text))
+    }
+}
+
+/// One parsed edit of a clip's timing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ClipEdit {
+    Duration(u32),
+    Delay(u32),
+    Easing(Ease),
+    Direction(Direction),
+    Iterations(f32),
+    Fill(FillMode),
+}
+
+/// A clip's timing settings, as the Motion inspector's clip section shows them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClipTiming {
+    duration_ms: u32,
+    delay_ms: u32,
+    easing: Ease,
+    direction: Direction,
+    iterations: f32,
+    fill: FillMode,
+}
+
+impl ClipTiming {
+    /// The duration a new clip starts with.
+    pub const DEFAULT_DURATION_MS: u32 = 300;
+    /// Iterations that never stop.
+    pub const INFINITE: f32 = f32::INFINITY;
+
+    pub fn new() -> Self {
+        Self {
+            duration_ms: Self::DEFAULT_DURATION_MS,
+            delay_ms: 0,
+            easing: Ease::Linear,
+            direction: Direction::Normal,
+            iterations: 1.0,
+            fill: FillMode::None,
+        }
+    }
+
+    pub fn duration_ms(&self) -> u32 {
+        self.duration_ms
+    }
+
+    pub fn delay_ms(&self) -> u32 {
+        self.delay_ms
+    }
+
+    pub fn easing(&self) -> Ease {
+        self.easing
+    }
+
+    pub fn direction(&self) -> Direction {
+        self.direction
+    }
+
+    pub fn iterations(&self) -> f32 {
+        self.iterations
+    }
+
+    pub fn fill(&self) -> FillMode {
+        self.fill
+    }
+
+    /// What a row shows.
+    pub fn text(&self, field: ClipField) -> String {
+        match field {
+            ClipField::Duration => format!("{}ms", self.duration_ms),
+            ClipField::Delay => format!("{}ms", self.delay_ms),
+            ClipField::Easing => self.easing.name().to_string(),
+            ClipField::Direction => self.direction.label().to_string(),
+            ClipField::Iterations if self.iterations == Self::INFINITE => "∞".to_string(),
+            ClipField::Iterations => format!("{}", self.iterations),
+            ClipField::Fill => self.fill.label().to_string(),
+        }
+    }
+
+    /// Applies one edit; the other settings keep their values.
+    pub fn apply(&mut self, edit: ClipEdit) {
+        match edit {
+            ClipEdit::Duration(ms) => self.duration_ms = ms,
+            ClipEdit::Delay(ms) => self.delay_ms = ms,
+            ClipEdit::Easing(ease) => self.easing = ease,
+            ClipEdit::Direction(direction) => self.direction = direction,
+            ClipEdit::Iterations(iterations) => self.iterations = iterations,
+            ClipEdit::Fill(fill) => self.fill = fill,
+        }
+    }
+}
+
+impl Default for ClipTiming {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The Motion inspector's model: the playhead it reads at and the clip timing it edits.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Inspector {
+    playback: Playback,
+    timing: ClipTiming,
+}
+
+impl Inspector {
+    pub fn new(duration_ms: u32) -> Self {
+        Self {
+            playback: Playback::new(duration_ms),
+            timing: ClipTiming::new(),
+        }
+    }
+
+    pub fn playback(&self) -> &Playback {
+        &self.playback
+    }
+
+    pub fn playback_mut(&mut self) -> &mut Playback {
+        &mut self.playback
+    }
+
+    pub fn timing(&self) -> &ClipTiming {
+        &self.timing
+    }
+
+    pub fn seek(&mut self, t_ms: TimeMs) {
+        self.playback.seek(t_ms);
+    }
+
+    /// The playhead in whole milliseconds: the time keyframes are stored at.
+    pub fn key_time(&self) -> u32 {
+        self.playback.time_ms().max(0.0) as u32
+    }
+
+    /// Reads one component field: its track's value at the playhead, else the layer's own value.
+    ///
+    /// `tracks` holds the property's component tracks, component `index` at `index`. A colour
+    /// property has no number field, so only its keyed state is read.
+    pub fn reading(
+        &self,
+        property: AnimProperty,
+        index: usize,
+        tracks: &[Track],
+        base: Option<f32>,
+    ) -> FieldReading {
+        let track = tracks.get(index);
+        let keyed = track.is_some_and(|t| t.key_at(self.key_time()).is_some());
+        if property.is_color() {
+            return FieldReading { value: None, keyed };
+        }
+        let value = track
+            .and_then(|t| t.value_at(self.playback.time_ms()))
+            .or(base)
+            .map(|v| v as f64 * component_factor(property));
+        FieldReading { value, keyed }
+    }
+
+    /// The diamond's state across the property's component tracks.
+    pub fn key_state(&self, tracks: &[Track]) -> KeyState {
+        key_state(tracks, self.key_time())
+    }
+
+    /// The command a field edit runs: one keyframe at the playhead with the typed value.
+    pub fn field_edit(&self, property: AnimProperty, index: usize, shown: f64) -> InspectorCommand {
+        InspectorCommand::SetKey {
+            property,
+            component: index,
+            time_ms: self.key_time(),
+            value: property.stored(index, shown) as f32,
+        }
+    }
+
+    /// The command a diamond click runs: remove when every component is keyed, else add.
+    pub fn diamond_edit(&self, property: AnimProperty, tracks: &[Track]) -> InspectorCommand {
+        let time_ms = self.key_time();
+        match self.key_state(tracks) {
+            KeyState::Keyed => InspectorCommand::RemoveKey { property, time_ms },
+            KeyState::Unkeyed | KeyState::Mixed => InspectorCommand::AddKey { property, time_ms },
+        }
+    }
+
+    /// Parses and applies one clip-timing edit; `None` for unparseable text.
+    pub fn edit_timing(&mut self, field: ClipField, text: &str) -> Option<ClipEdit> {
+        let edit = parse_clip_field(field, text)?;
+        self.timing.apply(edit);
+        Some(edit)
+    }
+}
+
+/// Parses a time field: `"300ms"`, `"0.3s"` or a bare number of milliseconds.
+///
+/// Negative, empty, non-finite and overflowing text is rejected.
+pub fn parse_time_ms(text: &str) -> Option<u32> {
+    let text = text.trim().to_ascii_lowercase();
+    let (number, scale) = if let Some(number) = text.strip_suffix("ms") {
+        (number.trim(), 1.0)
+    } else if let Some(number) = text.strip_suffix('s') {
+        (number.trim(), 1000.0)
+    } else {
+        (text.as_str(), 1.0)
+    };
+    let value: f64 = number.parse().ok()?;
+    let ms = value * scale;
+    if !ms.is_finite() || ms < 0.0 || ms > u32::MAX as f64 {
+        return None;
+    }
+    Some(ms.round() as u32)
+}
+
+/// Parses an easing row: a preset's name, ignoring case.
+fn parse_ease(text: &str) -> Option<Ease> {
+    let text = text.trim();
+    if text.eq_ignore_ascii_case(Ease::Linear.name()) {
+        return Some(Ease::Linear);
+    }
+    Ease::PRESETS
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(text))
+        .map(|(_, ease)| *ease)
+}
+
+/// Parses an iterations row: a positive count, or `infinite`.
+fn parse_iterations(text: &str) -> Option<f32> {
+    let text = text.trim();
+    if text.eq_ignore_ascii_case("infinite") || text == "∞" {
+        return Some(ClipTiming::INFINITE);
+    }
+    let count: f32 = text.parse().ok()?;
+    (count.is_finite() && count > 0.0).then_some(count)
+}
+
+/// Parses typed text into one clip-timing edit; `None` when it does not parse.
+pub fn parse_clip_field(field: ClipField, text: &str) -> Option<ClipEdit> {
+    match field {
+        ClipField::Duration => parse_time_ms(text).map(ClipEdit::Duration),
+        ClipField::Delay => parse_time_ms(text).map(ClipEdit::Delay),
+        ClipField::Easing => parse_ease(text).map(ClipEdit::Easing),
+        ClipField::Direction => Direction::parse(text).map(ClipEdit::Direction),
+        ClipField::Iterations => parse_iterations(text).map(ClipEdit::Iterations),
+        ClipField::Fill => FillMode::parse(text).map(ClipEdit::Fill),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
