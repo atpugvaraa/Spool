@@ -4196,6 +4196,7 @@ impl EntityInputHandler for EngineCanvas {
 }
 
 pub mod cursors;
+pub mod frame_labels;
 pub mod guides;
 pub mod handles;
 pub mod measure;
