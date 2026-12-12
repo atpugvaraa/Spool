@@ -2172,3 +2172,265 @@ mod tests {
         assert!(state.is_open());
     }
 }
+
+#[cfg(test)]
+mod inspector_tests {
+    use super::{
+        parse_clip_field, parse_time_ms, AnimProperty, ClipEdit, ClipField, ClipTiming, Direction,
+        Ease, FillMode, Inspector, InspectorCommand, KeyState, Keyframe, Section, Track,
+    };
+
+    fn track(keys: &[(u32, f32)]) -> Track {
+        Track::from_keys(keys.iter().map(|&(time, value)| Keyframe::new(time, value)))
+    }
+
+    fn close(a: Option<f64>, b: f64) -> bool {
+        a.is_some_and(|a| (a - b).abs() < 1e-4)
+    }
+
+    #[test]
+    fn a_field_reads_its_track_at_the_playhead() {
+        let mut inspector = Inspector::new(1000);
+        inspector.seek(50.0);
+        let tracks = [
+            track(&[(0, 0.0), (100, 10.0)]),
+            track(&[(0, 4.0), (100, 8.0)]),
+        ];
+        let x = inspector.reading(AnimProperty::Position, 0, &tracks, None);
+        assert!(close(x.value(), 5.0));
+        let y = inspector.reading(AnimProperty::Position, 1, &tracks, None);
+        assert!(close(y.value(), 6.0));
+        assert!(!x.is_keyed());
+    }
+
+    #[test]
+    fn a_field_falls_back_to_the_layer_and_is_mixed_without_one() {
+        let inspector = Inspector::new(1000);
+        let empty = [track(&[])];
+        assert_eq!(
+            inspector
+                .reading(AnimProperty::Width, 0, &empty, Some(120.0))
+                .value(),
+            Some(120.0)
+        );
+        let mixed = inspector.reading(AnimProperty::Width, 0, &empty, None);
+        assert!(mixed.is_mixed());
+        assert_eq!(mixed.value(), None);
+    }
+
+    #[test]
+    fn the_diamond_is_mixed_when_only_some_components_are_keyed() {
+        let mut inspector = Inspector::new(1000);
+        inspector.seek(100.0);
+        let both = [track(&[(100, 1.0)]), track(&[(100, 2.0)])];
+        assert_eq!(inspector.key_state(&both), KeyState::Keyed);
+        assert!(inspector.key_state(&both).has_key());
+        let one = [track(&[(100, 1.0)]), track(&[])];
+        assert!(inspector.key_state(&one).is_mixed());
+        assert_eq!(inspector.key_state(&[track(&[])]), KeyState::Unkeyed);
+    }
+
+    #[test]
+    fn a_colour_field_shows_no_number_but_keeps_its_key() {
+        let mut inspector = Inspector::new(1000);
+        inspector.seek(100.0);
+        let tracks = [track(&[(100, 1.0)])];
+        let reading = inspector.reading(AnimProperty::GradientStopColor(0), 0, &tracks, None);
+        assert!(reading.value().is_none());
+        assert!(reading.is_keyed());
+    }
+
+    #[test]
+    fn each_edit_runs_exactly_one_command() {
+        let mut inspector = Inspector::new(1000);
+        inspector.seek(250.0);
+        let set = inspector.field_edit(AnimProperty::Opacity, 0, 50.0);
+        assert_eq!(
+            set,
+            InspectorCommand::SetKey {
+                property: AnimProperty::Opacity,
+                component: 0,
+                time_ms: 250,
+                value: 0.5,
+            }
+        );
+        assert_eq!(set.property(), AnimProperty::Opacity);
+        assert_eq!(set.time_ms(), 250);
+
+        let keyed = [track(&[(250, 1.0)])];
+        assert_eq!(
+            inspector.diamond_edit(AnimProperty::Opacity, &keyed),
+            InspectorCommand::RemoveKey {
+                property: AnimProperty::Opacity,
+                time_ms: 250,
+            }
+        );
+        let unkeyed = [track(&[(0, 1.0)])];
+        assert_eq!(
+            inspector.diamond_edit(AnimProperty::Opacity, &unkeyed),
+            InspectorCommand::AddKey {
+                property: AnimProperty::Opacity,
+                time_ms: 250,
+            }
+        );
+    }
+
+    #[test]
+    fn gradient_handles_and_stops_show_as_percentages() {
+        let mut inspector = Inspector::new(1000);
+        let handle = [track(&[(0, 0.25)]), track(&[(0, 0.5)])];
+        assert!(close(
+            inspector
+                .reading(AnimProperty::GradientStart, 0, &handle, None)
+                .value(),
+            25.0
+        ));
+        assert_eq!(
+            inspector.field_edit(AnimProperty::GradientStart, 1, 50.0),
+            InspectorCommand::SetKey {
+                property: AnimProperty::GradientStart,
+                component: 1,
+                time_ms: 0,
+                value: 0.5,
+            }
+        );
+        let stop = [track(&[(0, 0.4)])];
+        assert!(close(
+            inspector
+                .reading(AnimProperty::GradientStopPosition(0), 0, &stop, None)
+                .value(),
+            40.0
+        ));
+    }
+
+    #[test]
+    fn durations_and_delays_parse_from_text() {
+        assert_eq!(parse_time_ms("300ms"), Some(300));
+        assert_eq!(parse_time_ms("0.3s"), Some(300));
+        assert_eq!(parse_time_ms(" 1s "), Some(1000));
+        assert_eq!(parse_time_ms("150"), Some(150));
+        assert_eq!(parse_time_ms("0"), Some(0));
+        for bad in ["", "abc", "-5ms", "1s2", "NaN", "infinity"] {
+            assert_eq!(parse_time_ms(bad), None, "{bad:?}");
+        }
+        assert_eq!(
+            parse_clip_field(ClipField::Duration, "2s"),
+            Some(ClipEdit::Duration(2000))
+        );
+        assert_eq!(
+            parse_clip_field(ClipField::Delay, "250ms"),
+            Some(ClipEdit::Delay(250))
+        );
+        assert_eq!(parse_clip_field(ClipField::Delay, "-1ms"), None);
+    }
+
+    #[test]
+    fn one_timing_edit_changes_one_setting() {
+        let mut timing = ClipTiming::new();
+        assert_eq!(
+            timing.text(ClipField::Duration),
+            format!("{}ms", ClipTiming::DEFAULT_DURATION_MS)
+        );
+        assert_eq!(timing.delay_ms(), 0);
+        assert_eq!(timing.iterations(), 1.0);
+        assert_eq!(timing.easing(), Ease::Linear);
+
+        let edit = parse_clip_field(ClipField::Duration, "2s").expect("a duration");
+        timing.apply(edit);
+        assert_eq!(timing.duration_ms(), 2000);
+        assert_eq!(timing.delay_ms(), 0);
+
+        let mut inspector = Inspector::new(1000);
+        assert_eq!(
+            inspector.edit_timing(ClipField::Delay, "500ms"),
+            Some(ClipEdit::Delay(500))
+        );
+        assert_eq!(inspector.timing().delay_ms(), 500);
+        assert_eq!(
+            inspector.timing().duration_ms(),
+            ClipTiming::DEFAULT_DURATION_MS
+        );
+        assert_eq!(inspector.edit_timing(ClipField::Delay, "soon"), None);
+        assert_eq!(inspector.timing().delay_ms(), 500);
+    }
+
+    #[test]
+    fn the_other_rows_parse_their_labels() {
+        assert_eq!(
+            parse_clip_field(ClipField::Easing, "linear"),
+            Some(ClipEdit::Easing(Ease::Linear))
+        );
+        assert_eq!(
+            parse_clip_field(ClipField::Direction, "alternate reverse"),
+            Some(ClipEdit::Direction(Direction::AlternateReverse))
+        );
+        assert_eq!(
+            parse_clip_field(ClipField::Iterations, "infinite"),
+            Some(ClipEdit::Iterations(f32::INFINITY))
+        );
+        assert_eq!(
+            parse_clip_field(ClipField::Iterations, "3"),
+            Some(ClipEdit::Iterations(3.0))
+        );
+        assert_eq!(parse_clip_field(ClipField::Iterations, "0"), None);
+        assert_eq!(
+            parse_clip_field(ClipField::Fill, "both"),
+            Some(ClipEdit::Fill(FillMode::Both))
+        );
+        assert_eq!(parse_clip_field(ClipField::Fill, "sometimes"), None);
+
+        // Every row's shown text parses back to an edit.
+        let timing = ClipTiming::new();
+        for field in ClipField::ALL {
+            let text = timing.text(field);
+            assert!(
+                parse_clip_field(field, &text).is_some(),
+                "{field:?} shows {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_key_time_is_the_playhead_in_whole_milliseconds() {
+        let mut inspector = Inspector::new(1000);
+        inspector.seek(99.7);
+        assert_eq!(inspector.key_time(), 99);
+        inspector.seek(-5.0);
+        assert_eq!(inspector.key_time(), 0);
+        assert_eq!(inspector.playback().duration_ms(), 1000);
+    }
+
+    #[test]
+    fn every_property_has_a_section_and_a_label_per_component() {
+        let properties = [
+            AnimProperty::Position,
+            AnimProperty::Scale,
+            AnimProperty::Rotation,
+            AnimProperty::Width,
+            AnimProperty::Height,
+            AnimProperty::Opacity,
+            AnimProperty::CornerRadius,
+            AnimProperty::FontSize,
+            AnimProperty::LineHeight,
+            AnimProperty::LetterSpacing,
+            AnimProperty::GradientStopPosition(0),
+            AnimProperty::GradientStopColor(0),
+            AnimProperty::GradientStart,
+            AnimProperty::GradientEnd,
+            AnimProperty::GradientWidth,
+        ];
+        for property in properties {
+            assert!(!property.name().is_empty(), "{property:?}");
+            assert!(!property.label().is_empty(), "{property:?}");
+            assert!(Section::ALL.contains(&property.section()), "{property:?}");
+            for index in 0..property.components() {
+                assert!(
+                    !property.component_label(index).is_empty() || property.is_color(),
+                    "{property:?} component {index}"
+                );
+            }
+        }
+        assert_eq!(AnimProperty::GradientStopPosition(3).stop(), Some(3));
+        assert_eq!(AnimProperty::Position.stop(), None);
+    }
+}
