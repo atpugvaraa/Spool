@@ -928,3 +928,428 @@ impl PresentChromeLayer {
             )
     }
 }
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use gpui::{Context, Render, TestAppContext};
+
+    /// A number is the one expected, within floating point error.
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-6
+    }
+
+    /// Settings for one device preset.
+    fn settings(device: &str) -> PrototypeSettings {
+        PrototypeSettings {
+            device: device.to_owned(),
+            ..PrototypeSettings::default()
+        }
+    }
+
+    /// The area the full-window presenter has below its bar, in the tests.
+    const AREA: Rect = Rect::new(0.0, 40.0, 1440.0, 860.0);
+
+    /// The frame presented in the tests.
+    const FRAME: Rect = Rect::new(0.0, 0.0, 894.0, 844.0);
+
+    // --- the device presets -------------------------------------------------
+
+    #[test]
+    fn the_device_presets_are_the_engines() {
+        assert_eq!(devices().len(), PrototypeSettings::DEVICES.len());
+        let mut names: Vec<&str> = devices().iter().map(|d| d.name).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), devices().len(), "each preset has its own name");
+        assert!(
+            devices().iter().all(|d| !d.colors.is_empty()),
+            "every preset is drawn in a body"
+        );
+    }
+
+    #[test]
+    fn every_device_preset_shows_its_screen_at_its_real_resolution() {
+        // figcraft's own check: the screen is the device's size, whatever the
+        // window made the scale.
+        for device in devices() {
+            let settings = settings(device.name);
+            let layout = PresentLayout::of(&PresentInput::new(FRAME, AREA, &settings));
+            assert!(
+                layout.chrome.is_some(),
+                "{}: drawn in its body",
+                device.name
+            );
+            let model = settings.device().expect("a preset is a device");
+            assert!(
+                close(layout.screen.width() / layout.scale, model.width),
+                "{}: width {}",
+                device.name,
+                layout.screen.width() / layout.scale
+            );
+            assert!(
+                close(layout.screen.height() / layout.scale, model.height),
+                "{}: height {}",
+                device.name,
+                layout.screen.height() / layout.scale
+            );
+        }
+    }
+
+    #[test]
+    fn the_bezel_follows_the_device_and_its_upright_width() {
+        assert!(close(bezel("iPhone 17", 100.0).0, 6.0));
+        assert!(close(bezel("iPhone 17", 100.0).1, 13.0));
+        assert!(close(bezel("iPad mini", 200.0).0, 10.0));
+        assert!(close(bezel("iPad mini", 200.0).1, 8.0));
+        assert!(close(bezel("MacBook Air", 1000.0).0, 25.0));
+        assert!(close(bezel("MacBook Air", 1000.0).1, 0.0));
+        assert!(close(bezel("Desktop", 1000.0).0, 20.0));
+        // A tiny screen keeps the bezel's floor.
+        assert!(close(bezel("iPhone 17", 10.0).0, 6.0));
+    }
+
+    #[test]
+    fn a_phone_in_landscape_is_wider_than_tall() {
+        let mut settings = settings("iPhone 17");
+        settings.rotation = DeviceRotation::Landscape;
+        let layout = PresentLayout::of(&PresentInput::new(FRAME, AREA, &settings));
+        assert!(layout.screen.width() > layout.screen.height());
+        assert_eq!(layout.rotation, DeviceRotation::Landscape);
+        assert_eq!(
+            layout.device.expect("a device").width,
+            874.0,
+            "the presented device is turned"
+        );
+        let w = upright_w(layout.screen.size(), layout.rotation);
+        let (b, _) = bezel("iPhone 17", w);
+        let (_, top, bottom) = body_outset("iPhone 17", layout.screen.size(), layout.rotation);
+        assert!(
+            close(top, b + 3.0) && close(bottom, b + 3.0),
+            "buttons above and below"
+        );
+    }
+
+    // --- the scale ----------------------------------------------------------
+
+    #[test]
+    fn fit_keeps_its_padding_and_never_goes_above_100_percent() {
+        let frame = Rect::new(0.0, 0.0, 1000.0, 1000.0);
+        let area = Rect::new(0.0, 0.0, 1000.0, 500.0);
+        let settings = PrototypeSettings::default();
+        let fit = PresentLayout::of(&PresentInput::new(frame, area, &settings));
+        assert!(
+            close(fit.scale, 436.0 / 1000.0),
+            "the 32 point padding is kept: {}",
+            fit.scale
+        );
+        // The same frame at Fill takes the whole area.
+        let view = PresentView {
+            scale: PresentScale::Fill,
+            device_frame: true,
+        };
+        let fill = PresentLayout::of(&PresentInput {
+            view,
+            ..PresentInput::new(frame, area, &settings)
+        });
+        assert!(
+            close(fill.scale, 1.0),
+            "fill takes the width: {}",
+            fill.scale
+        );
+        // A small frame is never blown up by Fit.
+        let small = PresentLayout::of(&PresentInput::new(
+            Rect::new(0.0, 0.0, 100.0, 100.0),
+            Rect::new(0.0, 0.0, 1000.0, 800.0),
+            &settings,
+        ));
+        assert_eq!(small.scale, 1.0);
+        assert_eq!(
+            small.screen,
+            Rect::from_origin_size(Point::new(450.0, 350.0), Size::new(100.0, 100.0))
+        );
+        assert_eq!(small.clip, Rect::new(0.0, 0.0, 1000.0, 800.0));
+    }
+
+    #[test]
+    fn fit_width_fills_the_width_and_actual_is_100_percent() {
+        let frame = Rect::new(0.0, 0.0, 200.0, 100.0);
+        let area = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let settings = PrototypeSettings::default();
+        let view = PresentView {
+            scale: PresentScale::FitWidth,
+            device_frame: true,
+        };
+        let wide = PresentLayout::of(&PresentInput {
+            view,
+            ..PresentInput::new(frame, area, &settings)
+        });
+        assert!(close(wide.scale, 5.0), "{}", wide.scale);
+        assert!(close(wide.screen.width(), 1000.0));
+        let view = PresentView {
+            scale: PresentScale::Actual,
+            device_frame: true,
+        };
+        let actual = PresentLayout::of(&PresentInput {
+            view,
+            ..PresentInput::new(frame, area, &settings)
+        });
+        assert_eq!(actual.scale, 1.0);
+        assert_eq!(actual.screen.size(), Size::new(200.0, 100.0));
+    }
+
+    #[test]
+    fn a_device_offers_fit_fill_and_actual_but_a_frame_also_fits_its_width() {
+        let device = devices()[0];
+        assert_eq!(
+            PresentScale::options(Some(device)),
+            [PresentScale::Fit, PresentScale::Fill, PresentScale::Actual].as_slice()
+        );
+        assert_eq!(PresentScale::options(None), PresentScale::ALL.as_slice());
+        assert_eq!(PresentScale::Fit.next(Some(device)), PresentScale::Fill);
+        assert_eq!(PresentScale::Actual.next(Some(device)), PresentScale::Fit);
+        assert_eq!(PresentScale::Actual.next(None), PresentScale::Fit);
+    }
+
+    #[test]
+    fn the_pane_always_fits_with_the_device_drawn() {
+        let settings = settings("iPhone 17");
+        let view = PresentView {
+            scale: PresentScale::Fill,
+            device_frame: false,
+        };
+        let window = PresentLayout::of(&PresentInput {
+            view,
+            chrome: Chrome::FULL,
+            ..PresentInput::new(FRAME, AREA, &settings)
+        });
+        let pane = PresentLayout::of(&PresentInput {
+            view,
+            chrome: Chrome::PANE,
+            ..PresentInput::new(FRAME, AREA, &settings)
+        });
+        assert!(window.chrome.is_none(), "the view turned the body off");
+        assert!(pane.chrome.is_some(), "the pane draws the body");
+        assert!(
+            pane.scale < window.scale,
+            "the pane fits instead of filling"
+        );
+        assert!(pane.scale <= 1.0 + 1e-9, "fit never goes above 100%");
+    }
+
+    #[test]
+    fn a_responsive_frame_without_a_device_fills_at_100_percent() {
+        let settings = PrototypeSettings {
+            responsive: true,
+            ..PrototypeSettings::default()
+        };
+        let frame = Rect::new(0.0, 0.0, 100.0, 50.0);
+        let layout = PresentLayout::of(&PresentInput::new(
+            frame,
+            Rect::new(0.0, 0.0, 1000.0, 800.0),
+            &settings,
+        ));
+        assert_eq!(layout.scale, 1.0);
+        assert_eq!(layout.screen.size(), frame.size());
+    }
+
+    // --- the place ----------------------------------------------------------
+
+    #[test]
+    fn the_frame_is_placed_in_the_screen() {
+        let frame = Rect::new(10.0, 20.0, 110.0, 120.0);
+        let place = Place::centered(frame, Point::new(500.0, 400.0), 2.0);
+        assert_eq!(place.pt(10.0, 20.0), Point::new(400.0, 300.0));
+        assert_eq!(
+            place.pt(60.0, 70.0),
+            Point::new(500.0, 400.0),
+            "centre to centre"
+        );
+        assert_eq!(place.page(Point::new(400.0, 300.0)), Point::new(10.0, 20.0));
+        assert_eq!(
+            place.rect(Rect::new(10.0, 20.0, 60.0, 70.0)),
+            Rect::new(400.0, 300.0, 500.0, 400.0)
+        );
+    }
+
+    #[test]
+    fn a_fitted_device_is_centred_in_the_area() {
+        let settings = settings("iPhone 17");
+        let layout = PresentLayout::of(&PresentInput::new(FRAME, AREA, &settings));
+        // The device is what is centred; its screen is offset inside it
+        // because the bezels are not symmetric (the camera side is deeper).
+        let centre = layout.whole.center();
+        assert!(
+            close(centre.x, AREA.center().x) && close(centre.y, AREA.center().y),
+            "device centre {centre:?}, area centre {:?}",
+            AREA.center()
+        );
+    }
+
+    // --- the layout ---------------------------------------------------------
+
+    #[test]
+    fn what_is_bigger_than_the_window_pans_from_the_top_left() {
+        let settings = settings("Desktop");
+        let area = Rect::new(0.0, 0.0, 400.0, 300.0);
+        let frame = Rect::new(0.0, 0.0, 1440.0, 1024.0);
+        // Fit would make it fit by definition; Actual is what overflows.
+        let input = PresentInput {
+            view: PresentView {
+                scale: PresentScale::Actual,
+                ..PresentView::default()
+            },
+            ..PresentInput::new(frame, area, &settings)
+        };
+        let rest = PresentLayout::of(&input);
+        assert!(rest.pan_range.x > 0.0 && rest.pan_range.y > 0.0);
+        assert!(
+            close(rest.pan_range.x, rest.whole.width() - area.width()),
+            "the pan range is what overflows the area at Actual"
+        );
+        let moved = PresentLayout::of(&PresentInput {
+            pan: Vec2::new(10.0, 5.0),
+            ..input
+        });
+        assert!(close(moved.screen.x0, rest.screen.x0 - 10.0));
+        assert!(close(moved.screen.y0, rest.screen.y0 - 5.0));
+        // A pan past the end stops at the end.
+        let end = PresentLayout::of(&PresentInput {
+            pan: Vec2::new(1e6, 1e6),
+            ..input
+        });
+        // Within a device pixel: the screen is snapped to whole pixels.
+        assert!(
+            (end.screen.x0 - (rest.screen.x0 - rest.pan_range.x)).abs() <= 1.0,
+            "a pan past the end stops at the end: {} vs {}",
+            end.screen.x0,
+            rest.screen.x0 - rest.pan_range.x
+        );
+        assert!((end.screen.y0 - (rest.screen.y0 - rest.pan_range.y)).abs() <= 1.0);
+    }
+
+    #[test]
+    fn the_screen_sits_on_whole_device_pixels() {
+        let settings = settings("iPhone 17");
+        let area = Rect::new(0.0, 0.0, 601.0, 401.0);
+        let layout = PresentLayout::of(&PresentInput {
+            ppp: 2.0,
+            ..PresentInput::new(FRAME, area, &settings)
+        });
+        for v in [layout.screen.x0, layout.screen.y0] {
+            assert_eq!((v * 2.0).round(), v * 2.0, "{v} is on a device pixel");
+        }
+    }
+
+    // --- the device chrome --------------------------------------------------
+
+    /// The chrome of one device presented in the test area.
+    fn chrome(device: &str) -> DeviceChrome {
+        PresentLayout::of(&PresentInput::new(FRAME, AREA, &settings(device)))
+            .chrome
+            .expect("the device is drawn")
+    }
+
+    #[test]
+    fn a_phone_gets_its_buttons_its_slab_and_a_camera_pill() {
+        let chrome = chrome("iPhone 17");
+        assert_eq!(chrome.fills.len(), 5, "three buttons, the slab, the glass");
+        assert_eq!(chrome.outlines.len(), 1, "the slab's edge");
+        assert_eq!(chrome.glass.corners.len(), 4);
+        assert!(chrome.glass.pill.is_some());
+    }
+
+    #[test]
+    fn an_ipad_has_no_side_buttons_and_no_pill() {
+        let chrome = chrome("iPad mini");
+        assert_eq!(chrome.fills.len(), 2, "the slab and the glass");
+        assert!(chrome.glass.pill.is_none());
+    }
+
+    #[test]
+    fn a_macbook_has_a_lid_a_base_and_a_notch_and_no_glass() {
+        let chrome = chrome("MacBook Air");
+        assert_eq!(chrome.fills.len(), 4);
+        assert!(chrome.outlines.is_empty());
+        assert!(chrome.glass.corners.is_empty(), "a flat screen");
+        assert!(chrome.glass.pill.is_none());
+    }
+
+    #[test]
+    fn a_desktop_has_a_screen_a_neck_and_a_foot() {
+        let chrome = chrome("Desktop");
+        assert_eq!(chrome.fills.len(), 4);
+        assert!(chrome.glass.corners.is_empty());
+        assert!(chrome.glass.pill.is_none());
+    }
+
+    #[test]
+    fn the_glass_masks_each_corner_within_its_rounding() {
+        let layout = PresentLayout::of(&PresentInput::new(FRAME, AREA, &settings("iPhone 17")));
+        let screen = layout.screen;
+        let chrome = layout.chrome.expect("the device is drawn");
+        assert_eq!(chrome.glass.corners.len(), 4);
+        let r = screen.width() * 0.13;
+        let corner = &chrome.glass.corners[0];
+        assert_eq!(corner.points.len(), SEGMENTS + 2);
+        assert_eq!(corner.points[0], Point::new(screen.x0, screen.y0));
+        let centre = Point::new(screen.x0 + r, screen.y0 + r);
+        for p in &corner.points {
+            assert!(
+                p.x <= screen.x0 + r + 1e-9 && p.y <= screen.y0 + r + 1e-9,
+                "{p:?} escapes the corner"
+            );
+        }
+        for p in &corner.points[1..] {
+            let d = ((p.x - centre.x).powi(2) + (p.y - centre.y).powi(2)).sqrt();
+            assert!(close(d, r), "{p:?} is off the arc");
+        }
+    }
+
+    // --- the layer ----------------------------------------------------------
+
+    /// The chrome layer in a window of its own.
+    struct LayerView {
+        layout: PresentLayout,
+    }
+
+    impl Render for LayerView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            // A size of its own, so the layer's bounds are the ones the test
+            // says they are.
+            div()
+                .w(px(600.0))
+                .h(px(400.0))
+                .child(PresentChromeLayer::new(self.layout.clone()).element())
+        }
+    }
+
+    #[gpui::test]
+    fn the_chrome_layer_is_drawn_in_the_window(cx: &mut TestAppContext) {
+        let layout = PresentLayout::of(&PresentInput::new(
+            Rect::new(0.0, 0.0, 402.0, 874.0),
+            Rect::new(0.0, 0.0, 600.0, 400.0),
+            &settings("iPhone 17"),
+        ));
+        let (view, window) = cx.add_window_view(move |_, _| LayerView { layout });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(600.0), px(400.0)),
+            |_, _| view.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let bounds = window
+            .debug_bounds("present-chrome")
+            .expect("the chrome layer is laid out");
+        assert_eq!(
+            (f32::from(bounds.size.width), f32::from(bounds.size.height)),
+            (600.0, 400.0),
+            "the layer fills the window it is drawn in"
+        );
+    }
+}
