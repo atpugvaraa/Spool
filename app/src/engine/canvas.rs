@@ -1630,6 +1630,8 @@ pub struct EngineCanvas {
     viewport: Viewport,
     /// What the ruler-guides layer remembers between frames.
     guide_state: Rc<RefCell<guides::GuideState>>,
+    /// What the selection-handles layer remembers between frames.
+    handle_state: Rc<RefCell<handles::HandleState>>,
     /// When the entity was made, for the caret's blink.
     born: Instant,
 }
@@ -1664,6 +1666,7 @@ impl EngineCanvas {
             hitbox: Rc::new(RefCell::new(None)),
             viewport: Viewport::empty(),
             guide_state: Rc::new(RefCell::new(guides::GuideState::default())),
+            handle_state: Rc::new(RefCell::new(handles::HandleState::default())),
             born: Instant::now(),
         }
     }
@@ -3000,29 +3003,15 @@ impl EngineCanvas {
         if let Some(hint) = s.overlay.scale {
             label = format!("{label} · {}x", fmt(hint.factor.abs()));
         }
-        // A layer smaller than its handles on screen shows just its outline (the handles still
-        // answer just outside it).
-        let tiny =
-            figcraft_engine::tools::box_sides_px(&b, zoom).1 < figcraft_engine::tools::SMALL_BOX_PX;
-        let locked = s
-            .selection
-            .iter()
-            .any(|i| figcraft_engine::tools::locked_in(doc, *i));
-        let handles = if locked {
-            0
-        } else if is_line {
-            2
-        } else if tiny {
-            0
-        } else {
-            4
-        };
+        // The corner squares are the handles layer's (`canvas/handles.rs`): it
+        // draws the same box, plus the edges and rotation zones, and owns the
+        // drag. This paints only the outline and the size label.
         self.transform_box(
             ov,
             b,
             col,
             s.selection.len() > 1,
-            handles,
+            0,
             Some(label),
             s.show_dimensions,
         );
@@ -4115,6 +4104,16 @@ impl Render for EngineCanvas {
                     self.session.clone(),
                     self.focus.clone(),
                     self.guide_state.clone(),
+                )
+                .element(),
+            )
+            // The selection handles: the corner, edge and rotation grips, their
+            // cursors, and the drag that resizes through the engine.
+            .child(
+                handles::HandlesLayer::new(
+                    self.session.clone(),
+                    self.focus.clone(),
+                    self.handle_state.clone(),
                 )
                 .element(),
             )
