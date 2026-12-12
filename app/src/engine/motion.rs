@@ -2191,6 +2191,255 @@ fn paint_timeline(
     }
 }
 
+/// One sound an animation carries: a sound file played over a span of the timeline.
+///
+/// This is the model only: nothing is decoded or played. The reference decodes each file into
+/// samples and mixes its tracks under the preview's clock; here an event says what would sound,
+/// when, and how loudly, and [`SoundTrack`] schedules a set of events against the timeline.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SoundEvent {
+    /// The sound file's source key, as the document keeps it.
+    pub source: String,
+    /// Timeline time (ms) the event starts at.
+    pub start_ms: u32,
+    /// Where in the file the event starts playing.
+    pub trim_in_ms: u32,
+    /// Where in the file the event stops playing.
+    pub trim_out_ms: u32,
+    /// Playback level, `0..=1`.
+    pub volume: f32,
+    /// Whether the event sounds; a disabled event keeps its place and its markers.
+    pub enabled: bool,
+}
+
+impl SoundEvent {
+    /// The whole of a `duration_ms` file, from `start_ms` on the timeline.
+    pub fn new(source: impl Into<String>, start_ms: u32, duration_ms: u32) -> Self {
+        Self {
+            source: source.into(),
+            start_ms,
+            trim_in_ms: 0,
+            trim_out_ms: duration_ms,
+            volume: 1.0,
+            enabled: true,
+        }
+    }
+
+    /// An event covering a keyframe segment: the span between two keys.
+    pub fn over_segment(segment: &Segment<'_>, source: impl Into<String>) -> Self {
+        let (start, end) = segment.range_ms();
+        Self::new(source, start, end.saturating_sub(start))
+    }
+
+    pub fn with_volume(mut self, volume: f32) -> Self {
+        self.set_volume(volume);
+        self
+    }
+
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// Sets the level, kept within `0..=1` (0 when it is not a number).
+    pub fn set_volume(&mut self, volume: f32) {
+        self.volume = if volume.is_finite() {
+            volume.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+    }
+
+    /// How long the file excerpt the event plays is.
+    pub fn duration_ms(&self) -> u32 {
+        self.trim_out_ms.saturating_sub(self.trim_in_ms)
+    }
+
+    /// The event's span on the timeline, `(start, end)`.
+    pub fn span_ms(&self) -> (u32, u32) {
+        (
+            self.start_ms,
+            self.start_ms.saturating_add(self.duration_ms()),
+        )
+    }
+
+    /// Whether the event covers `t_ms`: its start included, its end not.
+    pub fn is_active_at(&self, t_ms: TimeMs) -> bool {
+        let (start, end) = self.span_ms();
+        t_ms >= start as f64 && t_ms < end as f64
+    }
+
+    /// Where in the file `t_ms` of the timeline falls, while the event covers it.
+    pub fn source_ms(&self, t_ms: TimeMs) -> Option<f64> {
+        if !self.is_active_at(t_ms) {
+            return None;
+        }
+        Some(self.trim_in_ms as f64 + (t_ms - self.start_ms as f64))
+    }
+
+    /// The level heard at `t_ms`: the volume while the event is enabled and covers it, else 0.
+    pub fn gain_at(&self, t_ms: TimeMs) -> f32 {
+        if self.enabled && self.is_active_at(t_ms) {
+            self.volume
+        } else {
+            0.0
+        }
+    }
+
+    /// The markers this event puts on the timeline: where it starts and where it ends.
+    pub fn markers(&self) -> [SoundMarker; 2] {
+        let (start, end) = self.span_ms();
+        [
+            SoundMarker {
+                time_ms: start,
+                kind: SoundMarkerKind::Start,
+            },
+            SoundMarker {
+                time_ms: end,
+                kind: SoundMarkerKind::End,
+            },
+        ]
+    }
+}
+
+/// Which end of a sound a marker marks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SoundMarkerKind {
+    /// A sound starts here.
+    Start,
+    /// A sound ends here.
+    End,
+}
+
+/// A point on the timeline where a sound starts or ends, for drawing and snapping.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SoundMarker {
+    pub time_ms: u32,
+    pub kind: SoundMarkerKind,
+}
+
+/// The sounds an animation carries, in timeline order.
+///
+/// Scheduling only: which events cover a time, where in their files that is, and the level they
+/// add up to. Nothing here decodes or plays audio.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SoundTrack {
+    events: Vec<SoundEvent>,
+}
+
+impl SoundTrack {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A track of `events`, in timeline order.
+    pub fn from_events(events: impl IntoIterator<Item = SoundEvent>) -> Self {
+        let mut track = Self {
+            events: events.into_iter().collect(),
+        };
+        track.normalize();
+        track
+    }
+
+    /// Sorts by start time, drops events that play nothing, and keeps levels within full scale.
+    pub fn normalize(&mut self) {
+        self.events.retain(|event| event.duration_ms() > 0);
+        self.events
+            .sort_by_key(|event| (event.start_ms, event.trim_in_ms));
+        for event in &mut self.events {
+            let volume = event.volume;
+            event.set_volume(volume);
+        }
+    }
+
+    pub fn events(&self) -> &[SoundEvent] {
+        &self.events
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.events.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.events.len()
+    }
+
+    /// Adds `event`, keeping the track in timeline order.
+    pub fn add(&mut self, event: SoundEvent) {
+        self.events.push(event);
+        self.normalize();
+    }
+
+    pub fn remove(&mut self, index: usize) -> Option<SoundEvent> {
+        if index < self.events.len() {
+            Some(self.events.remove(index))
+        } else {
+            None
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.events.clear();
+    }
+
+    /// Silences or sounds the event at `index`; its place and markers stay.
+    pub fn set_enabled(&mut self, index: usize, enabled: bool) {
+        if let Some(event) = self.events.get_mut(index) {
+            event.enabled = enabled;
+        }
+    }
+
+    /// Sets the level of the event at `index`, kept within `0..=1`.
+    pub fn set_volume(&mut self, index: usize, volume: f32) {
+        if let Some(event) = self.events.get_mut(index) {
+            event.set_volume(volume);
+        }
+    }
+
+    /// The end of the last sound: content length, 0 when empty.
+    pub fn duration_ms(&self) -> u32 {
+        self.events
+            .iter()
+            .map(|event| event.span_ms().1)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// What sounds at `t_ms`, and where in each file: the enabled events covering it.
+    pub fn active_at(&self, t_ms: TimeMs) -> impl Iterator<Item = (&SoundEvent, f64)> {
+        self.events.iter().filter_map(move |event| {
+            let at = event.source_ms(t_ms)?;
+            event.enabled.then_some((event, at))
+        })
+    }
+
+    /// What sounds at the playhead.
+    pub fn active_at_playhead(
+        &self,
+        playback: &Playback,
+    ) -> impl Iterator<Item = (&SoundEvent, f64)> {
+        self.active_at(playback.time_ms())
+    }
+
+    /// The level of everything sounding at `t_ms`, added up and kept within full scale.
+    pub fn level_at(&self, t_ms: TimeMs) -> f32 {
+        self.active_at(t_ms)
+            .map(|(event, _)| event.volume)
+            .sum::<f32>()
+            .clamp(0.0, 1.0)
+    }
+
+    /// Every sound's start and end, in timeline order: one marker per point and kind, a start
+    /// before an end at the same time.
+    pub fn markers(&self) -> Vec<SoundMarker> {
+        let mut markers: Vec<SoundMarker> =
+            self.events.iter().flat_map(SoundEvent::markers).collect();
+        markers.sort();
+        markers.dedup();
+        markers
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
