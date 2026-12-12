@@ -38,7 +38,14 @@
 
 #![allow(dead_code)] // The Typography panel mounts these in the next slice.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use figcraft_doc::Document;
+use gpui::prelude::*;
+use gpui::{div, px, rgb, AnyElement, Context, Div, FocusHandle, IntoElement, SharedString};
+
+use crate::theme;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // The measurements
@@ -566,4 +573,630 @@ impl StyleMenu {
             Self::Styles { .. } => None,
         }
     }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// The state
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// The font menu's own state: what is open, what is typed, and where the
+/// keyboard is.
+///
+/// The highlight is stored with the query it was made under, so a new search
+/// starts again (figcraft keeps `(query, row)` in egui's data for the same
+/// reason).
+#[derive(Default)]
+pub struct FontPickerState {
+    /// The font menu is open.
+    pub open: bool,
+    /// What the search field holds.
+    query: String,
+    /// The filter the list is narrowed to.
+    filter: FontFilter,
+    /// The highlighted row, and the query it was highlighted under.
+    highlight: Option<(String, usize)>,
+    /// The filter dropdown's menu is open.
+    pub filter_open: bool,
+    /// The row of the filter menu's highlight.
+    filter_highlight: Option<usize>,
+    /// The recently picked families, most recent first.
+    pub recent: Vec<String>,
+    /// The search field's focus, made when the field is first drawn.
+    pub focus: Option<FocusHandle>,
+}
+
+impl FontPickerState {
+    /// The state a menu starts in: closed, on every font, with none recent.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Open the menu on a clean search.
+    pub fn open(&mut self) {
+        self.open = true;
+        self.query.clear();
+        self.highlight = None;
+        self.filter_open = false;
+        self.filter_highlight = None;
+    }
+
+    /// Close the menu, and its filter dropdown with it.
+    pub fn close(&mut self) {
+        self.open = false;
+        self.filter_open = false;
+    }
+
+    /// What the search field holds.
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    /// The filter the list is narrowed to.
+    pub fn filter(&self) -> FontFilter {
+        self.filter
+    }
+
+    /// Narrow the list to `filter`: another list, so the highlight starts
+    /// again.
+    pub fn set_filter(&mut self, filter: FontFilter) {
+        self.filter = filter;
+        self.highlight = None;
+    }
+
+    /// Set the search text. Another query is another list, so the highlight
+    /// starts again.
+    pub fn set_query(&mut self, query: impl Into<String>) {
+        let query = query.into();
+        if query != self.query {
+            self.query = query;
+            self.highlight = None;
+        }
+    }
+
+    /// Type `text` at the end of the search.
+    pub fn push_str(&mut self, text: &str) {
+        let query = format!("{}{text}", self.query);
+        self.set_query(query);
+    }
+
+    /// Delete the search's last character.
+    pub fn backspace(&mut self) {
+        let mut query = self.query.clone();
+        query.pop();
+        self.set_query(query);
+    }
+
+    /// The highlighted row, if it was highlighted under the query now typed.
+    pub fn highlight(&self) -> Option<usize> {
+        self.highlight
+            .as_ref()
+            .filter(|(query, _)| *query == self.query)
+            .map(|(_, i)| *i)
+    }
+
+    /// Highlight row `i` under the query now typed.
+    pub fn set_highlight(&mut self, i: Option<usize>) {
+        self.highlight = i.map(|i| (self.query.clone(), i));
+    }
+
+    /// Move the highlight `delta` family rows down the list.
+    pub fn step(&mut self, rows: &FontRows, delta: i64) {
+        let next = rows.step(self.highlight(), delta);
+        self.set_highlight(next);
+    }
+
+    /// The row of the filter menu's highlight.
+    pub fn filter_highlight(&self) -> Option<usize> {
+        self.filter_highlight
+    }
+
+    /// Open or close the filter dropdown, highlighting the filter in use.
+    pub fn toggle_filter(&mut self) {
+        self.filter_open = !self.filter_open;
+        self.filter_highlight = self
+            .filter_open
+            .then(|| FontFilter::OFFERED.iter().position(|f| *f == self.filter))
+            .flatten();
+    }
+
+    /// Move the filter menu's highlight `delta` rows.
+    pub fn step_filter(&mut self, delta: i64) {
+        let len = FontFilter::OFFERED.len();
+        let at = self
+            .filter_highlight
+            .or_else(|| FontFilter::OFFERED.iter().position(|f| *f == self.filter))
+            .unwrap_or(0);
+        let next = (at as i64 + delta).clamp(0, len as i64 - 1) as usize;
+        self.filter_highlight = Some(next);
+    }
+
+    /// Pick the filter menu's highlighted filter, and close the menu.
+    pub fn pick_filter(&mut self) {
+        if let Some(filter) = self
+            .filter_highlight
+            .and_then(|i| FontFilter::OFFERED.get(i))
+        {
+            self.set_filter(*filter);
+        }
+        self.filter_open = false;
+    }
+
+    /// Remember `family` at the front of the recent list.
+    pub fn remember(&mut self, family: &str) {
+        remember_family(&mut self.recent, family);
+    }
+
+    /// The search field's focus, made once: a focus handle belongs to the
+    /// window it was made in.
+    pub fn focus_handle<T: 'static>(&mut self, cx: &mut Context<T>) -> FocusHandle {
+        self.focus.get_or_insert_with(|| cx.focus_handle()).clone()
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// The host
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// The surface the picker acts on: it sets the family or style the user picks
+/// and previews the family under the pointer.
+pub trait FontPickerHost: Sized + 'static {
+    /// The user picked `family`: set it, and close the menu.
+    fn pick_family(&mut self, family: &str, cx: &mut Context<Self>);
+
+    /// The family under the pointer, or `None` when it left: preview it, or
+    /// put the original back.
+    fn preview_family(&mut self, _family: Option<&str>, _cx: &mut Context<Self>) {}
+
+    /// The user picked `style` of `family` from the style menu.
+    fn pick_style(&mut self, _family: &str, _style: &str, _cx: &mut Context<Self>) {}
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// The drawing
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// The searchable family menu: type to narrow it, click a family, or step
+/// through it with Up and Down and press Enter. Hovering a family previews it
+/// on the canvas (leaving restores the original). Searching also lists the
+/// font store's families that aren't installed, with where they download
+/// from. The filter dropdown above the list narrows it to the families the
+/// file uses, the variable, installed or downloadable ones.
+///
+/// The search field and the filter stay in place; only the list scrolls.
+/// Headers are as tall as family rows, so every row is [`ROW`].
+///
+/// Nothing is drawn while the menu is closed ([`FontPickerState::open`]).
+/// The filter's menu is opened by its trigger; while it is open Up, Down and
+/// Enter move through it instead of the list (figcraft's Tab chain is not
+/// ported: the search field has no tab stop chain in GPUI).
+pub fn font_picker<T: FontPickerHost>(
+    model: &mut FontPickerModel,
+    state: &Rc<RefCell<FontPickerState>>,
+    width: f32,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let (open, query, filter, highlight, filter_open, filter_highlight) = {
+        let state = state.borrow();
+        (
+            state.open,
+            state.query.clone(),
+            state.filter,
+            state.highlight(),
+            state.filter_open,
+            state.filter_highlight(),
+        )
+    };
+    if !open {
+        return div().into_any_element();
+    }
+    model.refresh_store(&query, filter);
+    let rows = Rc::new(model.rows(&query, filter));
+    let focus = state.borrow_mut().focus_handle(cx);
+
+    let mut menu = div()
+        .id("font-picker")
+        .debug_selector(|| "font-picker".to_owned())
+        .flex()
+        .flex_col()
+        .gap_1()
+        .p(px(7.0))
+        .min_w(px(width))
+        .rounded_md()
+        .bg(rgb(theme::WINDOW))
+        .border_1()
+        .border_color(rgb(theme::BORDER));
+
+    // The search field.
+    let empty = query.is_empty();
+    let search = div()
+        .id("font-picker-search")
+        .debug_selector(|| "font-picker-search".to_owned())
+        .flex()
+        .items_center()
+        .h(px(24.0))
+        .px(px(8.0))
+        .rounded_md()
+        .bg(rgb(theme::SURFACE))
+        .border_1()
+        .border_color(rgb(theme::BORDER_SOFT))
+        .text_xs()
+        .text_color(rgb(if empty {
+            theme::TEXT_MUTED
+        } else {
+            theme::TEXT
+        }))
+        .cursor_text()
+        .child(if empty {
+            "Search fonts".to_owned()
+        } else {
+            query.clone()
+        })
+        .track_focus(&focus)
+        .on_key_down(cx.listener({
+            let state = Rc::clone(state);
+            let rows = Rc::clone(&rows);
+            let focus = focus.clone();
+            move |host, event: &gpui::KeyDownEvent, window, cx| {
+                let key = event.keystroke.key.as_str();
+                let typed =
+                    if event.keystroke.modifiers.control || event.keystroke.modifiers.platform {
+                        None
+                    } else {
+                        // The character the key produced, when the platform says
+                        // which one it was.
+                        event.keystroke.key_char.clone().or_else(|| {
+                            if key.chars().count() == 1 {
+                                Some(key.to_owned())
+                            } else {
+                                None
+                            }
+                        })
+                    };
+                let mut state = state.borrow_mut();
+                if state.filter_open {
+                    // The filter's menu has the keys while it is open.
+                    match key {
+                        "up" => state.step_filter(-1),
+                        "down" => state.step_filter(1),
+                        "enter" => {
+                            state.pick_filter();
+                            drop(state);
+                            // Back to the search field: Up, Down and Enter go
+                            // on through the font list from there.
+                            focus.focus(window, cx);
+                            cx.notify();
+                            return;
+                        }
+                        "escape" => state.filter_open = false,
+                        _ => {}
+                    }
+                    cx.notify();
+                    return;
+                }
+                match key {
+                    "up" => state.step(&rows, -1),
+                    "down" => state.step(&rows, 1),
+                    "enter" => {
+                        if let Some(family) = enter(&rows, state.highlight()).map(str::to_owned) {
+                            state.remember(&family);
+                            state.close();
+                            drop(state);
+                            host.pick_family(&family, cx);
+                        }
+                    }
+                    "escape" => state.close(),
+                    "backspace" => state.backspace(),
+                    _ => {
+                        if let Some(text) = typed.filter(|t| t.chars().count() == 1) {
+                            state.push_str(&text);
+                        }
+                    }
+                }
+                cx.notify();
+            }
+        }));
+    menu = menu.child(search);
+
+    // The filter dropdown.
+    let mut filters = div().flex().flex_col().gap_1();
+    filters = filters.child(
+        div()
+            .id("font-picker-filter")
+            .debug_selector(|| "font-picker-filter".to_owned())
+            .flex()
+            .items_center()
+            .justify_between()
+            .h(px(24.0))
+            .px(px(8.0))
+            .rounded_md()
+            .bg(rgb(theme::SURFACE))
+            .border_1()
+            .border_color(rgb(if filter_open {
+                theme::ACCENT
+            } else {
+                theme::BORDER_SOFT
+            }))
+            .text_xs()
+            .text_color(rgb(theme::TEXT_SECONDARY))
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .child(filter.label())
+            .child("▾")
+            .on_click(cx.listener({
+                let state = Rc::clone(state);
+                move |_host, _event: &gpui::ClickEvent, _window, cx| {
+                    state.borrow_mut().toggle_filter();
+                    cx.notify();
+                }
+            })),
+    );
+    if filter_open {
+        let mut list = div()
+            .id("font-picker-filters")
+            .debug_selector(|| "font-picker-filters".to_owned())
+            .flex()
+            .flex_col()
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(theme::BORDER_SOFT))
+            .bg(rgb(theme::SURFACE));
+        for (i, option) in FontFilter::OFFERED.iter().enumerate() {
+            let current = *option == filter;
+            let highlighted = filter_highlight == Some(i);
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("font-picker-filter-{i}")))
+                    .debug_selector(move || format!("font-picker-filter-{i}"))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .h(px(ROW))
+                    .px(px(8.0))
+                    .text_xs()
+                    .text_color(rgb(if current {
+                        theme::ACCENT
+                    } else {
+                        theme::TEXT_SECONDARY
+                    }))
+                    .when(highlighted, |row| row.bg(rgb(theme::ACCENT_WASH)))
+                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .cursor_pointer()
+                    .child(if current { "✓" } else { "" })
+                    .child(option.label())
+                    .on_click(cx.listener({
+                        let state = Rc::clone(state);
+                        let focus = focus.clone();
+                        let option = *option;
+                        move |_host, _event: &gpui::ClickEvent, window, cx| {
+                            {
+                                let mut state = state.borrow_mut();
+                                state.set_filter(option);
+                                state.filter_open = false;
+                            }
+                            focus.focus(window, cx);
+                            cx.notify();
+                        }
+                    })),
+            );
+        }
+        filters = filters.child(list);
+    }
+    menu = menu.child(filters);
+
+    // The list.
+    let mut list = div()
+        .id("font-picker-list")
+        .debug_selector(|| "font-picker-list".to_owned())
+        .flex()
+        .flex_col()
+        .max_h(px(LIST_HEIGHT))
+        .overflow_y_scroll();
+    if rows.is_empty() {
+        list = list.child(
+            div()
+                .debug_selector(|| "font-picker-empty".to_owned())
+                .flex()
+                .items_center()
+                .h(px(ROW))
+                .px(px(8.0))
+                .text_xs()
+                .text_color(rgb(theme::TEXT_MUTED))
+                .child("No fonts match"),
+        );
+    } else {
+        let mut budget = PREVIEW_BUDGET;
+        for (i, row) in rows.rows.iter().enumerate() {
+            match row {
+                FontRow::Header(label) => list = list.child(header_row(label)),
+                FontRow::Family(family) => {
+                    list = list.child(family_row(
+                        i,
+                        family,
+                        highlight == Some(i),
+                        &mut budget,
+                        state,
+                        cx,
+                    ))
+                }
+            }
+        }
+    }
+    menu = menu.child(list);
+
+    menu.into_any_element()
+}
+
+/// A heading between groups of families.
+fn header_row(label: &'static str) -> Div {
+    div()
+        .debug_selector(move || format!("font-picker-header-{label}"))
+        .flex()
+        .items_center()
+        .h(px(ROW))
+        .px(px(8.0))
+        .text_xs()
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .child(label)
+}
+
+/// One family in the list: the check on the current one, its preview in its
+/// own font while the budget lasts, and a store family's download source at
+/// the right.
+fn family_row<T: FontPickerHost>(
+    i: usize,
+    family: &FontFamilyRow,
+    highlighted: bool,
+    budget: &mut usize,
+    state: &Rc<RefCell<FontPickerState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let name = family.family.clone();
+    let in_store = family.in_store;
+    // Not installed: no preview, and where it downloads from.
+    let source = in_store
+        .then(|| figcraft_engine::fonts::source(&name).unwrap_or_default())
+        .unwrap_or_default();
+    let preview = if in_store {
+        None
+    } else if *budget > 0 {
+        *budget -= 1;
+        Some(name.clone())
+    } else {
+        None
+    };
+    let color = if highlighted {
+        theme::ACCENT
+    } else {
+        theme::TEXT
+    };
+    let mut text = div()
+        .flex_1()
+        .min_w(px(0.0))
+        .truncate()
+        .text_xs()
+        .text_color(rgb(color))
+        .child(name.clone());
+    if let Some(preview) = preview {
+        text = text.font_family(preview);
+    }
+    let mut row = div()
+        .id(SharedString::from(format!("font-picker-row-{i}")))
+        .debug_selector({
+            let name = name.clone();
+            move || format!("font-picker-family-{name}")
+        })
+        .flex()
+        .items_center()
+        .gap_1()
+        .h(px(ROW))
+        .px(px(8.0))
+        .rounded_sm()
+        .when(highlighted, |row| row.bg(rgb(theme::ACCENT_WASH)))
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .cursor_pointer()
+        .child(
+            div()
+                .w(px(10.0))
+                .flex_none()
+                .text_xs()
+                .text_color(rgb(color))
+                .child(if family.current { "✓" } else { "" }),
+        )
+        .child(text)
+        .child(
+            div()
+                .flex_none()
+                .text_xs()
+                .text_color(rgb(theme::TEXT_MUTED))
+                .child(source),
+        )
+        .on_click(cx.listener({
+            let state = Rc::clone(state);
+            let name = name.clone();
+            move |host, _event: &gpui::ClickEvent, _window, cx| {
+                {
+                    let mut state = state.borrow_mut();
+                    state.remember(&name);
+                    state.close();
+                }
+                host.pick_family(&name, cx);
+                cx.notify();
+            }
+        }));
+    if !in_store {
+        row = row.on_hover(cx.listener({
+            let name = name.clone();
+            move |host, hovered: &bool, _window, cx| {
+                host.preview_family((*hovered).then_some(name.as_str()), cx);
+            }
+        }));
+    }
+    row.into_any_element()
+}
+
+/// The styles of a family, by weight, with the one the selection is set in
+/// checked. A family that is not picked or not installed says why it has no
+/// list instead (figcraft's words).
+pub fn style_menu<T: FontPickerHost>(menu: &StyleMenu, cx: &mut Context<T>) -> AnyElement {
+    let mut column = div()
+        .id("font-style-menu")
+        .debug_selector(|| "font-style-menu".to_owned())
+        .flex()
+        .flex_col()
+        .gap_1()
+        .p(px(7.0))
+        .rounded_md()
+        .bg(rgb(theme::WINDOW))
+        .border_1()
+        .border_color(rgb(theme::BORDER));
+    if let Some(note) = menu.note() {
+        return column
+            .child(
+                div()
+                    .debug_selector(|| "font-style-note".to_owned())
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT_MUTED))
+                    .child(note),
+            )
+            .into_any_element();
+    }
+    let family = menu.family().unwrap_or_default().to_owned();
+    for row in menu.rows() {
+        let style = row.style.clone();
+        let current = row.current;
+        column = column.child(
+            div()
+                .id(SharedString::from(format!("font-style-{}", row.style)))
+                .debug_selector({
+                    let style = row.style.clone();
+                    move || format!("font-style-{style}")
+                })
+                .flex()
+                .items_center()
+                .gap_1()
+                .h(px(ROW))
+                .px(px(6.0))
+                .rounded_sm()
+                .text_xs()
+                .text_color(rgb(if current {
+                    theme::ACCENT
+                } else {
+                    theme::TEXT_SECONDARY
+                }))
+                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .cursor_pointer()
+                .child(if current { "✓" } else { "" })
+                .child(row.style.clone())
+                .on_click(cx.listener({
+                    let family = family.clone();
+                    let style = style.clone();
+                    move |host, _event: &gpui::ClickEvent, _window, cx| {
+                        host.pick_style(&family, &style, cx);
+                        cx.notify();
+                    }
+                })),
+        );
+    }
+    column.into_any_element()
 }
