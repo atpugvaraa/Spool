@@ -23,8 +23,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use figcraft_doc::color::BlendMode;
-use gpui::SharedString;
+use gpui::{
+    div, px, rgb, AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled,
+};
 use serde_json::Value;
+
+use crate::theme;
 
 /// The smallest width a popup menu is measured in (see [`Menu::size`]).
 pub const MENU_MIN_W: f32 = 48.0;
@@ -470,3 +475,274 @@ impl MenuState {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Placement
+// ---------------------------------------------------------------------------
+
+/// Where the popup goes: below `anchor` aligned to its start, flipped above when it would
+/// not fit, and kept [`MENU_WINDOW_GAP`] inside `viewport`.
+///
+/// egui keeps a popup in the window by moving it; this is that rule, done before GPUI lays
+/// out because an absolutely positioned popup needs its position now.
+pub fn place(anchor: Rect, menu: Size, viewport: Size) -> Rect {
+    let mut y = anchor.max_y() + MENU_OFFSET;
+    if y + menu.height > viewport.height - MENU_WINDOW_GAP {
+        y = anchor.y - menu.height - MENU_OFFSET;
+    }
+    let max_x = (viewport.width - menu.width - MENU_WINDOW_GAP).max(MENU_WINDOW_GAP);
+    let max_y = (viewport.height - menu.height - MENU_WINDOW_GAP).max(MENU_WINDOW_GAP);
+    Rect::new(
+        anchor.x.clamp(MENU_WINDOW_GAP, max_x),
+        y.clamp(MENU_WINDOW_GAP, max_y),
+        menu.width,
+        menu.height,
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+/// What a surface hosting one of these menus must be able to do.
+pub trait MenuHost: Sized + 'static {
+    /// Run the one command a row carries: the Inspector's one operation boundary.
+    fn run_menu_command(&mut self, command: MenuCommand, cx: &mut Context<Self>);
+
+    /// Show `blend` on the selection while its row is hovered.
+    fn preview_blend(&mut self, _blend: BlendMode, _cx: &mut Context<Self>) {}
+}
+
+/// Draw the open menu `id` over the Inspector, or nothing when it is not open.
+///
+/// `viewport` is the area the popup must stay inside, in the same coordinate space as the
+/// anchor (the Inspector's root, not the window).
+pub fn menu_popup<T: MenuHost>(
+    id: impl Into<SharedString>,
+    menu: &Menu,
+    state: Rc<RefCell<MenuState>>,
+    viewport: Size,
+    cx: &mut Context<T>,
+) -> Option<AnyElement> {
+    let id = id.into();
+    let anchor = {
+        let state = state.borrow();
+        if !state.is_open(&id) {
+            return None;
+        }
+        state.anchor()?
+    };
+    let rect = place(anchor, menu.size(), viewport);
+    let mut column = div()
+        .absolute()
+        .left(px(rect.x))
+        .top(px(rect.y))
+        .w(px(rect.width))
+        .flex()
+        .flex_col()
+        .p(px(MENU_INSET))
+        .rounded_md()
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+        .bg(rgb(theme::SURFACE_RAISED))
+        .shadow_lg()
+        .text_size(px(LABEL_PX))
+        .text_color(rgb(theme::TEXT));
+    for (index, entry) in menu.entries().iter().enumerate() {
+        let row_id = SharedString::from(format!("{id}-{index}"));
+        column = column.child(entry_row(
+            &row_id,
+            rect.width,
+            Some(index),
+            entry,
+            &state,
+            cx,
+        ));
+    }
+    Some(column.into_any_element())
+}
+
+/// One menu row. `hover_index` is the row the shared hover state tracks: `Some` for a
+/// top-level row of the open menu, `None` for a row inside a submenu, which keeps its
+/// submenu open but does not own the state.
+fn entry_row<T: MenuHost>(
+    id: &SharedString,
+    menu_width: f32,
+    hover_index: Option<usize>,
+    entry: &MenuEntry,
+    state: &Rc<RefCell<MenuState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    match entry {
+        MenuEntry::Separator => div()
+            .h(px(1.0))
+            .my(px(4.0))
+            .mx(px(MENU_PAD))
+            .bg(rgb(theme::BORDER_SOFT))
+            .into_any_element(),
+        MenuEntry::Item(item) => item_row(id, hover_index, item, state, cx),
+        MenuEntry::Submenu { label, items } => {
+            submenu_row(id, menu_width, hover_index, label, items, state, cx)
+        }
+    }
+}
+
+fn item_row<T: MenuHost>(
+    id: &SharedString,
+    hover_index: Option<usize>,
+    item: &MenuItem,
+    state: &Rc<RefCell<MenuState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let lit = hover_index.is_some_and(|index| state.borrow().hovered() == Some(index));
+    let mut row = div()
+        .flex()
+        .items_center()
+        .h(px(MENU_ROW_H))
+        .px(px(MENU_PAD))
+        .rounded_md()
+        .text_size(px(LABEL_PX))
+        .text_color(rgb(if item.enabled {
+            theme::TEXT
+        } else {
+            theme::TEXT_MUTED
+        }))
+        .id(id.clone());
+    if lit && item.enabled {
+        row = row.bg(rgb(theme::SURFACE_HOVER));
+    } else if hover_index.is_none() {
+        row = row.hover(|style| style.bg(rgb(theme::SURFACE_HOVER)));
+    }
+    if item.check.column() {
+        let mut column = div().w(px(CHECK_COL)).flex_none();
+        if item.check.mark() {
+            column = column.child("✓");
+        }
+        row = row.child(column);
+    }
+    row = row.child(div().flex_1().overflow_hidden().child(item.label.clone()));
+    if let Some(shortcut) = &item.shortcut {
+        let color = if !item.enabled {
+            theme::TEXT_MUTED
+        } else if lit {
+            theme::TEXT
+        } else {
+            theme::TEXT_SECONDARY
+        };
+        row = row.child(
+            div()
+                .flex_none()
+                .ml(px(MENU_GAP))
+                .text_size(px(SHORTCUT_PX))
+                .text_color(rgb(color))
+                .child(shortcut.clone()),
+        );
+    }
+    if let Some(index) = hover_index {
+        let hover_state = state.clone();
+        let preview = item.preview;
+        row = row.on_hover(cx.listener(move |host, hovered: &bool, _window, cx| {
+            if *hovered {
+                hover_state.borrow_mut().hover(Some(index));
+                if let Some(blend) = preview {
+                    host.preview_blend(blend, cx);
+                }
+            } else {
+                let mut state = hover_state.borrow_mut();
+                if state.hovered() == Some(index) {
+                    state.hover(None);
+                }
+            }
+            cx.notify();
+        }));
+    }
+    if item.enabled {
+        let click_state = state.clone();
+        let command = item.command.clone();
+        row = row.on_click(cx.listener(move |host, _, _window, cx| {
+            click_state.borrow_mut().close();
+            host.run_menu_command(command.clone(), cx);
+            cx.notify();
+        }));
+    }
+    row.into_any_element()
+}
+
+fn submenu_row<T: MenuHost>(
+    id: &SharedString,
+    menu_width: f32,
+    hover_index: Option<usize>,
+    label: &SharedString,
+    items: &[MenuEntry],
+    state: &Rc<RefCell<MenuState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let lit = hover_index.is_some_and(|index| state.borrow().hovered() == Some(index));
+    let mut row = div()
+        .relative()
+        .flex()
+        .items_center()
+        .h(px(MENU_ROW_H))
+        .px(px(MENU_PAD))
+        .rounded_md()
+        .text_size(px(LABEL_PX))
+        .text_color(rgb(theme::TEXT))
+        .id(id.clone());
+    if lit {
+        row = row.bg(rgb(theme::SURFACE_HOVER));
+    } else if hover_index.is_none() {
+        row = row.hover(|style| style.bg(rgb(theme::SURFACE_HOVER)));
+    }
+    row = row
+        .child(div().flex_1().overflow_hidden().child(label.clone()))
+        .child(
+            div()
+                .flex_none()
+                .ml(px(MENU_GAP))
+                .text_size(px(SHORTCUT_PX))
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child(CHEVRON),
+        );
+    if let Some(index) = hover_index {
+        let hover_state = state.clone();
+        row = row.on_hover(cx.listener(move |_host, hovered: &bool, _window, cx| {
+            if *hovered {
+                hover_state.borrow_mut().hover(Some(index));
+                cx.notify();
+            }
+        }));
+    }
+    if lit {
+        let width = (rows_width(items) + 2.0 * MENU_INSET).max(MENU_MIN_W);
+        let mut flyout = div()
+            .absolute()
+            .left(px(menu_width - 2.0 * MENU_INSET - 1.0))
+            .top(px(-MENU_INSET))
+            .w(px(width))
+            .flex()
+            .flex_col()
+            .p(px(MENU_INSET))
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(theme::BORDER))
+            .bg(rgb(theme::SURFACE_RAISED))
+            .shadow_lg()
+            .text_size(px(LABEL_PX))
+            .text_color(rgb(theme::TEXT))
+            .id(SharedString::from(format!("{id}-submenu")));
+        if let Some(index) = hover_index {
+            let keep_open = state.clone();
+            flyout = flyout.on_hover(cx.listener(move |_host, hovered: &bool, _window, cx| {
+                if *hovered {
+                    keep_open.borrow_mut().hover(Some(index));
+                    cx.notify();
+                }
+            }));
+        }
+        for (child_index, entry) in items.iter().enumerate() {
+            let child_id = SharedString::from(format!("{id}-{child_index}"));
+            flyout = flyout.child(entry_row(&child_id, width, None, entry, state, cx));
+        }
+        row = row.child(flyout);
+    }
+    row.into_any_element()
+}
