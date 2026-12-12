@@ -758,3 +758,324 @@ fn paint(
     state.borrow_mut().labels = labels.clone();
     session.borrow_mut().tool.labels = labels;
 }
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A document with one layer of `kind`, named `name`, on its first page.
+    fn doc_with_named(kind: NodeKind, name: &str) -> (Document, NodeId) {
+        let mut doc = Document::new("frame-labels-test");
+        let page = doc.first_page().expect("a new document has a page");
+        let id = doc
+            .create(page, kind, name, 0.0, 0.0, 100.0, 100.0)
+            .expect("the layer can be created on a page");
+        (doc, id)
+    }
+
+    /// A document with one layer of `kind` on its first page.
+    fn doc_with(kind: NodeKind) -> (Document, NodeId) {
+        doc_with_named(kind, "Layer")
+    }
+
+    /// The node `id` in `doc`.
+    fn node<'a>(doc: &'a Document, id: NodeId) -> &'a Node {
+        doc.node(id).expect("the node is in the document")
+    }
+
+    /// Whether two angles are the same direction, within float noise.
+    fn same_angle(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-6
+    }
+
+    // --- the label edge -----------------------------------------------------
+
+    #[test]
+    fn an_upright_frame_labels_its_top_left_corner() {
+        let e = label_edge(point(10.0, 20.0), point(110.0, 20.0), point(10.0, 70.0));
+        assert_eq!(e.corner, point(10.0, 20.0), "the top-left corner");
+        assert_eq!(e.angle, 0.0, "reading right along the top edge");
+        assert_eq!(e.len, 100.0, "the edge's length");
+    }
+
+    #[test]
+    fn a_quarter_turned_frame_reads_down_its_top_edge() {
+        // Turned a quarter clockwise: local x points down, local y points left.
+        let e = label_edge(point(0.0, 0.0), point(0.0, 100.0), point(-50.0, 0.0));
+        assert_eq!(e.corner, point(0.0, 0.0), "the label starts at the corner");
+        assert!(
+            same_angle(e.angle, std::f32::consts::FRAC_PI_2),
+            "reading down: {e:?}"
+        );
+        assert_eq!(e.len, 100.0, "the edge's length is the local width");
+    }
+
+    #[test]
+    fn a_half_turned_frame_reads_back_along_its_bottom() {
+        // Upside down: the top edge as seen is at the bottom, read leftwards.
+        let e = label_edge(point(100.0, 50.0), point(0.0, 50.0), point(100.0, 0.0));
+        assert_eq!(
+            e.corner,
+            point(100.0, 50.0),
+            "the corner now at the bottom right"
+        );
+        assert!(
+            same_angle(e.angle, std::f32::consts::PI),
+            "reading left: {e:?}"
+        );
+        assert_eq!(e.len, 100.0);
+    }
+
+    #[test]
+    fn a_three_quarter_turned_frame_reads_up_its_edge() {
+        // Turned a quarter anticlockwise: local x points up, local y points right.
+        let e = label_edge(point(0.0, 0.0), point(0.0, -100.0), point(50.0, 0.0));
+        assert_eq!(e.corner, point(0.0, 0.0));
+        assert!(
+            same_angle(e.angle, -std::f32::consts::FRAC_PI_2),
+            "reading up: {e:?}"
+        );
+        assert_eq!(e.len, 100.0);
+    }
+
+    #[test]
+    fn a_mirrored_frame_reads_left_to_right() {
+        // Flipped horizontally: the top edge runs right to left, so the label
+        // starts at its left end and reads right.
+        let e = label_edge(point(100.0, 0.0), point(0.0, 0.0), point(100.0, 50.0));
+        assert_eq!(e.corner, point(0.0, 0.0), "the edge's left end");
+        assert_eq!(e.angle, 0.0);
+        assert_eq!(e.len, 100.0);
+    }
+
+    #[test]
+    fn a_flipped_frame_labels_the_other_side() {
+        // Flipped vertically: the edge as seen is the local bottom, and the
+        // label sits above it.
+        let e = label_edge(point(0.0, 50.0), point(100.0, 50.0), point(0.0, 0.0));
+        assert_eq!(e.corner, point(0.0, 0.0), "the corner above the edge");
+        assert_eq!(e.angle, 0.0);
+        assert_eq!(e.len, 100.0);
+    }
+
+    #[test]
+    fn a_zero_length_edge_keeps_the_corner() {
+        let e = label_edge(point(5.0, 6.0), point(5.0, 6.0), point(5.0, 6.0));
+        assert_eq!(
+            e,
+            LabelEdge {
+                corner: point(5.0, 6.0),
+                angle: 0.0,
+                len: 0.0,
+            },
+            "nothing to read along, so no direction and no length"
+        );
+    }
+
+    // --- the label text -----------------------------------------------------
+
+    #[test]
+    fn a_named_frame_shows_its_name() {
+        let (doc, id) = doc_with_named(NodeKind::Frame, "Hero");
+        assert_eq!(label_text(node(&doc, id)), "Hero");
+    }
+
+    #[test]
+    fn an_unnamed_frame_shows_its_kind() {
+        let (doc, id) = doc_with_named(NodeKind::Frame, "");
+        assert_eq!(label_text(node(&doc, id)), "Frame", "the kind's label");
+        let (doc, id) = doc_with_named(
+            NodeKind::Section {
+                contents_hidden: false,
+            },
+            "",
+        );
+        assert_eq!(label_text(node(&doc, id)), "Section");
+    }
+
+    // --- eliding ------------------------------------------------------------
+
+    /// A width function for the elide tests: ten units a character.
+    fn ten_a_char(s: &str) -> f32 {
+        s.chars().count() as f32 * 10.0
+    }
+
+    #[test]
+    fn short_text_is_unchanged() {
+        assert_eq!(elide("Hero", 100.0, ten_a_char), "Hero");
+        assert_eq!(
+            elide("Hero", 40.0, ten_a_char),
+            "Hero",
+            "exactly fitting is not cut"
+        );
+    }
+
+    #[test]
+    fn long_text_is_cut_with_an_ellipsis() {
+        let cut = elide("Hero section", 80.0, ten_a_char);
+        assert_eq!(cut, "Hero se…", "as much as fits, then the ellipsis");
+        assert!(ten_a_char(&cut) <= 80.0, "{cut}");
+        assert_eq!(
+            elide("abc", 0.0, ten_a_char),
+            "…",
+            "when nothing fits, the ellipsis alone"
+        );
+    }
+
+    #[test]
+    fn a_right_to_left_name_keeps_its_start() {
+        // The logical start of a right-to-left name is on the right: the cut
+        // keeps it, and the ellipsis lands at the visual end once shaped.
+        let cut = elide("שלום עולם", 60.0, ten_a_char);
+        assert!(cut.starts_with("שלום"), "{cut}");
+        assert!(cut.ends_with('…'), "{cut}");
+        assert!(ten_a_char(&cut) <= 60.0, "{cut}");
+    }
+
+    // --- emphasis -----------------------------------------------------------
+
+    #[test]
+    fn emphasis_follows_selection_and_hover() {
+        let (doc, id) = doc_with(NodeKind::Frame);
+        let n = node(&doc, id);
+        assert_eq!(Emphasis::of(n, false, false), Emphasis::Normal);
+        assert_eq!(Emphasis::of(n, false, true), Emphasis::Hovered);
+        assert_eq!(Emphasis::of(n, true, false), Emphasis::Selected);
+        assert_eq!(
+            Emphasis::of(n, true, true),
+            Emphasis::Selected,
+            "selection wins over hover"
+        );
+    }
+
+    #[test]
+    fn a_component_is_emphasised_as_one() {
+        let kinds = [
+            NodeKind::Component {
+                description: String::new(),
+                props: Default::default(),
+                prop_order: Vec::new(),
+            },
+            NodeKind::ComponentSet {
+                description: String::new(),
+            },
+        ];
+        for kind in kinds {
+            let (doc, id) = doc_with(kind);
+            let n = node(&doc, id);
+            assert_eq!(Emphasis::of(n, false, false), Emphasis::Component);
+            assert_eq!(
+                Emphasis::of(n, true, true),
+                Emphasis::Component,
+                "even selected and hovered"
+            );
+        }
+    }
+
+    #[test]
+    fn emphasis_picks_its_colour() {
+        let pal = Palette::new();
+        assert_eq!(Emphasis::Normal.colour(&pal), pal.ink_soft);
+        assert_eq!(Emphasis::Hovered.colour(&pal), pal.accent);
+        assert_eq!(Emphasis::Selected.colour(&pal), pal.accent);
+        assert_eq!(Emphasis::Component.colour(&pal), pal.component);
+        assert_ne!(
+            Emphasis::Normal.colour(&pal),
+            Emphasis::Hovered.colour(&pal)
+        );
+    }
+
+    #[test]
+    fn a_selected_section_pill_is_accented() {
+        let pal = Palette::new();
+        assert_eq!(Emphasis::Selected.fill(&pal), pal.accent);
+        assert_eq!(Emphasis::Selected.ink(&pal), pal.white);
+        assert_ne!(Emphasis::Normal.fill(&pal), pal.accent);
+        assert_eq!(Emphasis::Normal.ink(&pal), pal.ink);
+    }
+
+    // --- frame statistics ---------------------------------------------------
+
+    #[test]
+    fn record_counts_one_frame_and_its_causes() {
+        let mut s = FrameStats::default();
+        s.record(&[]);
+        s.record(&[("canvas.rs", 10), ("canvas.rs", 10)]);
+        assert_eq!(s.frames, 2, "one frame per record");
+        assert_eq!(
+            s.causes(),
+            json!([{"at": "canvas.rs:10", "count": 2}]),
+            "each cause in the slice counts"
+        );
+    }
+
+    #[test]
+    fn times_reports_frames_mean_and_max() {
+        let mut s = FrameStats::default();
+        assert_eq!(
+            s.times(),
+            json!({"frames": 0, "meanMs": 0.0, "maxMs": 0.0}),
+            "nothing timed yet"
+        );
+        s.timed(2.0);
+        s.timed(4.0);
+        s.timed(3.0);
+        assert_eq!(
+            s.times(),
+            json!({"frames": 3, "meanMs": 3.0, "maxMs": 4.0}),
+            "the reference's wording: frames, meanMs, maxMs"
+        );
+    }
+
+    #[test]
+    fn causes_lists_the_most_frequent_call_sites() {
+        let mut s = FrameStats::default();
+        s.record(&[("a.rs", 1), ("b.rs", 2)]);
+        s.record(&[("a.rs", 1)]);
+        assert_eq!(
+            s.causes(),
+            json!([{"at": "a.rs:1", "count": 2}, {"at": "b.rs:2", "count": 1}]),
+            "most frequent first, each an at and a count"
+        );
+    }
+
+    #[test]
+    fn causes_keeps_only_the_top_twelve() {
+        let mut s = FrameStats::default();
+        // Site `line` is recorded `line + 1` times: 13 sites, 1 to 13.
+        for line in 0..13u32 {
+            for _ in 0..=line {
+                s.record(&[("site.rs", line)]);
+            }
+        }
+        let causes = s.causes();
+        let list = causes.as_array().expect("a list of causes");
+        assert_eq!(list.len(), 12, "only the most frequent twelve");
+        assert_eq!(
+            list[0]["at"],
+            json!("site.rs:12"),
+            "the most frequent first"
+        );
+        assert_eq!(list[0]["count"], json!(13));
+        assert_eq!(list[11]["at"], json!("site.rs:1"), "the twelfth kept");
+        assert!(
+            list.iter().all(|c| c["at"] != json!("site.rs:0")),
+            "the rarest is dropped"
+        );
+    }
+
+    #[test]
+    fn reset_forgets_everything() {
+        let mut s = FrameStats::default();
+        s.record(&[("a.rs", 1)]);
+        s.timed(5.0);
+        s.reset();
+        assert_eq!(s, FrameStats::default());
+        assert_eq!(s.times(), json!({"frames": 0, "meanMs": 0.0, "maxMs": 0.0}));
+        assert_eq!(s.causes(), json!([]));
+    }
+}
