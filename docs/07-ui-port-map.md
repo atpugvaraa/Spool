@@ -27,7 +27,13 @@ behaviour, owned by one agent at a time.
 | 🔄 | an agent is working on it now |
 
 The ⬜/🔧 split is by module-level evidence. A 🔧 unit's first step is always an
-audit of the Spool side against the reference, never a rewrite.
+audit of the Spool side against the reference.
+
+**The bar is 100% parity, byte for byte.** An existing inline behaviour is a
+draft to check, not a baseline to keep: where Spool's version differs from
+FigCraft's - wording, order, defaults, geometry, enable rules, edge cases - it is
+corrected to match the reference. "It works" is not "it matches". A 🔧 unit is
+done only when the Spool behaviour is indistinguishable from FigCraft's.
 
 ## A. Canvas and interaction
 
