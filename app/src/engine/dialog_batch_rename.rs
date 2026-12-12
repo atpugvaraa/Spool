@@ -739,3 +739,278 @@ pub fn batch_rename_dialog<T: BatchRenameHost>(
     card.into_any_element()
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Three text layers named `item 0`, `item 1`, `item 2`, bottom first.
+    fn three() -> (Session, Vec<NodeId>) {
+        let mut session = Session::new();
+        let ids: Vec<NodeId> = (0..3)
+            .map(|k| {
+                let id = NodeId(
+                    session
+                        .execute(
+                            "text.create",
+                            &json!({ "text": format!("t{k}"), "x": 0, "y": k * 40 }),
+                        )
+                        .expect("a text layer")["id"]
+                        .as_u64()
+                        .expect("an id"),
+                );
+                session
+                    .execute(
+                        "object.rename",
+                        &json!({ "ids": [id], "name": format!("item {k}") }),
+                    )
+                    .expect("a name");
+                id
+            })
+            .collect();
+        (session, ids)
+    }
+
+    /// A layer's name.
+    fn name_of(doc: &Document, id: NodeId) -> String {
+        doc.node(id).expect("the layer").name.clone()
+    }
+
+    // ── The model ────────────────────────────────────────────────────────────
+
+    #[test]
+    fn a_pattern_numbers_the_names() {
+        let (session, ids) = three();
+        let doc = session.doc().expect("the document");
+        let model = BatchRenameModel {
+            ids: ids.clone(),
+            to: "Layer $n".to_owned(),
+            ..BatchRenameModel::default()
+        };
+        assert_eq!(
+            model.preview(doc),
+            vec![
+                ("item 0".to_owned(), "Layer 1".to_owned()),
+                ("item 1".to_owned(), "Layer 2".to_owned()),
+                ("item 2".to_owned(), "Layer 3".to_owned()),
+            ],
+            "numbers count up from the bottom"
+        );
+
+        let down = BatchRenameModel {
+            to: "Layer $N".to_owned(),
+            start: 5,
+            ..model.clone()
+        };
+        assert_eq!(
+            down.preview(doc)
+                .into_iter()
+                .map(|(_, new)| new)
+                .collect::<Vec<_>>(),
+            vec![
+                "Layer 7".to_owned(),
+                "Layer 6".to_owned(),
+                "Layer 5".to_owned()
+            ],
+            "$N counts down to start"
+        );
+
+        let padded = BatchRenameModel {
+            to: "L $nn".to_owned(),
+            ..model
+        };
+        assert_eq!(padded.preview(doc)[0].1, "L 01", "$nn pads to two digits");
+    }
+
+    #[test]
+    fn an_empty_match_renames_the_whole_name() {
+        let (session, ids) = three();
+        let doc = session.doc().expect("the document");
+        let model = BatchRenameModel {
+            ids,
+            to: "Frame".to_owned(),
+            ..BatchRenameModel::default()
+        };
+        assert_eq!(
+            model
+                .preview(doc)
+                .iter()
+                .map(|(_, new)| new.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Frame", "Frame", "Frame"],
+            "with no match the pattern is the whole name"
+        );
+    }
+
+    #[test]
+    fn an_empty_replacement_deletes_the_match() {
+        let (session, ids) = three();
+        let doc = session.doc().expect("the document");
+        let model = BatchRenameModel {
+            ids,
+            find: "item ".to_owned(),
+            ..BatchRenameModel::default()
+        };
+        assert_eq!(
+            model.preview(doc)[0],
+            ("item 0".to_owned(), "0".to_owned()),
+            "the match goes, the rest stays"
+        );
+    }
+
+    #[test]
+    fn a_name_that_does_not_match_keeps_its_name() {
+        let (session, ids) = three();
+        let doc = session.doc().expect("the document");
+        let model = BatchRenameModel {
+            ids,
+            find: "zzz".to_owned(),
+            to: "x".to_owned(),
+            ..BatchRenameModel::default()
+        };
+        let preview = model.preview(doc);
+        assert_eq!(preview.len(), 3, "every layer is still previewed");
+        for (old, new) in preview {
+            assert_eq!(old, new, "nothing matched, so nothing changed");
+        }
+    }
+
+    #[test]
+    fn the_preview_is_the_first_five_layers_in_document_order() {
+        let mut session = Session::new();
+        let ids: Vec<NodeId> = (0..7)
+            .map(|k| {
+                let id = NodeId(
+                    session
+                        .execute(
+                            "text.create",
+                            &json!({ "text": format!("t{k}"), "x": 0, "y": k * 40 }),
+                        )
+                        .expect("a text layer")["id"]
+                        .as_u64()
+                        .expect("an id"),
+                );
+                session
+                    .execute(
+                        "object.rename",
+                        &json!({ "ids": [id], "name": format!("item {k}") }),
+                    )
+                    .expect("a name");
+                id
+            })
+            .collect();
+        let doc = session.doc().expect("the document");
+        // The dialog opens with the ids out of order: it sorts them itself.
+        let reversed: Vec<NodeId> = ids.iter().rev().copied().collect();
+        let model = BatchRenameModel {
+            to: "L $n".to_owned(),
+            ..BatchRenameModel::open(doc, &reversed)
+        };
+        assert_eq!(
+            model.ids,
+            z_sorted(doc, &ids),
+            "the model is in document order"
+        );
+
+        let preview = model.preview(doc);
+        assert_eq!(preview.len(), PREVIEW_ROWS, "only the first names show");
+        let expected: Vec<String> = model
+            .ids
+            .iter()
+            .take(PREVIEW_ROWS)
+            .map(|id| name_of(doc, *id))
+            .collect();
+        assert_eq!(
+            preview
+                .iter()
+                .map(|(old, _)| old.clone())
+                .collect::<Vec<_>>(),
+            expected,
+            "old names follow the layers' order"
+        );
+        assert_eq!(
+            more_label(7 - PREVIEW_ROWS),
+            "and 2 more",
+            "the rest are counted"
+        );
+    }
+
+    #[test]
+    fn rename_is_disabled_when_nothing_changes() {
+        let (_session, ids) = three();
+        let mut model = BatchRenameModel {
+            ids,
+            ..BatchRenameModel::default()
+        };
+        assert!(
+            !model.ready(),
+            "no match and no replacement changes nothing"
+        );
+        model.to = "Layer".to_owned();
+        assert!(model.ready(), "a pattern renames every layer");
+        model.find = "item".to_owned();
+        model.to.clear();
+        assert!(model.ready(), "deleting the match changes the names");
+        model.find = "(".to_owned();
+        model.regex = true;
+        model.to = "x".to_owned();
+        assert!(model.rename().is_err(), "an invalid regular expression");
+        assert!(!model.ready(), "an invalid rename is not ready");
+    }
+
+    #[test]
+    fn the_params_are_the_engines_own() {
+        let (_session, ids) = three();
+        let model = BatchRenameModel {
+            ids: ids.clone(),
+            find: "item".to_owned(),
+            to: "thing".to_owned(),
+            regex: true,
+            start: 3,
+        };
+        let params = model.params();
+        assert_eq!(params["ids"], json!(ids));
+        assert_eq!(params["find"], json!("item"));
+        assert_eq!(params["replace"], json!("thing"));
+        assert_eq!(params["regex"], json!(true));
+        assert_eq!(params["start"], json!(3));
+        assert!(
+            params.get("name").is_none(),
+            "a match has no whole-name pattern"
+        );
+
+        let whole = BatchRenameModel {
+            find: String::new(),
+            ..model
+        };
+        let params = whole.params();
+        assert_eq!(params["name"], json!("thing"));
+        assert!(params.get("find").is_none());
+        assert!(params.get("replace").is_none());
+    }
+
+    #[test]
+    fn the_preview_is_what_the_command_renames() {
+        let (mut session, ids) = three();
+        let model = BatchRenameModel {
+            ids,
+            find: "item".to_owned(),
+            to: "thing $n".to_owned(),
+            ..BatchRenameModel::default()
+        };
+        let preview = model.preview(session.doc().expect("the document"));
+        let answer = session
+            .execute("object.batchRename", &model.params())
+            .expect("a rename");
+        let renamed: Vec<String> = answer["names"]
+            .as_array()
+            .expect("names")
+            .iter()
+            .map(|row| row["name"].as_str().expect("a name").to_owned())
+            .collect();
+        assert_eq!(
+            renamed,
+            preview.into_iter().map(|(_, new)| new).collect::<Vec<_>>(),
+            "the dialog shows exactly what the command writes"
+        );
+    }
+}
