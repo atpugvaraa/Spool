@@ -2256,8 +2256,10 @@ fn read_border(value: &str) -> Option<Border> {
 
 /// Corner radii `[tl, tr, br, bl]` in px from a `border-radius` value.
 ///
-/// One to four lengths in CSS's corner order. The `/` ellipse form and any
-/// percentage are refused: they describe a shape this reader cannot express.
+/// One to four lengths in CSS's corner order: a single value is every corner,
+/// two alternate `tl`/`br` and `tr`/`bl`, and three name `tl`, `tr`/`bl` and
+/// `br`. The `/` ellipse form and any percentage are refused: they describe a
+/// shape this reader cannot express.
 fn read_radii(value: &str) -> Option<[f64; 4]> {
     if value.contains('/') || value.contains('%') {
         return None;
@@ -2268,7 +2270,8 @@ fn read_radii(value: &str) -> Option<[f64; 4]> {
         .collect::<Option<Vec<f64>>>()?;
     match lengths.as_slice() {
         [one] => Some([*one; 4]),
-        [horizontal, vertical] => Some([*horizontal, *horizontal, *vertical, *vertical]),
+        [first, second] => Some([*first, *second, *first, *second]),
+        [tl, tr, br] => Some([*tl, *tr, *br, *tr]),
         [tl, tr, br, bl] => Some([*tl, *tr, *br, *bl]),
         _ => None,
     }
@@ -3589,7 +3592,10 @@ mod tests {
     #[test]
     fn radii_are_read_in_css_corner_order() {
         assert_eq!(read_radii("8px"), Some([8.0; 4]));
-        assert_eq!(read_radii("8px 4px"), Some([8.0, 8.0, 4.0, 4.0]));
+        // Two values alternate corners: `tl`/`br` then `tr`/`bl`.
+        assert_eq!(read_radii("8px 4px"), Some([8.0, 4.0, 8.0, 4.0]));
+        // Three values: `tl`, `tr`/`bl`, `br`.
+        assert_eq!(read_radii("1px 2px 3px"), Some([1.0, 2.0, 3.0, 2.0]));
         assert_eq!(read_radii("1px 2px 3px 4px"), Some([1.0, 2.0, 3.0, 4.0]));
         assert_eq!(read_radii("50%"), None);
         assert_eq!(read_radii("8px / 4px"), None);
