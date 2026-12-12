@@ -336,3 +336,267 @@ fn row_element<T: DesignMapHost>(
         }))
         .into_any_element()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use figcraft_doc::NodeKind;
+    use gpui::{point, size, IntoElement, Render, TestAppContext};
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+    use std::rc::Rc;
+
+    // ── A document with components ─────────────────────────────────────────
+
+    /// A component on the page: a frame turned into a component, as the editor
+    /// makes one.
+    fn component(doc: &mut Document, page: NodeId, name: &str) -> NodeId {
+        let id = doc
+            .create(page, NodeKind::Frame, name, 0.0, 0.0, 100.0, 100.0)
+            .expect("a component");
+        doc.get_mut(id).expect("the component").kind = NodeKind::Component {
+            description: String::new(),
+            props: BTreeMap::new(),
+            prop_order: Vec::new(),
+        };
+        id
+    }
+
+    /// Give a component the documentation the map looks for.
+    fn document_component(doc: &mut Document, id: NodeId, description: &str, docs_url: &str) {
+        let node = doc.get_mut(id).expect("the component");
+        node.kind = NodeKind::Component {
+            description: description.to_owned(),
+            props: BTreeMap::new(),
+            prop_order: Vec::new(),
+        };
+        node.docs_url = if docs_url.is_empty() {
+            None
+        } else {
+            Some(docs_url.to_owned().into())
+        };
+    }
+
+    /// An instance of `main` inside `parent`: a frame turned into an instance.
+    fn instance(doc: &mut Document, parent: NodeId, main: NodeId) -> NodeId {
+        let id = doc
+            .create(parent, NodeKind::Frame, "Instance", 10.0, 10.0, 40.0, 40.0)
+            .expect("an instance");
+        doc.get_mut(id).expect("the instance").kind = NodeKind::Instance {
+            component: main,
+            props: BTreeMap::new(),
+        };
+        id
+    }
+
+    /// A page, a Button, and a Card that places an instance of it.
+    fn card_with_a_button() -> (Document, NodeId, NodeId) {
+        let mut doc = Document::new("Design system");
+        let page = doc.add_page("Page 1");
+        let button = component(&mut doc, page, "Button");
+        let card = component(&mut doc, page, "Card");
+        instance(&mut doc, card, button);
+        (doc, card, button)
+    }
+
+    /// A component's row from the dependencies list.
+    ///
+    /// [`DesignMap::row`] answers from the check list first, and an
+    /// undocumented component is on both lists, so a test about links has to
+    /// say which row it means.
+    fn dependency_row(map: &DesignMap, id: NodeId) -> &MapRow {
+        map.dependencies
+            .iter()
+            .find(|row| row.id == id)
+            .expect("the component's dependency row")
+    }
+
+    // ── The model ──────────────────────────────────────────────────────────
+
+    #[test]
+    fn a_component_with_no_description_or_link_is_listed_as_undocumented() {
+        let (doc, _card, button) = card_with_a_button();
+        let map = DesignMap::read(&doc, &[]);
+        let row = map
+            .undocumented
+            .iter()
+            .find(|row| row.id == button)
+            .expect("Button is on the check list");
+        assert_eq!(row.name, "Button");
+        assert_eq!(row.detail, NO_DESCRIPTION_OR_DOCS);
+        assert_eq!(
+            map.undocumented
+                .iter()
+                .filter(|row| row.id == button)
+                .count(),
+            1,
+            "a component is named once"
+        );
+    }
+
+    #[test]
+    fn cards_detail_says_it_uses_button() {
+        let (doc, card, _button) = card_with_a_button();
+        let map = DesignMap::read(&doc, &[]);
+        assert_eq!(dependency_row(&map, card).detail, "Uses Button");
+    }
+
+    #[test]
+    fn buttons_detail_says_card_uses_it() {
+        let (doc, _card, button) = card_with_a_button();
+        let map = DesignMap::read(&doc, &[]);
+        assert_eq!(dependency_row(&map, button).detail, "Used by Card");
+    }
+
+    #[test]
+    fn the_selection_marks_cards_rows_and_no_others() {
+        let (doc, card, button) = card_with_a_button();
+        let map = DesignMap::read(&doc, &[card]);
+        assert!(
+            dependency_row(&map, card).selected,
+            "Card's dependency row is selected"
+        );
+        assert!(
+            map.undocumented
+                .iter()
+                .find(|row| row.id == card)
+                .expect("Card's check row")
+                .selected,
+            "Card's check row is selected too"
+        );
+        assert!(
+            !dependency_row(&map, button).selected,
+            "Button's row is not selected"
+        );
+    }
+
+    #[test]
+    fn a_documented_component_empties_the_check_list() {
+        let mut doc = Document::new("Design system");
+        let page = doc.add_page("Page 1");
+        let button = component(&mut doc, page, "Button");
+        document_component(
+            &mut doc,
+            button,
+            "A pressable control.",
+            "https://example.com/button",
+        );
+        let map = DesignMap::read(&doc, &[]);
+        assert!(
+            map.undocumented.is_empty(),
+            "nothing is missing documentation"
+        );
+        assert_eq!(dependency_row(&map, button).detail, NO_LINKS);
+    }
+
+    #[test]
+    fn what_a_component_lacks_is_named_one_way_or_the_other() {
+        let mut doc = Document::new("Design system");
+        let page = doc.add_page("Page 1");
+        let described = component(&mut doc, page, "Described");
+        document_component(&mut doc, described, "Has words.", "");
+        let linked = component(&mut doc, page, "Linked");
+        document_component(&mut doc, linked, "", "https://example.com");
+        let map = DesignMap::read(&doc, &[]);
+        assert_eq!(
+            map.row(described).expect("a row").detail,
+            NO_DOCS_TEXT,
+            "a description without a link lacks only the link"
+        );
+        assert_eq!(
+            map.row(linked).expect("a row").detail,
+            NO_DESCRIPTION_TEXT,
+            "a link without a description lacks only the description"
+        );
+    }
+
+    #[test]
+    fn an_empty_document_has_an_empty_map() {
+        let doc = Document::new("Design system");
+        let map = DesignMap::read(&doc, &[]);
+        assert!(map.is_empty());
+        assert!(map.undocumented.is_empty());
+        assert!(map.dependencies.is_empty());
+    }
+
+    // ── The changes the panel can ask for ──────────────────────────────────
+
+    #[test]
+    fn a_reveal_selects_the_component_then_zooms_to_it() {
+        let id = NodeId(7);
+        let commands = DesignMapAction::Reveal { id }.commands();
+        assert_eq!(commands.len(), 2, "the selection, then the zoom");
+        assert_eq!(commands[0].0, "select.set", "the selection runs first");
+        assert_eq!(commands[0].1, json!({ "ids": [id.0] }));
+        assert_eq!(commands[1].0, "view.zoomSelection", "the zoom follows it");
+        assert_eq!(commands[1].1, json!({}));
+    }
+
+    // ── The panel, in a window ─────────────────────────────────────────────
+
+    /// A host for the section in a window: it draws the map and remembers what
+    /// a click asked for.
+    struct Host {
+        model: DesignMap,
+        asked: Rc<RefCell<Vec<DesignMapAction>>>,
+    }
+
+    impl DesignMapHost for Host {
+        fn run_design_map_action(&mut self, action: DesignMapAction, cx: &mut Context<Self>) {
+            self.asked.borrow_mut().push(action);
+            cx.notify();
+        }
+    }
+
+    impl Render for Host {
+        fn render(
+            &mut self,
+            _window: &mut gpui::Window,
+            cx: &mut Context<Self>,
+        ) -> impl IntoElement {
+            design_map_section(&self.model, cx)
+        }
+    }
+
+    /// A selector for an element the section draws, outliving the call.
+    fn selector(text: String) -> &'static str {
+        Box::leak(text.into_boxed_str())
+    }
+
+    #[gpui::test]
+    fn the_rows_draw_and_clicking_cards_row_asks_to_reveal_it(cx: &mut TestAppContext) {
+        let (doc, card, button) = card_with_a_button();
+        let model = DesignMap::read(&doc, &[card]);
+        let (root, window) = cx.add_window_view(|_, _| Host {
+            model,
+            asked: Rc::new(RefCell::new(Vec::new())),
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(900.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+
+        for drawn in [
+            format!("design-map-check-{}", button.0),
+            format!("design-map-link-{}", card.0),
+            format!("design-map-link-{}", button.0),
+        ] {
+            let drawn = selector(drawn);
+            assert!(
+                window.debug_bounds(drawn).is_some(),
+                "the section draws {drawn}"
+            );
+        }
+
+        let card_row = window
+            .debug_bounds(selector(format!("design-map-link-{}", card.0)))
+            .expect("Card's row is on screen");
+        window.simulate_click(card_row.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+
+        let asked = root.read_with(cx, |host, _| host.asked.borrow().clone());
+        assert_eq!(asked, vec![DesignMapAction::Reveal { id: card }]);
+    }
+}
