@@ -389,3 +389,298 @@ pub fn show<T: DialogsHost>(
         .child(card)
         .into_any_element()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use figcraft_doc::NodeId;
+    use gpui::{Entity, Render, TestAppContext, VisualTestContext, point, size};
+    use serde_json::Value;
+
+    use crate::engine::dialog_batch_rename::BatchRenameState;
+    use crate::engine::dialog_check_designs::Shown;
+    use crate::engine::dialog_credits::CreditsState;
+    use crate::engine::dialog_export::{ExportDialogModel, ExportDialogState, ExportRequest};
+    use crate::engine::dialog_find::FindState;
+    use crate::engine::dialog_missing_fonts::MissingFontsState;
+
+    // ── The registry ────────────────────────────────────────────────────────
+
+    #[test]
+    fn every_dialog_id_round_trips_and_names_one_dialog() {
+        let mut ids = Vec::new();
+        for dialog in Dialog::ALL {
+            assert_eq!(
+                Dialog::from_id(dialog.id()),
+                Some(dialog),
+                "{} parses back",
+                dialog.id()
+            );
+            ids.push(dialog.id());
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), Dialog::ALL.len(), "no two dialogs share an id");
+        assert_eq!(
+            Dialog::from_id("font-sizes"),
+            None,
+            "an unknown id names none"
+        );
+    }
+
+    #[test]
+    fn the_registry_keeps_each_dialog_once_and_the_last_opened_on_top() {
+        let mut registry = DialogRegistry::new();
+        assert!(!registry.any_open());
+        assert_eq!(registry.front(), None);
+
+        registry.open(Dialog::Find);
+        registry.open(Dialog::Credits);
+        registry.open(Dialog::Find);
+        assert_eq!(
+            registry.open_dialogs().collect::<Vec<_>>(),
+            vec![Dialog::Credits, Dialog::Find],
+            "opening again moves it to the front, it does not duplicate it"
+        );
+        assert_eq!(registry.front(), Some(Dialog::Find));
+
+        assert_eq!(registry.close_front(), Some(Dialog::Find));
+        assert_eq!(registry.front(), Some(Dialog::Credits));
+        assert!(registry.close(Dialog::Credits), "it was open");
+        assert!(!registry.close(Dialog::Credits), "it is not open twice");
+        assert!(!registry.any_open());
+
+        registry.toggle(Dialog::Export);
+        assert!(registry.is_open(Dialog::Export));
+        registry.toggle(Dialog::Export);
+        assert!(!registry.is_open(Dialog::Export));
+
+        registry.open(Dialog::BatchRename);
+        registry.open(Dialog::CheckDesigns);
+        registry.close_all();
+        assert!(!registry.any_open());
+    }
+
+    // ── The chrome ──────────────────────────────────────────────────────────
+
+    #[test]
+    fn a_short_window_keeps_a_usable_body_and_a_tall_one_gets_the_rest() {
+        assert_eq!(
+            max_body_height(900.0),
+            900.0 - DIALOG_CHROME,
+            "a tall window leaves the body everything but the chrome"
+        );
+        assert_eq!(
+            max_body_height(0.0),
+            DIALOG_BODY_MIN,
+            "a window shorter than the chrome still leaves the minimum"
+        );
+        assert_eq!(
+            max_body_height(DIALOG_CHROME + 10.0),
+            10.0_f32.max(DIALOG_BODY_MIN)
+        );
+    }
+
+    /// A surface that draws the chrome and nothing else.
+    struct Chrome;
+
+    impl Render for Chrome {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            dialog_card(
+                "chrome",
+                "Chrome",
+                div().child("body"),
+                div().child("footer button"),
+                cx.listener(|_, _, _, _| {}),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn the_chrome_draws_the_scrim_title_close_body_and_footer(cx: &mut TestAppContext) {
+        let (root, window) = cx.add_window_view(|_, _| Chrome);
+        draw(&root, window);
+        for selector in [
+            "dialog-scrim",
+            "chrome-card",
+            "chrome-title",
+            "chrome-close",
+            "chrome-body",
+            "chrome-footer",
+        ] {
+            bounds(window, selector);
+        }
+    }
+
+    // ── The dispatch ────────────────────────────────────────────────────────
+
+    /// A surface that holds every ported dialog's state, so the dispatch can
+    /// draw any of them.
+    struct Surface {
+        registry: DialogRegistry,
+        session: Rc<RefCell<Session>>,
+        find: FindHandle,
+        credits: CreditsHandle,
+        export: ExportHandle,
+        missing_fonts: MissingFontsHandle,
+        batch_rename: BatchRenameHandle,
+        check_designs: CheckDesignsHandle,
+    }
+
+    impl Surface {
+        fn new() -> Self {
+            let session = Session::new();
+            let export = {
+                let doc = session.doc().expect("a document");
+                let page = session.page().expect("a page");
+                ExportDialogState::new(ExportDialogModel::from_document(&doc, page, &[]))
+            };
+            Self {
+                registry: DialogRegistry::new(),
+                session: Rc::new(RefCell::new(session)),
+                find: Rc::new(RefCell::new(FindState::default())),
+                credits: Rc::new(RefCell::new(CreditsState::default())),
+                export: Rc::new(RefCell::new(export)),
+                missing_fonts: Rc::new(RefCell::new(MissingFontsState::default())),
+                batch_rename: Rc::new(RefCell::new(BatchRenameState::default())),
+                check_designs: Rc::new(RefCell::new(Shown::default())),
+            }
+        }
+    }
+
+    impl FindHost for Surface {
+        fn close_find(&mut self, _cx: &mut Context<Self>) {}
+        fn toast_find(&mut self, _message: &str, _cx: &mut Context<Self>) {}
+    }
+
+    impl CreditsHost for Surface {
+        fn close_credits(&mut self, _cx: &mut Context<Self>) {}
+    }
+
+    impl ExportHost for Surface {
+        fn run_export(&mut self, _request: ExportRequest, _cx: &mut Context<Self>) {}
+        fn close_export(&mut self, _cx: &mut Context<Self>) {}
+    }
+
+    impl MissingFontsHost for Surface {
+        fn close_missing_fonts(&mut self, _cx: &mut Context<Self>) {}
+        fn toast_missing_fonts(&mut self, _message: &str, _cx: &mut Context<Self>) {}
+    }
+
+    impl BatchRenameHost for Surface {
+        fn close_batch_rename(&mut self, _cx: &mut Context<Self>) {}
+        fn run_batch_rename(&mut self, _params: Value, _cx: &mut Context<Self>) {}
+    }
+
+    impl CheckDesignsHost for Surface {
+        fn close_check_designs(&mut self, _cx: &mut Context<Self>) {}
+        fn toast_check_designs(&mut self, _message: &str, _cx: &mut Context<Self>) {}
+        fn reveal_layer(&mut self, _layer: NodeId, _cx: &mut Context<Self>) {}
+    }
+
+    impl DialogsHost for Surface {
+        fn session(&self) -> &Rc<RefCell<Session>> {
+            &self.session
+        }
+        fn find(&self) -> &FindHandle {
+            &self.find
+        }
+        fn credits(&self) -> &CreditsHandle {
+            &self.credits
+        }
+        fn export(&self) -> &ExportHandle {
+            &self.export
+        }
+        fn missing_fonts(&self) -> &MissingFontsHandle {
+            &self.missing_fonts
+        }
+        fn batch_rename(&self) -> &BatchRenameHandle {
+            &self.batch_rename
+        }
+        fn check_designs(&self) -> &CheckDesignsHandle {
+            &self.check_designs
+        }
+    }
+
+    impl Render for Surface {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            // The registry moves out for the call so the host can be borrowed
+            // mutably, and goes back before the element is returned.
+            let registry = std::mem::take(&mut self.registry);
+            let drawn = show(&registry, self, window, cx);
+            self.registry = registry;
+            drawn
+        }
+    }
+
+    /// The selector [`show`] gives the wrapper of `dialog`.
+    fn drawn(dialog: Dialog) -> &'static str {
+        match dialog {
+            Dialog::Find => "dialog-open-find",
+            Dialog::Credits => "dialog-open-credits",
+            Dialog::Export => "dialog-open-export",
+            Dialog::MissingFonts => "dialog-open-missing-fonts",
+            Dialog::BatchRename => "dialog-open-batch-rename",
+            Dialog::CheckDesigns => "dialog-open-check-designs",
+        }
+    }
+
+    #[gpui::test]
+    fn the_open_dialog_is_the_one_drawn(cx: &mut TestAppContext) {
+        let (root, window) = cx.add_window_view(|_, _| Surface::new());
+        for dialog in Dialog::ALL {
+            window.update(|_, cx| {
+                root.update(cx, |surface, _| {
+                    surface.registry = DialogRegistry::new();
+                    surface.registry.open(dialog);
+                });
+            });
+            draw(&root, window);
+            bounds(window, drawn(dialog));
+            for other in Dialog::ALL {
+                if other != dialog {
+                    assert!(
+                        window.debug_bounds(drawn(other)).is_none(),
+                        "{} is open, so {} is not drawn",
+                        dialog.id(),
+                        other.id()
+                    );
+                }
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn no_open_dialog_draws_nothing(cx: &mut TestAppContext) {
+        let (root, window) = cx.add_window_view(|_, _| Surface::new());
+        draw(&root, window);
+        for dialog in Dialog::ALL {
+            assert!(
+                window.debug_bounds(drawn(dialog)).is_none(),
+                "{} is closed",
+                dialog.id()
+            );
+        }
+    }
+
+    // ── The harness ─────────────────────────────────────────────────────────
+
+    fn draw<T: Render + 'static>(root: &Entity<T>, window: &mut VisualTestContext) {
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(900.0), px(900.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+    }
+
+    fn bounds(
+        window: &mut VisualTestContext,
+        selector: &'static str,
+    ) -> gpui::Bounds<gpui::Pixels> {
+        window
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("the dialogs base draws {selector}"))
+    }
+}
