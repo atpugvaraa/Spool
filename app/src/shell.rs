@@ -12,6 +12,7 @@ use crate::engine::dialog_credits::{
 use crate::engine::dialog_find::{self as dialog_find, FindHandle, FindHost, FindState};
 use crate::engine::panel_shortcuts::ShortcutsState;
 use crate::engine::tabs::{TabCommand, TabsHost, TabsModel, TabsState};
+use crate::engine::toolbar::{Mode, Toolbar, ToolbarContext, ToolbarHost};
 use crate::{commands, inspector, project_open, theme, tools};
 use std::cell::RefCell;
 
@@ -349,6 +350,8 @@ pub struct AppShell {
     credits: CreditsHandle,
     /// The editor's tab strip: hover, drag, rename and the overflow list.
     tabs: Rc<RefCell<TabsState>>,
+    /// The floating tool pill over the canvas.
+    toolbar: Entity<Toolbar>,
     /// The open New Project prompt, when one is.
     new_project: Option<NewProjectPrompt>,
     /// A message shown over the canvas, and whether it reports a failure.
@@ -395,6 +398,18 @@ impl AppShell {
         engine_canvas.update(cx, |canvas, _| canvas.fit_on_next_paint());
         let session = engine_canvas.update(cx, |canvas, _| canvas.session_handle());
         let engine_layers = cx.new(|cx| crate::engine::layers::LayersPanel::new(session, cx));
+
+        // The floating toolbar. Its host is a plain object over the SAME
+        // session, so a tool change is the engine's own `tool.set`; the
+        // observation below is what carries that change to the canvas, because
+        // a host object has no GPUI context of its own.
+        let toolbar_session = engine_canvas.update(cx, |canvas, _| canvas.session_handle());
+        let toolbar = cx.new(move |_| {
+            Toolbar::new(Box::new(ShellToolbarHost {
+                session: toolbar_session,
+                mode: Mode::Design,
+            }))
+        });
 
         // The Inspector is built before the engine canvas exists, so it is
         // joined to it afterwards. It reads the engine's document and the
@@ -444,6 +459,11 @@ impl AppShell {
                     }
                 }
             }),
+            // The toolbar notifies after every choice; the canvas is what has
+            // to repaint, since the tool lives in their shared session.
+            cx.observe(&toolbar, |shell, _, cx| {
+                shell.engine_canvas.update(cx, |_, cx| cx.notify());
+            }),
         ];
         Self {
             project_root: root,
@@ -465,6 +485,7 @@ impl AppShell {
             find_toast: None,
             credits: Rc::new(RefCell::new(CreditsState::new())),
             tabs: Rc::new(RefCell::new(TabsState::default())),
+            toolbar,
             save_status: status,
         }
     }
@@ -1754,6 +1775,49 @@ impl TabsHost for AppShell {
     }
 }
 
+/// The toolbar's window onto the shell's engine.
+///
+/// A plain host object, not an entity: the toolbar owns it inside its own
+/// entity, and every method works on the shared session directly. The shell
+/// observes the toolbar so a change repaints the canvas.
+struct ShellToolbarHost {
+    session: Rc<RefCell<figcraft_engine::Session>>,
+    mode: Mode,
+}
+
+impl ToolbarHost for ShellToolbarHost {
+    fn context(&self) -> ToolbarContext {
+        let session = self.session.borrow();
+        let board = session
+            .ds()
+            .is_ok_and(|ds| figcraft_engine::board::is_board(&ds.doc));
+        ToolbarContext {
+            board,
+            dev_mode: false,
+            draw_mode: self.mode == Mode::Draw,
+        }
+    }
+
+    fn active_tool(&self) -> figcraft_engine::ToolId {
+        self.session.borrow().tool.tool
+    }
+
+    fn set_tool(&mut self, tool: figcraft_engine::ToolId) {
+        let (id, params) = crate::engine::toolbar::tool_command(tool);
+        if let Err(error) = self.session.borrow_mut().execute(id, &params) {
+            eprintln!("spool_engine_command_failed id={id} error={error}");
+        }
+    }
+
+    fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    fn set_mode(&mut self, mode: Mode) {
+        self.mode = mode;
+    }
+}
+
 impl CreditsHost for AppShell {
     /// Close the credits: the state owns whether it is open.
     fn close_credits(&mut self, cx: &mut Context<Self>) {
@@ -1919,6 +1983,17 @@ impl Render for AppShell {
             .child(self.top_bar(cx))
             .child(tabs)
             .child(self.render_body(cx))
+            // The floating tool pill, over the canvas's foot.
+            .child(
+                div()
+                    .absolute()
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .bottom(px(16.0))
+                    .flex()
+                    .justify_center()
+                    .child(self.toolbar.clone()),
+            )
             .child(if self.shortcuts.borrow().is_open() {
                 div()
                     .absolute()
