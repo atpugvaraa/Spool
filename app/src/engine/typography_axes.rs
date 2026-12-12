@@ -1,3 +1,392 @@
 //! Typography axes: the variable-font axes of the Typography panel.
 //!
-//! Ported from figcraft's `ui-egui/src/panels/typography/axes.rs`. Slice in progress.
+//! Ported from figcraft's `ui-egui/src/panels/typography/axes.rs`, which is the
+//! specification: a row per visible axis, the value the selection shows, a
+//! slider over the axis range, a field to type a value into, and a way back to
+//! the values the font style implies.
+//!
+//! # What this module owns
+//!
+//! Two things, in one file because they are one thing:
+//!
+//! 1. **The model.** [`AxisRow`] is one axis as the panel shows it: its tag,
+//!    its name, its bounds, its default and the value the selection reads as a
+//!    [`Fold`]. [`AxesModel::read`] builds the rows from the panel's
+//!    [`TypographyModel`] and the [`Face`] the shown styles use, hiding the
+//!    axes the font asks apps not to show. [`AxisChange`] is one change the
+//!    rows ask for, and [`AxisChange::command`] is the engine command it
+//!    becomes.
+//! 2. **The drawing.** [`axes`] draws the family, one row per axis and the
+//!    reset row, in the Typography panel's field style: a label, a
+//!    click-to-set slider track and a value box. [`AxesState`] is the text
+//!    being typed into a value box, and [`AxesState::key`] is one keystroke
+//!    against it.
+//!
+//! # Reuse
+//!
+//! [`Fold`] is the Inspector's three-state fold and [`TextDraft`] is its text
+//! buffer grammar; neither is copied here. The command that sets one axis is
+//! [`super::panel_typography`]'s `TypographyEdit::Variation`, so the row and
+//! the rest of the panel can never disagree about the engine's spelling.
+//!
+//! # The values
+//!
+//! An axis value is the style's own override when it has one and the value the
+//! face implies for the style otherwise; `Face::axis_values` is the engine's
+//! answer, so this module never re-derives a named instance. A style drawn by
+//! another face (a separate italic file, say) has no value for this face's
+//! axes, and a selection that mixes it with the shown face reads as
+//! [`Fold::Mixed`] rather than as a value nobody chose. The same is true when
+//! two styles disagree.
+//!
+//! Axis values snap to whole numbers on wide axes (weight, width…) and tenths
+//! on narrow ones, exactly as the reference's `round_axis` does.
+
+use figcraft_text::{Axis, Face};
+use serde_json::{Map, Value as JsonValue};
+
+use crate::inspector::draft::{KeyOutcome, TextDraft};
+use crate::inspector::fold::Fold;
+
+use super::panel_typography::{
+    typography_command, TypographyEdit, TypographyModel, TypographyTarget, MIXED, NOT_SET,
+};
+
+// ═══════════════════════════════════════════════════════════════════════════
+// The model
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// One variable-font axis as the panel shows it.
+///
+/// The value is a [`Fold`] rather than an `Option`: a disagreement about the
+/// axis and an absence of any reading are different answers, and the row shows
+/// different words for them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AxisRow {
+    /// The four-character OpenType tag (`wght`, `wdth`, `opsz`…).
+    pub tag: String,
+    /// The axis name from the font.
+    pub name: String,
+    /// The smallest value the axis takes.
+    pub min: f64,
+    /// The largest value the axis takes.
+    pub max: f64,
+    /// The value the font draws at when nothing overrides it.
+    pub default: f64,
+    /// The value the selection reads as.
+    pub current: Fold<f64>,
+}
+
+impl AxisRow {
+    /// Every visible axis, in the font's order.
+    ///
+    /// `per_style` holds one reading per shown style: that style's axis values
+    /// when it is drawn by this face, `None` when it is not. A hidden axis is
+    /// not a row at all: the font asked apps not to show it.
+    pub fn rows(axes: &[Axis], per_style: &[Option<Vec<f64>>]) -> Vec<Self> {
+        axes.iter()
+            .enumerate()
+            .filter(|(_, axis)| !axis.hidden)
+            .map(|(index, axis)| Self::read(axis, index, per_style))
+            .collect()
+    }
+
+    /// One axis row, at `index` in the face's axis list.
+    pub fn read(axis: &Axis, index: usize, per_style: &[Option<Vec<f64>>]) -> Self {
+        Self {
+            tag: axis.tag.clone(),
+            name: axis.name.clone(),
+            min: axis.min,
+            max: axis.max,
+            default: axis.default,
+            current: fold_axis(per_style, index),
+        }
+    }
+
+    /// How much one step changes the value.
+    ///
+    /// A wide axis (weight, width) steps by one; a narrow one (slant, optical
+    /// size) by a tenth. The reference decides this from the range's width.
+    pub fn step(&self) -> f64 {
+        if self.max - self.min > 20.0 {
+            1.0
+        } else {
+            0.1
+        }
+    }
+
+    /// A value snapped to the axis's precision.
+    pub fn round(&self, value: f64) -> f64 {
+        if self.max - self.min > 20.0 {
+            value.round()
+        } else {
+            (value * 10.0).round() / 10.0
+        }
+    }
+
+    /// A value snapped and kept inside the axis's range.
+    ///
+    /// A value no number can express (NaN, an infinity) falls back to the
+    /// font's default, which is what `Axis::clamp` does in the engine.
+    pub fn clamp(&self, value: f64) -> f64 {
+        if value.is_finite() {
+            self.round(value).clamp(self.min, self.max)
+        } else {
+            self.default
+        }
+    }
+
+    /// The value the slider knob sits at: the agreed value, or the font's
+    /// default when the selection disagrees or has no reading.
+    pub fn shown(&self) -> f64 {
+        self.round(self.current.value().unwrap_or(self.default))
+    }
+
+    /// Where the knob sits on the track, from 0 at the minimum to 1 at the
+    /// maximum.
+    pub fn track_fraction(&self) -> f64 {
+        self.fraction_of(self.shown())
+    }
+
+    /// Where a value sits on the track, clamped to it.
+    pub fn fraction_of(&self, value: f64) -> f64 {
+        let span = self.max - self.min;
+        if span <= 0.0 {
+            0.0
+        } else {
+            ((value - self.min) / span).clamp(0.0, 1.0)
+        }
+    }
+
+    /// The value at a point on the track, snapped and clamped.
+    pub fn value_at(&self, fraction: f64) -> f64 {
+        let fraction = fraction.clamp(0.0, 1.0);
+        self.clamp(self.min + fraction * (self.max - self.min))
+    }
+
+    /// The value as the panel writes it: a number, or the word for a
+    /// disagreement or an absence.
+    pub fn text(&self) -> String {
+        match self.current {
+            Fold::One(value) => figcraft_doc::trim_num(self.round(value)),
+            Fold::Mixed => MIXED.to_owned(),
+            Fold::Unset => NOT_SET.to_owned(),
+        }
+    }
+}
+
+/// One axis across the shown styles.
+///
+/// An empty reading is [`Fold::Unset`]; a style drawn by another face is a
+/// disagreement, not an absence, because there is a style whose value is
+/// unknown to this face. Values within a billionth are the same value: the
+/// engine stores axis values as `f64`s and a named instance's coordinate need
+/// not be bit-identical to the one a style recorded.
+fn fold_axis(per_style: &[Option<Vec<f64>>], index: usize) -> Fold<f64> {
+    let readings: Vec<Option<f64>> = per_style
+        .iter()
+        .map(|values| {
+            values
+                .as_ref()
+                .and_then(|values| values.get(index).copied())
+        })
+        .collect();
+    if readings.is_empty() || readings.iter().all(Option::is_none) {
+        return Fold::Unset;
+    }
+    let Some(first) = readings[0] else {
+        return Fold::Mixed;
+    };
+    if readings
+        .iter()
+        .all(|value| value.is_some_and(|value| (value - first).abs() < 1e-9))
+    {
+        Fold::One(first)
+    } else {
+        Fold::Mixed
+    }
+}
+
+/// The axes of the font the selection is shown in.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AxesModel {
+    /// The family the axes belong to.
+    pub family: String,
+    /// The visible axes, in the font's order.
+    pub axes: Vec<AxisRow>,
+    /// Whether any shown style records an axis override, so there is
+    /// something to reset.
+    pub has_variations: bool,
+}
+
+impl AxesModel {
+    /// Read the axes out of the panel's model and the face it shows.
+    ///
+    /// A style drawn by another face has no reading for this face's axes; it
+    /// makes the axis mixed rather than silently agreeing with the others.
+    pub fn read(model: &TypographyModel, face: &Face) -> Self {
+        let per_style: Vec<Option<Vec<f64>>> = model
+            .styles
+            .iter()
+            .map(|style| {
+                figcraft_text::find_face(&style.font_family, &style.font_style)
+                    .filter(|found| found.id == face.id)
+                    .map(|_| face.axis_values(style))
+            })
+            .collect();
+        Self {
+            family: face.family.clone(),
+            axes: AxisRow::rows(&face.axes, &per_style),
+            has_variations: model
+                .styles
+                .iter()
+                .any(|style| !style.variations.is_empty()),
+        }
+    }
+
+    /// The row for `tag`, if the face has that axis.
+    pub fn row(&self, tag: &str) -> Option<&AxisRow> {
+        self.axes.iter().find(|axis| axis.tag == tag)
+    }
+
+    /// Whether there is nothing to draw.
+    pub fn is_empty(&self) -> bool {
+        self.axes.is_empty() && !self.has_variations
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// The changes
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// One change the axes ask the engine to make.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AxisChange {
+    /// One axis set to a value.
+    Set {
+        /// The four-character OpenType tag.
+        tag: String,
+        /// The axis value.
+        value: f64,
+    },
+    /// Every axis back to the values the font style implies.
+    Reset,
+}
+
+impl AxisChange {
+    /// The engine command and its parameters.
+    ///
+    /// A set is the panel's own variation edit, so it is built by the panel's
+    /// command builder. A reset is `text.setVariations` with an empty map and
+    /// `replace: true`: the engine drops every recorded override instead of
+    /// merging a `null` per axis, which would leave an axis the map never
+    /// names alone.
+    pub fn command(&self, target: &TypographyTarget) -> (String, JsonValue) {
+        match self {
+            Self::Set { tag, value } => typography_command(
+                &TypographyEdit::Variation {
+                    tag: tag.clone(),
+                    value: Some(*value),
+                },
+                target,
+            ),
+            Self::Reset => {
+                let ids =
+                    JsonValue::Array(target.ids.iter().map(|id| JsonValue::from(id.0)).collect());
+                let mut params = Map::new();
+                params.insert("ids".to_owned(), ids);
+                params.insert("variations".to_owned(), JsonValue::Object(Map::new()));
+                params.insert("replace".to_owned(), JsonValue::Bool(true));
+                ("text.setVariations".to_owned(), JsonValue::Object(params))
+            }
+        }
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// The draft
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// The axis value being typed into.
+///
+/// A buffer, not a second copy of the axis: the value becomes real only when
+/// Enter hands it to the engine. The text arrives selected, so the first
+/// keystroke replaces it rather than appending to it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AxisDraft {
+    /// The axis the buffer belongs to.
+    pub tag: String,
+    /// The text as typed.
+    pub text: String,
+    /// Whether the text is selected, so the next keystroke replaces it.
+    pub select_all: bool,
+}
+
+impl AxisDraft {
+    /// The draft for one row, over the value it shows.
+    pub fn of(row: &AxisRow) -> Self {
+        Self {
+            tag: row.tag.clone(),
+            text: row.text(),
+            select_all: true,
+        }
+    }
+}
+
+/// The axes section's own state.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AxesState {
+    /// The value being typed, if any.
+    pub draft: Option<AxisDraft>,
+}
+
+impl AxesState {
+    /// The state a section starts in.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether the section is part-way through something.
+    pub fn is_busy(&self) -> bool {
+        self.draft.is_some()
+    }
+
+    /// Open a row's value box for typing, with the value selected.
+    pub fn open(&mut self, row: &AxisRow) {
+        self.draft = Some(AxisDraft::of(row));
+    }
+
+    /// Give up whatever was being typed.
+    ///
+    /// Returns whether anything was given up, so the editor's Escape ladder
+    /// knows the key was consumed.
+    pub fn cancel(&mut self) -> bool {
+        self.draft.take().is_some()
+    }
+
+    /// One keystroke against the open draft.
+    ///
+    /// [`TextDraft`]'s grammar edits the buffer; Enter commits it through the
+    /// row's bounds, Escape gives it up, and every other key is the buffer's.
+    /// Returns the change Enter asked for, if any.
+    pub fn key(&mut self, key: &str, model: &AxesModel) -> Option<AxisChange> {
+        let draft = self.draft.as_mut()?;
+        match TextDraft::edit(&mut draft.text, &mut draft.select_all, key) {
+            KeyOutcome::Commit => {
+                let draft = self.draft.take()?;
+                let row = model.row(&draft.tag)?;
+                let value: f64 = draft.text.trim().parse().ok()?;
+                Some(AxisChange::Set {
+                    tag: draft.tag,
+                    value: row.clamp(value),
+                })
+            }
+            KeyOutcome::Cancel => {
+                self.draft.take();
+                None
+            }
+            KeyOutcome::Consumed | KeyOutcome::Ignored => None,
+        }
+    }
+}
+
