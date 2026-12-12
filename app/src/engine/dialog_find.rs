@@ -1051,3 +1051,518 @@ pub fn find_dialog<T: FindHost>(
     }
     card.into_any_element()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use gpui::{point, size, Entity, Render, VisualTestContext};
+
+    // ── The engine's own fixtures ────────────────────────────────────────────
+
+    /// Five text layers that match "cat".
+    fn five() -> (Session, Vec<NodeId>) {
+        let mut session = Session::new();
+        let ids = (0..5)
+            .map(|k| {
+                NodeId(
+                    session
+                        .execute(
+                            "text.create",
+                            &json!({ "text": format!("cat {k}"), "x": 0, "y": k * 40 }),
+                        )
+                        .expect("a text layer")["id"]
+                        .as_u64()
+                        .expect("an id"),
+                )
+            })
+            .collect();
+        (session, ids)
+    }
+
+    /// One text layer's characters.
+    fn chars(session: &Session, id: NodeId) -> String {
+        session
+            .doc()
+            .expect("the document")
+            .node(id)
+            .expect("the layer")
+            .kind
+            .text()
+            .expect("a text layer")
+            .characters
+            .clone()
+    }
+
+    /// A node id from a command's answer.
+    fn id_of(value: &Value) -> NodeId {
+        NodeId(value["id"].as_u64().expect("an id"))
+    }
+
+    // ── The model ────────────────────────────────────────────────────────────
+
+    #[test]
+    fn the_query_is_the_engines_own_params() {
+        let model = FindModel {
+            find: "cat".to_owned(),
+            ..FindModel::default()
+        };
+        let query = model.query();
+        assert_eq!(query["find"], json!("cat"));
+        assert_eq!(query["layerNames"], json!(true), "names match by default");
+        assert_eq!(query["scope"], json!("page"));
+        assert_eq!(query["type"], json!(""));
+
+        let model = FindModel {
+            find: "cat".to_owned(),
+            all_pages: true,
+            text_only: true,
+            kind: "frame",
+            ..FindModel::default()
+        };
+        let query = model.query();
+        assert_eq!(
+            query["layerNames"],
+            json!(false),
+            "text only keeps names out"
+        );
+        assert_eq!(query["scope"], json!("all"));
+        assert_eq!(query["type"], json!("frame"));
+    }
+
+    #[test]
+    fn next_and_previous_wrap_through_the_matches() {
+        assert_eq!(next_result(None, 1, 5), 0, "Next from nothing is the first");
+        assert_eq!(
+            next_result(None, -1, 5),
+            4,
+            "Previous from nothing is the last"
+        );
+        assert_eq!(next_result(Some(4), 1, 5), 0, "Next wraps to the first");
+        assert_eq!(next_result(Some(0), -1, 5), 4, "Previous wraps to the last");
+        assert_eq!(next_result(Some(2), -1, 5), 1);
+    }
+
+    #[test]
+    fn only_text_matches_of_the_searched_query_are_replaced() {
+        let mut session = Session::new();
+        let text = id_of(
+            &session
+                .execute("text.create", &json!({ "text": "cat", "x": 0, "y": 0 }))
+                .expect("a text layer"),
+        );
+        let _frame = id_of(
+            &session
+                .execute(
+                    "frame.create",
+                    &json!({ "x": 0, "y": 80, "width": 50, "height": 50, "name": "cat" }),
+                )
+                .expect("a frame"),
+        );
+        let mut model = FindModel {
+            find: "cat".to_owned(),
+            ..FindModel::default()
+        };
+        search(&mut session, &mut model, SelectMatches::No);
+        assert_eq!(model.results.len(), 2, "the text and the frame's name");
+        model.picked = model.results.iter().map(|r| r.id).collect();
+        assert_eq!(
+            model.picked_text(),
+            vec![text],
+            "a name match has nothing to replace"
+        );
+
+        model.find = "ca".to_owned();
+        assert!(
+            model.picked_text().is_empty(),
+            "picks made for another query are not picks for this one"
+        );
+    }
+
+    // ── The commands ────────────────────────────────────────────────────────
+
+    #[test]
+    fn stepping_selects_each_match_and_replace_changes_only_the_picked_ones() {
+        let (mut session, ids) = five();
+        let mut model = FindModel {
+            find: "cat".to_owned(),
+            ..FindModel::default()
+        };
+        search(&mut session, &mut model, SelectMatches::No);
+        assert_eq!(
+            model.results.iter().map(|r| r.id).collect::<Vec<_>>(),
+            ids,
+            "the engine lists the matches in its own order"
+        );
+        for (k, id) in ids.iter().enumerate() {
+            step_to(&mut session, &mut model, k);
+            assert_eq!(
+                session.selection(),
+                vec![*id],
+                "step {k} selects its match alone"
+            );
+            assert_eq!(model.current, Some(k));
+        }
+
+        let picked = vec![ids[1], ids[3]];
+        model.picked = picked.clone();
+        model.replace = "dog".to_owned();
+        replace_picked(&mut session, &mut model);
+        for id in &ids {
+            assert_eq!(
+                chars(&session, *id).starts_with("dog"),
+                picked.contains(id),
+                "only the picked results changed: {id:?}"
+            );
+        }
+        assert!(
+            model.picked_text().is_empty(),
+            "the replaced results no longer match by their text"
+        );
+        session.undo().expect("an undo step");
+        assert!(
+            ids.iter().all(|id| chars(&session, *id).starts_with("cat")),
+            "one undo step restores both"
+        );
+    }
+
+    #[test]
+    fn replace_all_changes_every_match_find_lists() {
+        let (mut session, ids) = five();
+        let mut model = FindModel {
+            find: "cat".to_owned(),
+            replace: "dog".to_owned(),
+            ..FindModel::default()
+        };
+        let replaced = replace_all(&mut session, &mut model);
+        assert_eq!(replaced, 5);
+        assert!(ids.iter().all(|id| chars(&session, *id).starts_with("dog")));
+        assert!(
+            model.results.is_empty(),
+            "the refreshed list has no matches"
+        );
+    }
+
+    #[test]
+    fn another_file_drops_the_results_and_picks_of_the_file_they_were_found_in() {
+        let (mut session, ids) = five();
+        let mut model = FindModel {
+            find: "cat".to_owned(),
+            ..FindModel::default()
+        };
+        search(&mut session, &mut model, SelectMatches::No);
+        model.picked = vec![ids[1]];
+        model.replace = "dog".to_owned();
+        // The second file uses the same layer ids, so only the scope tells the
+        // two apart.
+        session.execute("file.new", &json!({})).expect("a file");
+        let other: Vec<NodeId> = (0..5)
+            .map(|k| {
+                id_of(
+                    &session
+                        .execute(
+                            "text.create",
+                            &json!({ "text": format!("cat {k}"), "x": 0, "y": k * 40 }),
+                        )
+                        .expect("a text layer"),
+                )
+            })
+            .collect();
+        assert_eq!(other, ids, "the two files use the same layer ids");
+        session
+            .execute("select.none", &json!({}))
+            .expect("no selection");
+
+        // The results and the pick are from the first file; the second is in front.
+        replace_picked(&mut session, &mut model);
+        step_to(&mut session, &mut model, 1);
+        assert!(
+            other
+                .iter()
+                .all(|id| chars(&session, *id).starts_with("cat")),
+            "Replace changes nothing in the other file"
+        );
+        assert!(
+            session.selection().is_empty(),
+            "stepping selects nothing in the other file"
+        );
+        assert!(
+            model.results.is_empty() && model.picked.is_empty() && model.current.is_none(),
+            "the dialog drops them too"
+        );
+
+        session.active = 0;
+        assert!(
+            ids.iter().all(|id| chars(&session, *id).starts_with("cat")),
+            "nor in the first"
+        );
+    }
+
+    #[test]
+    fn editing_the_query_drops_the_results_and_picks_of_the_old_one() {
+        for query in ["ca", ""] {
+            let (mut session, ids) = five();
+            let mut model = FindModel {
+                find: "cat".to_owned(),
+                ..FindModel::default()
+            };
+            search(&mut session, &mut model, SelectMatches::No);
+            model.picked = vec![ids[1]];
+            model.replace = "dog".to_owned();
+            // "ca" still matches every layer: Replace must not act on picks
+            // made for "cat".
+            model.find = query.to_owned();
+            let mut stale = model.clone();
+            replace_picked(&mut session, &mut stale);
+            assert!(
+                ids.iter().all(|id| chars(&session, *id).starts_with("cat")),
+                "{query:?}: Replace changes nothing"
+            );
+            model.forget_stale(scope_of(&session));
+            assert!(
+                model.results.is_empty() && model.picked.is_empty() && model.current.is_none(),
+                "{query:?}: the old results are gone"
+            );
+        }
+    }
+
+    #[test]
+    fn all_pages_results_step_across_pages() {
+        let mut session = Session::new();
+        let a = id_of(
+            &session
+                .execute("text.create", &json!({ "text": "cat", "x": 0, "y": 0 }))
+                .expect("a text layer"),
+        );
+        session
+            .execute("page.add", &json!({ "name": "Two" }))
+            .expect("a page");
+        let b = id_of(
+            &session
+                .execute("text.create", &json!({ "text": "a cat", "x": 0, "y": 0 }))
+                .expect("a text layer"),
+        );
+        let pages = session.doc().expect("the document").pages.clone();
+
+        let mut model = FindModel {
+            find: "cat".to_owned(),
+            all_pages: true,
+            ..FindModel::default()
+        };
+        search(&mut session, &mut model, SelectMatches::No);
+        assert_eq!(
+            model.results.iter().map(|r| r.id).collect::<Vec<_>>(),
+            vec![a, b]
+        );
+        for (k, id) in [a, b].into_iter().enumerate() {
+            step_to(&mut session, &mut model, k);
+            assert_eq!(
+                session.selection(),
+                vec![id],
+                "step {k} goes to its page and selects it"
+            );
+            assert_eq!(session.page().expect("a page"), pages[k]);
+            assert_eq!(model.results.len(), 2, "the list outlives the page change");
+        }
+    }
+
+    // ── The dialog, in a real window ────────────────────────────────────────
+
+    /// A surface for the dialog to live on: it draws it and remembers what it
+    /// was asked to do.
+    struct Host {
+        state: FindHandle,
+        session: Rc<RefCell<Session>>,
+        closed: Rc<RefCell<bool>>,
+        toasts: Rc<RefCell<Vec<String>>>,
+    }
+
+    impl FindHost for Host {
+        fn close_find(&mut self, cx: &mut Context<Self>) {
+            *self.closed.borrow_mut() = true;
+            cx.notify();
+        }
+
+        fn toast_find(&mut self, message: &str, cx: &mut Context<Self>) {
+            self.toasts.borrow_mut().push(message.to_owned());
+            cx.notify();
+        }
+    }
+
+    impl Render for Host {
+        fn render(
+            &mut self,
+            _window: &mut gpui::Window,
+            cx: &mut Context<Self>,
+        ) -> impl IntoElement {
+            find_dialog(&self.state, &self.session, cx)
+        }
+    }
+
+    /// Open a window with the dialog in it.
+    fn open(
+        cx: &mut gpui::TestAppContext,
+        session: Session,
+        model: FindModel,
+    ) -> (Entity<Host>, &mut VisualTestContext) {
+        let state = Rc::new(RefCell::new(FindState::new(model)));
+        let session = Rc::new(RefCell::new(session));
+        let closed = Rc::new(RefCell::new(false));
+        let toasts = Rc::new(RefCell::new(Vec::new()));
+        cx.add_window_view(|_, _| Host {
+            state,
+            session,
+            closed,
+            toasts,
+        })
+    }
+
+    /// Draw the dialog in the window and settle.
+    fn draw(root: &Entity<Host>, window: &mut VisualTestContext) {
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(700.0), px(900.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+    }
+
+    /// The bounds of an element the dialog draws.
+    fn bounds(
+        window: &mut VisualTestContext,
+        selector: &'static str,
+    ) -> gpui::Bounds<gpui::Pixels> {
+        window
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("the dialog draws {selector}"))
+    }
+
+    /// Press one key.
+    fn press(window: &mut VisualTestContext, keystroke: &str) {
+        let keystroke = gpui::Keystroke::parse(keystroke).expect("a keystroke");
+        window.update(|window, cx| window.dispatch_keystroke(keystroke, cx));
+        window.run_until_parked();
+    }
+
+    /// Type text into whatever has the focus.
+    fn type_text(window: &mut VisualTestContext, text: &str) {
+        for character in text.chars() {
+            press(window, &character.to_string());
+        }
+    }
+
+    #[gpui::test]
+    fn the_dialog_draws_the_results_and_their_empty_state(cx: &mut gpui::TestAppContext) {
+        let (mut session, _ids) = five();
+        let mut model = FindModel {
+            find: "cat".to_owned(),
+            ..FindModel::default()
+        };
+        search(&mut session, &mut model, SelectMatches::No);
+        assert_eq!(model.results.len(), 5);
+        let (root, window) = open(cx, session, model);
+        draw(&root, window);
+
+        assert!(bounds(window, "find-dialog").size.height > px(0.0));
+        assert!(bounds(window, "find-query").size.height > px(0.0));
+        assert!(bounds(window, "find-replace-field").size.height > px(0.0));
+        assert!(bounds(window, "find-result-0").size.height > px(0.0));
+        assert!(bounds(window, "find-result-4").size.height > px(0.0));
+        assert!(bounds(window, "find-results").size.height > px(0.0));
+        assert!(bounds(window, "find-next").size.height > px(0.0));
+        assert!(bounds(window, "find-previous").size.height > px(0.0));
+
+        // No matches: the list and the footer are gone, the fields stay.
+        let (session, _ids) = five();
+        let model = FindModel {
+            find: "no such text".to_owned(),
+            ..FindModel::default()
+        };
+        let (root, window) = open(cx, session, model);
+        draw(&root, window);
+        assert!(bounds(window, "find-query").size.height > px(0.0));
+        assert!(window.debug_bounds("find-results").is_none());
+        assert!(window.debug_bounds("find-next").is_none());
+    }
+
+    #[gpui::test]
+    fn clicking_a_result_steps_to_it(cx: &mut gpui::TestAppContext) {
+        let (mut session, ids) = five();
+        let mut model = FindModel {
+            find: "cat".to_owned(),
+            ..FindModel::default()
+        };
+        search(&mut session, &mut model, SelectMatches::No);
+        let (root, window) = open(cx, session, model);
+        draw(&root, window);
+
+        let row = bounds(window, "find-result-2");
+        window.simulate_click(row.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+
+        let selected = root.read_with(cx, |host, _| host.session.borrow().selection());
+        assert_eq!(selected, vec![ids[2]]);
+        let current = root.read_with(cx, |host, _| host.state.borrow().model.current);
+        assert_eq!(current, Some(2));
+    }
+
+    #[gpui::test]
+    fn clicking_a_results_box_picks_it_without_stepping(cx: &mut gpui::TestAppContext) {
+        let (mut session, ids) = five();
+        let mut model = FindModel {
+            find: "cat".to_owned(),
+            ..FindModel::default()
+        };
+        search(&mut session, &mut model, SelectMatches::No);
+        let (root, window) = open(cx, session, model);
+        draw(&root, window);
+
+        let pick = bounds(window, "find-result-1-pick");
+        window.simulate_click(pick.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+
+        let picked = root.read_with(cx, |host, _| host.state.borrow().model.picked.clone());
+        assert_eq!(picked, vec![ids[1]]);
+        let current = root.read_with(cx, |host, _| host.state.borrow().model.current);
+        assert_eq!(current, None, "the box picks; the row under it steps");
+    }
+
+    #[gpui::test]
+    fn typing_in_the_find_field_and_pressing_enter_searches(cx: &mut gpui::TestAppContext) {
+        let (session, ids) = five();
+        let (root, window) = open(cx, session, FindModel::default());
+        draw(&root, window);
+
+        let field = bounds(window, "find-query");
+        window.simulate_click(field.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        type_text(window, "cat");
+        press(window, "enter");
+        draw(&root, window);
+
+        assert!(
+            window.debug_bounds("find-result-0").is_some(),
+            "the results are on screen"
+        );
+        let selected = root.read_with(cx, |host, _| host.session.borrow().selection());
+        assert_eq!(
+            selected, ids,
+            "Find selects every match, as figcraft's does"
+        );
+        let toasts = root.read_with(cx, |host, _| host.toasts.borrow().clone());
+        assert_eq!(toasts, vec!["5 matches".to_owned()]);
+    }
+
+    #[gpui::test]
+    fn the_close_button_asks_the_host_to_close(cx: &mut gpui::TestAppContext) {
+        let (session, _ids) = five();
+        let (root, window) = open(cx, session, FindModel::default());
+        draw(&root, window);
+
+        let close = bounds(window, "find-close");
+        window.simulate_click(close.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+
+        assert!(root.read_with(cx, |host, _| *host.closed.borrow()));
+    }
+}
