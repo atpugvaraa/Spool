@@ -37,14 +37,49 @@
 //! UI state over the label: Spool has no label rename flow yet, so there is
 //! nothing to port it onto.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
+use std::sync::Arc;
 
-use figcraft_doc::{Node, NodeKind};
-use gpui::{point, rgb, Hsla, Point as GPoint};
+use figcraft_doc::{Document, Node, NodeId, NodeKind};
+use figcraft_engine::{Session, ViewState};
+use figcraft_geom::Point;
+use gpui::{
+    canvas, div, point, px, rgb, size, App, Bounds, Corners, FontWeight, Hsla, InteractiveElement,
+    IntoElement, PaintQuad, ParentElement, PathBuilder, Pixels, Point as GPoint, ShapedLine,
+    SharedString, Styled, TextAlign, TextRun, Window,
+};
 use serde_json::{json, Value};
 
-use super::Palette;
+use super::{boards, node_quad, page_to_screen, screen_to_page, Palette, Viewport};
+use crate::engine::panel_devmode;
 use crate::theme;
+
+/// The size a frame label is drawn at, in points.
+const LABEL_PT: f32 = 11.0;
+
+/// A label's line box, as a multiple of the point size.
+const LABEL_LINE: f32 = 1.2;
+
+/// The gap between a label's text and its edge, or between it and the frame's
+/// top edge, in logical pixels.
+const LABEL_GAP: f32 = 16.0;
+
+/// The room a section pill's padding takes, and its eye glyph when its
+/// contents are hidden.
+const PILL_PAD: f32 = 16.0;
+const EYE_W: f32 = 16.0;
+
+/// The widest a label is allowed to grow, whatever the frame's edge.
+const MAX_LABEL_W: f32 = 480.0;
+
+/// The narrowest a label is allowed to be, so a tiny frame still gets a
+/// readable ellipsis.
+const MIN_LABEL_W: f32 = 20.0;
+
+/// A section's pill corner radius.
+const PILL_RADIUS: f32 = 4.0;
 
 // ---------------------------------------------------------------------------
 // The model
@@ -259,4 +294,467 @@ impl FrameStats {
             .map(|((file, line), n)| json!({"at": format!("{file}:{line}"), "count": n}))
             .collect()
     }
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+/// A white ink: a label reads on the pill's own colour.
+fn white() -> Hsla {
+    Hsla {
+        h: 0.0,
+        s: 0.0,
+        l: 1.0,
+        a: 1.0,
+    }
+}
+
+/// Whether a section is big enough on screen to say in its middle that its
+/// contents are hidden.
+fn shows_hidden_message(edge_len: f32, height: f32) -> bool {
+    edge_len > 120.0 && height > 60.0
+}
+
+/// The frame labels' painter: page coordinates in, GPUI primitives out.
+struct LabelPainter<'a> {
+    window: &'a mut Window,
+    app: &'a mut App,
+    view: ViewState,
+    viewport: Viewport,
+    pal: Palette,
+}
+
+impl LabelPainter<'_> {
+    /// A page point on screen.
+    fn at(&self, x: f64, y: f64) -> GPoint<f32> {
+        page_to_screen(&self.view, self.viewport, x, y)
+    }
+
+    /// A rounded rectangle in `fill`.
+    fn fill_radii(&mut self, bounds: Bounds<Pixels>, radius: f32, fill: Hsla) {
+        if bounds.size.width <= px(0.0) || bounds.size.height <= px(0.0) {
+            return;
+        }
+        self.window.paint_quad(PaintQuad {
+            bounds,
+            corner_radii: Corners::all(px(radius)),
+            background: fill.into(),
+            border_widths: Default::default(),
+            border_color: white().alpha(0.0),
+            border_style: Default::default(),
+        });
+    }
+
+    /// A line of text, laid out in one style.
+    fn shape(&self, text: &str, weight: FontWeight, colour: Hsla) -> ShapedLine {
+        let mut font = self.window.text_style().font();
+        font.weight = weight;
+        let run = TextRun {
+            len: text.len(),
+            font,
+            color: colour,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        self.window.text_system().shape_line(
+            SharedString::from(text.to_owned()),
+            px(LABEL_PT),
+            &[run],
+            None,
+        )
+    }
+
+    /// `text` cut to `max_width` with an ellipsis, then shaped.
+    fn shape_elided(
+        &self,
+        text: &str,
+        max_width: f32,
+        weight: FontWeight,
+        colour: Hsla,
+    ) -> ShapedLine {
+        let cut = elide(text, max_width, |candidate| {
+            f32::from(self.shape(candidate, weight, colour).width())
+        });
+        self.shape(&cut, weight, colour)
+    }
+
+    /// Draw `text` centred on `center`.
+    fn centered(&mut self, text: &str, center: GPoint<f32>, colour: Hsla) {
+        let galley = self.shape(text, FontWeight::NORMAL, colour);
+        let width = f32::from(galley.width());
+        let height = LABEL_PT * LABEL_LINE;
+        let at = point(center.x - width / 2.0, center.y - height / 2.0);
+        let _ = galley.paint(
+            point(px(at.x), px(at.y)),
+            px(height),
+            TextAlign::Left,
+            None,
+            self.window,
+            self.app,
+        );
+    }
+
+    /// A component's glyph: four diamonds, in `colour`, in a 12 × 12 box at
+    /// `at`.
+    fn component_icon(&mut self, at: GPoint<f32>, colour: Hsla) {
+        let center = point(at.x + 6.0, at.y + 6.0);
+        let mut path = PathBuilder::fill();
+        for (dx, dy) in [(0.0, -3.6), (3.6, 0.0), (0.0, 3.6), (-3.6, 0.0)] {
+            let (x, y) = (center.x + dx, center.y + dy);
+            path.add_polygon(
+                &[
+                    point(px(x), px(y - 2.2)),
+                    point(px(x + 2.2), px(y)),
+                    point(px(x), px(y + 2.2)),
+                    point(px(x - 2.2), px(y)),
+                ],
+                true,
+            );
+        }
+        if let Ok(p) = path.build() {
+            self.window.paint_path(p, colour);
+        }
+    }
+
+    /// A crossed-out eye: a section hiding its contents says so in its pill.
+    /// Drawn in a 12 × 12 box at `at`.
+    fn eye_off(&mut self, at: GPoint<f32>, colour: Hsla) {
+        let (cx, cy) = (at.x + 6.0, at.y + 6.0);
+        let mut path = PathBuilder::stroke(px(1.1));
+        let radii = point(px(6.0), px(3.5));
+        path.move_to(point(px(cx - 6.0), px(cy)));
+        path.arc_to(radii, px(0.0), false, true, point(px(cx + 6.0), px(cy)));
+        path.arc_to(radii, px(0.0), false, true, point(px(cx - 6.0), px(cy)));
+        path.move_to(point(px(at.x + 2.0), px(at.y + 10.0)));
+        path.line_to(point(px(at.x + 10.0), px(at.y + 2.0)));
+        if let Ok(p) = path.build() {
+            self.window.paint_path(p, colour);
+        }
+    }
+
+    /// A frame's name, just above its top-left corner, with a component's icon
+    /// when it is one. Returns the area drawn.
+    fn frame_label(&mut self, n: &Node, edge: LabelEdge, emphasis: Emphasis) -> Bounds<Pixels> {
+        let colour = emphasis.colour(&self.pal);
+        let tl = edge.corner;
+        let mut x = tl.x;
+        if matches!(
+            n.kind,
+            NodeKind::Component { .. } | NodeKind::ComponentSet { .. }
+        ) {
+            self.component_icon(point(x, tl.y - LABEL_GAP), colour);
+            x += 14.0;
+        }
+        let max = (edge.len - (x - tl.x)).max(MIN_LABEL_W);
+        let galley = self.shape_elided(label_text(n), max, FontWeight::NORMAL, colour);
+        let width = f32::from(galley.width());
+        let height = LABEL_PT * LABEL_LINE;
+        let end = x + width;
+        let _ = galley.paint(
+            point(px(x), px(tl.y - LABEL_GAP)),
+            px(height),
+            TextAlign::Left,
+            None,
+            self.window,
+            self.app,
+        );
+        panel_devmode::paint_dev_status_badge(
+            self.window,
+            self.app,
+            n,
+            point(end + 6.0, tl.y - 9.0),
+        );
+        Bounds::new(
+            point(px(tl.x), px(tl.y - LABEL_GAP - 2.0)),
+            size(px(end - tl.x), px(height.max(12.0) + 2.0)),
+        )
+    }
+
+    /// A section's title: a pill inside its top-left corner, with an eye when
+    /// its contents are hidden. Returns the area drawn.
+    fn section_pill(&mut self, n: &Node, edge: LabelEdge, emphasis: Emphasis) -> Bounds<Pixels> {
+        let hidden = n.hides_contents();
+        let ink = emphasis.ink(&self.pal);
+        let eye = if hidden { EYE_W } else { 0.0 };
+        let max = (edge.len - PILL_PAD - eye).clamp(MIN_LABEL_W, MAX_LABEL_W);
+        let galley = self.shape_elided(label_text(n), max, FontWeight::SEMIBOLD, ink);
+        let width = f32::from(galley.width());
+        let height = LABEL_PT * LABEL_LINE;
+        let r = Bounds::new(
+            point(px(edge.corner.x), px(edge.corner.y)),
+            size(px(width + PILL_PAD + eye), px(height + 8.0)),
+        );
+        self.fill_radii(r, PILL_RADIUS, emphasis.fill(&self.pal));
+        if hidden {
+            self.eye_off(
+                point(f32::from(r.origin.x) + 8.0, f32::from(r.center().y) - 6.0),
+                ink,
+            );
+        }
+        let _ = galley.paint(
+            r.origin + point(px(8.0 + eye), px(4.0)),
+            px(height),
+            TextAlign::Left,
+            None,
+            self.window,
+            self.app,
+        );
+        panel_devmode::paint_dev_status_badge(
+            self.window,
+            self.app,
+            n,
+            point(f32::from(r.right()) + 6.0, f32::from(r.center().y)),
+        );
+        r
+    }
+
+    /// Draw `id`'s label if it is a frame-like layer or a section, and return
+    /// its area in page coordinates for the engine's hit test.
+    fn draw(
+        &mut self,
+        doc: &Document,
+        id: NodeId,
+        selected: bool,
+        hovered: bool,
+    ) -> Option<(NodeId, [Point; 4])> {
+        let n = doc.node(id)?;
+        if !(n.kind.is_frame_like() || matches!(n.kind, NodeKind::Section { .. })) {
+            return None;
+        }
+        let q = node_quad(doc, id)?;
+        let p00 = self.at(q[0].x, q[0].y);
+        let p10 = self.at(q[1].x, q[1].y);
+        let p01 = self.at(q[3].x, q[3].y);
+        let edge = label_edge(p00, p10, p01);
+        let emphasis = Emphasis::of(n, selected, hovered);
+        let area = if matches!(n.kind, NodeKind::Section { .. }) {
+            self.section_pill(n, edge, emphasis)
+        } else {
+            self.frame_label(n, edge, emphasis)
+        };
+        if n.hides_contents() {
+            let height = ((p01.x - p00.x).powi(2) + (p01.y - p00.y).powi(2)).sqrt();
+            if shows_hidden_message(edge.len, height) {
+                let center = self.at((q[0].x + q[2].x) / 2.0, (q[0].y + q[2].y) / 2.0);
+                self.centered(
+                    "Contents hidden",
+                    center,
+                    Hsla::from(rgb(theme::TEXT_MUTED)),
+                );
+            }
+        }
+        // The area as page points. It is the axis-aligned area that was drawn:
+        // GPUI cannot turn the text with the frame, so hit testing follows what
+        // the reader sees rather than the reference's turned quad.
+        let corner = |p: GPoint<Pixels>| {
+            screen_to_page(
+                &self.view,
+                self.viewport,
+                point(f32::from(p.x), f32::from(p.y)),
+            )
+        };
+        Some((
+            id,
+            [
+                corner(area.origin),
+                corner(area.top_right()),
+                corner(area.bottom_right()),
+                corner(area.bottom_left()),
+            ],
+        ))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The layer
+// ---------------------------------------------------------------------------
+
+/// What the frame-labels layer remembers between frames.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FrameLabelsState {
+    /// Where the canvas is: the layer's own bounds.
+    pub viewport: Viewport,
+    /// The label areas the last paint drew, for the engine to hit-test.
+    pub labels: Vec<(NodeId, [Point; 4])>,
+}
+
+impl Default for FrameLabelsState {
+    fn default() -> Self {
+        Self {
+            viewport: Viewport::empty(),
+            labels: Vec::new(),
+        }
+    }
+}
+
+/// What the layer reads from the session in one go.
+struct Read {
+    /// The document.
+    doc: Arc<Document>,
+    /// The page on it.
+    page: NodeId,
+    /// The camera.
+    view: ViewState,
+    /// What is selected.
+    selection: Vec<NodeId>,
+    /// What the pointer is over.
+    hover: Option<NodeId>,
+    /// Dev Mode's focus view: only this frame is labelled.
+    focus: Option<NodeId>,
+}
+
+/// The session's state, read once.
+fn read(session: &Rc<RefCell<Session>>) -> Option<Read> {
+    let session = session.borrow();
+    let ds = session.ds().ok()?;
+    Some(Read {
+        doc: ds.doc.clone(),
+        page: ds.page,
+        view: ds.view.clone(),
+        selection: ds.selection.clone(),
+        hover: ds.hover,
+        focus: ds.focused(),
+    })
+}
+
+/// The frame-labels layer: the names above the artboards, and the areas the
+/// engine hit-tests them by.
+///
+/// A plain element rather than an entity, and that is the whole design: it is
+/// mounted over the canvas and must be drawn again whenever the canvas is (a
+/// pan moves every label on it), so it must not be cached the way an entity's
+/// element is. The state it remembers between frames therefore lives in a cell
+/// the canvas owns.
+pub struct FrameLabelsLayer {
+    /// The engine, shared with the canvas.
+    session: Rc<RefCell<Session>>,
+    /// Where the canvas is, and what the last paint published.
+    state: Rc<RefCell<FrameLabelsState>>,
+}
+
+impl FrameLabelsLayer {
+    /// A layer over the canvas, reading the one session.
+    pub fn new(session: Rc<RefCell<Session>>) -> Self {
+        Self::with_state(session, Rc::new(RefCell::new(FrameLabelsState::default())))
+    }
+
+    /// A layer over the canvas with a state the canvas already owns, so the
+    /// published labels can be read between frames.
+    pub fn with_state(session: Rc<RefCell<Session>>, state: Rc<RefCell<FrameLabelsState>>) -> Self {
+        Self { session, state }
+    }
+
+    /// The layer's state, for a canvas that owns it.
+    pub fn state(&self) -> Rc<RefCell<FrameLabelsState>> {
+        Rc::clone(&self.state)
+    }
+
+    /// The layer's element: the labels, drawn over the canvas.
+    pub fn element(self) -> impl IntoElement {
+        let prepaint_state = Rc::clone(&self.state);
+        let paint_state = Rc::clone(&self.state);
+        let paint_session = Rc::clone(&self.session);
+        div()
+            .id("frame-labels-layer")
+            .debug_selector(|| "frame-labels-layer".to_string())
+            .absolute()
+            .size_full()
+            .child(
+                canvas(
+                    move |bounds, _window, _app| {
+                        prepaint_state.borrow_mut().viewport = Viewport::new(bounds);
+                        bounds
+                    },
+                    move |_bounds, _prepainted, window, app| {
+                        paint(&paint_session, &paint_state, window, app);
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+    }
+}
+
+/// Whether a frame at `q` (page corners) can show any part of its label in
+/// `viewport`, its label sitting just outside it.
+fn on_screen(q: &[Point; 4], view: &ViewState, viewport: Viewport) -> bool {
+    let mut lo = GPoint {
+        x: f32::INFINITY,
+        y: f32::INFINITY,
+    };
+    let mut hi = GPoint {
+        x: f32::NEG_INFINITY,
+        y: f32::NEG_INFINITY,
+    };
+    for p in q {
+        let s = page_to_screen(view, viewport, p.x, p.y);
+        lo.x = lo.x.min(s.x);
+        lo.y = lo.y.min(s.y);
+        hi.x = hi.x.max(s.x);
+        hi.y = hi.y.max(s.y);
+    }
+    // The label sits above the top edge and can run along it, so the frame is
+    // given a margin before it counts as off-screen.
+    const MARGIN: f32 = 20.0;
+    hi.x + MARGIN >= viewport.origin.x
+        && lo.x - MARGIN <= viewport.origin.x + viewport.size.0
+        && hi.y + MARGIN >= viewport.origin.y
+        && lo.y - MARGIN <= viewport.origin.y + viewport.size.1
+}
+
+/// Draw the labels and publish their areas to the engine.
+fn paint(
+    session: &Rc<RefCell<Session>>,
+    state: &Rc<RefCell<FrameLabelsState>>,
+    window: &mut Window,
+    app: &mut App,
+) {
+    let Some(r) = read(session) else { return };
+    let viewport = state.borrow().viewport;
+    let mut painter = LabelPainter {
+        window,
+        app,
+        view: r.view.clone(),
+        viewport,
+        pal: Palette::new(),
+    };
+    let mut labels: Vec<(NodeId, [Point; 4])> = Vec::new();
+    let ids: Vec<NodeId> = boards(&r.doc, r.page)
+        .into_iter()
+        .filter(|id| r.focus.is_none_or(|f| f == *id))
+        .filter(|id| {
+            r.doc.node(*id).is_some_and(|n| {
+                n.kind.is_frame_like() || matches!(n.kind, NodeKind::Section { .. })
+            })
+        })
+        .collect();
+    // Frames first, sections last: a section's pill draws over the labels of
+    // the frames inside it, so pressing where they overlap selects the section.
+    let sections = |id: &NodeId| {
+        r.doc
+            .node(*id)
+            .is_some_and(|n| matches!(n.kind, NodeKind::Section { .. }))
+    };
+    for id in ids
+        .iter()
+        .copied()
+        .filter(|id| !sections(id))
+        .chain(ids.iter().copied().filter(sections))
+    {
+        let Some(q) = node_quad(&r.doc, id) else {
+            continue;
+        };
+        if !on_screen(&q, &r.view, viewport) {
+            continue;
+        }
+        let selected = r.selection.contains(&id);
+        let hovered = r.hover == Some(id);
+        if let Some(label) = painter.draw(&r.doc, id, selected, hovered) {
+            labels.push(label);
+        }
+    }
+    state.borrow_mut().labels = labels.clone();
+    session.borrow_mut().tool.labels = labels;
 }
