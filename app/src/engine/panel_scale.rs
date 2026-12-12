@@ -1,8 +1,8 @@
 //! The Scale tool's panel, model side.
 //!
-//! Ported from figcraft's `ui-egui/src/panels/scale_panel.rs`. This slice is
-//! the model and the command builders only; the drawing comes in a later
-//! commit.
+//! Ported from figcraft's `ui-egui/src/panels/scale_panel.rs`: the model, the
+//! command builders and the panel that draws them -- a 3 × 3 anchor grid, a
+//! factor field, and Enter to commit.
 //!
 //! # The engine does the work
 //!
@@ -28,11 +28,20 @@
 //! the batch Enter runs: scale, remember the anchor, hand the canvas back to
 //! Move.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use figcraft_doc::{Document, NodeId};
 use figcraft_geom::kurbo;
+use gpui::{
+    div, prelude::*, px, rgb, AnyElement, Context, FocusHandle, FontWeight, IntoElement,
+    KeyDownEvent, SharedString,
+};
 use serde_json::{json, Value};
 
+use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
+use crate::theme;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // The anchor
@@ -246,4 +255,416 @@ pub fn commands(
     commands.push(ScaleCommand::Anchor(anchor).command(selection));
     commands.push(ScaleCommand::MoveTool.command(selection));
     commands
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// The panel
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// What one keystroke did to the open factor field.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FactorKey {
+    /// The field took the key and is still open.
+    Continue,
+    /// The key is not the field's: the surface may answer it.
+    Ignored,
+    /// Enter: the field closed, with the text as typed.
+    Commit(String),
+    /// Escape: the field closed, and nothing is to be scaled.
+    Cancel,
+}
+
+/// The panel's own state: presentation only, never in the document.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScalePanelState {
+    /// The factor field's draft, while it is open.
+    pub factor: Option<TextDraft>,
+    /// The anchor the user picked in the panel, once they have.
+    ///
+    /// `None` shows the model's anchor. The model does not read the engine's
+    /// `tool.scale_anchor` yet, so this is what makes a click visible on the
+    /// next frame while the engine gets the same anchor as a command.
+    pub picked: Option<Anchor>,
+    /// The keyboard focus the factor field takes.
+    focus: Option<FocusHandle>,
+}
+
+impl ScalePanelState {
+    /// The state a panel starts in.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether the factor field is open.
+    pub fn is_editing(&self) -> bool {
+        self.factor.is_some()
+    }
+
+    /// The anchor the panel shows: the user's pick, else the model's.
+    pub fn anchor(&self, model: &ScaleModel) -> Anchor {
+        self.picked.unwrap_or(model.anchor)
+    }
+
+    /// Open the factor field over `text`, selected so the first key replaces it.
+    pub fn begin_factor(&mut self, text: impl Into<String>) {
+        self.factor = Some(TextDraft::new(text, true));
+    }
+
+    /// Apply one keystroke to the open factor field.
+    ///
+    /// The buffer grammar is [`TextDraft`]'s; Enter and Escape close the field
+    /// and report what they mean, because a commit is the surface's to make.
+    pub fn factor_key(&mut self, key: &str) -> FactorKey {
+        let outcome = match self.factor.as_mut() {
+            Some(draft) => draft.handle_field_key(key),
+            None => return FactorKey::Ignored,
+        };
+        match outcome {
+            KeyOutcome::Commit => {
+                let text = self
+                    .factor
+                    .take()
+                    .map(|mut draft| draft.take())
+                    .unwrap_or_default();
+                FactorKey::Commit(text)
+            }
+            KeyOutcome::Cancel => {
+                if let Some(mut draft) = self.factor.take() {
+                    draft.cancel();
+                }
+                FactorKey::Cancel
+            }
+            KeyOutcome::Consumed => FactorKey::Continue,
+            KeyOutcome::Ignored => FactorKey::Ignored,
+        }
+    }
+}
+
+/// What a surface that hosts the Scale panel must be able to do.
+///
+/// The panel draws and asks; the surface owns the engine and runs the
+/// commands. The panel never touches the document itself, so the engine's
+/// command surface stays the one operation boundary.
+pub trait ScaleHost: Sized + 'static {
+    /// The layers the panel's commands act on.
+    fn scale_selection(&self) -> Vec<NodeId>;
+
+    /// Run one engine command. The only way the panel changes anything.
+    fn run_scale_command(&mut self, id: &'static str, params: Value, cx: &mut Context<Self>);
+}
+
+/// The Scale tool's panel, as an element.
+///
+/// Everything it needs is passed in: the model to show, the panel's own state,
+/// and the surface that runs the commands. It returns an element, so the
+/// Inspector can put it where the Scale tool lives and a test can put it in a
+/// window on its own.
+pub fn section<T: ScaleHost>(
+    model: &ScaleModel,
+    state: &Rc<RefCell<ScalePanelState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let focus = focus_of(state, cx);
+    let mut column = div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .w_full()
+        .px(px(14.0))
+        .py(px(12.0));
+    column = column.child(
+        div()
+            .flex()
+            .items_center()
+            .h(px(28.0))
+            .text_size(px(11.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(theme::TEXT))
+            .child("Scale"),
+    );
+    let Some(bounds) = model.bounds.value() else {
+        return column
+            .child(
+                div()
+                    .id("scale-note")
+                    .debug_selector(|| "scale-note".to_owned())
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT_MUTED))
+                    .child("Select a layer to scale"),
+            )
+            .into_any_element();
+    };
+    column = column.child(dimensions(bounds));
+    column = column.child(factor_row(model, state, &focus, cx));
+    column = column.child(anchor_row(model, state, cx));
+    column.into_any_element()
+}
+
+/// The keyboard focus the factor field takes.
+///
+/// Made once, when the section is first drawn: a focus handle belongs to the
+/// window it was made in, so a new one on every frame would lose the focus the
+/// user had.
+fn focus_of<T: ScaleHost>(
+    state: &Rc<RefCell<ScalePanelState>>,
+    cx: &mut Context<T>,
+) -> FocusHandle {
+    if let Some(focus) = state.borrow().focus.clone() {
+        return focus;
+    }
+    let focus = cx.focus_handle();
+    state.borrow_mut().focus = Some(focus.clone());
+    focus
+}
+
+/// The selection's size: the sides a factor applies to.
+fn dimensions(bounds: kurbo::Rect) -> impl IntoElement {
+    let side = |label: &'static str, value: f64| {
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT_MUTED))
+                    .child(label),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT))
+                    .child(number(value)),
+            )
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(side("W", bounds.width()))
+        .child(side("H", bounds.height()))
+}
+
+/// The factor field, with its label.
+fn factor_row<T: ScaleHost>(
+    model: &ScaleModel,
+    state: &Rc<RefCell<ScalePanelState>>,
+    focus: &FocusHandle,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let (text, open) = {
+        let state = state.borrow();
+        (
+            state
+                .factor
+                .as_ref()
+                .map(|draft| draft.text().to_owned())
+                .unwrap_or_else(|| "1".to_owned()),
+            state.factor.is_some(),
+        )
+    };
+    let field = factor_field(model, state, focus, text, open, cx);
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .w(px(52.0))
+                .text_xs()
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child("Scale"),
+        )
+        .child(field)
+}
+
+/// The one field Enter commits: a factor, typed over the shown `1`.
+fn factor_field<T: ScaleHost>(
+    model: &ScaleModel,
+    state: &Rc<RefCell<ScalePanelState>>,
+    focus: &FocusHandle,
+    text: String,
+    open: bool,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let click_state = Rc::clone(state);
+    let key_state = Rc::clone(state);
+    let click_focus = focus.clone();
+    let key_focus = focus.clone();
+    let model = *model;
+    div()
+        .id("scale-factor")
+        .debug_selector(|| "scale-factor".to_owned())
+        .flex_1()
+        .px(px(8.0))
+        .py(px(6.0))
+        .rounded_md()
+        .bg(rgb(theme::WINDOW))
+        .border_1()
+        .border_color(rgb(if open {
+            theme::ACCENT
+        } else {
+            theme::BORDER_SOFT
+        }))
+        .text_size(px(11.0))
+        .text_color(rgb(if open {
+            theme::TEXT
+        } else {
+            theme::TEXT_SECONDARY
+        }))
+        .cursor_text()
+        .track_focus(&key_focus)
+        .child(text)
+        .on_click(cx.listener(move |_host, _event, window, cx| {
+            {
+                let mut state = click_state.borrow_mut();
+                if state.factor.is_none() {
+                    state.begin_factor("1");
+                }
+            }
+            click_focus.focus(window, cx);
+            cx.notify();
+        }))
+        .on_key_down(
+            cx.listener(move |host, event: &KeyDownEvent, _window, cx| {
+                on_factor_key(host, model, &key_state, event, cx);
+            }),
+        )
+}
+
+/// One keystroke in the factor field: the draft's grammar, then its meaning.
+///
+/// Enter runs the batch [`commands`] describes. Escape gives the factor up and
+/// hands the canvas back to Move, as figcraft's field does.
+fn on_factor_key<T: ScaleHost>(
+    host: &mut T,
+    model: ScaleModel,
+    state: &Rc<RefCell<ScalePanelState>>,
+    event: &KeyDownEvent,
+    cx: &mut Context<T>,
+) {
+    let keystroke = &event.keystroke;
+    if keystroke.modifiers.control || keystroke.modifiers.platform || keystroke.modifiers.alt {
+        return;
+    }
+    let outcome = state.borrow_mut().factor_key(keystroke.key.as_str());
+    match outcome {
+        FactorKey::Continue => {
+            cx.notify();
+            cx.stop_propagation();
+        }
+        FactorKey::Ignored => {}
+        FactorKey::Commit(text) => {
+            commit_factor(host, model, state, &text, cx);
+            cx.stop_propagation();
+        }
+        FactorKey::Cancel => {
+            let (id, params) = ScaleCommand::MoveTool.command(&host.scale_selection());
+            host.run_scale_command(id, params, cx);
+            cx.stop_propagation();
+        }
+    }
+}
+
+/// Run the batch Enter commits: the scale about the anchor, the anchor, Move.
+///
+/// A factor that does not parse is handed on as not-a-number, which
+/// [`commands`] treats like 1: no scale, but the anchor and the return to Move
+/// still run, because Enter ends the tool whatever the field held.
+fn commit_factor<T: ScaleHost>(
+    host: &mut T,
+    model: ScaleModel,
+    state: &Rc<RefCell<ScalePanelState>>,
+    text: &str,
+    cx: &mut Context<T>,
+) {
+    let Some(bounds) = model.bounds.value() else {
+        return;
+    };
+    let factor = text.trim().parse::<f64>().unwrap_or(f64::NAN);
+    let anchor = state.borrow().anchor(&model);
+    let selection = host.scale_selection();
+    for (id, params) in commands(&selection, bounds, anchor, factor) {
+        host.run_scale_command(id, params, cx);
+    }
+}
+
+/// The anchor grid, with its label.
+fn anchor_row<T: ScaleHost>(
+    model: &ScaleModel,
+    state: &Rc<RefCell<ScalePanelState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .w(px(52.0))
+                .text_xs()
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child("Anchor"),
+        )
+        .child(anchor_grid(model, state, cx))
+}
+
+/// The 3 × 3 grid of anchor points; the chosen one is filled.
+fn anchor_grid<T: ScaleHost>(
+    model: &ScaleModel,
+    state: &Rc<RefCell<ScalePanelState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let chosen = state.borrow().anchor(model);
+    let mut grid = div().flex().flex_col().gap(px(2.0));
+    for row in 0..3 {
+        let mut cells = div().flex().gap(px(2.0));
+        for column in 0..3 {
+            let anchor = Anchor::ALL[row * 3 + column];
+            let on = anchor == chosen;
+            let shared = Rc::clone(state);
+            cells = cells.child(
+                div()
+                    .id(SharedString::from(format!(
+                        "scale-anchor-{}",
+                        anchor.name()
+                    )))
+                    .debug_selector(move || format!("scale-anchor-{}", anchor.name()))
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .rounded_sm()
+                    .bg(rgb(if on { theme::ACCENT } else { theme::SURFACE_HOVER }))
+                    .cursor_pointer()
+                    .hover(move |style| {
+                        style.bg(rgb(if on { theme::ACCENT } else { theme::BORDER }))
+                    })
+                    .on_click(cx.listener(move |host, _event, _window, cx| {
+                        shared.borrow_mut().picked = Some(anchor);
+                        let (id, params) =
+                            ScaleCommand::Anchor(anchor).command(&host.scale_selection());
+                        host.run_scale_command(id, params, cx);
+                        cx.notify();
+                    })),
+            );
+        }
+        grid = grid.child(cells);
+    }
+    div()
+        .p(px(4.0))
+        .rounded_md()
+        .bg(rgb(theme::WINDOW))
+        .border_1()
+        .border_color(rgb(theme::BORDER_SOFT))
+        .child(grid)
+}
+
+/// A length as the panel shows it: two decimals at most, and no decimal point
+/// when the value is whole.
+fn number(value: f64) -> String {
+    let rounded = (value * 100.0).round() / 100.0;
+    if (rounded - rounded.round()).abs() < 1e-9 {
+        format!("{}", rounded.round() as i64)
+    } else {
+        format!("{rounded}")
+    }
 }
