@@ -33,7 +33,7 @@
 //!
 //! A colour of a *selection* is one of three things: a value every selected
 //! layer agrees on, agreement that nobody set it, or the absence of
-//! agreement. [`ColorValue`] is that fold, and the fold is per property:
+//! agreement. [`Fold`] is that fold, and the fold is per property:
 //! "Mixed" says the layers disagree about the colour, and the layers still
 //! agree about everything else the picker shows.
 //!
@@ -75,9 +75,9 @@
 use figcraft_doc::color::{ColorProfile, Hsb, Hsl, Paint};
 use figcraft_doc::{Document, Node, NodeId};
 use gpui::{
-    AnyElement, Bounds, Context, Corners, Entity, Hsla, MouseButton, PaintQuad, Pixels, Point,
-    SharedString, canvas, checkerboard, div, linear_color_stop, linear_gradient, point, prelude::*,
-    px, rgb, rgba, size,
+    canvas, checkerboard, div, linear_color_stop, linear_gradient, point, prelude::*, px, rgb,
+    rgba, size, AnyElement, Bounds, Context, Corners, Entity, Hsla, MouseButton, PaintQuad, Pixels,
+    Point, SharedString,
 };
 use serde_json::Value as JsonValue;
 use std::cell::RefCell;
@@ -85,6 +85,7 @@ use std::rc::Rc;
 
 use crate::engine::canvas::EngineCanvas;
 use crate::inspector::draft::{KeyOutcome, TextDraft};
+use crate::inspector::fold::Fold;
 use crate::theme;
 
 /// The engine's colour: non-premultiplied sRGB with an alpha.
@@ -113,100 +114,6 @@ pub const NOT_SET: &str = "Not set";
 /// user is told the one thing they cannot do with it. The Inspector's
 /// **Opacity** row is the answer — the source carries *that*.
 pub const ALPHA_NOT_SAVED: &str = "This alpha does not survive a save: the source has no spelling for a fill's transparency yet. Opacity does.";
-
-// ═══════════════════════════════════════════════════════════════════════════
-// The three states
-// ═══════════════════════════════════════════════════════════════════════════
-
-/// One colour, across a selection.
-///
-/// Three states, never two. [`ColorValue::Set`] is a colour every selected
-/// layer agrees on, [`ColorValue::Unset`] is agreement that the paint is not
-/// there, and [`ColorValue::Mixed`] is the absence of agreement.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum ColorValue {
-    /// Every selected layer has this colour, and they agree on it.
-    Set(EngineColor),
-    /// No selected layer has this colour.
-    Unset,
-    /// The selected layers disagree.
-    Mixed,
-}
-
-impl ColorValue {
-    /// Fold a selection's readings into the one state that is honest for all
-    /// of them.
-    ///
-    /// A reading of `None` means "this layer has no such paint", which is an
-    /// answer rather than missing data — so the fold is over `Option<Color>`
-    /// and never has to invent a default.
-    pub fn across(readings: impl IntoIterator<Item = Option<EngineColor>>) -> Self {
-        let mut readings = readings.into_iter();
-        // An empty selection has no reading at all. `Unset` is the honest
-        // answer: nothing is set, and nothing claims to be.
-        let Some(first) = readings.next() else {
-            return Self::Unset;
-        };
-        readings.fold(Self::from(first), |state, next| {
-            let next = Self::from(next);
-            match (state, next) {
-                // A disagreement can only ever widen. Once two layers differ,
-                // no later agreement can make the selection uniform again.
-                (Self::Mixed, _) | (_, Self::Mixed) => Self::Mixed,
-                (state, next) if state == next => state,
-                _ => Self::Mixed,
-            }
-        })
-    }
-
-    fn from(reading: Option<EngineColor>) -> Self {
-        match reading {
-            Some(color) => Self::Set(color),
-            None => Self::Unset,
-        }
-    }
-
-    /// The colour, when the selection agrees on one.
-    pub fn value(self) -> Option<EngineColor> {
-        match self {
-            Self::Set(color) => Some(color),
-            _ => None,
-        }
-    }
-
-    /// Whether the selection disagrees about the colour.
-    pub fn is_mixed(&self) -> bool {
-        matches!(self, Self::Mixed)
-    }
-
-    /// Whether nobody has set the colour.
-    pub fn is_unset(&self) -> bool {
-        matches!(self, Self::Unset)
-    }
-
-    /// The word the panel shows for a state that is not a value.
-    ///
-    /// Empty for a value: the value says its own name.
-    pub fn word(self) -> &'static str {
-        match self {
-            Self::Set(_) => "",
-            Self::Unset => NOT_SET,
-            Self::Mixed => MIXED,
-        }
-    }
-
-    /// What the picker shows as the colour's name.
-    ///
-    /// The engine's own spelling: `#RRGGBB`, and `#RRGGBBAA` when the colour
-    /// is not opaque.
-    pub fn label(self) -> String {
-        match self {
-            Self::Set(color) => color.to_css_hex(),
-            Self::Unset => NOT_SET.to_owned(),
-            Self::Mixed => MIXED.to_owned(),
-        }
-    }
-}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // The property being edited
@@ -394,7 +301,7 @@ pub struct ColorPickerModel {
     /// The layers a change applies to.
     pub ids: Vec<NodeId>,
     /// The colour, across the selection.
-    pub color: ColorValue,
+    pub color: Fold<EngineColor>,
     /// The first colour the selection has, even when the selection disagrees.
     ///
     /// What the square and the sliders draw when there is no agreed colour:
@@ -432,7 +339,7 @@ impl ColorPickerModel {
             .filter_map(|id| doc.node(*id))
             .map(|node| color_of(node, target))
             .collect();
-        let color = ColorValue::across(readings.iter().copied());
+        let color = Fold::from_iter(readings.iter().copied());
         let representative = readings.iter().copied().flatten().next();
         let working = color
             .value()
@@ -1023,7 +930,11 @@ fn header<T: ColorHost>(
     state: Rc<RefCell<ColorPickerState>>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
-    let word = model.color.word();
+    let word = match model.color {
+        Fold::One(_) => "",
+        Fold::Mixed => MIXED,
+        Fold::Unset => NOT_SET,
+    };
     let closing = state.clone();
     div()
         .flex()
@@ -1728,7 +1639,7 @@ fn apply<T: ColorHost>(
 mod tests {
     use super::*;
     use figcraft_doc::{NodeKind, TextData};
-    use gpui::{IntoElement, TestAppContext, VisualTestContext, Window, point, size};
+    use gpui::{point, size, IntoElement, TestAppContext, VisualTestContext, Window};
 
     /// A document with one rectangle on it, painted with a colour.
     fn document_with_a_filled_rectangle() -> (Document, NodeId) {
@@ -1775,10 +1686,17 @@ mod tests {
         let model = ColorPickerModel::read(&doc, &[id], ColorTarget::Fill, None, &[]);
         assert_eq!(
             model.color,
-            ColorValue::Set(EngineColor::from_rgb8_const(0x33, 0x66, 0x99)),
+            Fold::One(EngineColor::from_rgb8_const(0x33, 0x66, 0x99)),
             "the picker reads the colour the document holds"
         );
-        assert_eq!(model.color.label(), "#336699");
+        assert_eq!(
+            model
+                .color
+                .value()
+                .map(|color| color.to_css_hex())
+                .as_deref(),
+            Some("#336699")
+        );
     }
 
     #[test]
@@ -1786,8 +1704,8 @@ mod tests {
         let (mut doc, id) = document_with_a_filled_rectangle();
         doc.get_mut(id).expect("the layer").fills = Vec::new();
         let model = ColorPickerModel::read(&doc, &[id], ColorTarget::Fill, None, &[]);
-        assert_eq!(model.color, ColorValue::Unset);
-        assert_eq!(model.color.word(), NOT_SET);
+        assert_eq!(model.color, Fold::Unset);
+        assert_eq!(model.color.word().unwrap_or(""), NOT_SET);
     }
 
     #[test]
@@ -1796,10 +1714,10 @@ mod tests {
         let model = ColorPickerModel::read(&doc, &[first, second], ColorTarget::Fill, None, &[]);
         assert_eq!(
             model.color,
-            ColorValue::Mixed,
+            Fold::Mixed,
             "two layers with two colours have no agreed colour"
         );
-        assert_eq!(model.color.word(), MIXED);
+        assert_eq!(model.color.word().unwrap_or(""), MIXED);
         assert!(model.color.is_mixed(), "and the panel says so out loud");
     }
 
@@ -2190,7 +2108,7 @@ mod tests {
     fn the_colour_picker_opens_on_a_mixed_colour(cx: &mut TestAppContext) {
         let (doc, first, second) = document_with_two_colours();
         let model = ColorPickerModel::read(&doc, &[first, second], ColorTarget::Fill, None, &[]);
-        assert_eq!(model.color, ColorValue::Mixed);
+        assert_eq!(model.color, Fold::Mixed);
         let (_host, window) = draw_picker(cx, model);
 
         assert!(
