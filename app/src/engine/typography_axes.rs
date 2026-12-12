@@ -630,3 +630,218 @@ fn value_box<T: 'static>(
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Tests
+// ═══════════════════════════════════════════════════════════════════════════
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use figcraft_doc::NodeId;
+    use serde_json::json;
+
+    fn axis(tag: &str, min: f64, max: f64, default: f64, hidden: bool) -> Axis {
+        Axis {
+            tag: tag.to_owned(),
+            name: tag.to_uppercase(),
+            min,
+            max,
+            default,
+            hidden,
+        }
+    }
+
+    fn row(tag: &str, min: f64, max: f64, default: f64, current: Fold<f64>) -> AxisRow {
+        AxisRow {
+            tag: tag.to_owned(),
+            name: tag.to_uppercase(),
+            min,
+            max,
+            default,
+            current,
+        }
+    }
+
+    fn model(axes: Vec<AxisRow>) -> AxesModel {
+        AxesModel {
+            family: "Test".to_owned(),
+            axes,
+            has_variations: false,
+        }
+    }
+
+    fn target() -> TypographyTarget {
+        TypographyTarget {
+            ids: vec![NodeId(7)],
+            range: None,
+        }
+    }
+
+    #[test]
+    fn a_wide_axis_rounds_to_whole_numbers_and_a_narrow_one_to_tenths() {
+        let weight = row("wght", 100.0, 900.0, 400.0, Fold::One(437.26));
+        assert_eq!(weight.round(437.26), 437.0);
+        assert_eq!(weight.step(), 1.0);
+
+        let slant = row("slnt", -10.0, 0.0, 0.0, Fold::One(-2.34));
+        assert_eq!(slant.round(-2.34), -2.3);
+        assert_eq!(slant.step(), 0.1);
+    }
+
+    #[test]
+    fn a_value_is_clamped_to_the_axis() {
+        let weight = row("wght", 100.0, 900.0, 400.0, Fold::One(400.0));
+        assert_eq!(weight.clamp(9000.0), 900.0);
+        assert_eq!(weight.clamp(0.0), 100.0);
+        assert_eq!(weight.clamp(f64::NAN), 400.0, "no number means the default");
+    }
+
+    #[test]
+    fn the_track_places_the_value_and_reads_it_back() {
+        let weight = row("wght", 100.0, 900.0, 400.0, Fold::One(500.0));
+        assert_eq!(weight.track_fraction(), 0.5);
+        assert_eq!(weight.value_at(0.0), 100.0);
+        assert_eq!(weight.value_at(0.5), 500.0);
+        assert_eq!(weight.value_at(1.0), 900.0);
+        assert_eq!(weight.value_at(-1.0), 100.0, "a point off the track clamps");
+        assert_eq!(weight.value_at(2.0), 900.0);
+
+        let flat = row("opsz", 14.0, 14.0, 14.0, Fold::One(14.0));
+        assert_eq!(flat.track_fraction(), 0.0, "no span has no fraction");
+        assert_eq!(flat.value_at(0.5), 14.0);
+    }
+
+    #[test]
+    fn a_disagreement_puts_the_knob_at_the_fonts_default() {
+        let weight = row("wght", 100.0, 900.0, 400.0, Fold::Mixed);
+        assert_eq!(weight.shown(), 400.0);
+        assert_eq!(weight.track_fraction(), (400.0 - 100.0) / 800.0);
+        assert_eq!(weight.text(), MIXED);
+    }
+
+    #[test]
+    fn agreeing_styles_fold_to_one_value() {
+        let readings = [Some(vec![400.0]), Some(vec![400.0])];
+        assert_eq!(fold_axis(&readings, 0), Fold::One(400.0));
+        // The engine stores f64s: a named instance need not be bit-identical.
+        let readings = [Some(vec![400.0]), Some(vec![400.0 + 1e-12])];
+        assert_eq!(fold_axis(&readings, 0), Fold::One(400.0));
+    }
+
+    #[test]
+    fn disagreeing_styles_fold_to_mixed() {
+        let readings = [Some(vec![400.0]), Some(vec![700.0])];
+        assert_eq!(fold_axis(&readings, 0), Fold::Mixed);
+    }
+
+    #[test]
+    fn a_style_drawn_by_another_face_is_mixed_not_unset() {
+        let readings = [Some(vec![400.0]), None];
+        assert_eq!(fold_axis(&readings, 0), Fold::Mixed);
+        let readings = [None, Some(vec![400.0])];
+        assert_eq!(fold_axis(&readings, 0), Fold::Mixed);
+    }
+
+    #[test]
+    fn no_reading_at_all_is_unset() {
+        assert_eq!(fold_axis(&[], 0), Fold::Unset);
+        assert_eq!(fold_axis(&[None, None], 0), Fold::Unset);
+        let weight = row("wght", 100.0, 900.0, 400.0, Fold::Unset);
+        assert_eq!(weight.text(), NOT_SET);
+    }
+
+    #[test]
+    fn hidden_axes_are_not_rows() {
+        let axes = [
+            axis("wght", 100.0, 900.0, 400.0, false),
+            axis("wdth", 75.0, 125.0, 100.0, true),
+            axis("opsz", 8.0, 144.0, 14.0, false),
+        ];
+        let rows = AxisRow::rows(&axes, &[Some(vec![550.0, 100.0, 16.0])]);
+        assert_eq!(
+            rows.iter().map(|row| row.tag.as_str()).collect::<Vec<_>>(),
+            ["wght", "opsz"]
+        );
+        assert_eq!(rows[0].current, Fold::One(550.0));
+    }
+
+    #[test]
+    fn setting_an_axis_is_a_variation_command() {
+        let change = AxisChange::Set {
+            tag: "wght".to_owned(),
+            value: 550.0,
+        };
+        let (id, params) = change.command(&target());
+        assert_eq!(id, "text.setVariations");
+        assert_eq!(params["ids"], json!([7]));
+        assert_eq!(params["variations"]["wght"], json!(550.0));
+        assert!(
+            params.get("replace").is_none(),
+            "a set merges; it does not replace"
+        );
+    }
+
+    #[test]
+    fn resetting_axes_replaces_every_variation() {
+        let (id, params) = AxisChange::Reset.command(&target());
+        assert_eq!(id, "text.setVariations");
+        assert_eq!(params["ids"], json!([7]));
+        assert_eq!(params["variations"], json!({}));
+        assert_eq!(params["replace"], json!(true));
+    }
+
+    #[test]
+    fn a_draft_starts_from_the_shown_value_selected() {
+        let weight = row("wght", 100.0, 900.0, 400.0, Fold::One(437.26));
+        let draft = AxisDraft::of(&weight);
+        assert_eq!(draft.tag, "wght");
+        assert_eq!(draft.text, "437", "the shown value is the rounded one");
+        assert!(draft.select_all);
+    }
+
+    #[test]
+    fn a_typed_value_commits_clamped() {
+        let model = model(vec![row("wght", 100.0, 900.0, 400.0, Fold::One(400.0))]);
+        let mut state = AxesState::new();
+        state.open(&model.axes[0]);
+        for key in ["9", "9", "9", "9"] {
+            assert_eq!(state.key(key, &model), None);
+        }
+        assert_eq!(
+            state.key("enter", &model),
+            Some(AxisChange::Set {
+                tag: "wght".to_owned(),
+                value: 900.0,
+            })
+        );
+        assert!(!state.is_busy());
+    }
+
+    #[test]
+    fn escape_gives_the_draft_up() {
+        let model = model(vec![row("wght", 100.0, 900.0, 400.0, Fold::One(400.0))]);
+        let mut state = AxesState::new();
+        state.open(&model.axes[0]);
+        assert_eq!(state.key("escape", &model), None);
+        assert!(!state.is_busy());
+    }
+
+    #[test]
+    fn a_commit_that_is_not_a_number_changes_nothing() {
+        let model = model(vec![row("wght", 100.0, 900.0, 400.0, Fold::One(400.0))]);
+        let mut state = AxesState::new();
+        state.open(&model.axes[0]);
+        state.key("x", &model);
+        assert_eq!(state.key("enter", &model), None);
+        assert!(!state.is_busy(), "the draft is still given up");
+    }
+
+    #[test]
+    fn the_section_is_empty_without_axes_or_variations() {
+        assert!(model(Vec::new()).is_empty());
+        let with_reset = AxesModel {
+            family: "Test".to_owned(),
+            axes: Vec::new(),
+            has_variations: true,
+        };
+        assert!(!with_reset.is_empty(), "there is still something to reset");
+    }
+}
