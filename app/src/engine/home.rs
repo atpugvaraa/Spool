@@ -31,10 +31,16 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::Context;
+use gpui::{
+    Context, Div, FocusHandle, FontWeight, IntoElement, KeyDownEvent, SharedString, Stateful, div,
+    prelude::*, px, rgb,
+};
 
-use crate::engine::home_projects::{KindFilter, Page, ProjectsHost, ProjectsModel, ProjectsState};
-use crate::engine::home_recents::{RecentsHost, RecentsModel, RecentsState};
+use crate::engine::home_projects::{
+    self, KindFilter, Page, ProjectsHost, ProjectsModel, ProjectsState,
+};
+use crate::engine::home_recents::{self, RecentsHost, RecentsModel, RecentsState};
+use crate::theme;
 
 /// The section the home screen shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -109,6 +115,38 @@ pub enum Route {
     Search,
 }
 
+/// The sidebar's width.
+const SIDEBAR: f32 = 240.0;
+/// A field's height.
+const FIELD_H: f32 = 28.0;
+/// The gap between the main area's blocks.
+const GAP: f32 = 20.0;
+
+/// The home screen's view state, made once and kept.
+#[derive(Default)]
+pub struct HomeState {
+    /// The search field's keyboard focus.
+    search_focus: Option<FocusHandle>,
+}
+
+impl HomeState {
+    /// The state a home screen starts in.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The search field's focus, made once: a focus handle belongs to the
+    /// window it was made in.
+    fn search_focus<T>(state: &Rc<RefCell<HomeState>>, cx: &mut Context<T>) -> FocusHandle {
+        if let Some(focus) = state.borrow().search_focus.clone() {
+            return focus;
+        }
+        let focus = cx.focus_handle();
+        state.borrow_mut().search_focus = Some(focus.clone());
+        focus
+    }
+}
+
 /// The home screen's state.
 #[derive(Default)]
 pub struct HomeModel {
@@ -124,6 +162,8 @@ pub struct HomeModel {
     /// The project library's pages, dialogs and sidebar.
     pub projects: ProjectsModel,
     pub projects_state: Rc<RefCell<ProjectsState>>,
+    /// The view state the drawing makes once (the search field's focus).
+    pub state: Rc<RefCell<HomeState>>,
     /// Seconds since 1970, for the relative dates.
     pub now: u64,
 }
@@ -259,4 +299,376 @@ pub trait HomeHost: RecentsHost + ProjectsHost + Sized + 'static {
     fn search(&mut self, query: &str, cx: &mut Context<Self>);
     /// Open the preferences.
     fn preferences(&mut self, cx: &mut Context<Self>);
+}
+
+// ---------------------------------------------------------------------------
+// The drawing
+// ---------------------------------------------------------------------------
+
+/// The home screen: the sidebar and the main area around the ported sections.
+pub fn home<T>(model: &HomeModel, cx: &mut Context<T>) -> impl IntoElement
+where
+    T: HomeHost,
+{
+    let sidebar = sidebar(model, cx);
+    let main = main_area(model, cx);
+    div()
+        .id("home")
+        .debug_selector(|| "home".to_owned())
+        .flex()
+        .w_full()
+        .h_full()
+        .bg(rgb(theme::WINDOW))
+        .child(sidebar)
+        .child(main)
+}
+
+/// The sidebar: the wordmark and search on top, the sections, Preferences at
+/// the bottom.
+fn sidebar<T>(model: &HomeModel, cx: &mut Context<T>) -> Stateful<Div>
+where
+    T: HomeHost,
+{
+    let mut out = div()
+        .id("home-sidebar")
+        .debug_selector(|| "home-sidebar".to_owned())
+        .flex()
+        .flex_col()
+        .flex_shrink_0()
+        .w(px(SIDEBAR))
+        .h_full()
+        .p(px(8.0))
+        .border_r_1()
+        .border_color(rgb(theme::BORDER));
+    out = out.child(top_bar(model, cx));
+    out = out.child(div().h(px(12.0)));
+    for (section, label) in Section::ALL {
+        out = out.child(sidebar_entry(model, section, label, cx));
+    }
+    out = out.child(div().flex_1());
+    out = out.child(preferences_entry(cx));
+    out
+}
+
+/// The wordmark and the search field.
+fn top_bar<T>(model: &HomeModel, cx: &mut Context<T>) -> Stateful<Div>
+where
+    T: HomeHost,
+{
+    div()
+        .id("home-top-bar")
+        .debug_selector(|| "home-top-bar".to_owned())
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .px(px(4.0))
+        .py(px(8.0))
+        .child(
+            div().flex().items_center().h(px(32.0)).child(
+                div()
+                    .text_size(px(16.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(theme::TEXT))
+                    .child("Spool"),
+            ),
+        )
+        .child(search_field(model, cx))
+}
+
+/// The search field: Escape clears it, as the reference's does.
+fn search_field<T>(model: &HomeModel, cx: &mut Context<T>) -> Stateful<Div>
+where
+    T: HomeHost,
+{
+    let focus = HomeState::search_focus(&model.state, cx);
+    let click_focus = focus.clone();
+    let before = model.file_query.clone();
+    let empty = before.is_empty();
+    let text = before.clone();
+    div()
+        .id("home-search")
+        .debug_selector(|| "home-search".to_owned())
+        .flex()
+        .items_center()
+        .h(px(FIELD_H))
+        .w_full()
+        .px(px(8.0))
+        .rounded_md()
+        .bg(rgb(theme::WINDOW))
+        .border_1()
+        .border_color(rgb(theme::BORDER_SOFT))
+        .text_size(px(12.0))
+        .text_color(rgb(if empty {
+            theme::TEXT_MUTED
+        } else {
+            theme::TEXT
+        }))
+        .cursor_text()
+        .track_focus(&focus)
+        .on_key_down(cx.listener(move |host, event: &KeyDownEvent, _window, cx| {
+            let key = event.keystroke.key.as_str();
+            let typed = if event.keystroke.modifiers.control || event.keystroke.modifiers.platform {
+                None
+            } else {
+                event
+                    .keystroke
+                    .key_char
+                    .clone()
+                    .or_else(|| (key.chars().count() == 1).then(|| key.to_owned()))
+            };
+            let mut text = before.clone();
+            match (key, typed) {
+                ("escape", _) => text.clear(),
+                ("backspace", _) => {
+                    text.pop();
+                }
+                ("space", _) => text.push(' '),
+                (_, Some(typed)) => text.push_str(&typed),
+                _ => return,
+            }
+            host.search(&text, cx);
+            cx.stop_propagation();
+            cx.notify();
+        }))
+        .on_click(cx.listener(move |_host, _, window, cx| {
+            click_focus.focus(window, cx);
+            cx.notify();
+        }))
+        .child(if empty {
+            "Search files and projects".to_string()
+        } else {
+            text
+        })
+}
+
+/// One sidebar entry: the section it shows, highlighted while it is in front.
+fn sidebar_entry<T>(
+    model: &HomeModel,
+    section: Section,
+    label: &'static str,
+    cx: &mut Context<T>,
+) -> Stateful<Div>
+where
+    T: HomeHost,
+{
+    let current = !model.searching() && model.section == section;
+    let debug = format!("home-section-{}", section.id());
+    div()
+        .id(SharedString::from(format!("home-section-{}", section.id())))
+        .debug_selector(move || debug.clone())
+        .h(px(32.0))
+        .flex()
+        .items_center()
+        .px(px(10.0))
+        .rounded_md()
+        .text_size(px(12.0))
+        .text_color(rgb(theme::TEXT))
+        .cursor_pointer()
+        .when(current, |d| d.bg(rgb(theme::ACCENT_WASH)))
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .on_click(cx.listener(move |host, _, _, cx| {
+            Action::ShowSection(section).apply(host, cx);
+            cx.notify();
+        }))
+        .child(label)
+}
+
+/// Preferences, at the sidebar's bottom.
+fn preferences_entry<T>(cx: &mut Context<T>) -> Stateful<Div>
+where
+    T: HomeHost,
+{
+    div()
+        .id("home-preferences")
+        .debug_selector(|| "home-preferences".to_owned())
+        .h(px(32.0))
+        .flex()
+        .items_center()
+        .px(px(10.0))
+        .rounded_md()
+        .text_size(px(12.0))
+        .text_color(rgb(theme::TEXT))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .on_click(cx.listener(|host, _, _, cx| {
+            Action::Preferences.apply(host, cx);
+            cx.notify();
+        }))
+        .child("Preferences")
+}
+
+/// The main area: the search results while searching, the section in front
+/// otherwise.
+fn main_area<T>(model: &HomeModel, cx: &mut Context<T>) -> Stateful<Div>
+where
+    T: HomeHost,
+{
+    let mut out = div()
+        .id("home-main")
+        .debug_selector(|| "home-main".to_owned())
+        .flex()
+        .flex_col()
+        .flex_1()
+        .h_full()
+        .overflow_y_scroll()
+        .px(px(40.0))
+        .py(px(24.0))
+        .gap(px(GAP));
+    if model.searching() {
+        out = out.child(heading("Search results"));
+        out = out.child(home_recents::section(
+            &model.recents,
+            &model.recents_state,
+            model.now,
+            cx,
+        ));
+        if model.project_hits() > 0 {
+            out = out.child(home_projects::section(
+                &model.projects,
+                &model.projects_state,
+                model.now,
+                cx,
+            ));
+        }
+        if model.search_empty() {
+            out = out.child(no_search_hits(cx));
+        }
+    } else {
+        match model.section {
+            Section::Recents => {
+                out = out.child(heading("Recents"));
+                out = out.child(actions(cx));
+                out = out.child(home_recents::section(
+                    &model.recents,
+                    &model.recents_state,
+                    model.now,
+                    cx,
+                ));
+            }
+            _ => {
+                out = out.child(home_projects::section(
+                    &model.projects,
+                    &model.projects_state,
+                    model.now,
+                    cx,
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// The home page's actions.
+fn actions<T>(cx: &mut Context<T>) -> Div
+where
+    T: HomeHost,
+{
+    div().flex().flex_wrap().gap(px(12.0)).child(action_card(
+        "home-new-project",
+        "New design file",
+        "Start from a blank canvas",
+        Action::NewProject,
+        cx,
+    ))
+}
+
+/// A card with a title and a line under it; choosing it does `action`.
+fn action_card<T>(
+    id: &'static str,
+    title: &'static str,
+    sub: &'static str,
+    action: Action,
+    cx: &mut Context<T>,
+) -> Stateful<Div>
+where
+    T: HomeHost,
+{
+    div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .flex()
+        .flex_col()
+        .justify_center()
+        .gap(px(3.0))
+        .w(px(260.0))
+        .h(px(72.0))
+        .px(px(16.0))
+        .rounded_md()
+        .bg(rgb(theme::SURFACE))
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .on_click(cx.listener(move |host, _, _, cx| {
+            action.clone().apply(host, cx);
+            cx.notify();
+        }))
+        .child(
+            div()
+                .text_size(px(12.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(theme::TEXT))
+                .child(title),
+        )
+        .child(
+            div()
+                .text_size(px(11.0))
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child(sub),
+        )
+}
+
+/// What the search says when neither section matched.
+fn no_search_hits<T>(cx: &mut Context<T>) -> Div
+where
+    T: HomeHost,
+{
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .child(
+            div()
+                .text_size(px(13.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(theme::TEXT))
+                .child("No files or projects match your search"),
+        )
+        .child(
+            div()
+                .text_size(px(12.0))
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child("Try another search, or browse all projects."),
+        )
+        .child(
+            div()
+                .id("home-search-clear")
+                .debug_selector(|| "home-search-clear".to_owned())
+                .mt(px(8.0))
+                .w(px(140.0))
+                .h(px(26.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_md()
+                .bg(rgb(theme::SURFACE_RAISED))
+                .text_size(px(12.0))
+                .text_color(rgb(theme::TEXT))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .on_click(cx.listener(|host, _, _, cx| {
+                    Action::Search(String::new()).apply(host, cx);
+                    cx.notify();
+                }))
+                .child("Show all projects"),
+        )
+}
+
+/// A section's heading.
+fn heading(text: &str) -> Div {
+    div()
+        .text_size(px(18.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(theme::TEXT))
+        .child(text.to_owned())
 }
