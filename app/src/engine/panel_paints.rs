@@ -16,6 +16,8 @@
 //!    and the `stroke.*` twins.
 //! 3. **The panel state.** [`PaintsState`] holds which row is open and what is
 //!    being typed. It is presentation only and never reaches the document.
+//! 4. **The drawing.** [`section`] draws the rows and asks the host to run the
+//!    changes.
 //!
 //! # Which rows a selection shows
 //!
@@ -32,10 +34,14 @@
 
 use figcraft_doc::color::{BlendMode, Color as EngineColor, Paint, PaintKind};
 use figcraft_doc::{Document, Node, NodeId};
+use gpui::{Context, Hsla, SharedString, div, prelude::*, px, rgb, rgba};
 use serde_json::{Map, Value as JsonValue};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
+use crate::theme;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // The slot
@@ -598,4 +604,253 @@ fn format_opacity(opacity: f64) -> String {
 fn number(text: &str) -> Option<f64> {
     let value: f64 = text.trim().parse().ok()?;
     value.is_finite().then_some(value)
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// The panel
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// The surface that runs the paints panel's changes.
+///
+/// The Inspector is the one that implements it: the panel asks, and the
+/// surface that owns the engine runs the command and owns the colour picker.
+pub trait PaintsHost: Sized + 'static {
+    /// Run one paint change through the engine.
+    fn run_paint_action(&mut self, action: PaintAction, cx: &mut Context<Self>);
+
+    /// Open or close the colour picker for a paint list.
+    ///
+    /// The picker belongs to the Inspector (it edits a layer's paint
+    /// property, not a copy this panel keeps), so the panel asks and the
+    /// Inspector toggles it.
+    fn toggle_paint_picker(&mut self, slot: PaintSlot, cx: &mut Context<Self>);
+}
+
+/// The paints panel: the section header with its add button, then one row per
+/// paint, or the note that says why there are none.
+pub fn section<T: PaintsHost>(
+    model: &PaintListModel,
+    state: Rc<RefCell<PaintsState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let mut column = div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .id(SharedString::from(format!("paints-{}", model.slot.slug())));
+    column = column.child(header(model, state.clone(), cx));
+    if model.add_replaces() {
+        column = column.child(note("Click + to replace mixed content"));
+    }
+    for row in &model.rows {
+        column = column.child(paint_row(model, row, state.clone(), cx));
+    }
+    column
+}
+
+/// The section's title and its add button.
+fn header<T: PaintsHost>(
+    model: &PaintListModel,
+    state: Rc<RefCell<PaintsState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let slot = model.slot;
+    let ids = model.ids.clone();
+    let replace = model.add_replaces();
+    let next = model.next_index();
+    let selector = format!("paints-{}-add", slot.slug());
+    let opening = state;
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child(slot.label()),
+        )
+        .child(
+            small_button(selector, "＋").on_click(cx.listener(move |host, _, _, cx| {
+                host.run_paint_action(
+                    PaintAction::Add {
+                        slot,
+                        ids: ids.clone(),
+                        replace,
+                    },
+                    cx,
+                );
+                // The new paint is on top, and its picker opens: the paint a
+                // `+` just made is the one the user wants to colour.
+                opening.borrow_mut().open = Some(next);
+                host.toggle_paint_picker(slot, cx);
+            })),
+        )
+}
+
+/// One paint's row: its swatch and name, its opacity, its visibility and the
+/// button that removes it.
+fn paint_row<T: PaintsHost>(
+    model: &PaintListModel,
+    row: &PaintRow,
+    state: Rc<RefCell<PaintsState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let slot = model.slot;
+    let ids = model.ids.clone();
+    let index = row.index;
+    let visible = row.visible;
+    let opacity = row.opacity;
+    let swatch = row.color.map(|color| {
+        // The swatch shows the paint as it is painted: the colour with the
+        // paint's own opacity folded in.
+        gpui_color(color.with_alpha(color.a * (row.opacity as f32 / 100.0)))
+    });
+    let drafting = state
+        .borrow()
+        .draft
+        .as_ref()
+        .filter(|draft| draft.index == index)
+        .map(|draft| draft.text.clone());
+    let opacity_text = drafting.unwrap_or_else(|| format!("{}%", row.opacity));
+
+    let mut element = div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .h(px(28.0))
+        .id(SharedString::from(format!(
+            "paint-{}-{}",
+            slot.slug(),
+            index
+        )));
+
+    // The swatch: the colour control. It opens the Inspector's picker for
+    // this paint list.
+    let swatch_selector = format!("paint-{}-{}-swatch", slot.slug(), index);
+    let opening = state.clone();
+    element = element.child(
+        div()
+            .id(SharedString::from(swatch_selector.clone()))
+            .debug_selector(move || swatch_selector.clone())
+            .w(px(20.0))
+            .h(px(20.0))
+            .rounded_sm()
+            .border_1()
+            .border_color(rgb(theme::BORDER))
+            .bg(swatch.unwrap_or_else(|| rgb(theme::SURFACE_RAISED).into()))
+            .cursor_pointer()
+            .on_click(cx.listener(move |host, _, _, cx| {
+                opening.borrow_mut().toggle(index);
+                host.toggle_paint_picker(slot, cx);
+            })),
+    );
+
+    // The paint's name: its hex, the gradient's kind, or "Image".
+    element = element.child(
+        div()
+            .flex_1()
+            .text_xs()
+            .text_color(rgb(theme::TEXT))
+            .child(row.label.clone()),
+    );
+
+    // The opacity, in per cent: a click starts typing a new one.
+    let opacity_selector = format!("paint-{}-{}-opacity", slot.slug(), index);
+    let editing = state.clone();
+    element = element.child(
+        div()
+            .id(SharedString::from(opacity_selector.clone()))
+            .debug_selector(move || opacity_selector.clone())
+            .w(px(44.0))
+            .px(px(5.0))
+            .py(px(3.0))
+            .rounded_sm()
+            .bg(rgb(theme::WINDOW))
+            .border_1()
+            .border_color(rgb(theme::BORDER_SOFT))
+            .text_xs()
+            .text_color(rgb(theme::TEXT_SECONDARY))
+            .cursor_text()
+            .child(opacity_text)
+            .on_click(cx.listener(move |_host, _, _, cx| {
+                editing.borrow_mut().begin_opacity(index, opacity);
+                cx.notify();
+            })),
+    );
+
+    // The eye: whether the paint is drawn.
+    let eye_selector = format!("paint-{}-{}-visibility", slot.slug(), index);
+    let ids_for_eye = ids.clone();
+    element = element.child(
+        small_button(eye_selector, if visible { "◉" } else { "○" }).on_click(cx.listener(
+            move |host, _, _, cx| {
+                host.run_paint_action(
+                    PaintAction::SetVisible {
+                        slot,
+                        ids: ids_for_eye.clone(),
+                        index,
+                        visible: !visible,
+                    },
+                    cx,
+                );
+            },
+        )),
+    );
+
+    // The minus: remove the paint, and keep the open row on its paint.
+    let remove_selector = format!("paint-{}-{}-remove", slot.slug(), index);
+    let closing = state;
+    element.child(small_button(remove_selector, "×").on_click(cx.listener(
+        move |host, _, _, cx| {
+            host.run_paint_action(
+                PaintAction::Remove {
+                    slot,
+                    ids: ids.clone(),
+                    index,
+                },
+                cx,
+            );
+            let mut state = closing.borrow_mut();
+            if state.open == Some(index) {
+                state.close();
+            } else {
+                state.open = state.open.and_then(|open| removed_index(open, index));
+            }
+            drop(state);
+            cx.notify();
+        },
+    )))
+}
+
+/// A small square button with a text glyph.
+fn small_button(selector: String, glyph: &'static str) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || selector.clone())
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(18.0))
+        .h(px(18.0))
+        .rounded_sm()
+        .text_xs()
+        .text_color(rgb(theme::TEXT_MUTED))
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .cursor_pointer()
+        .child(glyph)
+}
+
+/// A note under the rows.
+fn note(text: &'static str) -> impl IntoElement {
+    div()
+        .text_xs()
+        .text_color(rgb(theme::TEXT_MUTED))
+        .child(text)
+}
+
+/// The engine's colour, as the panel draws it.
+fn gpui_color(color: EngineColor) -> Hsla {
+    let [r, g, b, a] = color.to_rgba8();
+    rgba(u32::from_be_bytes([r, g, b, a])).into()
 }
