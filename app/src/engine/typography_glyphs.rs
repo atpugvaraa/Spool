@@ -464,3 +464,117 @@ pub fn feature_row<T: 'static>(
             },
         ))
 }
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ITEMS: [SegmentItem; 3] = [
+        SegmentItem {
+            label: "None",
+            tip: "None",
+        },
+        SegmentItem {
+            label: "UPPER",
+            tip: "Upper case",
+        },
+        SegmentItem {
+            label: "Title",
+            tip: "Title case",
+        },
+    ];
+
+    #[test]
+    fn each_lead_glyph_names_its_field_once() {
+        let labels: Vec<_> = LeadGlyph::ALL.iter().map(|g| g.label()).collect();
+        assert_eq!(
+            labels,
+            ["Line height", "Letter spacing", "Paragraph spacing"]
+        );
+        let ids: Vec<_> = LeadGlyph::ALL.iter().map(|g| g.id()).collect();
+        assert_eq!(ids.len(), 3, "one element id per glyph");
+        for (i, id) in ids.iter().enumerate() {
+            assert!(!ids[..i].contains(id), "duplicate id {id}");
+        }
+    }
+
+    #[test]
+    fn small_capitals_map_back_to_the_capitals_they_stand_for() {
+        assert_eq!(small_capital_to_capital('ɢ'), 'G');
+        assert_eq!(small_capital_to_capital('ʜ'), 'H');
+        assert_eq!(
+            small_capital_to_capital('x'),
+            'x',
+            "anything else is itself"
+        );
+    }
+
+    #[test]
+    fn a_small_caps_sample_is_a_capital_then_smaller_capitals() {
+        let s = SmallCapsSample::new("Grip");
+        assert_eq!(s.first(), Some('G'));
+        assert_eq!(s.rest(), "RIP");
+        assert_eq!(s.text(), "GRIP");
+        assert!(!s.is_empty());
+        assert!(SmallCapsSample::new("").is_empty(), "nothing to draw");
+    }
+
+    #[test]
+    fn a_cell_samples_what_its_tip_means() {
+        assert_eq!(Sample::of("Small caps"), Sample::SmallCaps);
+        assert_eq!(Sample::of("Underline"), Sample::Underline);
+        assert_eq!(Sample::of("Strikethrough"), Sample::Strikethrough);
+        assert_eq!(Sample::of("Title case"), Sample::Plain);
+    }
+
+    #[test]
+    fn segments_find_the_cell_that_is_on() {
+        let all = TextSegments {
+            items: &ITEMS,
+            active: Some(1),
+        };
+        assert_eq!(all.cell(1), Some(ITEMS[1]));
+        assert_eq!(all.active_item(), Some(ITEMS[1]));
+        assert_eq!(all.cell(9), None);
+        assert!(!all.is_empty());
+        let none = TextSegments {
+            items: &ITEMS,
+            active: None,
+        };
+        assert_eq!(
+            none.active_item(),
+            None,
+            "a disagreement has no active cell"
+        );
+        let empty = TextSegments {
+            items: &[],
+            active: None,
+        };
+        assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn a_feature_box_is_ticked_dashed_or_empty() {
+        let row = |on| FeatureToggle {
+            tag: "liga",
+            label: "Standard ligatures",
+            on,
+            support: Support::Supported,
+        };
+        assert_eq!(row(Some(true)).mark(), "✓");
+        assert!(row(Some(true)).checked());
+        assert!(!row(Some(true)).mixed());
+        assert_eq!(row(Some(false)).mark(), "", "off is an empty box");
+        assert_eq!(row(None).mark(), "–", "mixed is a dash");
+        assert!(row(None).mixed(), "the selection disagrees");
+
+        assert_eq!(Support::Supported.reason(), None);
+        assert!(Support::Supported.is_supported());
+        assert_eq!(Support::NotInFont.reason(), Some("Not in this font"));
+        assert!(!Support::NotInFont.is_supported());
+    }
+}
