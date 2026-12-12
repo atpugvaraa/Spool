@@ -138,7 +138,7 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 Reference: `dialogs.rs` + `dialogs/*`. All ⬜:
 
 `batch_rename`, `branch_ui`, `check_designs`, `color_profile`, `credits`,
-`export`, `find` (`dialog_find.rs`, declared `5223db1`, slice running), `import_report`, `menu_input`, `missing_fonts`,
+`export`, `find` (`dialog_find.rs`, done `74fe160`/`ba36e24`/`0fcb211`, mounted in the shell `dbe8dd7`), `import_report`, `menu_input`, `missing_fonts`,
 `plugins_ui` (⛔ wasm plugin sandbox is deferred), `sampled_color`,
 `updates_ui`, `variables_panel`, `version_compare`.
 
