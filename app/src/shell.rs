@@ -2017,4 +2017,97 @@ mod tests {
             ProjectRequest::DevelopmentOverride(path("a.spool")),
         );
     }
+
+    /// The focus gate defers to the engine only for the chords the engine binds.
+    ///
+    /// Both directions are the bug: a `true` for a chord the engine does not
+    /// bind makes the command dead whenever the canvas has focus, which is the
+    /// normal case, and a `false` for one it does bind runs the chord twice.
+    #[test]
+    fn the_focus_gate_defers_only_for_chords_the_engine_binds() {
+        use crate::commands::{Command, Direction};
+        use crate::tools::Traversal;
+
+        let cases = [
+            (Command::Undo, true),
+            (Command::SelectAll, true),
+            (Command::Delete, true),
+            (Command::Duplicate, true),
+            (Command::Save, false),
+            (Command::Redo, false),
+            (Command::Traverse(Traversal::Ascend), false),
+            (Command::Traverse(Traversal::Descend), false),
+            (
+                Command::Nudge {
+                    direction: Direction::Left,
+                    coarse: false,
+                },
+                false,
+            ),
+        ];
+        for (command, covered) in cases {
+            assert_eq!(engine_covers(command), covered, "{command:?}");
+        }
+    }
+
+    /// A character key types the character the platform produced, not the key's
+    /// unshifted name: `:` from `;` and `A` from `a`. Typing key names instead
+    /// is what made capitals and shifted symbols impossible to enter.
+    #[test]
+    fn a_shifted_key_types_what_was_typed() {
+        let mut prompt = NewProjectPrompt::opening();
+        for (key, typed) in [(";", ":"), ("a", "A")] {
+            assert_eq!(prompt.apply_key(key, Some(typed)), PromptEffect::Continue);
+        }
+        assert_eq!(prompt.buffer, ":A");
+    }
+
+    /// The backslash is a character like any other, so a Windows drive path is
+    /// typeable rather than being swallowed as a named key.
+    #[test]
+    fn a_windows_path_can_be_typed() {
+        let mut prompt = NewProjectPrompt::opening();
+        for (key, typed) in [("c", "C"), (";", ":"), ("\\", "\\"), ("d", "d")] {
+            assert_eq!(prompt.apply_key(key, Some(typed)), PromptEffect::Continue);
+        }
+        assert_eq!(prompt.buffer, "C:\\d");
+    }
+
+    /// Enter commits even when the platform reports a newline for it: the key's
+    /// name decides, so the newline is never pasted into the path.
+    #[test]
+    fn enter_commits_rather_than_inserting_a_newline() {
+        let mut prompt = NewProjectPrompt::opening();
+        for (key, typed) in [("/", "/"), ("m", "m")] {
+            prompt.apply_key(key, Some(typed));
+        }
+        assert_eq!(
+            prompt.apply_key("enter", Some("\n")),
+            PromptEffect::Commit(path("/m")),
+        );
+    }
+
+    /// Backspace deletes even when the platform reports a control character
+    /// for the key: the name decides, and the control character is not typed.
+    #[test]
+    fn backspace_deletes_with_a_control_character() {
+        let mut prompt = NewProjectPrompt::opening();
+        prompt.apply_key("a", Some("a"));
+        prompt.apply_key("b", Some("b"));
+        assert_eq!(
+            prompt.apply_key("backspace", Some("\u{7f}")),
+            PromptEffect::Continue,
+        );
+        assert_eq!(prompt.buffer, "a");
+    }
+
+    /// Tab is a named key that reports a control character on some platforms.
+    /// It does nothing to a path, and must not insert that character.
+    #[test]
+    fn tab_inserts_nothing() {
+        let mut prompt = NewProjectPrompt::opening();
+        prompt.apply_key("a", Some("a"));
+        assert_eq!(prompt.apply_key("tab", Some("\t")), PromptEffect::Continue);
+        assert_eq!(prompt.buffer, "a");
+    }
 }
