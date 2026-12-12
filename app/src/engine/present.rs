@@ -574,3 +574,216 @@ fn page_frames(doc: &Document, frame: NodeId) -> Vec<NodeId> {
         })
         .collect()
 }
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use figcraft_doc::NodeKind;
+    use figcraft_engine::Session;
+    use gpui::{
+        div, point, px, size, Context, IntoElement, ParentElement, Render, Styled, TestAppContext,
+        Window,
+    };
+
+    use super::*;
+
+    /// A host that records what it was asked to do.
+    #[derive(Default)]
+    struct TestHost {
+        exits: Cell<usize>,
+        links: RefCell<Vec<String>>,
+    }
+
+    impl Host for TestHost {
+        fn exit(&self) {
+            self.exits.set(self.exits.get() + 1);
+        }
+
+        fn open_link(&self, url: &str) {
+            self.links.borrow_mut().push(url.to_owned());
+        }
+    }
+
+    /// A document with two sibling frames on its first page.
+    fn two_frames() -> (Session, Arc<Document>, NodeId, NodeId) {
+        let session = Session::new();
+        let mut doc = Document::clone(&session.docs[session.active].doc);
+        let page = doc.first_page().unwrap();
+        let a = doc
+            .create(page, NodeKind::Frame, "A", 0.0, 0.0, 100.0, 100.0)
+            .unwrap();
+        let b = doc
+            .create(page, NodeKind::Frame, "B", 120.0, 0.0, 100.0, 100.0)
+            .unwrap();
+        (session, Arc::new(doc), a, b)
+    }
+
+    /// A presenter on frame `a`, and its host.
+    fn started() -> (
+        Session,
+        Arc<Document>,
+        NodeId,
+        NodeId,
+        Presenter,
+        Rc<TestHost>,
+    ) {
+        let (session, doc, a, b) = two_frames();
+        let host = Rc::new(TestHost::default());
+        let presenter = Presenter::start(&doc, a, 0.0, host.clone());
+        (session, doc, a, b, presenter, host)
+    }
+
+    #[test]
+    fn start_opens_and_exit_closes_once() {
+        let (_session, _doc, a, b, mut presenter, host) = started();
+        assert!(presenter.is_open());
+        assert_eq!(presenter.current(), a);
+        assert_eq!(presenter.frames(), [a, b]);
+        presenter.exit();
+        assert!(!presenter.is_open());
+        assert_eq!(host.exits.get(), 1);
+        presenter.exit();
+        assert_eq!(host.exits.get(), 1, "a closed presentation stays closed");
+    }
+
+    #[test]
+    fn z_cycles_every_scale_option_and_wraps() {
+        let (_session, _doc, _a, _b, mut presenter, _host) = started();
+        assert_eq!(presenter.options().scale, PresentScale::Fit);
+        for expected in [
+            PresentScale::FitWidth,
+            PresentScale::Fill,
+            PresentScale::Actual,
+            PresentScale::Fit,
+        ] {
+            presenter.cycle_scale();
+            assert_eq!(presenter.options().scale, expected);
+        }
+    }
+
+    #[test]
+    fn a_device_drops_fit_width_and_moves_off_it() {
+        let (_session, _doc, _a, _b, mut presenter, _host) = started();
+        presenter.set_scale(PresentScale::FitWidth);
+        assert_eq!(presenter.view().scale, PresentScale::FitWidth);
+        let device = PrototypeSettings::DEVICES[0].name;
+        presenter.choose_device(DeviceChoice::Preset(device));
+        assert_eq!(
+            presenter.options().scale,
+            PresentScale::Fit,
+            "a device has no Fit width"
+        );
+        presenter.cycle_scale();
+        assert_eq!(presenter.options().scale, PresentScale::Fill);
+        presenter.set_scale(PresentScale::Actual);
+        assert_eq!(presenter.view().scale, PresentScale::Actual);
+    }
+
+    #[test]
+    fn escape_closes_the_notice_then_the_menu_then_comment_mode_then_the_presentation() {
+        let (_session, _doc, _a, _b, mut presenter, host) = started();
+        presenter.notice_link("https://example.com", LinkTarget::NewTab);
+        presenter.toggle_menu(NavMenu::Scale);
+        presenter.toggle_comments();
+
+        assert_eq!(presenter.escape(), Escape::LinkNotice);
+        assert!(presenter.is_open());
+        assert_eq!(presenter.escape_focus(), Escape::Menu);
+        assert_eq!(presenter.escape(), Escape::Menu);
+        assert!(presenter.is_open());
+        assert_eq!(presenter.escape(), Escape::CommentMode);
+        assert!(presenter.is_open());
+        assert!(!presenter.panels().comments);
+        assert_eq!(presenter.escape(), Escape::Presentation);
+        assert!(!presenter.is_open());
+        assert_eq!(host.exits.get(), 1);
+    }
+
+    #[test]
+    fn the_link_notice_opens_through_the_host() {
+        let (_session, _doc, _a, _b, mut presenter, host) = started();
+        presenter.notice_link("https://example.com", LinkTarget::NewTab);
+        let notice = presenter.link_notice().cloned().unwrap();
+        assert_eq!(notice.target, LinkTarget::NewTab);
+        assert_eq!(notice.skip, Some(false));
+        presenter.toggle_link_skip();
+        assert_eq!(presenter.link_notice().unwrap().skip, Some(true));
+        presenter.open_noticed_link();
+        assert_eq!(host.links.borrow().as_slice(), ["https://example.com"]);
+        assert!(presenter.link_notice().is_none());
+    }
+
+    #[test]
+    fn the_bars_show_the_presented_frame_and_the_options() {
+        let (_session, _doc, a, b, mut presenter, _host) = started();
+        let bars = presenter.bars();
+        assert_eq!(bars.frames, [a, b]);
+        assert_eq!(bars.current, a);
+        assert!(!bars.hide_ui);
+        presenter.toggle_hide_ui();
+        presenter.toggle_inspect();
+        presenter.toggle_menu(NavMenu::Device);
+        let bars = presenter.bars();
+        assert!(bars.hide_ui);
+        assert!(bars.inspect);
+        assert_eq!(bars.menu, Some(NavMenu::Device));
+    }
+
+    #[test]
+    fn a_chrome_step_moves_through_the_flow() {
+        let (_session, _doc, a, b, mut presenter, _host) = started();
+        presenter.chrome(ChromeAction::Nav(NavAction::Next), 1.0);
+        assert_eq!(presenter.current(), b);
+        presenter.chrome(ChromeAction::Nav(NavAction::Previous), 2.0);
+        assert_eq!(presenter.current(), a);
+    }
+
+    /// The window holding a presentation.
+    struct WindowView {
+        presenter: Rc<RefCell<Presenter>>,
+        focus: FocusHandle,
+    }
+
+    impl Render for WindowView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(1200.0)).h(px(900.0)).child(present_element(
+                Rc::clone(&self.presenter),
+                self.focus.clone(),
+            ))
+        }
+    }
+
+    #[gpui::test]
+    fn the_window_mounts_the_player_and_its_bars(cx: &mut TestAppContext) {
+        let (_session, doc, a, _b) = two_frames();
+        let host = Rc::new(TestHost::default());
+        let presenter = Presenter::start(&doc, a, 0.0, host).shared();
+        let (view, window) = cx.add_window_view(move |_, cx| WindowView {
+            presenter,
+            focus: cx.focus_handle(),
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(1200.0), px(900.0)),
+            |_, _| view.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        for id in [
+            "present-player",
+            "present-top-bar",
+            "present-nav-bar",
+            "present-back",
+            "present-next",
+            "present-counter",
+            "present-device",
+            "present-scale",
+        ] {
+            assert!(window.debug_bounds(id).is_some(), "{id} is drawn");
+        }
+    }
+}
