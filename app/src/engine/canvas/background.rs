@@ -23,7 +23,11 @@
 //! rect the caller has already painted, which this layer keeps the page colour
 //! out of and which the returned bare fraction accounts for.
 
-use gpui::{point, Bounds, Hsla, Pixels};
+use gpui::{
+    checkerboard, point, px, rgb, Background, Bounds, Corners, Hsla, PaintQuad, Pixels, Window,
+};
+
+use crate::theme;
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -114,6 +118,55 @@ pub fn outside(
         None => [Some(rect), None, None, None],
     };
     areas.into_iter().flatten().filter(|r| !r.is_empty())
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+/// Paint the background, and return the share of the viewport that only the
+/// page colour covers.
+///
+/// `rendered` is the render image's rect: it already carries the page colour
+/// and its alpha, so the page colour is never painted beneath it. `surround` is
+/// the rect of a coarse image around the render that the caller has already
+/// painted: it hides the page colour the same way.
+pub fn paint(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    background: Hsla,
+    rendered: Option<Bounds<Pixels>>,
+    surround: Option<Bounds<Pixels>>,
+) -> f32 {
+    let plan = plan(bounds, background, rendered, surround);
+    if plan.grid {
+        // GPUI's checkerboard paints one colour over whatever is beneath it,
+        // so the other is laid down first: together they are the reference's
+        // repeating 2x2 texture.
+        window.paint_quad(fill(bounds, hsla(theme::CANVAS).into()));
+        window.paint_quad(fill(bounds, checkerboard(hsla(theme::SURFACE), SQUARE)));
+    }
+    for strip in &plan.page {
+        window.paint_quad(fill(*strip, background.into()));
+    }
+    plan.bare
+}
+
+/// A square-cornered fill of `bounds` in `background`.
+fn fill(bounds: Bounds<Pixels>, background: Background) -> PaintQuad {
+    PaintQuad {
+        bounds,
+        corner_radii: Corners::all(px(0.0)),
+        background,
+        border_widths: Default::default(),
+        border_color: Hsla::default(),
+        border_style: Default::default(),
+    }
+}
+
+/// A theme colour as a GPUI colour.
+fn hsla(hex: u32) -> Hsla {
+    Hsla::from(rgb(hex))
 }
 
 /// The area of `r`, in square logical pixels.
