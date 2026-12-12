@@ -59,6 +59,7 @@ use gpui::{div, prelude::*, px, rgb, rgba, AnyElement, Context, Div, SharedStrin
 use serde_json::{json, Value};
 
 use crate::inspector::draft::{KeyOutcome, TextDraft};
+use crate::inspector::fold::Fold;
 use crate::theme;
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -266,8 +267,8 @@ impl StyleSlot {
 /// One layer's reading of a slot.
 ///
 /// The layer-level reading, which the selection-level fold turns into a
-/// [`StyleValue`]. Three answers: the layer links to no style, it links to
-/// one, or it disagrees with itself.
+/// [`Fold`]. Three answers: the layer links to no style, it links to one, or
+/// it disagrees with itself.
 #[derive(Clone, Debug, PartialEq)]
 enum SlotReading {
     /// The layer links to no style.
@@ -282,110 +283,16 @@ enum SlotReading {
 ///
 /// The fold of the layers' readings: every layer links to the same style, no
 /// layer links to one, or they do not agree.
-fn across_slots(readings: impl IntoIterator<Item = SlotReading>) -> StyleValue<String> {
-    let mut readings = readings.into_iter();
-    // An empty selection has no reading at all. `Unset` is the honest answer:
-    // nothing is set, and nothing claims to be.
-    let Some(first) = readings.next() else {
-        return StyleValue::Unset;
-    };
-    readings.fold(slot_value(first), |state, next| {
-        let next = slot_value(next);
-        match (state, next) {
-            // A disagreement can only ever widen.
-            (StyleValue::Mixed, _) | (_, StyleValue::Mixed) => StyleValue::Mixed,
-            (state, next) if state == next => state,
-            _ => StyleValue::Mixed,
-        }
-    })
+fn across_slots(readings: impl IntoIterator<Item = SlotReading>) -> Fold<String> {
+    Fold::across(readings.into_iter().map(slot_value))
 }
 
 /// One layer's reading, as the state the fold starts from.
-fn slot_value(reading: SlotReading) -> StyleValue<String> {
+fn slot_value(reading: SlotReading) -> Fold<String> {
     match reading {
-        SlotReading::None => StyleValue::Unset,
-        SlotReading::Style(id) => StyleValue::Set(id),
-        SlotReading::Mixed => StyleValue::Mixed,
-    }
-}
-
-/// One property's state across a selection.
-///
-/// Three states, never two: a value every selected layer agrees on, agreement
-/// that nobody set it, and the absence of agreement. The Inspector's own
-/// properties have the same three, and the same words, so "Mixed" means one
-/// thing in the panel.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum StyleValue<T> {
-    /// Every selected layer has this value, and they agree on it.
-    Set(T),
-    /// No selected layer has this value.
-    #[default]
-    Unset,
-    /// The selected layers disagree.
-    Mixed,
-}
-
-impl<T: PartialEq> StyleValue<T> {
-    /// Fold a selection's readings into the one state that is honest for all
-    /// of them.
-    ///
-    /// `None` for a layer means "this property is not set on that layer",
-    /// which is an answer rather than missing data — so the fold is over
-    /// `Option<T>` and never has to invent a default.
-    pub fn across(readings: impl IntoIterator<Item = Option<T>>) -> Self {
-        let mut readings = readings.into_iter();
-        // An empty selection has no reading at all. `Unset` is the honest
-        // answer: nothing is set, and nothing claims to be.
-        let Some(first) = readings.next() else {
-            return Self::Unset;
-        };
-        readings.fold(Self::from(first), |state, next| {
-            let next = Self::from(next);
-            match (state, next) {
-                // A disagreement can only ever widen. Once two layers differ,
-                // no later agreement can make the selection uniform again.
-                (Self::Mixed, _) | (_, Self::Mixed) => Self::Mixed,
-                (state, next) if state == next => state,
-                _ => Self::Mixed,
-            }
-        })
-    }
-
-    fn from(reading: Option<T>) -> Self {
-        match reading {
-            Some(value) => Self::Set(value),
-            None => Self::Unset,
-        }
-    }
-
-    /// The value, when the selection agrees on one.
-    pub fn value(&self) -> Option<&T> {
-        match self {
-            Self::Set(value) => Some(value),
-            _ => None,
-        }
-    }
-
-    /// Whether the selection disagrees about this property.
-    pub fn is_mixed(&self) -> bool {
-        matches!(self, Self::Mixed)
-    }
-
-    /// Whether no selected layer has this property set.
-    pub fn is_unset(&self) -> bool {
-        matches!(self, Self::Unset)
-    }
-
-    /// The word the panel shows for a state that is not a value.
-    ///
-    /// Empty for a value: the value says its own name.
-    pub fn word(&self) -> &'static str {
-        match self {
-            Self::Set(_) => "",
-            Self::Unset => NOT_SET,
-            Self::Mixed => MIXED,
-        }
+        SlotReading::None => Fold::Unset,
+        SlotReading::Style(id) => Fold::One(id),
+        SlotReading::Mixed => Fold::Mixed,
     }
 }
 
@@ -478,7 +385,7 @@ pub struct StylesModel {
     ///
     /// One reading per slot, folded on its own: a disagreement about the fill
     /// says "Mixed" in the fill's row and leaves the stroke's row alone.
-    pub links: [StyleValue<String>; 5],
+    pub links: [Fold<String>; 5],
     /// The styles the document offers, in the engine's order.
     pub styles: Vec<StyleEntry>,
     /// The colour variables the document offers.
@@ -553,7 +460,7 @@ impl StylesModel {
     }
 
     /// The style a slot links to, across the selection.
-    pub fn link(&self, slot: StyleSlot) -> &StyleValue<String> {
+    pub fn link(&self, slot: StyleSlot) -> &Fold<String> {
         &self.links[slot.index()]
     }
 
@@ -1098,15 +1005,15 @@ fn slot_row<T: StylesHost>(
 ) -> AnyElement {
     let link = model.link(slot);
     let (shown, has_style) = match link {
-        StyleValue::Set(id) => {
+        Fold::One(id) => {
             let name = model
                 .style(id)
                 .map(|style| style.name.clone())
                 .unwrap_or_else(|| MISSING_STYLE.to_owned());
             (name, true)
         }
-        StyleValue::Unset => (NOT_SET.to_owned(), false),
-        StyleValue::Mixed => (MIXED.to_owned(), true),
+        Fold::Unset => (NOT_SET.to_owned(), false),
+        Fold::Mixed => (MIXED.to_owned(), true),
     };
     let open = state.borrow().slot == Some(slot);
     let label = slot.label();
@@ -1454,7 +1361,7 @@ fn style_row<T: StylesHost>(
     state: &Rc<RefCell<StylesPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let applied = model.link(slot).value().map(String::as_str) == Some(style.id.as_str());
+    let applied = matches!(model.link(slot), Fold::One(id) if id == &style.id);
     let mut row = div()
         .id(SharedString::from(format!("styles-row-{}", style.id)))
         .debug_selector(move || format!("styles-row-{}", style.id))
@@ -1618,7 +1525,7 @@ fn grid_cell<T: StylesHost>(
     style: &StyleEntry,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let applied = model.link(slot).value().map(String::as_str) == Some(style.id.as_str());
+    let applied = matches!(model.link(slot), Fold::One(id) if id == &style.id);
     let cell = match &style.kind {
         StyleKind::Text {
             style: definition, ..
@@ -2362,12 +2269,12 @@ mod tests {
 
         assert_eq!(
             model.link(StyleSlot::Fill),
-            &StyleValue::Set("s1".to_owned()),
+            &Fold::One("s1".to_owned()),
             "the fill links to the style the layer carries"
         );
         assert_eq!(
             model.link(StyleSlot::Stroke),
-            &StyleValue::Unset,
+            &Fold::Unset,
             "the stroke links to nothing, and that is a state"
         );
         assert_eq!(model.styles.len(), 1);
@@ -2432,14 +2339,14 @@ mod tests {
         let model = StylesModel::read(&doc, &[first, second]);
         assert_eq!(
             model.link(StyleSlot::Fill),
-            &StyleValue::Mixed,
+            &Fold::Mixed,
             "one layer has a fill style and the other has none"
         );
         // The fold is per property: the stroke agrees on nothing, and that is
         // not the same as disagreeing.
-        assert_eq!(model.link(StyleSlot::Stroke), &StyleValue::Unset);
-        assert_eq!(model.link(StyleSlot::Fill).word(), MIXED);
-        assert_eq!(model.link(StyleSlot::Stroke).word(), NOT_SET);
+        assert_eq!(model.link(StyleSlot::Stroke), &Fold::Unset);
+        assert_eq!(model.link(StyleSlot::Fill).word().unwrap_or(""), MIXED);
+        assert_eq!(model.link(StyleSlot::Stroke).word().unwrap_or(""), NOT_SET);
     }
 
     #[test]
@@ -2460,7 +2367,7 @@ mod tests {
         doc.get_mut(second).expect("the layer").styles.fill = Some("s2".to_owned());
 
         let model = StylesModel::read(&doc, &[first, second]);
-        assert_eq!(model.link(StyleSlot::Fill), &StyleValue::Mixed);
+        assert_eq!(model.link(StyleSlot::Fill), &Fold::Mixed);
     }
 
     #[test]
@@ -2501,7 +2408,7 @@ mod tests {
         let model = StylesModel::read(&doc, &[id]);
         assert_eq!(
             model.link(StyleSlot::Text),
-            &StyleValue::Mixed,
+            &Fold::Mixed,
             "the characters link to different styles, so the layer disagrees with itself"
         );
 
@@ -2531,7 +2438,7 @@ mod tests {
         let model = StylesModel::read(&doc, &[id]);
         assert_eq!(
             model.link(StyleSlot::Text),
-            &StyleValue::Set("t1".to_owned()),
+            &Fold::One("t1".to_owned()),
             "every character links to the same style"
         );
     }
