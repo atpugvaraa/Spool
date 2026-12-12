@@ -42,11 +42,11 @@ Reference: `canvas.rs` + `canvas/*`.
 | cursors | `canvas/cursors.rs` | `canvas/cursors.rs` | ✅ ported `9084713`, mounted `da0bb95` (old `paint_cursor` path removed) |
 | autopan | `canvas/autopan.rs` | `canvas/autopan.rs` | ✅ `46435c6`/`133c5b5`/`181f282` (17 tests); not mounted |
 | background | `canvas/background.rs` | `canvas/background.rs` | ✅ `94e8bf6`/`7f506c9`/`46e85d7` (6 tests); not mounted |
-| board bar / connect / facilitate / fit | `canvas/board_*.rs` | `canvas/board_bar.rs` | 🟡 board bar `6cf0cd3` (13 tests); connect/facilitate/fit ⬜ |
+| board bar / connect / facilitate / fit | `canvas/board_*.rs` | `canvas/board_bar.rs` | ✅ board bar `6cf0cd3` (13 tests); connect/facilitate/fit ⬜ |
 | shape builder | `canvas/builder.rs` | | 🔧 audit |
 | comments | `canvas/comments.rs` | `panel_comments.rs` | 🔧 audit |
-| crop bar | `canvas/crop_bar.rs` | | 🔄 agent running |
-| drag sprite | `canvas/drag_sprite.rs` | `canvas/drag_sprite.rs` | 🟡 `d91ca5c`/`fed548e`; tests open |
+| crop bar | `canvas/crop_bar.rs` | `canvas/crop_bar.rs` | ✅ `53b5bcf`/`eaeafac`/`6ede770` (9 tests), drag fix `5cf16e5`; not mounted |
+| drag sprite | `canvas/drag_sprite.rs` | `canvas/drag_sprite.rs` | ✅ `d91ca5c`/`fed548e`/`c664dec` (5 tests); not mounted |
 | frame add / labels / stats | `canvas/frame_*.rs` | `canvas/frame_labels.rs` | ✅ labels `539823a`/`294623f`/`a498e26` (21 tests), mounted `9402815`; frame add/stats ⬜ |
 | grid clip | `canvas/grid_clip.rs` | | 🔧 audit |
 | ink bar | `canvas/ink_bar.rs` | `canvas/ink_bar.rs` | ✅ `ea5668d` (12 tests); not mounted |
@@ -61,7 +61,7 @@ Reference: `canvas.rs` + `canvas/*`.
 | render / render worker | `canvas/render*.rs` | `canvas_render.rs` | 🔧 audit |
 | rulers | `canvas/rulers.rs` | `canvas.rs::paint_rulers` | ✅ |
 | selection spacing | `canvas/selection_spacing.rs` | `canvas/selection_spacing.rs` | ✅ model `3910a6c`, layer `0b31e15`/`47bf0ea` (9 tests), mounted `d2c2d59`; gap drag not ported |
-| stamp wheel | `canvas/stamp_wheel.rs` | | 🔄 agent running |
+| stamp wheel | `canvas/stamp_wheel.rs` | `canvas/stamp_wheel.rs` | ✅ `dbb9375`/`b7a6a3e`/`18c16ea`/`ab96063` (11 tests); not mounted |
 | variant add | `canvas/variant_add.rs` | | ⬜ |
 | widget bar | `canvas/widget_bar.rs` | `canvas/widget_bar.rs` | ✅ `c005639`/`da87058`/`42371cb` (10 tests); not mounted |
 
@@ -77,7 +77,7 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 | arrange | part of `right.rs` | `panel_arrange.rs` | ✅ mounted `7d746b2` after Appearance (the old 7 field-test failures were layout: the section pushed the colour trigger out of the window) |
 | section header / shared row | `panels/section_panel.rs` | `inspector_section` in `inspector.rs` | 🔧 audit |
 | layout panel | `panels/layout_panel.rs` | `inspector.rs` layout section | 🔧 audit |
-| design map | `panels/design_map.rs` | `panel_design_map.rs` | 🟡 `dd1e52e`/`f4c0f2b`; tests running |
+| design map | `panels/design_map.rs` | `panel_design_map.rs` | ✅ `dd1e52e`/`f4c0f2b`/`d50ebc7` (9 tests); not mounted |
 | icons panel | `panels/icons_panel.rs` | | ⬜ |
 | list drag | `panels/list_drag.rs` | | ⬜ |
 | markdown panel | `panels/markdown_panel.rs` | | ⬜ |
@@ -132,7 +132,7 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 |---|---|---|
 | home | `home.rs` | ⬜ |
 | recents | `home/home_recents.rs` | ✅ `a3dbfea`/`5332491`/`9f8bae3`, 7 tests; not mounted in the shell |
-| projects | `home/home_projects.rs` | 🟡 `5c200a5`/`6a3c22d`; tests running |
+| projects | `home/home_projects.rs` | ✅ `5c200a5`/`6a3c22d`/`735030e` (10 tests); not mounted in the shell |
 | online / server files | `home/*` | ⬜ (need the deferred server) |
 
 ## F. Dialogs
@@ -143,8 +143,8 @@ Reference: `dialogs.rs` + `dialogs/*`.
 - ✅ `credits` (`dialog_credits.rs`, `de8aad3`/`f3ff512`/`27041b4`/`088057d`, mounted `92721d5`)
 - ✅ `batch_rename` (`dialog_batch_rename.rs`, `2cabd60`/`23f5f59`/`be55829`)
 - ✅ `check_designs` (`dialog_check_designs.rs`, `8b07e2b`/`d19acaf`/`e90353c`, 10 tests)
-- 🟡 `export` (`dialog_export.rs`, `eb00641`/`f16250b`; tests running)
-- 🟡 `missing_fonts` (`dialog_missing_fonts.rs`, model `051aa47`; drawing running)
+- ✅ `export` (`dialog_export.rs`, `eb00641`/`f16250b`/`6319251`, 22 tests)
+- ✅ `missing_fonts` (`dialog_missing_fonts.rs`, model `051aa47`, drawing + 8 tests)
 - ⛔ `plugins_ui` (the wasm plugin sandbox is deferred)
 - ⬜ `branch_ui`, `color_profile`, `import_report`, `menu_input`, `sampled_color`, `updates_ui`, `variables_panel`, `version_compare`
 
@@ -154,7 +154,7 @@ Reference: `present.rs` + `present/*`.
 
 - ✅ `layout`, `device` (`present_layout.rs`, `e991f06`/`c23c627`/`db7e74c`, 19 tests)
 - ✅ `chrome` (`present_chrome.rs`, `bb8bd99`)
-- 🟡 `player` (`present_player.rs`, model `3943ef3`/`827ca0f`, drawing in progress)
+- ✅ `player` (`present_player.rs`, model `3943ef3`/`827ca0f`, drawing `92de893`, 8 tests); not mounted
 - ⬜ `actions`, `detail`, `draw`, `input`, `media`, `navigate`, `scroll`, `transition`
 
 ## H. Widgets and motion
