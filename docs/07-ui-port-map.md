@@ -130,7 +130,7 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 
 | unit | reference | state |
 |---|---|---|
-| home | `home.rs` | 🟡 `2ab305a`/`01c9aae`/`3db4db7` (5 tests); not mounted in the shell |
+| home | `home.rs` | ✅ `2ab305a`/`01c9aae`/`3db4db7` (5 tests), mounted `8f78440`/`41f9aff` (routing has a `cfg!(test)` seam, see the shell) |
 | recents | `home/home_recents.rs` | ✅ `a3dbfea`/`5332491`/`9f8bae3`, 7 tests; not mounted in the shell |
 | projects | `home/home_projects.rs` | ✅ `5c200a5`/`6a3c22d`/`735030e` (10 tests); not mounted in the shell |
 | online / server files | `home/*` | ⬜ (need the deferred server) |
