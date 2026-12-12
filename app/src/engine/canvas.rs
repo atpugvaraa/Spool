@@ -1634,6 +1634,8 @@ pub struct EngineCanvas {
     handle_state: Rc<RefCell<handles::HandleState>>,
     /// What the measurement overlay remembers between frames.
     measure_state: Rc<RefCell<measure::MeasureState>>,
+    /// What the prototype editor overlay remembers between frames.
+    proto_state: Rc<RefCell<crate::engine::panel_proto_editor::ProtoEditorState>>,
     /// When the entity was made, for the caret's blink.
     born: Instant,
 }
@@ -1670,6 +1672,9 @@ impl EngineCanvas {
             guide_state: Rc::new(RefCell::new(guides::GuideState::default())),
             handle_state: Rc::new(RefCell::new(handles::HandleState::default())),
             measure_state: Rc::new(RefCell::new(measure::MeasureState::default())),
+            proto_state: Rc::new(RefCell::new(
+                crate::engine::panel_proto_editor::ProtoEditorState::default(),
+            )),
             born: Instant::now(),
         }
     }
@@ -2775,23 +2780,6 @@ impl EngineCanvas {
                 &s.selection,
                 &pal,
                 &self.dev_filter,
-            );
-        }
-
-        // The prototype's connections, when the Prototype tab is open.
-        //
-        // The viewport is read first: `ov.window` is borrowed mutably by the
-        // call, so the viewport has to be copied out before it.
-        if self.prototype_mode {
-            let viewport = ov.viewport;
-            crate::engine::panel_prototyping::paint_proto_connections(
-                ov.window,
-                view,
-                viewport,
-                doc,
-                s.page,
-                &s.selection,
-                &pal,
             );
         }
 
@@ -4126,6 +4114,17 @@ impl Render for EngineCanvas {
                     self.session.clone(),
                     self.measure_state.clone(),
                 )
+                .element(),
+            )
+            // The prototype editor: the wires, their handles and gestures,
+            // only while the Prototype tab is open.
+            .child(
+                crate::engine::panel_proto_editor::ProtoEditorLayer::new(
+                    self.session.clone(),
+                    self.focus.clone(),
+                    self.proto_state.clone(),
+                )
+                .active(self.prototype_mode)
                 .element(),
             )
     }
