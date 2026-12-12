@@ -459,3 +459,224 @@ impl Ease {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::{
+        spring_angular_frequency, spring_at, spring_damping_ratio, spring_overshoot,
+        spring_settle_secs, spring_stiffness_damping, Ease, SpringAlgorithm, SPRING_SETTLE_EPS,
+    };
+
+    #[test]
+    fn every_curve_stays_finite_and_lands_on_its_ends() {
+        let mut curves: Vec<Ease> = Ease::PRESETS.iter().map(|(_, e)| *e).collect();
+        // Steep and crossing control points push the solver off its fast path.
+        curves.extend([
+            Ease::bezier(1.0, 0.0, 0.0, 1.0),
+            Ease::bezier(0.0, 1.5, 1.0, -0.5),
+            Ease::bezier(1.0, 1.0, 1.0, 0.0),
+        ]);
+        curves.push(Ease::spring_with(0.6, SpringAlgorithm::default(), 1.0));
+        for e in curves {
+            for i in 0..=20 {
+                assert!(e.ease(i as f32 / 20.0).is_finite(), "{e:?}");
+            }
+            assert!((e.ease(1.0) - 1.0).abs() < 1e-3, "{e:?} ends at 1");
+            assert!(e.ease(f32::NAN).is_finite(), "{e:?}");
+        }
+    }
+
+    #[test]
+    fn heavily_damped_springs_settle_without_overshoot() {
+        // Critically damped (c = 2 * sqrt(k * m)) and overdamped.
+        for damping in [20.0, 60.0] {
+            let mut last = 0.0;
+            for i in 1..=40 {
+                let v = spring_at(1.0, 100.0, damping, i as f32 * 0.05);
+                assert!(
+                    v >= last - 1e-5 && v <= 1.0 + 1e-5,
+                    "damping {damping}: {v} after {last}"
+                );
+                last = v;
+            }
+            assert!(last > 0.9, "damping {damping} comes to rest near 1: {last}");
+            let settle = spring_settle_secs(1.0, 100.0, damping);
+            assert!(settle > 0.0 && settle <= 4.0);
+        }
+        assert!(
+            spring_settle_secs(1.0, 100.0, 60.0) > spring_settle_secs(1.0, 100.0, 20.0),
+            "overdamped is slower"
+        );
+    }
+
+    #[test]
+    fn custom_curves_name_convert_and_sanitize() {
+        assert_ne!(Ease::bezier(0.2, 0.1, 0.3, 1.0).name(), Ease::Linear.name());
+        assert_eq!(
+            Ease::SpringBouncy.to_custom().elasticity(),
+            Ease::SpringBouncy.elasticity()
+        );
+        assert_eq!(
+            Ease::EaseIn.to_custom().control_points(),
+            Ease::EaseIn.control_points()
+        );
+        assert_eq!(Ease::Hold.to_custom(), Ease::Hold);
+        let spring = Ease::CustomSpring {
+            elasticity: f32::NAN,
+            algorithm: SpringAlgorithm::default(),
+            mass: -1.0,
+        }
+        .sanitized();
+        assert!(
+            spring.elasticity().is_some_and(f32::is_finite)
+                && spring.mass().is_some_and(|m| m > 0.0)
+        );
+        let bezier = Ease::CustomBezier([f32::NAN, f32::INFINITY, 0.5, 1.0]).sanitized();
+        assert!(bezier
+            .control_points()
+            .is_some_and(|c| c.iter().all(|v| v.is_finite())));
+    }
+
+    fn close(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-3
+    }
+
+    fn all_curves() -> Vec<Ease> {
+        let mut v: Vec<Ease> = Ease::PRESETS.iter().map(|p| p.1).collect();
+        v.extend([
+            Ease::bezier(0.07, 0.97, 0.58, 1.0),
+            Ease::spring(0.0),
+            Ease::spring(0.25),
+            Ease::spring(1.0),
+            Ease::spring(1.2),
+        ]);
+        v
+    }
+
+    #[test]
+    fn endpoints_are_exact() {
+        for e in all_curves() {
+            assert_eq!(e.ease(0.0), 0.0, "{e:?} start");
+            assert_eq!(e.ease(1.0), 1.0, "{e:?} end");
+            assert_eq!(e.ease(-3.0), 0.0);
+            assert_eq!(e.ease(7.0), 1.0);
+            assert_eq!(e.ease(f32::NAN), 0.0);
+        }
+    }
+
+    #[test]
+    fn hold_steps() {
+        assert_eq!(Ease::Hold.ease(0.5), 0.0);
+        assert_eq!(Ease::Hold.ease(1.0), 1.0);
+        let pts = Ease::Hold.sample(4);
+        assert!(pts.contains(&[1.0, 0.0]) && pts.last() == Some(&[1.0, 1.0]));
+    }
+
+    #[test]
+    fn standard_curves_have_expected_shape() {
+        assert!(Ease::EaseIn.ease(0.5) < 0.5);
+        assert!(Ease::EaseOut.ease(0.5) > 0.5);
+        assert!(close(Ease::EaseInOut.ease(0.5), 0.5));
+        assert!(close(Ease::Linear.ease(0.3), 0.3));
+        assert!((Ease::EaseInOut.ease(0.25) - 0.129).abs() < 0.01);
+    }
+
+    #[test]
+    fn standard_curves_are_monotonic() {
+        // The plain CSS set (no back overshoot, no spring) never moves backwards.
+        for e in [
+            Ease::Hold,
+            Ease::Linear,
+            Ease::EaseIn,
+            Ease::EaseOut,
+            Ease::EaseInOut,
+        ] {
+            let mut last = 0.0;
+            for i in 0..=100 {
+                let v = e.ease(i as f32 / 100.0);
+                assert!(v >= last - 1e-5, "{e:?} falls at t = {}", i as f32 / 100.0);
+                last = v;
+            }
+        }
+    }
+
+    #[test]
+    fn spring_mapping() {
+        // ζ = clamp(1 − e, .03, .9999); ω₀ = (K + ln(1 + ζ/√(1−ζ²)))/ζ; k = ω₀², c = 2ζω₀.
+        assert!(close(spring_damping_ratio(0.6), 0.4));
+        assert!((spring_angular_frequency(0.6, SpringAlgorithm::Envelope) - 18.175).abs() < 0.01);
+        let (k, c) = spring_stiffness_damping(0.6, 1.0, SpringAlgorithm::Envelope);
+        assert!((k - 330.3).abs() < 0.5, "{k}");
+        assert!((c - 14.54).abs() < 0.02, "{c}");
+        // The mass only rescales the physical pair; ζ and ω₀ (and so the curve) stay put.
+        let (k2, c2) = spring_stiffness_damping(0.6, 2.0, SpringAlgorithm::Envelope);
+        assert!((k2 - 2.0 * k).abs() < 0.5 && (c2 - 2.0 * c).abs() < 0.05);
+        assert!((spring_overshoot(0.6) - 0.2538).abs() < 0.001);
+        // The mapping clamps at both ends; a higher elasticity is both faster and bouncier.
+        assert!(close(spring_damping_ratio(-2.0), 0.9999));
+        assert!(close(spring_damping_ratio(5.0), 0.03));
+        let env = SpringAlgorithm::Envelope;
+        assert!(spring_angular_frequency(1.0, env) > spring_angular_frequency(0.2, env));
+        assert!(spring_overshoot(1.0) > spring_overshoot(0.2));
+        // The segment is the settle duration: the curve peaks at 1 + overshoot and ends on 1.
+        for e in [0.0, 0.2, 0.5, 0.6, 0.8, 1.0] {
+            let unit = Ease::spring(e);
+            assert_eq!(unit.ease(1.0), 1.0);
+            let peak = (1..=1000)
+                .map(|i| unit.ease(i as f32 / 1000.0))
+                .fold(0.0f32, f32::max);
+            assert!(
+                (peak - (1.0 + spring_overshoot(e))).abs() < 0.01,
+                "{e}: {peak}"
+            );
+        }
+    }
+
+    #[test]
+    fn tight_envelope_is_the_exact_one() {
+        // Loose bound `1 + B` and auxiliary-angle amplitude `1/√(1−ζ²)` both hit the settle
+        // epsilon at t = 1, but the tight one is the peak the curve can actually reach, so it
+        // recovers a lower — exact — frequency and uses the whole segment.
+        for e in [0.0, 0.25, 0.6, 0.9] {
+            let z = spring_damping_ratio(e);
+            let root = (1.0 - z * z).sqrt();
+            let a = spring_angular_frequency(e, SpringAlgorithm::Envelope);
+            let b = spring_angular_frequency(e, SpringAlgorithm::Tight);
+            assert!(b < a, "{e}: tight {b} should be below loose {a}");
+            assert!(
+                ((-z * a).exp() * (1.0 + z / root) - SPRING_SETTLE_EPS).abs() < 2e-4,
+                "{e} loose"
+            );
+            assert!(
+                ((-z * b).exp() / root - SPRING_SETTLE_EPS).abs() < 2e-4,
+                "{e} tight"
+            );
+        }
+        // e = 0.6 → ζ = 0.4: (K − ½ln 0.84)/0.4 = 17.487.
+        assert!((spring_angular_frequency(0.6, SpringAlgorithm::Tight) - 17.487).abs() < 0.01);
+        // The tight curve runs at the lower, exact frequency, so at the same instant it has
+        // travelled a little less than the loose one.
+        let (loose, exact) = (
+            Ease::spring(0.6),
+            Ease::spring_with(0.6, SpringAlgorithm::Tight, 1.0),
+        );
+        assert!(exact.ease(0.4) < loose.ease(0.4));
+        assert_eq!(exact.ease(0.0), 0.0);
+        assert_eq!(exact.ease(1.0), 1.0);
+    }
+
+    #[test]
+    fn presets_and_names() {
+        assert_eq!(Ease::EaseOut.name(), "Ease out");
+        assert_eq!(Ease::bezier(0.1, 0.2, 0.3, 0.4).name(), "Custom bezier");
+        assert_eq!(Ease::spring(0.4).name(), "Custom spring");
+        assert_eq!(Ease::SpringQuick.name(), "Quick");
+        assert_eq!(Ease::default(), Ease::Linear);
+    }
+
+    #[test]
+    fn every_preset_names_itself() {
+        for (label, e) in Ease::PRESETS {
+            assert_eq!(e.name(), label, "{e:?}");
+        }
+    }
+}
