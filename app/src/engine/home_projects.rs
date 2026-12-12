@@ -29,11 +29,19 @@
 //! separate slices. The browser-only `available()` check has no meaning in
 //! Spool's native build.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::Path;
+use std::rc::Rc;
 
 use figcraft_doc::FileKind;
+use gpui::{
+    div, prelude::*, px, rgb, svg, AnyElement, ClickEvent, Context, Div, FocusHandle, FontWeight,
+    IntoElement, KeyDownEvent, SharedString, Stateful,
+};
 
-use crate::engine::home_recents::{self, Shown, Sort, SortKey, Stat};
+use crate::engine::home_recents::{self, FileMark, Shown, Sort, SortKey, Stat};
+use crate::theme;
 
 /// The preferences key for the library pages' grid or list (one for all of
 /// them).
@@ -111,9 +119,7 @@ impl View {
     }
 
     pub fn parse(id: &str) -> Option<View> {
-        [View::Grid, View::List]
-            .into_iter()
-            .find(|v| v.id() == id)
+        [View::Grid, View::List].into_iter().find(|v| v.id() == id)
     }
 }
 
@@ -417,16 +423,18 @@ pub fn sort_folders(folders: &mut [&FolderEntry], sort: Sort) {
 
 /// `files` in `sort` order, by the order the recent files use.
 fn sort_files(files: &mut [&FileEntry], sort: Sort) {
-    let order: Vec<Shown> = home_recents::sorted(
-        files.iter().map(|f| f.shown.clone()).collect(),
-        sort,
-    );
+    let order: Vec<Shown> =
+        home_recents::sorted(files.iter().map(|f| f.shown.clone()).collect(), sort);
     let rank: HashMap<&str, usize> = order
         .iter()
         .enumerate()
         .map(|(i, shown)| (shown.path.as_str(), i))
         .collect();
-    files.sort_by_key(|f| rank.get(f.shown.path.as_str()).copied().unwrap_or(usize::MAX));
+    files.sort_by_key(|f| {
+        rank.get(f.shown.path.as_str())
+            .copied()
+            .unwrap_or(usize::MAX)
+    });
 }
 
 /// Whether a file of kind `kind` shows under `filter`.
@@ -457,6 +465,12 @@ pub struct ProjectsState {
     pub menu: Option<Menu>,
     /// The dialog open, if any.
     pub dialog: Option<Dialog>,
+    /// The keyboard focus the list takes; made once, when first drawn.
+    focus: Option<FocusHandle>,
+    /// The filter field's focus; made once.
+    filter_focus: Option<FocusHandle>,
+    /// The dialog's name field's focus; made once.
+    dialog_focus: Option<FocusHandle>,
 }
 
 impl Default for ProjectsState {
@@ -470,6 +484,9 @@ impl Default for ProjectsState {
             favorites_closed: false,
             menu: None,
             dialog: None,
+            focus: None,
+            filter_focus: None,
+            dialog_focus: None,
         }
     }
 }
@@ -512,11 +529,21 @@ pub enum Menu {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Dialog {
     /// A new folder; `files` go in it once it is made.
-    NewFolder { name: String, files: Vec<String> },
-    Rename { id: String, name: String },
-    Delete { id: String },
+    NewFolder {
+        name: String,
+        files: Vec<String>,
+    },
+    Rename {
+        id: String,
+        name: String,
+    },
+    Delete {
+        id: String,
+    },
     /// Remove files from the library (they stay on disk).
-    Forget { paths: Vec<String> },
+    Forget {
+        paths: Vec<String>,
+    },
 }
 
 impl Dialog {
@@ -529,4 +556,1819 @@ impl Dialog {
             Dialog::Forget { .. } => "Remove from projects",
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// The drawing
+// ---------------------------------------------------------------------------
+
+/// The gap between cards, across and down.
+pub const GAP: f32 = 32.0;
+/// The narrowest a card gets.
+pub const CARD_MIN: f32 = 260.0;
+/// The footer under a card's picture: its icon, name and detail.
+const FOOTER_H: f32 = 58.0;
+/// A list row, and the table's header.
+const ROW_H: f32 = 44.0;
+const HEADER_H: f32 = 32.0;
+/// A field's height.
+const FIELD_H: f32 = 28.0;
+/// The date columns' width in the table.
+const DATE_W: f32 = 180.0;
+/// The Type column's width in the table.
+const TYPE_W: f32 = 110.0;
+/// The Folder column's width in the table.
+const FOLDER_W: f32 = 170.0;
+
+/// A card `width` wide: its picture's height (16:9) and its whole height.
+pub fn card_heights(width: f32) -> (f32, f32) {
+    let picture = (width * 9.0 / 16.0).round();
+    (picture, picture + FOOTER_H)
+}
+
+/// A favorite turned on or off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Toggle {
+    On,
+    Off,
+}
+
+impl Toggle {
+    /// The change that flips `on`.
+    pub fn flip(on: bool) -> Toggle {
+        if on {
+            Toggle::Off
+        } else {
+            Toggle::On
+        }
+    }
+
+    /// Whether the favorite ends up marked.
+    pub fn wanted(self) -> bool {
+        matches!(self, Toggle::On)
+    }
+}
+
+/// One key in the list, in drawing order: a folder first, then the files.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Item {
+    Folder(String),
+    File(String),
+}
+
+impl Item {
+    /// The key the selection and the state store: `folder:<id>` or
+    /// `file:<path>`.
+    pub fn key(&self) -> String {
+        match self {
+            Item::Folder(id) => format!("folder:{id}"),
+            Item::File(path) => format!("file:{path}"),
+        }
+    }
+}
+
+/// The keys of a page's rows, in drawing order.
+pub fn item_keys(visible: &Visible<'_>) -> Vec<Item> {
+    let mut items: Vec<Item> = visible
+        .folders
+        .iter()
+        .map(|f| Item::Folder(f.id.clone()))
+        .collect();
+    items.extend(
+        visible
+            .files
+            .iter()
+            .map(|f| Item::File(f.path().to_string())),
+    );
+    items
+}
+
+/// The keys the page's list answers: arrows move the selection, Enter opens
+/// the selected row, Escape closes a menu or dialog.
+fn on_section_key<T: ProjectsHost>(
+    host: &mut T,
+    event: &KeyDownEvent,
+    keys: &[Item],
+    state: &Rc<RefCell<ProjectsState>>,
+    cx: &mut Context<T>,
+) {
+    let key = event.keystroke.key.as_str();
+    if event.keystroke.modifiers.platform
+        || event.keystroke.modifiers.control
+        || event.keystroke.modifiers.alt
+    {
+        return;
+    }
+    let selected = state.borrow().selected.clone();
+    let index = selected
+        .as_ref()
+        .and_then(|s| keys.iter().position(|i| i.key() == *s));
+    match key {
+        "escape" => {
+            state.borrow_mut().close_overlays();
+            cx.notify();
+            cx.stop_propagation();
+        }
+        "up" | "down" => {
+            if keys.is_empty() {
+                return;
+            }
+            let step: isize = if key == "down" { 1 } else { -1 };
+            let next = match index {
+                Some(i) => (i as isize + step).rem_euclid(keys.len() as isize) as usize,
+                None if step > 0 => 0,
+                None => keys.len() - 1,
+            };
+            state.borrow_mut().selected = Some(keys[next].key());
+            cx.notify();
+            cx.stop_propagation();
+        }
+        "enter" => {
+            let Some(i) = index else { return };
+            match &keys[i] {
+                Item::Folder(id) => {
+                    let id = id.clone();
+                    host.show_page(Page::Folder(id), cx);
+                }
+                Item::File(path) => {
+                    let path = path.clone();
+                    host.open_project(&path, cx);
+                }
+            }
+            cx.stop_propagation();
+        }
+        _ => {}
+    }
+}
+
+/// What a surface that hosts the project library must be able to do.
+///
+/// The section draws and asks; the surface owns the library and the disk.
+pub trait ProjectsHost: Sized + 'static {
+    /// Open the project file at `path`.
+    fn open_project(&mut self, path: &str, cx: &mut Context<Self>);
+    /// Show `page` (a folder's page, back to the folders, a favorite).
+    fn show_page(&mut self, page: Page, cx: &mut Context<Self>);
+    /// The order the library should use from now on.
+    fn set_projects_sort(&mut self, sort: Sort, cx: &mut Context<Self>);
+    /// Cards or a table, from now on.
+    fn set_projects_view(&mut self, view: View, cx: &mut Context<Self>);
+    /// Add `favorite` to Favorites, or take it out.
+    fn favorite(&mut self, favorite: Favorite, change: Toggle, cx: &mut Context<Self>);
+    /// Put `paths` in `folder` (`None`: in no folder).
+    fn move_files(&mut self, paths: &[String], folder: Option<&str>, cx: &mut Context<Self>);
+    /// Make a folder called `name` and put `files` in it.
+    fn create_folder(&mut self, name: &str, files: &[String], cx: &mut Context<Self>);
+    /// Rename folder `id`.
+    fn rename_folder(&mut self, id: &str, name: &str, cx: &mut Context<Self>);
+    /// Delete folder `id`; its files stay in the library.
+    fn delete_folder(&mut self, id: &str, cx: &mut Context<Self>);
+    /// Remove `paths` from the library; they stay on disk.
+    fn remove_files(&mut self, paths: &[String], cx: &mut Context<Self>);
+    /// Pick a file and add it to `folder` (`None`: to no folder).
+    fn add_file(&mut self, folder: Option<&str>, cx: &mut Context<Self>);
+    /// Pick where the file known as `path` is now.
+    fn locate_file(&mut self, path: &str, cx: &mut Context<Self>);
+}
+
+/// A 16×16 glyph as an SVG element, painted `color` at `size` points.
+fn glyph(body: &str, color: u32, size: f32) -> gpui::Svg {
+    let doc = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\">{body}</svg>"
+    );
+    svg()
+        .data(doc.as_bytes())
+        .w(px(size))
+        .h(px(size))
+        .text_color(rgb(color))
+}
+
+/// The folder glyph on the 16×16 grid.
+const FOLDER_GLYPH: &str = "<path d=\"M2 4.5h4.2l1.4 1.7H14v7.3H2Z\" fill=\"none\" stroke=\"#000\" stroke-width=\"1.2\" stroke-linejoin=\"round\"/>";
+
+/// The star that marks a favorite.
+fn star() -> Div {
+    div()
+        .text_size(px(10.0))
+        .text_color(rgb(theme::ACCENT))
+        .child("★")
+}
+
+/// A file-type mark: a rounded square with the file's glyph on it.
+fn file_mark(file: &Shown, size: f32) -> Div {
+    let mark = FileMark::of(file);
+    let (bg, fg, glyph_size) = match mark {
+        FileMark::Design | FileMark::Board => (theme::ACCENT, theme::WINDOW, size * 0.625),
+        _ => (theme::SURFACE_HOVER, theme::TEXT_SECONDARY, size * 0.75),
+    };
+    div()
+        .w(px(size))
+        .h(px(size))
+        .flex_shrink_0()
+        .rounded_sm()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(rgb(bg))
+        .child(glyph(mark.body(), fg, glyph_size))
+}
+
+/// A line of secondary text.
+fn label(text: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(px(11.5))
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .child(text.into())
+}
+
+/// A group's heading in a menu.
+fn menu_heading(text: &str) -> Div {
+    div()
+        .h(px(22.0))
+        .flex()
+        .items_center()
+        .px(px(8.0))
+        .text_size(px(10.5))
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .child(text.to_owned())
+}
+
+/// How much a button stands out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Emphasis {
+    /// The default quiet button.
+    Quiet,
+    /// The one action of the row.
+    Primary,
+    /// A choice that is on.
+    Chosen,
+}
+
+/// One small button: quiet, the row's main action, or a choice that is on.
+fn button<T: ProjectsHost>(
+    id: &'static str,
+    text: String,
+    emphasis: Emphasis,
+    enabled: bool,
+    cx: &mut Context<T>,
+    on_click: impl Fn(&mut T, &mut Context<T>) + 'static,
+) -> Stateful<Div> {
+    let (ink, fill) = if !enabled {
+        (theme::TEXT_MUTED, theme::SURFACE_RAISED)
+    } else {
+        match emphasis {
+            Emphasis::Quiet => (theme::TEXT, theme::SURFACE_RAISED),
+            Emphasis::Primary => (theme::WINDOW, theme::ACCENT),
+            Emphasis::Chosen => (theme::TEXT, theme::SURFACE_HOVER),
+        }
+    };
+    let mut out = div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .h(px(26.0))
+        .px(px(10.0))
+        .rounded_md()
+        .flex()
+        .items_center()
+        .text_size(px(12.0))
+        .text_color(rgb(ink))
+        .bg(rgb(fill))
+        .child(text);
+    if enabled {
+        out = out
+            .cursor_pointer()
+            .hover(|style| style.opacity(0.85))
+            .on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)));
+    }
+    out
+}
+
+/// One row of a menu: a check mark when it is the choice, its label, and what
+/// it does.
+fn menu_item<T: ProjectsHost>(
+    id: String,
+    text: String,
+    checked: bool,
+    action: MenuAction,
+    state: &Rc<RefCell<ProjectsState>>,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let shared = Rc::clone(state);
+    let debug = id.clone();
+    div()
+        .id(SharedString::from(id))
+        .debug_selector(move || debug.clone())
+        .h(px(24.0))
+        .flex()
+        .items_center()
+        .gap_1()
+        .px(px(8.0))
+        .rounded_sm()
+        .text_size(px(11.5))
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .child(div().w(px(12.0)).child(if checked { "✓" } else { "" }))
+        .child(text)
+        .on_click(cx.listener(move |host, _, _, cx| {
+            apply_menu(host, &shared, action.clone(), cx);
+        }))
+}
+
+/// What choosing a menu row does.
+#[derive(Clone, Debug)]
+enum MenuAction {
+    OpenFolder(String),
+    OpenFile(String),
+    Favorite(Favorite, Toggle),
+    MoveTo(Vec<String>, Option<String>),
+    NewFolderFor(Vec<String>),
+    RenameFolder { id: String, name: String },
+    DeleteFolder(String),
+    Locate(String),
+    Forget(Vec<String>),
+    Kind(KindFilter),
+    Sort(Sort),
+    Submenu(Menu),
+}
+
+/// Do what a menu row was chosen for.
+fn apply_menu<T: ProjectsHost>(
+    host: &mut T,
+    state: &Rc<RefCell<ProjectsState>>,
+    action: MenuAction,
+    cx: &mut Context<T>,
+) {
+    state.borrow_mut().menu = None;
+    match action {
+        MenuAction::OpenFolder(id) => host.show_page(Page::Folder(id), cx),
+        MenuAction::OpenFile(path) => host.open_project(&path, cx),
+        MenuAction::Favorite(favorite, change) => host.favorite(favorite, change, cx),
+        MenuAction::MoveTo(paths, folder) => {
+            host.move_files(&paths, folder.as_deref(), cx);
+        }
+        MenuAction::NewFolderFor(files) => {
+            state.borrow_mut().dialog = Some(Dialog::NewFolder {
+                name: String::new(),
+                files,
+            });
+            cx.notify();
+        }
+        MenuAction::RenameFolder { id, name } => {
+            state.borrow_mut().dialog = Some(Dialog::Rename { id, name });
+            cx.notify();
+        }
+        MenuAction::DeleteFolder(id) => {
+            state.borrow_mut().dialog = Some(Dialog::Delete { id });
+            cx.notify();
+        }
+        MenuAction::Locate(path) => host.locate_file(&path, cx),
+        MenuAction::Forget(paths) => {
+            state.borrow_mut().dialog = Some(Dialog::Forget { paths });
+            cx.notify();
+        }
+        MenuAction::Kind(kind) => {
+            state.borrow_mut().kind = kind;
+            cx.notify();
+        }
+        MenuAction::Sort(sort) => {
+            state.borrow_mut().sort = sort;
+            host.set_projects_sort(sort, cx);
+            cx.notify();
+        }
+        MenuAction::Submenu(menu) => {
+            state.borrow_mut().menu = Some(menu);
+            cx.notify();
+        }
+    }
+}
+
+/// The keyboard focus the list takes, made once and kept: a focus handle
+/// belongs to the window it was made in.
+fn focus_of<T: ProjectsHost>(
+    state: &Rc<RefCell<ProjectsState>>,
+    cx: &mut Context<T>,
+) -> FocusHandle {
+    let existing = state.borrow().focus.clone();
+    if let Some(focus) = existing {
+        return focus;
+    }
+    let focus = cx.focus_handle();
+    state.borrow_mut().focus = Some(focus.clone());
+    focus
+}
+
+/// The filter field's focus, made once.
+fn filter_focus_of<T: ProjectsHost>(
+    state: &Rc<RefCell<ProjectsState>>,
+    cx: &mut Context<T>,
+) -> FocusHandle {
+    let existing = state.borrow().filter_focus.clone();
+    if let Some(focus) = existing {
+        return focus;
+    }
+    let focus = cx.focus_handle();
+    state.borrow_mut().filter_focus = Some(focus.clone());
+    focus
+}
+
+/// The dialog name field's focus, made once.
+fn dialog_focus_of<T: ProjectsHost>(
+    state: &Rc<RefCell<ProjectsState>>,
+    cx: &mut Context<T>,
+) -> FocusHandle {
+    let existing = state.borrow().dialog_focus.clone();
+    if let Some(focus) = existing {
+        return focus;
+    }
+    let focus = cx.focus_handle();
+    state.borrow_mut().dialog_focus = Some(focus.clone());
+    focus
+}
+
+/// The library pages: a heading (a breadcrumb for a folder), their toolbar,
+/// their folders and files, and what to do when there is nothing to show.
+pub fn section<T: ProjectsHost>(
+    model: &ProjectsModel,
+    state: &Rc<RefCell<ProjectsState>>,
+    now: u64,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let visible = {
+        let st = state.borrow();
+        model.visible(&st)
+    };
+    let keys = item_keys(&visible);
+    {
+        let mut st = state.borrow_mut();
+        if st
+            .selected
+            .as_ref()
+            .is_some_and(|s| !keys.iter().any(|i| i.key() == *s))
+        {
+            st.selected = None;
+        }
+    }
+    let focus = focus_of(state, cx);
+    let key_state = Rc::clone(state);
+    let mut column = div()
+        .id("home-projects")
+        .debug_selector(|| "home-projects".to_owned())
+        .relative()
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .w_full()
+        .h_full()
+        .px(px(14.0))
+        .py(px(12.0))
+        .track_focus(&focus)
+        .on_key_down(cx.listener(move |host, event: &KeyDownEvent, _window, cx| {
+            on_section_key(host, event, &keys, &key_state, cx);
+        }));
+    column = column.child(header(model, state, cx));
+    column = column.child(toolbar(model, state, cx));
+    column = column.child(body(model, state, &visible, now, cx));
+    column = column.child(menu_panel(model, state, cx));
+    column = column.child(dialog(model, state, cx));
+    column.into_any_element()
+}
+
+/// The page's title (with a way back to All folders on a folder's page) and
+/// its buttons: New folder and Add file.
+fn header<T: ProjectsHost>(
+    model: &ProjectsModel,
+    state: &Rc<RefCell<ProjectsState>>,
+    cx: &mut Context<T>,
+) -> Div {
+    let page = model.page.clone();
+    let title = model.page_title(&page);
+    let mut column = div().flex().flex_col().gap(px(6.0));
+    if let Page::Folder(_) = &page {
+        column = column.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(
+                    div()
+                        .id("home-projects-crumb-root")
+                        .debug_selector(|| "home-projects-crumb-root".to_owned())
+                        .text_size(px(12.0))
+                        .text_color(rgb(theme::TEXT_SECONDARY))
+                        .cursor_pointer()
+                        .hover(|style| style.text_color(rgb(theme::TEXT)))
+                        .child("All folders")
+                        .on_click(cx.listener(|host, _, _, cx| host.show_page(Page::Folders, cx))),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(rgb(theme::TEXT_MUTED))
+                        .child("›"),
+                ),
+        );
+    }
+    let mut title_row = div().flex().items_center().gap_2().h(px(32.0)).child(
+        div()
+            .text_size(px(18.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(theme::TEXT))
+            .child(title),
+    );
+    if let Page::Folder(id) = &page {
+        let id = id.clone();
+        if model.is_favorite(&Favorite::Folder(id.clone())) {
+            title_row = title_row.child(star());
+        }
+        let shared = Rc::clone(state);
+        let menu_id = id.clone();
+        title_row = title_row.child(
+            div()
+                .id(SharedString::from(format!(
+                    "home-projects-folder-menu-{id}"
+                )))
+                .debug_selector(move || format!("home-projects-folder-menu-{id}"))
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(24.0))
+                .h(px(24.0))
+                .rounded_md()
+                .text_size(px(11.0))
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .child("▾")
+                .on_click(cx.listener(move |_host, _, _, cx| {
+                    shared.borrow_mut().menu = Some(Menu::Folder(menu_id.clone()));
+                    cx.notify();
+                })),
+        );
+    }
+    title_row = title_row.child(div().flex_1());
+    if matches!(page, Page::All | Page::Folders) {
+        let shared = Rc::clone(state);
+        title_row = title_row.child(button(
+            "home-projects-new-folder",
+            "New folder".to_string(),
+            Emphasis::Primary,
+            true,
+            cx,
+            move |_host, cx| {
+                shared.borrow_mut().dialog = Some(Dialog::NewFolder {
+                    name: String::new(),
+                    files: Vec::new(),
+                });
+                cx.notify();
+            },
+        ));
+    }
+    let folder = match &page {
+        Page::Folder(id) => Some(id.clone()),
+        _ => None,
+    };
+    title_row = title_row.child(button(
+        "home-projects-add-file",
+        "Add file…".to_string(),
+        Emphasis::Quiet,
+        true,
+        cx,
+        move |host, cx| host.add_file(folder.as_deref(), cx),
+    ));
+    column.child(title_row)
+}
+
+/// The counted line, the grid/list choice, the sort and Type menus and the
+/// filter field.
+fn toolbar<T: ProjectsHost>(
+    model: &ProjectsModel,
+    state: &Rc<RefCell<ProjectsState>>,
+    cx: &mut Context<T>,
+) -> Div {
+    let (count, view, sort, kind) = {
+        let st = state.borrow();
+        (model.count_label(&st), st.view, st.sort, st.kind)
+    };
+    let mut row = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .h(px(FIELD_H))
+        .child(
+            div()
+                .text_size(px(12.0))
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child(count),
+        )
+        .child(div().flex_1());
+    for each in [View::Grid, View::List] {
+        let shared = Rc::clone(state);
+        let active = view == each;
+        let label = if each == View::Grid { "Grid" } else { "List" };
+        row = row.child(button(
+            if each == View::Grid {
+                "home-projects-view-grid"
+            } else {
+                "home-projects-view-list"
+            },
+            label.to_string(),
+            if active {
+                Emphasis::Chosen
+            } else {
+                Emphasis::Quiet
+            },
+            true,
+            cx,
+            move |host, cx| {
+                shared.borrow_mut().view = each;
+                host.set_projects_view(each, cx);
+                cx.notify();
+            },
+        ));
+    }
+    {
+        let shared = Rc::clone(state);
+        row = row.child(button(
+            "home-projects-sort",
+            sort.key.label().to_string(),
+            Emphasis::Quiet,
+            true,
+            cx,
+            move |_host, cx| {
+                shared.borrow_mut().menu = Some(Menu::Sort);
+                cx.notify();
+            },
+        ));
+    }
+    {
+        let shared = Rc::clone(state);
+        row = row.child(button(
+            "home-projects-kind",
+            kind.label().to_string(),
+            Emphasis::Quiet,
+            true,
+            cx,
+            move |_host, cx| {
+                shared.borrow_mut().menu = Some(Menu::Kind);
+                cx.notify();
+            },
+        ));
+    }
+    row = row.child(filter_field(state, cx));
+    row
+}
+
+/// The filter field: the page's own items only, Escape clears it.
+fn filter_field<T: ProjectsHost>(
+    state: &Rc<RefCell<ProjectsState>>,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let focus = filter_focus_of(state, cx);
+    let click_focus = focus.clone();
+    let text = state.borrow().filter.clone();
+    let empty = text.is_empty();
+    let shared = Rc::clone(state);
+    div()
+        .id("home-projects-filter")
+        .debug_selector(|| "home-projects-filter".to_owned())
+        .flex()
+        .items_center()
+        .h(px(FIELD_H))
+        .w(px(180.0))
+        .px(px(8.0))
+        .rounded_md()
+        .bg(rgb(theme::WINDOW))
+        .border_1()
+        .border_color(rgb(theme::BORDER_SOFT))
+        .text_size(px(12.0))
+        .text_color(rgb(if empty {
+            theme::TEXT_MUTED
+        } else {
+            theme::TEXT
+        }))
+        .cursor_text()
+        .track_focus(&focus)
+        .on_key_down(
+            cx.listener(move |_host, event: &KeyDownEvent, _window, cx| {
+                let key = event.keystroke.key.as_str();
+                let typed =
+                    if event.keystroke.modifiers.control || event.keystroke.modifiers.platform {
+                        None
+                    } else {
+                        event
+                            .keystroke
+                            .key_char
+                            .clone()
+                            .or_else(|| (key.chars().count() == 1).then(|| key.to_owned()))
+                    };
+                let mut st = shared.borrow_mut();
+                match (key, typed) {
+                    ("escape", _) => st.filter.clear(),
+                    ("backspace", _) => {
+                        st.filter.pop();
+                    }
+                    ("space", _) => st.filter.push(' '),
+                    (_, Some(text)) => st.filter.push_str(&text),
+                    _ => return,
+                }
+                drop(st);
+                cx.stop_propagation();
+                cx.notify();
+            }),
+        )
+        .on_click(cx.listener(move |_host, _, window, cx| {
+            click_focus.focus(window, cx);
+            cx.notify();
+        }))
+        .child(if empty {
+            "Filter this page".to_string()
+        } else {
+            text
+        })
+}
+
+/// The open menu, as a panel over the page.
+///
+/// The reference opens these at the pointer or under their row; GPUI draws
+/// them in one place, at the page's top right, holding the same rows and doing
+/// the same things.
+fn menu_panel<T: ProjectsHost>(
+    model: &ProjectsModel,
+    state: &Rc<RefCell<ProjectsState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let Some(menu) = state.borrow().menu.clone() else {
+        return div().into_any_element();
+    };
+    let mut panel = div()
+        .id("home-projects-menu")
+        .debug_selector(|| "home-projects-menu".to_owned())
+        .absolute()
+        .top(px(96.0))
+        .right(px(16.0))
+        .w(px(240.0))
+        .flex()
+        .flex_col()
+        .gap(px(1.0))
+        .p(px(4.0))
+        .rounded_md()
+        .bg(rgb(theme::SURFACE_RAISED))
+        .border_1()
+        .border_color(rgb(theme::BORDER));
+    match menu {
+        Menu::Kind => {
+            for kind in KindFilter::ALL {
+                let checked = state.borrow().kind == kind;
+                panel = panel.child(menu_item(
+                    format!("home-projects-menu-kind-{}", kind.id()),
+                    kind.label().to_string(),
+                    checked,
+                    MenuAction::Kind(kind),
+                    state,
+                    cx,
+                ));
+            }
+        }
+        Menu::Sort => {
+            let sort = state.borrow().sort;
+            let with_created = model
+                .files
+                .iter()
+                .any(|f| f.shown.stat.is_some_and(|s| s.created.is_some()));
+            panel = panel.child(menu_heading("Sort by"));
+            for key in SortKey::ALL
+                .into_iter()
+                .filter(|k| *k != SortKey::Created || with_created)
+            {
+                panel = panel.child(menu_item(
+                    format!("home-projects-menu-sort-{}", key.id()),
+                    key.label().to_string(),
+                    sort.key == key,
+                    MenuAction::Sort(Sort {
+                        key,
+                        ..Sort::by(key)
+                    }),
+                    state,
+                    cx,
+                ));
+            }
+            panel = panel.child(div().h(px(1.0)).bg(rgb(theme::BORDER)));
+            panel = panel.child(menu_heading("Order"));
+            let (first, second) = if sort.key == SortKey::Name {
+                ("A to Z", "Z to A")
+            } else {
+                ("Oldest first", "Newest first")
+            };
+            for (descending, text) in [(false, first), (true, second)] {
+                panel = panel.child(menu_item(
+                    format!("home-projects-menu-order-{descending}"),
+                    text.to_string(),
+                    sort.descending == descending,
+                    MenuAction::Sort(Sort { descending, ..sort }),
+                    state,
+                    cx,
+                ));
+            }
+        }
+        Menu::Folder(id) => {
+            let favorite = model.is_favorite(&Favorite::Folder(id.clone()));
+            panel = panel.child(menu_item(
+                format!("home-projects-menu-open-{id}"),
+                "Open".to_string(),
+                false,
+                MenuAction::OpenFolder(id.clone()),
+                state,
+                cx,
+            ));
+            panel = panel.child(menu_item(
+                format!("home-projects-menu-rename-{id}"),
+                "Rename…".to_string(),
+                false,
+                MenuAction::RenameFolder {
+                    id: id.clone(),
+                    name: model.folder_name(&id).to_string(),
+                },
+                state,
+                cx,
+            ));
+            panel = panel.child(menu_item(
+                format!("home-projects-menu-favorite-{id}"),
+                if favorite {
+                    "Remove from favorites"
+                } else {
+                    "Add to favorites"
+                }
+                .to_string(),
+                false,
+                MenuAction::Favorite(Favorite::Folder(id.clone()), Toggle::flip(favorite)),
+                state,
+                cx,
+            ));
+            panel = panel.child(div().h(px(1.0)).bg(rgb(theme::BORDER)));
+            panel = panel.child(menu_item(
+                format!("home-projects-menu-delete-{id}"),
+                "Delete folder…".to_string(),
+                false,
+                MenuAction::DeleteFolder(id),
+                state,
+                cx,
+            ));
+        }
+        Menu::File(path) => {
+            let favorite = model.is_favorite(&Favorite::File(path.clone()));
+            let entry = model.file(&path);
+            let folder = entry.and_then(|f| f.folder.clone());
+            let missing = entry.and_then(|f| f.shown.stat).is_some_and(|s| !s.exists);
+            panel = panel.child(menu_item(
+                format!("home-projects-menu-file-open-{path}"),
+                "Open".to_string(),
+                false,
+                MenuAction::OpenFile(path.clone()),
+                state,
+                cx,
+            ));
+            panel = panel.child(menu_item(
+                format!("home-projects-menu-file-favorite-{path}"),
+                if favorite {
+                    "Remove from favorites"
+                } else {
+                    "Add to favorites"
+                }
+                .to_string(),
+                false,
+                MenuAction::Favorite(Favorite::File(path.clone()), Toggle::flip(favorite)),
+                state,
+                cx,
+            ));
+            panel = panel.child(menu_item(
+                format!("home-projects-menu-file-move-{path}"),
+                "Move to folder".to_string(),
+                false,
+                MenuAction::Submenu(Menu::MoveTo(path.clone())),
+                state,
+                cx,
+            ));
+            if folder.is_some() {
+                panel = panel.child(menu_item(
+                    format!("home-projects-menu-file-unmove-{path}"),
+                    "Remove from folder".to_string(),
+                    false,
+                    MenuAction::MoveTo(vec![path.clone()], None),
+                    state,
+                    cx,
+                ));
+            }
+            if missing {
+                panel = panel.child(menu_item(
+                    format!("home-projects-menu-file-locate-{path}"),
+                    "Locate file…".to_string(),
+                    false,
+                    MenuAction::Locate(path.clone()),
+                    state,
+                    cx,
+                ));
+            }
+            panel = panel.child(div().h(px(1.0)).bg(rgb(theme::BORDER)));
+            panel = panel.child(menu_item(
+                format!("home-projects-menu-file-forget-{path}"),
+                "Remove from projects…".to_string(),
+                false,
+                MenuAction::Forget(vec![path]),
+                state,
+                cx,
+            ));
+        }
+        Menu::MoveTo(path) => {
+            let current = model.file(&path).and_then(|f| f.folder.clone());
+            panel = panel.child(menu_heading("Move to folder"));
+            for folder in model.sorted_folders() {
+                panel = panel.child(menu_item(
+                    format!("home-projects-menu-move-{}-{}", folder.id, path),
+                    folder.name.clone(),
+                    current.as_deref() == Some(folder.id.as_str()),
+                    MenuAction::MoveTo(vec![path.clone()], Some(folder.id.clone())),
+                    state,
+                    cx,
+                ));
+            }
+            panel = panel.child(div().h(px(1.0)).bg(rgb(theme::BORDER)));
+            panel = panel.child(menu_item(
+                format!("home-projects-menu-move-new-{path}"),
+                "New folder…".to_string(),
+                false,
+                MenuAction::NewFolderFor(vec![path.clone()]),
+                state,
+                cx,
+            ));
+            if current.is_some() {
+                panel = panel.child(menu_item(
+                    format!("home-projects-menu-move-none-{path}"),
+                    "No folder".to_string(),
+                    false,
+                    MenuAction::MoveTo(vec![path], None),
+                    state,
+                    cx,
+                ));
+            }
+        }
+    }
+    panel.into_any_element()
+}
+
+/// The page's folders and files, and the empty state.
+fn body<T: ProjectsHost>(
+    model: &ProjectsModel,
+    state: &Rc<RefCell<ProjectsState>>,
+    visible: &Visible<'_>,
+    now: u64,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let view = state.borrow().view;
+    let mut out = div()
+        .id("home-projects-body")
+        .flex()
+        .flex_col()
+        .flex_1()
+        .overflow_y_scroll()
+        .gap(px(12.0));
+    if !visible.folders.is_empty() {
+        out = out.child(match view {
+            View::Grid => folder_grid(model, state, &visible.folders, cx),
+            View::List => folder_list(model, state, &visible.folders, now, cx),
+        });
+    }
+    if !visible.files.is_empty() {
+        out = out.child(match view {
+            View::Grid => file_grid(state, &visible.files, now, cx),
+            View::List => file_list(model, state, &visible.files, now, cx),
+        });
+    }
+    let empty = {
+        let st = state.borrow();
+        model.empty_state(&st)
+    };
+    if let Some(empty) = empty {
+        out = out.child(empty_state(empty, state, cx));
+    }
+    out
+}
+
+/// The page's folders as cards.
+fn folder_grid<T: ProjectsHost>(
+    model: &ProjectsModel,
+    state: &Rc<RefCell<ProjectsState>>,
+    folders: &[&FolderEntry],
+    cx: &mut Context<T>,
+) -> Div {
+    let mut out = div().flex().flex_wrap().gap(px(GAP));
+    for folder in folders {
+        out = out.child(folder_card(model, state, folder, cx));
+    }
+    out
+}
+
+/// The page's folders as rows.
+fn folder_list<T: ProjectsHost>(
+    model: &ProjectsModel,
+    state: &Rc<RefCell<ProjectsState>>,
+    folders: &[&FolderEntry],
+    now: u64,
+    cx: &mut Context<T>,
+) -> Div {
+    let mut out = div().flex().flex_col().w_full();
+    for folder in folders {
+        out = out.child(folder_row(model, state, folder, now, cx));
+    }
+    out
+}
+
+/// A folder's card: a click opens it, a right-click offers its menu.
+fn folder_card<T: ProjectsHost>(
+    model: &ProjectsModel,
+    state: &Rc<RefCell<ProjectsState>>,
+    folder: &FolderEntry,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let (picture_h, card_h) = card_heights(CARD_MIN);
+    let picture_h = (picture_h * 0.55).round();
+    let card_h = card_h - card_heights(CARD_MIN).0 + picture_h;
+    let detail = model.folder_detail(&folder.id);
+    let favorite = model.is_favorite(&Favorite::Folder(folder.id.clone()));
+    let open_id = folder.id.clone();
+    let menu_id = folder.id.clone();
+    let menu_state = Rc::clone(state);
+    let debug = format!("home-projects-folder-{}", folder.id);
+    div()
+        .id(SharedString::from(debug.clone()))
+        .debug_selector(move || debug.clone())
+        .w(px(CARD_MIN))
+        .h(px(card_h))
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .rounded_lg()
+        .overflow_hidden()
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+        .bg(rgb(theme::SURFACE))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .on_click(cx.listener(move |host, _, _, cx| {
+            host.show_page(Page::Folder(open_id.clone()), cx);
+        }))
+        .on_aux_click(cx.listener(move |_host, _, _window, cx| {
+            menu_state.borrow_mut().menu = Some(Menu::Folder(menu_id.clone()));
+            cx.notify();
+        }))
+        .child(
+            div()
+                .relative()
+                .h(px(picture_h))
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgb(theme::CANVAS))
+                .child(glyph(FOLDER_GLYPH, theme::TEXT_SECONDARY, 40.0))
+                .when(favorite, |d| {
+                    d.child(div().absolute().top(px(8.0)).right(px(8.0)).child(star()))
+                }),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .items_center()
+                .gap_2()
+                .px(px(12.0))
+                .child(glyph(FOLDER_GLYPH, theme::TEXT, 16.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w(px(0.0))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(theme::TEXT))
+                                .child(folder.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(11.5))
+                                .text_color(rgb(theme::TEXT_SECONDARY))
+                                .child(detail),
+                        ),
+                ),
+        )
+}
+
+/// A folder's row: a click opens it, a right-click offers its menu.
+fn folder_row<T: ProjectsHost>(
+    model: &ProjectsModel,
+    state: &Rc<RefCell<ProjectsState>>,
+    folder: &FolderEntry,
+    now: u64,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let detail = model.folder_detail(&folder.id);
+    let favorite = model.is_favorite(&Favorite::Folder(folder.id.clone()));
+    let created = if folder.created > 0 {
+        format!("Created {}", home_recents::ago(now, folder.created))
+    } else {
+        String::new()
+    };
+    let open_id = folder.id.clone();
+    let menu_id = folder.id.clone();
+    let menu_state = Rc::clone(state);
+    let debug = format!("home-projects-folder-row-{}", folder.id);
+    div()
+        .id(SharedString::from(debug.clone()))
+        .debug_selector(move || debug.clone())
+        .flex()
+        .items_center()
+        .h(px(ROW_H))
+        .w_full()
+        .px(px(8.0))
+        .rounded_sm()
+        .border_b_1()
+        .border_color(rgb(theme::BORDER_SOFT))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .on_click(cx.listener(move |host, _, _, cx| {
+            host.show_page(Page::Folder(open_id.clone()), cx);
+        }))
+        .on_aux_click(cx.listener(move |_host, _, _window, cx| {
+            menu_state.borrow_mut().menu = Some(Menu::Folder(menu_id.clone()));
+            cx.notify();
+        }))
+        .child(div().w(px(32.0)).flex().justify_center().child(glyph(
+            FOLDER_GLYPH,
+            theme::TEXT_SECONDARY,
+            16.0,
+        )))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .truncate()
+                .text_size(px(12.0))
+                .text_color(rgb(theme::TEXT))
+                .child(folder.name.clone()),
+        )
+        .when(favorite, |d| d.child(div().mr_2().child(star())))
+        .child(
+            div()
+                .w(px(80.0))
+                .text_size(px(11.5))
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child(detail),
+        )
+        .child(
+            div()
+                .w(px(DATE_W))
+                .flex()
+                .justify_end()
+                .text_size(px(11.5))
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child(created),
+        )
+}
+
+/// The page's files as cards.
+fn file_grid<T: ProjectsHost>(
+    state: &Rc<RefCell<ProjectsState>>,
+    files: &[&FileEntry],
+    now: u64,
+    cx: &mut Context<T>,
+) -> Div {
+    let mut out = div().flex().flex_wrap().gap(px(GAP));
+    for file in files {
+        out = out.child(file_card(state, file, now, cx));
+    }
+    out
+}
+
+/// A file's card: a click selects it, a double-click opens it, a right-click
+/// offers its menu.
+fn file_card<T: ProjectsHost>(
+    state: &Rc<RefCell<ProjectsState>>,
+    file: &FileEntry,
+    now: u64,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let (picture_h, card_h) = card_heights(CARD_MIN);
+    let selected =
+        state.borrow().selected.as_deref() == Some(format!("file:{}", file.path()).as_str());
+    let detail = file.shown.detail(now);
+    let path = file.path().to_string();
+    let click_path = path.clone();
+    let click_state = Rc::clone(state);
+    let menu_path = path.clone();
+    let menu_state = Rc::clone(state);
+    let debug = format!("home-projects-file-{path}");
+    div()
+        .id(SharedString::from(debug.clone()))
+        .debug_selector(move || debug.clone())
+        .w(px(CARD_MIN))
+        .h(px(card_h))
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .rounded_lg()
+        .overflow_hidden()
+        .border_1()
+        .border_color(rgb(if selected {
+            theme::ACCENT
+        } else {
+            theme::BORDER
+        }))
+        .bg(rgb(if selected {
+            theme::ACCENT_WASH
+        } else {
+            theme::SURFACE
+        }))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .on_click(cx.listener(move |host, event: &ClickEvent, _window, cx| {
+            click_state.borrow_mut().selected = Some(format!("file:{click_path}"));
+            if event.click_count() >= 2 {
+                host.open_project(&click_path, cx);
+            }
+            cx.notify();
+        }))
+        .on_aux_click(cx.listener(move |_host, _, _window, cx| {
+            menu_state.borrow_mut().menu = Some(Menu::File(menu_path.clone()));
+            cx.notify();
+        }))
+        .child(
+            div()
+                .h(px(picture_h))
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgb(theme::CANVAS))
+                .child(file_mark(&file.shown, 28.0)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .items_center()
+                .gap_2()
+                .px(px(12.0))
+                .child(file_mark(&file.shown, 16.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w(px(0.0))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(theme::TEXT))
+                                .child(file.name().to_string()),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(11.5))
+                                .text_color(rgb(theme::TEXT_SECONDARY))
+                                .child(detail),
+                        ),
+                ),
+        )
+}
+
+/// The table of the page's files.
+fn file_list<T: ProjectsHost>(
+    model: &ProjectsModel,
+    state: &Rc<RefCell<ProjectsState>>,
+    files: &[&FileEntry],
+    now: u64,
+    cx: &mut Context<T>,
+) -> Div {
+    let with_created = files
+        .iter()
+        .any(|f| f.shown.stat.is_some_and(|s| s.created.is_some()));
+    let mut out = div().flex().flex_col().w_full();
+    out = out.child(file_header(state, with_created, cx));
+    for file in files {
+        out = out.child(file_row(model, state, file, now, with_created, cx));
+    }
+    out
+}
+
+/// The table's header: Name, Type, Folder, Last modified and Created (where
+/// the platform keeps it). The date columns and Name sort.
+fn file_header<T: ProjectsHost>(
+    state: &Rc<RefCell<ProjectsState>>,
+    with_created: bool,
+    cx: &mut Context<T>,
+) -> Div {
+    let mut row = div()
+        .flex()
+        .items_center()
+        .h(px(HEADER_H))
+        .w_full()
+        .border_b_1()
+        .border_color(rgb(theme::BORDER))
+        .child(header_cell(SortKey::Name, "Name", None, state, cx))
+        .child(plain_cell("Type", TYPE_W))
+        .child(plain_cell("Folder", FOLDER_W))
+        .child(header_cell(
+            SortKey::Modified,
+            "Last modified",
+            Some(DATE_W),
+            state,
+            cx,
+        ));
+    if with_created {
+        row = row.child(header_cell(
+            SortKey::Created,
+            "Created",
+            Some(DATE_W),
+            state,
+            cx,
+        ));
+    }
+    row
+}
+
+/// A header cell that sorts by its column.
+fn header_cell<T: ProjectsHost>(
+    key: SortKey,
+    text: &'static str,
+    width: Option<f32>,
+    state: &Rc<RefCell<ProjectsState>>,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let sort = state.borrow().sort;
+    let on = sort.key == key;
+    let shared = Rc::clone(state);
+    let id = format!("home-projects-head-{}", key.id());
+    let debug = id.clone();
+    let mut cell = div()
+        .id(SharedString::from(id))
+        .debug_selector(move || debug.clone())
+        .h_full()
+        .flex()
+        .items_center()
+        .px(px(12.0))
+        .gap_1()
+        .cursor_pointer()
+        .text_size(px(11.0))
+        .text_color(rgb(if on {
+            theme::TEXT
+        } else {
+            theme::TEXT_SECONDARY
+        }))
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .on_click(cx.listener(move |host, _, _, cx| {
+            let next = shared.borrow().sort.clicked(key);
+            shared.borrow_mut().sort = next;
+            host.set_projects_sort(next, cx);
+            cx.notify();
+        }))
+        .child(text);
+    if on {
+        cell = cell.child(
+            div()
+                .text_size(px(9.0))
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child(if sort.descending { "▾" } else { "▴" }),
+        );
+    }
+    match width {
+        Some(width) => cell.w(px(width)).flex_shrink_0(),
+        None => cell.flex_1().min_w(px(160.0)),
+    }
+}
+
+/// A header cell that does not sort.
+fn plain_cell(text: &'static str, width: f32) -> Div {
+    div()
+        .w(px(width))
+        .flex_shrink_0()
+        .h_full()
+        .flex()
+        .items_center()
+        .px(px(12.0))
+        .text_size(px(11.0))
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .child(text)
+}
+
+/// One file's row in the table.
+fn file_row<T: ProjectsHost>(
+    model: &ProjectsModel,
+    state: &Rc<RefCell<ProjectsState>>,
+    file: &FileEntry,
+    now: u64,
+    with_created: bool,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let key = format!("file:{}", file.path());
+    let selected = state.borrow().selected.as_deref() == Some(key.as_str());
+    let favorite = model.is_favorite(&Favorite::File(file.path().to_string()));
+    let folder = file
+        .folder
+        .as_deref()
+        .map(|id| model.folder_name(id).to_string())
+        .unwrap_or_default();
+    let path = file.path().to_string();
+    let click_path = path.clone();
+    let click_state = Rc::clone(state);
+    let menu_path = path.clone();
+    let menu_state = Rc::clone(state);
+    let debug = format!("home-projects-file-row-{path}");
+    let mut row = div()
+        .id(SharedString::from(debug.clone()))
+        .debug_selector(move || debug.clone())
+        .flex()
+        .items_center()
+        .h(px(ROW_H))
+        .w_full()
+        .cursor_pointer()
+        .border_b_1()
+        .border_color(rgb(theme::BORDER_SOFT))
+        .when(selected, |d| d.bg(rgb(theme::ACCENT_WASH)))
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .on_click(cx.listener(move |host, event: &ClickEvent, _window, cx| {
+            click_state.borrow_mut().selected = Some(format!("file:{click_path}"));
+            if event.click_count() >= 2 {
+                host.open_project(&click_path, cx);
+            }
+            cx.notify();
+        }))
+        .on_aux_click(cx.listener(move |_host, _, _window, cx| {
+            menu_state.borrow_mut().menu = Some(Menu::File(menu_path.clone()));
+            cx.notify();
+        }))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(160.0))
+                .flex()
+                .items_center()
+                .gap_2()
+                .px(px(12.0))
+                .child(file_mark(&file.shown, 16.0))
+                .child(
+                    div()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_size(px(12.0))
+                        .text_color(rgb(theme::TEXT))
+                        .child(file.name().to_string()),
+                )
+                .when(favorite, |d| d.child(star())),
+        )
+        .child(
+            div()
+                .w(px(TYPE_W))
+                .flex_shrink_0()
+                .truncate()
+                .px(px(12.0))
+                .text_size(px(11.5))
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child(type_label(&file.shown)),
+        )
+        .child(
+            div()
+                .w(px(FOLDER_W))
+                .flex_shrink_0()
+                .truncate()
+                .px(px(12.0))
+                .text_size(px(11.5))
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child(folder),
+        )
+        .child(date_view(&file.shown, SortKey::Modified, now));
+    if with_created {
+        row = row.child(date_view(&file.shown, SortKey::Created, now));
+    }
+    row
+}
+
+/// A date cell, drawn at the column's width.
+fn date_view(file: &Shown, key: SortKey, now: u64) -> Div {
+    div()
+        .w(px(DATE_W))
+        .flex_shrink_0()
+        .px(px(12.0))
+        .truncate()
+        .text_size(px(11.5))
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .child(home_recents::date_cell(file, key, now))
+}
+
+/// What kind of file it is, in the table's Type column.
+pub fn type_label(file: &Shown) -> String {
+    let ext = Path::new(&file.path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "fig" => ".fig file".to_string(),
+        "sketch" => "Sketch file".to_string(),
+        _ => match file.kind {
+            FileKind::Board => "Board".to_string(),
+            FileKind::Design => "Design file".to_string(),
+        },
+    }
+}
+
+/// What a page with nothing to show says, and what it offers.
+fn empty_state<T: ProjectsHost>(
+    empty: EmptyState,
+    state: &Rc<RefCell<ProjectsState>>,
+    cx: &mut Context<T>,
+) -> Div {
+    let mut out = div()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(6.0))
+        .py(px(24.0))
+        .child(
+            div()
+                .text_size(px(13.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(theme::TEXT))
+                .child(empty.title),
+        )
+        .child(label(empty.line));
+    if empty.filtered {
+        let shared = Rc::clone(state);
+        out = out.child(div().pt(px(8.0)).child(button(
+            "home-projects-clear-filters",
+            "Clear filters".to_string(),
+            Emphasis::Quiet,
+            true,
+            cx,
+            move |_host, cx| {
+                shared.borrow_mut().clear_filters();
+                cx.notify();
+            },
+        )));
+    }
+    out
+}
+
+/// The library's dialogs: New folder, Rename folder, Delete folder and
+/// Remove from projects.
+fn dialog<T: ProjectsHost>(
+    model: &ProjectsModel,
+    state: &Rc<RefCell<ProjectsState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let Some(open) = state.borrow().dialog.clone() else {
+        return div().into_any_element();
+    };
+    let focus = dialog_focus_of(state, cx);
+    let problem = dialog_problem(model, &open);
+    let mut card = div()
+        .id("home-projects-dialog")
+        .debug_selector(|| "home-projects-dialog".to_owned())
+        .absolute()
+        .left(px(120.0))
+        .top(px(70.0))
+        .w(px(400.0))
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .p(px(12.0))
+        .rounded_md()
+        .bg(rgb(theme::WINDOW))
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+        .child(
+            div()
+                .text_size(px(12.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(theme::TEXT))
+                .child(open.title()),
+        );
+    let (primary, cancel) = match &open {
+        Dialog::NewFolder { name, files } => {
+            if !files.is_empty() {
+                card = card.child(label(format!("{} go in it", counted(files.len(), "file"))));
+            }
+            card = card.child(dialog_name_field(state, &focus, cx));
+            if model.folders.iter().any(|f| {
+                f.name.to_lowercase() == name.trim().to_lowercase() && !name.trim().is_empty()
+            }) {
+                card = card.child(label(
+                    "Another folder has this name: the new one gets a number.",
+                ));
+            }
+            ("Create", "Cancel")
+        }
+        Dialog::Rename { .. } => {
+            card = card.child(dialog_name_field(state, &focus, cx));
+            if let Some(why) = &problem {
+                card = card.child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(rgb(theme::SNAP_GUIDE))
+                        .child(why.clone()),
+                );
+            }
+            ("Rename", "Cancel")
+        }
+        Dialog::Delete { id } => {
+            let name = model.folder_name(id).to_string();
+            let files = counted(model.count_in(id), "file");
+            card = card
+                .child(label(format!("Delete the folder {name}?")))
+                .child(label(format!(
+                    "Its {files} stay in All projects, in no folder."
+                )))
+                .child(label("No file is deleted from your disk."));
+            ("Delete folder", "Cancel")
+        }
+        Dialog::Forget { paths } => {
+            let line = match paths.as_slice() {
+                [one] => format!("Remove {} from your projects?", stem(one)),
+                many => format!("Remove {} from your projects?", counted(many.len(), "file")),
+            };
+            card = card
+                .child(label(line))
+                .child(label(
+                    "Its folder and favorite are forgotten; the file stays on your disk, and opening it again brings it back.",
+                ));
+            ("Remove", "Cancel")
+        }
+    };
+    {
+        let shared = Rc::clone(state);
+        card = card.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .pt(px(4.0))
+                .child(button(
+                    "home-projects-dialog-go",
+                    primary.to_string(),
+                    Emphasis::Primary,
+                    problem.is_none(),
+                    cx,
+                    move |host, cx| {
+                        confirm_dialog(host, &shared, cx);
+                    },
+                )),
+        );
+    }
+    {
+        let shared = Rc::clone(state);
+        card = card.child(button(
+            "home-projects-dialog-cancel",
+            cancel.to_string(),
+            Emphasis::Quiet,
+            true,
+            cx,
+            move |_host, cx| {
+                shared.borrow_mut().dialog = None;
+                cx.notify();
+            },
+        ));
+    }
+    card.into_any_element()
+}
+
+/// The name field of New folder and Rename.
+fn dialog_name_field<T: ProjectsHost>(
+    state: &Rc<RefCell<ProjectsState>>,
+    focus: &FocusHandle,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let text = match &state.borrow().dialog {
+        Some(Dialog::NewFolder { name, .. }) | Some(Dialog::Rename { name, .. }) => name.clone(),
+        _ => String::new(),
+    };
+    let click_focus = focus.clone();
+    let shared = Rc::clone(state);
+    let empty = text.is_empty();
+    div()
+        .id("home-projects-dialog-name")
+        .debug_selector(|| "home-projects-dialog-name".to_owned())
+        .flex()
+        .items_center()
+        .h(px(26.0))
+        .px(px(8.0))
+        .rounded_md()
+        .bg(rgb(theme::SURFACE))
+        .border_1()
+        .border_color(rgb(theme::BORDER_SOFT))
+        .text_size(px(12.0))
+        .text_color(rgb(theme::TEXT))
+        .cursor_text()
+        .track_focus(focus)
+        .on_key_down(cx.listener(move |host, event: &KeyDownEvent, _window, cx| {
+            let key = event.keystroke.key.as_str();
+            if key == "escape" {
+                shared.borrow_mut().dialog = None;
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if key == "enter" {
+                confirm_dialog(host, &shared, cx);
+                cx.stop_propagation();
+                return;
+            }
+            let typed = if event.keystroke.modifiers.control || event.keystroke.modifiers.platform {
+                None
+            } else {
+                event
+                    .keystroke
+                    .key_char
+                    .clone()
+                    .or_else(|| (key.chars().count() == 1).then(|| key.to_owned()))
+            };
+            let mut st = shared.borrow_mut();
+            if let Some(open) = st.dialog.as_mut() {
+                let name = match open {
+                    Dialog::NewFolder { name, .. } | Dialog::Rename { name, .. } => Some(name),
+                    _ => None,
+                };
+                if let Some(name) = name {
+                    match (key, typed) {
+                        ("backspace", _) => {
+                            name.pop();
+                        }
+                        ("space", _) => name.push(' '),
+                        (_, Some(text)) => name.push_str(&text),
+                        _ => {}
+                    }
+                }
+            }
+            drop(st);
+            cx.stop_propagation();
+            cx.notify();
+        }))
+        .on_click(cx.listener(move |_host, _, window, cx| {
+            click_focus.focus(window, cx);
+            cx.notify();
+        }))
+        .child(text)
+        .when(empty, |d| d.child("Folder name"))
+}
+
+/// Why the dialog's primary button is disabled, if it is.
+fn dialog_problem(model: &ProjectsModel, open: &Dialog) -> Option<String> {
+    match open {
+        Dialog::NewFolder { name, .. } | Dialog::Rename { name, .. } => {
+            if name.trim().is_empty() {
+                return Some("A folder needs a name.".to_owned());
+            }
+            if let Dialog::Rename { id, .. } = open {
+                if model
+                    .folders
+                    .iter()
+                    .any(|f| f.id != *id && f.name.eq_ignore_ascii_case(name.trim()))
+                {
+                    return Some("Another folder has this name.".to_owned());
+                }
+            }
+            None
+        }
+        Dialog::Delete { .. } | Dialog::Forget { .. } => None,
+    }
+}
+
+/// A file's name without its folder or extension, for a sentence.
+fn stem(path: &str) -> String {
+    std::path::Path::new(path)
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_owned())
+}
+
+/// Carry out the dialog's decision and close it.
+fn confirm_dialog<T: ProjectsHost>(
+    host: &mut T,
+    state: &Rc<RefCell<ProjectsState>>,
+    cx: &mut Context<T>,
+) {
+    let Some(open) = state.borrow_mut().dialog.take() else {
+        return;
+    };
+    match open {
+        Dialog::NewFolder { name, files } => host.create_folder(name.trim(), &files, cx),
+        Dialog::Rename { id, name } => host.rename_folder(&id, name.trim(), cx),
+        Dialog::Delete { id } => host.delete_folder(&id, cx),
+        Dialog::Forget { paths } => host.remove_files(&paths, cx),
+    }
+    cx.notify();
 }
