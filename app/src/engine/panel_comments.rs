@@ -70,6 +70,7 @@ use figcraft_engine::cmd::comment::{self, Filter, Sort};
 use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Div, FocusHandle, SharedString, Window};
 use serde_json::{json, Value};
 
+use crate::inspector::fold::Fold;
 use crate::theme;
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -118,90 +119,6 @@ pub const SHOW_OPEN: &str = "Show open";
 pub const SAVE_PATH_NOTE: &str =
     "Comments are not written back to lamine.yaml yet, so a comment made or edited here stays \
      in the editor's document.";
-
-// ═══════════════════════════════════════════════════════════════════════════
-// The three states
-// ═══════════════════════════════════════════════════════════════════════════
-
-/// One property's state across a selection.
-///
-/// Three states, never two: a value every selected layer agrees on, agreement
-/// that nobody set it, and the absence of agreement. The Inspector's own
-/// properties have the same three, and the same words, so "Mixed" means one
-/// thing in the panel.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum CommentState<T> {
-    /// Every selected layer has this value, and they agree on it.
-    Set(T),
-    /// No selected layer has this value.
-    #[default]
-    Unset,
-    /// The selected layers disagree.
-    Mixed,
-}
-
-impl<T: PartialEq> CommentState<T> {
-    /// Fold a selection's readings into the one state that is honest for all
-    /// of them.
-    ///
-    /// `None` for a layer means "this layer has no comment", which is an
-    /// answer rather than missing data — so the fold is over `Option<T>` and
-    /// never has to invent a default.
-    pub fn across(readings: impl IntoIterator<Item = Option<T>>) -> Self {
-        let mut readings = readings.into_iter();
-        // An empty selection has no reading at all. `Unset` is the honest
-        // answer: nothing is set, and nothing claims to be.
-        let Some(first) = readings.next() else {
-            return Self::Unset;
-        };
-        readings.fold(Self::from(first), |state, next| {
-            let next = Self::from(next);
-            match (state, next) {
-                // A disagreement can only ever widen. Once two layers differ,
-                // no later agreement can make the selection uniform again.
-                (Self::Mixed, _) | (_, Self::Mixed) => Self::Mixed,
-                (state, next) if state == next => state,
-                _ => Self::Mixed,
-            }
-        })
-    }
-
-    fn from(reading: Option<T>) -> Self {
-        match reading {
-            Some(value) => Self::Set(value),
-            None => Self::Unset,
-        }
-    }
-
-    /// The value, when the selection agrees on one.
-    pub fn value(&self) -> Option<&T> {
-        match self {
-            Self::Set(value) => Some(value),
-            _ => None,
-        }
-    }
-
-    /// Whether the selection disagrees about this property.
-    pub fn is_mixed(&self) -> bool {
-        matches!(self, Self::Mixed)
-    }
-
-    /// Whether no selected layer has this property set.
-    pub fn is_unset(&self) -> bool {
-        matches!(self, Self::Unset)
-    }
-
-    /// The word the panel shows for a state that is not a value.
-    ///
-    /// Empty for a value: the value says its own name.
-    pub fn word(&self) -> &'static str {
-        match self {
-            Self::Set(_) => "",
-            Self::Unset => NOT_SET,
-            Self::Mixed => MIXED,
-        }
-    }
-}
 
 /// One property's value.
 ///
@@ -503,8 +420,8 @@ impl CommentsModel {
     }
 
     /// The reading of one property across the selection.
-    pub fn reading(&self, property: CommentProperty) -> CommentState<CommentValue> {
-        CommentState::across(
+    pub fn reading(&self, property: CommentProperty) -> Fold<CommentValue> {
+        Fold::from_iter(
             self.layers
                 .iter()
                 .map(|layer| layer.comment.as_ref().map(|thread| property.value(thread))),
@@ -1232,9 +1149,9 @@ fn selection_block<T: CommentsHost>(model: &CommentsModel, _cx: &mut Context<T>)
     for property in CommentProperty::ALL {
         let reading = model.reading(property);
         let value = match &reading {
-            CommentState::Set(value) => property.display(value),
-            CommentState::Unset => NOT_SET.to_owned(),
-            CommentState::Mixed => MIXED.to_owned(),
+            Fold::One(value) => property.display(value),
+            Fold::Unset => NOT_SET.to_owned(),
+            Fold::Mixed => MIXED.to_owned(),
         };
         let label = format!("comments-property-{}", property.slug());
         let value_label = format!("{label}-value");
@@ -1458,8 +1375,8 @@ mod tests {
         let model = CommentsModel::read(&doc, &[node], Some(page), "Ada");
 
         let reading = model.reading(CommentProperty::Author);
-        assert_eq!(reading, CommentState::Unset);
-        assert_eq!(reading.word(), NOT_SET);
+        assert_eq!(reading, Fold::Unset);
+        assert_eq!(reading.word().unwrap_or(""), NOT_SET);
         assert!(reading.is_unset());
     }
 
@@ -1484,14 +1401,17 @@ mod tests {
 
         assert_eq!(
             model.reading(CommentProperty::Author),
-            CommentState::Mixed,
+            Fold::Mixed,
             "two layers with two different authors disagree"
         );
-        assert_eq!(model.reading(CommentProperty::Author).word(), MIXED);
+        assert_eq!(
+            model.reading(CommentProperty::Author).word().unwrap_or(""),
+            MIXED
+        );
         // The rest agree, so they are a value and not a disagreement.
         assert_eq!(
             model.reading(CommentProperty::Replies),
-            CommentState::Set(CommentValue::Count(0))
+            Fold::One(CommentValue::Count(0))
         );
     }
 
@@ -1513,7 +1433,7 @@ mod tests {
 
         assert_eq!(
             model.reading(CommentProperty::Author),
-            CommentState::Mixed,
+            Fold::Mixed,
             "one layer has a comment and the other has none"
         );
     }
