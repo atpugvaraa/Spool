@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use crate::engine::dialog_find::{self as dialog_find, FindHandle, FindHost, FindState};
 use crate::engine::panel_shortcuts::ShortcutsState;
 use crate::{commands, inspector, project_open, theme, tools};
 use std::cell::RefCell;
@@ -334,6 +335,12 @@ pub struct AppShell {
     export_open: bool,
     zoom_open: bool,
     shortcuts: Rc<RefCell<ShortcutsState>>,
+    /// The Find dialog is open.
+    find_open: bool,
+    /// The Find dialog's fields and results.
+    find_state: FindHandle,
+    /// A message the Find dialog asked to show, over the canvas.
+    find_toast: Option<SharedString>,
     /// The open New Project prompt, when one is.
     new_project: Option<NewProjectPrompt>,
     /// A message shown over the canvas, and whether it reports a failure.
@@ -445,6 +452,9 @@ impl AppShell {
             shortcuts: Rc::new(RefCell::new(ShortcutsState::new(
                 figcraft_engine::keymap::Platform::current(),
             ))),
+            find_open: false,
+            find_state: Rc::new(RefCell::new(FindState::default())),
+            find_toast: None,
             save_status: status,
         }
     }
@@ -494,6 +504,7 @@ impl AppShell {
                 || self.share_open
                 || self.export_open
                 || self.zoom_open
+                || self.find_open
                 || self.shortcuts.borrow().is_open(),
             inspector: self
                 .inspector
@@ -510,6 +521,8 @@ impl AppShell {
                 self.share_open = false;
                 self.export_open = false;
                 self.zoom_open = false;
+                self.find_open = false;
+                self.find_toast = None;
                 cx.notify();
                 true
             }
@@ -1700,6 +1713,21 @@ impl AppShell {
     }
 }
 
+impl FindHost for AppShell {
+    /// Close the dialog: the shell owns whether it is open.
+    fn close_find(&mut self, cx: &mut Context<Self>) {
+        self.find_open = false;
+        self.find_toast = None;
+        cx.notify();
+    }
+
+    /// Show a short message under the dialog.
+    fn toast_find(&mut self, message: &str, cx: &mut Context<Self>) {
+        self.find_toast = Some(SharedString::from(message.to_owned()));
+        cx.notify();
+    }
+}
+
 impl Render for AppShell {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::diagnostics::count("shell_render", 1);
@@ -1821,6 +1849,19 @@ impl Render for AppShell {
                         });
                         return;
                     }
+                    // FIND IS THE DIALOG'S, AND THE ENGINE ONLY ASKS.
+                    //
+                    // `edit.findReplace` with no query is Cmd+F: the engine
+                    // queues the request and the Find dialog answers it. With a
+                    // query it is a real edit, and goes to the engine below.
+                    if id == "edit.findReplace" && params.get("find").is_none() {
+                        shell.update(cx, |shell, cx| {
+                            shell.find_open = true;
+                            shell.find_toast = None;
+                            cx.notify();
+                        });
+                        return;
+                    }
                     engine_canvas.update(cx, |canvas, cx| {
                         canvas.run_engine_command(&id, params, cx);
                     });
@@ -1854,6 +1895,35 @@ impl Render for AppShell {
                         &self.shortcuts,
                         cx,
                     ))
+                    .into_any_element()
+            } else {
+                div().into_any_element()
+            })
+            // The Find dialog, over the canvas while it is open.
+            .child(if self.find_open {
+                let session = self.engine_canvas.read(cx).session_handle();
+                div()
+                    .absolute()
+                    .top(px(72.0))
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_2()
+                    .child(dialog_find::find_dialog(&self.find_state, &session, cx))
+                    .child(match &self.find_toast {
+                        Some(message) => div()
+                            .px(px(10.0))
+                            .py(px(4.0))
+                            .rounded_md()
+                            .bg(rgb(theme::SURFACE_RAISED))
+                            .text_xs()
+                            .text_color(rgb(theme::TEXT_SECONDARY))
+                            .child(message.clone())
+                            .into_any_element(),
+                        None => div().into_any_element(),
+                    })
                     .into_any_element()
             } else {
                 div().into_any_element()
