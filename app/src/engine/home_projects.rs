@@ -2372,3 +2372,514 @@ fn confirm_dialog<T: ProjectsHost>(
     }
     cx.notify();
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{point, size, Entity, Render, TestAppContext, VisualTestContext};
+
+    /// A file on disk, last edited at `modified`.
+    fn shown(path: &str, modified: Option<u64>) -> Shown {
+        Shown::new(
+            path,
+            Some(Stat {
+                exists: true,
+                modified,
+                created: None,
+            }),
+        )
+    }
+
+    /// A board file, last edited at `modified`.
+    fn board(path: &str, modified: Option<u64>) -> Shown {
+        Shown {
+            kind: FileKind::Board,
+            ..shown(path, modified)
+        }
+    }
+
+    /// Two folders and three files: a design in Work, a loose design, a board
+    /// in alpha. Work and the loose file are favorites.
+    fn library() -> ProjectsModel {
+        ProjectsModel {
+            folders: vec![
+                FolderEntry {
+                    id: "work".to_owned(),
+                    name: "Work".to_owned(),
+                    created: 20,
+                },
+                FolderEntry {
+                    id: "alpha".to_owned(),
+                    name: "alpha".to_owned(),
+                    created: 10,
+                },
+            ],
+            files: vec![
+                FileEntry {
+                    shown: shown("/p/Red.spool", Some(30)),
+                    folder: Some("work".to_owned()),
+                },
+                FileEntry {
+                    shown: shown("/p/blue.spool", Some(10)),
+                    folder: None,
+                },
+                FileEntry {
+                    shown: board("/p/plan.spool", Some(20)),
+                    folder: Some("alpha".to_owned()),
+                },
+            ],
+            favorites: vec![
+                Favorite::Folder("work".to_owned()),
+                Favorite::File("/p/blue.spool".to_owned()),
+            ],
+            page: Page::All,
+        }
+    }
+
+    fn state(kind: KindFilter, filter: &str, sort: Sort) -> ProjectsState {
+        ProjectsState {
+            kind,
+            filter: filter.to_owned(),
+            sort,
+            ..ProjectsState::default()
+        }
+    }
+
+    fn folder_names<'a>(visible: &Visible<'a>) -> Vec<&'a str> {
+        visible.folders.iter().map(|f| f.name.as_str()).collect()
+    }
+
+    fn file_names<'a>(visible: &Visible<'a>) -> Vec<&'a str> {
+        visible.files.iter().map(|f| f.name()).collect()
+    }
+
+    #[test]
+    fn the_kind_filter_narrows_to_folders_designs_or_boards() {
+        let model = library();
+        let name = Sort::by(SortKey::Name);
+
+        let all = model.visible(&state(KindFilter::All, "", name));
+        assert_eq!(
+            folder_names(&all),
+            Vec::<&str>::new(),
+            "All projects hides folders unless the Type menu asks for them"
+        );
+        assert_eq!(file_names(&all), ["blue", "plan", "Red"], "every file");
+
+        let folders = model.visible(&state(KindFilter::Folders, "", name));
+        assert_eq!(folder_names(&folders), ["alpha", "Work"]);
+        assert!(folders.files.is_empty(), "Folders hides files");
+
+        let designs = model.visible(&state(KindFilter::Design, "", name));
+        assert_eq!(file_names(&designs), ["blue", "Red"], "boards are left out");
+        assert!(designs.folders.is_empty(), "Design files hides folders");
+
+        let boards = model.visible(&state(KindFilter::Board, "", name));
+        assert_eq!(file_names(&boards), ["plan"]);
+
+        assert!(kind_matches(KindFilter::All, FileKind::Design));
+        assert!(kind_matches(KindFilter::All, FileKind::Board));
+        assert!(kind_matches(KindFilter::Design, FileKind::Design));
+        assert!(kind_matches(KindFilter::Board, FileKind::Board));
+        assert!(!kind_matches(KindFilter::Design, FileKind::Board));
+        assert!(!kind_matches(KindFilter::Board, FileKind::Design));
+        assert!(!kind_matches(KindFilter::Folders, FileKind::Design));
+    }
+
+    #[test]
+    fn the_filter_text_narrows_by_file_name_and_folder_name() {
+        let model = library();
+        let name = Sort::by(SortKey::Name);
+
+        let red = model.visible(&state(KindFilter::All, "RED", name));
+        assert_eq!(file_names(&red), ["Red"], "names match without case");
+
+        let in_work = model.visible(&state(KindFilter::All, "work", name));
+        assert_eq!(
+            file_names(&in_work),
+            ["Red"],
+            "a file matches its folder's name"
+        );
+
+        let folders = model.visible(&state(KindFilter::Folders, "work", name));
+        assert_eq!(folder_names(&folders), ["Work"]);
+
+        let padded = model.visible(&state(KindFilter::All, "  plan  ", name));
+        assert_eq!(
+            file_names(&padded),
+            ["plan"],
+            "spaces around the query do not count"
+        );
+
+        assert!(model
+            .visible(&state(KindFilter::All, "zzz", name))
+            .is_empty());
+    }
+
+    #[test]
+    fn folders_sort_by_name_or_creation_and_files_by_the_recents_order() {
+        let model = library();
+
+        let folders = |sort| folder_names(&model.visible(&state(KindFilter::Folders, "", sort)));
+        assert_eq!(folders(Sort::by(SortKey::Name)), ["alpha", "Work"]);
+        assert_eq!(
+            folders(Sort {
+                descending: true,
+                ..Sort::by(SortKey::Name)
+            }),
+            ["Work", "alpha"]
+        );
+        assert_eq!(
+            folders(Sort::by(SortKey::Created)),
+            ["Work", "alpha"],
+            "dates start newest first"
+        );
+        assert_eq!(
+            folders(Sort {
+                descending: false,
+                ..Sort::by(SortKey::Created)
+            }),
+            ["alpha", "Work"],
+            "oldest first when flipped"
+        );
+
+        let files = |sort| file_names(&model.visible(&state(KindFilter::All, "", sort)));
+        assert_eq!(
+            files(Sort::by(SortKey::Modified)),
+            ["Red", "plan", "blue"],
+            "newest first"
+        );
+        assert_eq!(
+            files(Sort {
+                descending: false,
+                ..Sort::by(SortKey::Modified)
+            }),
+            ["blue", "plan", "Red"],
+            "oldest first when flipped"
+        );
+        assert_eq!(
+            files(Sort::by(SortKey::Name)),
+            ["blue", "plan", "Red"],
+            "names without case"
+        );
+        assert_eq!(
+            files(Sort {
+                descending: true,
+                ..Sort::by(SortKey::Name)
+            }),
+            ["Red", "plan", "blue"]
+        );
+    }
+
+    #[test]
+    fn the_count_label_counts_what_the_page_shows() {
+        let name = Sort::by(SortKey::Name);
+        let model = library();
+        assert_eq!(
+            model.count_label(&state(KindFilter::All, "", name)),
+            "3 files"
+        );
+        assert_eq!(
+            model.count_label(&state(KindFilter::Folders, "", name)),
+            "2 folders"
+        );
+        assert_eq!(
+            model.count_label(&state(KindFilter::All, "red", name)),
+            "1 file",
+            "singular at one"
+        );
+
+        let mut favorites = library();
+        favorites.page = Page::Favorites;
+        assert_eq!(
+            favorites.count_label(&state(KindFilter::All, "", name)),
+            "1 folder · 1 file"
+        );
+
+        assert_eq!(
+            ProjectsModel::default().count_label(&ProjectsState::default()),
+            "0 files",
+            "nothing is a file count"
+        );
+    }
+
+    #[test]
+    fn the_empty_state_says_why_the_page_is_empty() {
+        let name = Sort::by(SortKey::Name);
+        let empty = ProjectsModel::default();
+
+        let all = empty
+            .empty_state(&state(KindFilter::All, "", name))
+            .unwrap();
+        assert_eq!(all.title, "No projects yet");
+        assert!(!all.filtered, "no filter hid anything");
+
+        let mut model = ProjectsModel::default();
+        model.page = Page::Folders;
+        assert_eq!(
+            model
+                .empty_state(&state(KindFilter::All, "", name))
+                .unwrap()
+                .title,
+            "No folders yet"
+        );
+        model.page = Page::Favorites;
+        assert_eq!(
+            model
+                .empty_state(&state(KindFilter::All, "", name))
+                .unwrap()
+                .title,
+            "No favorites yet"
+        );
+        model.page = Page::Folder("work".to_owned());
+        assert_eq!(
+            model
+                .empty_state(&state(KindFilter::All, "", name))
+                .unwrap()
+                .title,
+            "This folder is empty"
+        );
+
+        let hidden = empty
+            .empty_state(&state(KindFilter::Board, "", name))
+            .unwrap();
+        assert_eq!(hidden.title, "Nothing here matches");
+        assert!(hidden.filtered, "the Type filter hid everything");
+        let searched = library()
+            .empty_state(&state(KindFilter::All, "zzz", name))
+            .unwrap();
+        assert!(searched.filtered, "the filter text hid everything");
+        assert!(
+            library()
+                .empty_state(&state(KindFilter::All, "", name))
+                .is_none(),
+            "a page with something to show has no empty state"
+        );
+    }
+
+    #[test]
+    fn pages_have_titles_and_folders_their_count() {
+        let model = library();
+        assert_eq!(model.page_title(&Page::All), "All projects");
+        assert_eq!(model.page_title(&Page::Folders), "All folders");
+        assert_eq!(model.page_title(&Page::Favorites), "Favorites");
+        assert_eq!(model.page_title(&Page::Folder("work".to_owned())), "Work");
+        assert_eq!(
+            model.page_title(&Page::Folder("gone".to_owned())),
+            "",
+            "a folder that is gone has no name"
+        );
+
+        assert_eq!(model.folder_detail("work"), "1 file");
+        assert_eq!(model.folder_detail("alpha"), "1 file");
+        assert_eq!(model.folder_detail("gone"), "0 files");
+
+        let mut two = library();
+        two.files.push(FileEntry::new(
+            "/p/green.spool",
+            Some("work".to_owned()),
+            None,
+        ));
+        assert_eq!(two.folder_detail("work"), "2 files");
+    }
+
+    #[test]
+    fn a_card_is_its_16_by_9_picture_plus_a_fixed_footer() {
+        let footer = card_heights(100.0).1 - card_heights(100.0).0;
+        for width in [260.0, 320.0, 517.0] {
+            let (picture, card) = card_heights(width);
+            assert_eq!(picture, (width * 9.0 / 16.0).round(), "16:9 at {width}");
+            assert_eq!(
+                card - picture,
+                footer,
+                "the footer does not depend on width"
+            );
+            assert!(picture < card);
+        }
+        assert_eq!(footer, card_heights(999.0).1 - card_heights(999.0).0);
+    }
+
+    #[test]
+    fn item_keys_lay_folders_before_files_in_drawing_order() {
+        let mut favorites = library();
+        favorites.page = Page::Favorites;
+        let visible = favorites.visible(&state(KindFilter::All, "", Sort::by(SortKey::Name)));
+        let keys = item_keys(&visible);
+        assert_eq!(
+            keys,
+            vec![
+                Item::Folder("work".to_owned()),
+                Item::File("/p/blue.spool".to_owned())
+            ]
+        );
+        assert_eq!(keys[0].key(), "folder:work");
+        assert_eq!(keys[1].key(), "file:/p/blue.spool");
+
+        let model = library();
+        let files = model.visible(&state(KindFilter::All, "", Sort::by(SortKey::Name)));
+        let keys = item_keys(&files);
+        assert!(keys.iter().all(|item| matches!(item, Item::File(_))));
+        assert_eq!(keys[0].key(), "file:/p/blue.spool");
+    }
+
+    /// What the host was asked to do, for the dialog test.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    enum Call {
+        Create(String, Vec<String>),
+        Rename(String, String),
+        Delete(String),
+        Forget(Vec<String>),
+    }
+
+    /// A surface that owns a library and records the dialog's decisions.
+    struct Host {
+        model: ProjectsModel,
+        state: Rc<RefCell<ProjectsState>>,
+        calls: Vec<Call>,
+    }
+
+    impl ProjectsHost for Host {
+        fn open_project(&mut self, _path: &str, _cx: &mut Context<Self>) {}
+        fn show_page(&mut self, _page: Page, _cx: &mut Context<Self>) {}
+        fn set_projects_sort(&mut self, _sort: Sort, _cx: &mut Context<Self>) {}
+        fn set_projects_view(&mut self, _view: View, _cx: &mut Context<Self>) {}
+        fn favorite(&mut self, _favorite: Favorite, _change: Toggle, _cx: &mut Context<Self>) {}
+        fn move_files(
+            &mut self,
+            _paths: &[String],
+            _folder: Option<&str>,
+            _cx: &mut Context<Self>,
+        ) {
+        }
+        fn create_folder(&mut self, name: &str, files: &[String], _cx: &mut Context<Self>) {
+            self.calls
+                .push(Call::Create(name.to_owned(), files.to_vec()));
+        }
+        fn rename_folder(&mut self, id: &str, name: &str, _cx: &mut Context<Self>) {
+            self.calls
+                .push(Call::Rename(id.to_owned(), name.to_owned()));
+        }
+        fn delete_folder(&mut self, id: &str, _cx: &mut Context<Self>) {
+            self.calls.push(Call::Delete(id.to_owned()));
+        }
+        fn remove_files(&mut self, paths: &[String], _cx: &mut Context<Self>) {
+            self.calls.push(Call::Forget(paths.to_vec()));
+        }
+        fn add_file(&mut self, _folder: Option<&str>, _cx: &mut Context<Self>) {}
+        fn locate_file(&mut self, _path: &str, _cx: &mut Context<Self>) {}
+    }
+
+    impl Render for Host {
+        fn render(
+            &mut self,
+            _window: &mut gpui::Window,
+            cx: &mut Context<Self>,
+        ) -> impl IntoElement {
+            section(&self.model, &self.state, 0, cx)
+        }
+    }
+
+    /// Draw the section in a window of its own and settle.
+    fn draw(root: &Entity<Host>, window: &mut VisualTestContext) {
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(900.0), px(900.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+    }
+
+    /// Click an element the section draws, then draw what the click changed.
+    fn click(root: &Entity<Host>, window: &mut VisualTestContext, selector: &'static str) {
+        let at = window
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("the section draws {selector}"))
+            .center();
+        window.simulate_click(at, gpui::Modifiers::none());
+        window.run_until_parked();
+        draw(root, window);
+    }
+
+    fn host<R>(
+        root: &Entity<Host>,
+        window: &mut VisualTestContext,
+        read: impl FnOnce(&Host) -> R,
+    ) -> R {
+        window.update(|_, cx| read(root.read(cx)))
+    }
+
+    /// Open a window with `dialog` in front and press its primary button.
+    fn confirm(cx: &mut TestAppContext, dialog: Dialog) -> Call {
+        let state = Rc::new(RefCell::new(ProjectsState::default()));
+        state.borrow_mut().dialog = Some(dialog);
+        let (root, window) = cx.add_window_view(|_, _| Host {
+            model: library(),
+            state,
+            calls: Vec::new(),
+        });
+        draw(&root, window);
+        click(&root, window, "home-projects-dialog-go");
+        let calls = host(&root, window, |host| host.calls.clone());
+        assert_eq!(calls.len(), 1, "the primary button dispatches once");
+        calls.into_iter().next().unwrap_or_else(|| unreachable!())
+    }
+
+    #[gpui::test]
+    fn a_dialogs_primary_button_dispatches_to_the_host(cx: &mut TestAppContext) {
+        assert_eq!(
+            confirm(
+                cx,
+                Dialog::NewFolder {
+                    name: "Client".to_owned(),
+                    files: vec!["/p/blue.spool".to_owned()],
+                }
+            ),
+            Call::Create("Client".to_owned(), vec!["/p/blue.spool".to_owned()])
+        );
+        assert_eq!(
+            confirm(
+                cx,
+                Dialog::Rename {
+                    id: "work".to_owned(),
+                    name: "Studio".to_owned(),
+                }
+            ),
+            Call::Rename("work".to_owned(), "Studio".to_owned())
+        );
+        assert_eq!(
+            confirm(
+                cx,
+                Dialog::Delete {
+                    id: "work".to_owned(),
+                }
+            ),
+            Call::Delete("work".to_owned())
+        );
+        assert_eq!(
+            confirm(
+                cx,
+                Dialog::Forget {
+                    paths: vec!["/p/blue.spool".to_owned()],
+                }
+            ),
+            Call::Forget(vec!["/p/blue.spool".to_owned()])
+        );
+    }
+
+    #[gpui::test]
+    fn a_dialog_with_no_name_does_not_dispatch(cx: &mut TestAppContext) {
+        let state = Rc::new(RefCell::new(ProjectsState::default()));
+        state.borrow_mut().dialog = Some(Dialog::NewFolder {
+            name: "   ".to_owned(),
+            files: Vec::new(),
+        });
+        let (root, window) = cx.add_window_view(|_, _| Host {
+            model: library(),
+            state,
+            calls: Vec::new(),
+        });
+        draw(&root, window);
+        click(&root, window, "home-projects-dialog-go");
+        assert!(host(&root, window, |host| host.calls.clone()).is_empty());
+    }
+}
