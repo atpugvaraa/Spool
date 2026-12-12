@@ -1632,6 +1632,8 @@ pub struct EngineCanvas {
     guide_state: Rc<RefCell<guides::GuideState>>,
     /// What the selection-handles layer remembers between frames.
     handle_state: Rc<RefCell<handles::HandleState>>,
+    /// What the measurement overlay remembers between frames.
+    measure_state: Rc<RefCell<measure::MeasureState>>,
     /// When the entity was made, for the caret's blink.
     born: Instant,
 }
@@ -1667,6 +1669,7 @@ impl EngineCanvas {
             viewport: Viewport::empty(),
             guide_state: Rc::new(RefCell::new(guides::GuideState::default())),
             handle_state: Rc::new(RefCell::new(handles::HandleState::default())),
+            measure_state: Rc::new(RefCell::new(measure::MeasureState::default())),
             born: Instant::now(),
         }
     }
@@ -2971,7 +2974,6 @@ impl EngineCanvas {
             return;
         }
         let pal = self.palette;
-        let zoom = s.view.zoom;
         let col = if s
             .selection
             .iter()
@@ -4114,6 +4116,15 @@ impl Render for EngineCanvas {
                     self.session.clone(),
                     self.focus.clone(),
                     self.handle_state.clone(),
+                )
+                .element(),
+            )
+            // The measurement overlay: distances while a drag measures, with
+            // labels kept clear of one another. Read-only.
+            .child(
+                measure::MeasureLayer::with_state(
+                    self.session.clone(),
+                    self.measure_state.clone(),
                 )
                 .element(),
             )

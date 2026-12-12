@@ -35,8 +35,6 @@
 //! draws that pill inside `transform_box`, which returns nothing today, so the
 //! canvas has no pill bounds to hand over yet: it passes `None` until
 //! `transform_box` returns them.
-#![allow(dead_code)] // Until canvas.rs mounts the layer: nothing outside the tests calls it yet.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -458,13 +456,19 @@ pub struct MeasureLayer {
 impl MeasureLayer {
     /// A layer over the canvas, keeping the labels clear of `avoid`.
     pub fn new(session: Rc<RefCell<Session>>, avoid: Option<Bounds<Pixels>>) -> Self {
-        Self {
+        Self::with_state(
             session,
-            state: Rc::new(RefCell::new(MeasureState {
+            Rc::new(RefCell::new(MeasureState {
                 viewport: Viewport::empty(),
                 avoid,
             })),
-        }
+        )
+    }
+
+    /// A layer over the canvas with a state the canvas already owns, so the
+    /// `avoid` label can be updated between frames.
+    pub fn with_state(session: Rc<RefCell<Session>>, state: Rc<RefCell<MeasureState>>) -> Self {
+        Self { session, state }
     }
 
     /// The layer's state, for a canvas that owns it.
