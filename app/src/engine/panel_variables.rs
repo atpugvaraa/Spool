@@ -87,6 +87,7 @@ use gpui::{div, prelude::*, px, rgb, rgba, AnyElement, Context, Div, SharedStrin
 use serde_json::{json, Value};
 
 use crate::inspector::draft::{KeyOutcome, TextDraft};
+use crate::inspector::fold::Fold;
 use crate::theme;
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -153,115 +154,6 @@ pub const VARIABLE_TYPES: [VariableType; 4] = [
     VariableType::String,
     VariableType::Boolean,
 ];
-
-// ═══════════════════════════════════════════════════════════════════════════
-// The three states
-// ═══════════════════════════════════════════════════════════════════════════
-
-/// One property's state across a selection.
-///
-/// Three states, never two: a value every selected layer agrees on, agreement
-/// that nobody set it, and the absence of agreement. The Inspector's own
-/// properties have the same three, and the same words, so "Mixed" means one
-/// thing in the panel.
-///
-/// Named `VariableState` and not `VariableValue`, because the engine's own
-/// [`VariableValue`] is the value a variable holds, and the two are different
-/// things.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum VariableState<T> {
-    /// Every selected layer has this value, and they agree on it.
-    Set(T),
-    /// No selected layer has this value.
-    #[default]
-    Unset,
-    /// The selected layers disagree.
-    Mixed,
-}
-
-impl<T: PartialEq> VariableState<T> {
-    /// Fold a selection's readings into the one state that is honest for all
-    /// of them.
-    ///
-    /// `None` for a layer means "this property is not set on that layer",
-    /// which is an answer rather than missing data — so the fold is over
-    /// `Option<T>` and never has to invent a default.
-    pub fn across(readings: impl IntoIterator<Item = Option<T>>) -> Self {
-        let mut readings = readings.into_iter();
-        // An empty selection has no reading at all. `Unset` is the honest
-        // answer: nothing is set, and nothing claims to be.
-        let Some(first) = readings.next() else {
-            return Self::Unset;
-        };
-        readings.fold(Self::from(first), |state, next| {
-            let next = Self::from(next);
-            match (state, next) {
-                // A disagreement can only ever widen. Once two layers differ,
-                // no later agreement can make the selection uniform again.
-                (Self::Mixed, _) | (_, Self::Mixed) => Self::Mixed,
-                (state, next) if state == next => state,
-                _ => Self::Mixed,
-            }
-        })
-    }
-
-    fn from(reading: Option<T>) -> Self {
-        match reading {
-            Some(value) => Self::Set(value),
-            None => Self::Unset,
-        }
-    }
-
-    /// The value, when the selection agrees on one.
-    pub fn value(&self) -> Option<&T> {
-        match self {
-            Self::Set(value) => Some(value),
-            _ => None,
-        }
-    }
-
-    /// Whether the selection disagrees about this property.
-    pub fn is_mixed(&self) -> bool {
-        matches!(self, Self::Mixed)
-    }
-
-    /// Whether no selected layer has this property set.
-    pub fn is_unset(&self) -> bool {
-        matches!(self, Self::Unset)
-    }
-
-    /// The word the panel shows for a state that is not a value.
-    ///
-    /// Empty for a value: the value says its own name.
-    pub fn word(&self) -> &'static str {
-        match self {
-            Self::Set(_) => "",
-            Self::Unset => NOT_SET,
-            Self::Mixed => MIXED,
-        }
-    }
-}
-
-impl<T: Clone + PartialEq> VariableState<T> {
-    /// Fold readings that are all present.
-    ///
-    /// A layer that follows its parent for a mode has a reading — "Auto" — and
-    /// that reading is an answer, not a missing one. So this fold is over
-    /// values, and an empty selection is the only thing that is `Unset`.
-    pub fn across_present(readings: impl IntoIterator<Item = T>) -> Self {
-        let mut readings = readings.into_iter();
-        let Some(first) = readings.next() else {
-            return Self::Unset;
-        };
-        let state = Self::Set(first.clone());
-        for next in readings {
-            if next != first {
-                return Self::Mixed;
-            }
-        }
-        state
-    }
-}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // The model
@@ -419,7 +311,7 @@ pub struct BoundVariable {
     /// The engine's own field name: "fills/0/color", "width".
     pub field: String,
     /// The variable bound to it, across the selection.
-    pub value: VariableState<String>,
+    pub value: Fold<String>,
 }
 
 /// The mode one collection is set to on the selection.
@@ -428,7 +320,7 @@ pub struct CollectionMode {
     /// The collection's id.
     pub collection: String,
     /// The mode the selection is in, across the selection.
-    pub value: VariableState<ModeChoice>,
+    pub value: Fold<ModeChoice>,
 }
 
 /// One field a variable can be bound to.
@@ -708,7 +600,7 @@ fn read_bindings(nodes: &[&Node]) -> Vec<BoundVariable> {
         .into_iter()
         .map(|field| BoundVariable {
             field: field.to_owned(),
-            value: VariableState::across(nodes.iter().map(|node| node.bound.get(field).cloned())),
+            value: Fold::from_iter(nodes.iter().map(|node| node.bound.get(field).cloned())),
         })
         .collect()
 }
@@ -719,7 +611,7 @@ fn read_modes(collections: &[VariableCollection], nodes: &[&Node]) -> Vec<Collec
         .iter()
         .map(|collection| CollectionMode {
             collection: collection.id.clone(),
-            value: VariableState::across_present(nodes.iter().map(|node| {
+            value: Fold::from_values(nodes.iter().map(|node| {
                 node.var_modes
                     .get(&collection.id)
                     .map(|mode| ModeChoice::Mode(mode.clone()))
@@ -3188,12 +3080,12 @@ fn binding_row<T: VariablesHost>(
     cx: &mut Context<T>,
 ) -> AnyElement {
     let shown = match &binding.value {
-        VariableState::Set(id) => model
+        Fold::One(id) => model
             .variable(id)
             .map(|variable| variable.name.clone())
             .unwrap_or_else(|| MISSING_VARIABLE.to_owned()),
-        VariableState::Unset => NOT_SET.to_owned(),
-        VariableState::Mixed => MIXED.to_owned(),
+        Fold::Unset => NOT_SET.to_owned(),
+        Fold::Mixed => MIXED.to_owned(),
     };
     let mut row = div()
         .id(SharedString::from(format!(
@@ -3228,7 +3120,7 @@ fn binding_row<T: VariablesHost>(
             .child(shown),
     );
     // The way to unbind the field.
-    if let VariableState::Set(id) = &binding.value {
+    if let Fold::One(id) = &binding.value {
         let ids = model.ids.clone();
         let field = binding.field.clone();
         let variable = id.clone();
@@ -3284,9 +3176,9 @@ fn collection_mode_row<T: VariablesHost>(
         .map(|collection| collection.name.clone())
         .unwrap_or_else(|| mode.collection.clone());
     let shown = match &mode.value {
-        VariableState::Set(choice) => choice.label(model),
-        VariableState::Unset => NOT_SET.to_owned(),
-        VariableState::Mixed => MIXED.to_owned(),
+        Fold::One(choice) => choice.label(model),
+        Fold::Unset => NOT_SET.to_owned(),
+        Fold::Mixed => MIXED.to_owned(),
     };
     let mut row = div()
         .id(SharedString::from(format!(
@@ -3857,7 +3749,7 @@ mod tests {
         assert_eq!(model.modes.len(), 1);
         assert_eq!(
             model.collection_mode("c1").map(|mode| &mode.value),
-            Some(&VariableState::Set(ModeChoice::Auto)),
+            Some(&Fold::One(ModeChoice::Auto)),
             "a layer with no explicit mode follows its parent"
         );
     }
@@ -3875,7 +3767,7 @@ mod tests {
         assert_eq!(model.bindings[0].field, "fills/0/color");
         assert_eq!(
             model.bindings[0].value,
-            VariableState::Set("v1".to_owned()),
+            Fold::One("v1".to_owned()),
             "the layer binds the variable it carries"
         );
         // The bound variable is the engine's own, so the panel can name it.
@@ -3914,10 +3806,10 @@ mod tests {
         let model = VariablesModel::read(&doc, &[first, second]);
         assert_eq!(
             model.bindings[0].value,
-            VariableState::Mixed,
+            Fold::Mixed,
             "one layer binds a variable and the other binds nothing"
         );
-        assert_eq!(model.bindings[0].value.word(), MIXED);
+        assert_eq!(model.bindings[0].value.word().unwrap_or(""), MIXED);
     }
 
     #[test]
@@ -3959,7 +3851,7 @@ mod tests {
             .insert("fills/0/color".to_owned(), "v2".to_owned());
 
         let model = VariablesModel::read(&doc, &[first, second]);
-        assert_eq!(model.bindings[0].value, VariableState::Mixed);
+        assert_eq!(model.bindings[0].value, Fold::Mixed);
     }
 
     #[test]
@@ -3972,7 +3864,7 @@ mod tests {
         let model = VariablesModel::read(&doc, &[id]);
         assert_eq!(
             model.collection_mode("c1").map(|mode| &mode.value),
-            Some(&VariableState::Set(ModeChoice::Mode("c1/mode2".to_owned())))
+            Some(&Fold::One(ModeChoice::Mode("c1/mode2".to_owned())))
         );
     }
 
