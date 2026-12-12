@@ -2930,4 +2930,164 @@ mod inspector_tests {
         assert_eq!(AnimProperty::GradientStopPosition(3).stop(), Some(3));
         assert_eq!(AnimProperty::Position.stop(), None);
     }
+
+    // --- the timeline drawing ----------------------------------------------
+
+    mod drawing {
+        use gpui::{
+            div, point, px, size, Context, IntoElement, ParentElement, Render, Styled,
+            TestAppContext,
+        };
+
+        use super::super::{
+            keyframe_x, lane_center, lane_top, playhead_x, ruler_ticks, tick_step, Keyframe,
+            Playback, Tick, TimeAxis, TimelineRow, TimelineScene, TimelineView, Track, LABEL_W,
+            ROW_H, RULER_H,
+        };
+
+        #[test]
+        fn the_ruler_steps_in_round_spacings() {
+            let axis = TimeAxis::new(0.0, 1.0);
+            assert_eq!(tick_step(&axis), 100, "56 pt apart at 1 pt/ms");
+            assert_eq!(tick_step(&axis.with_zoom(10.0)), 10, "5.6 pt apart");
+            assert_eq!(tick_step(&TimeAxis::new(0.0, 0.01)), 10000, "5600 pt apart");
+        }
+
+        #[test]
+        fn the_ruler_marks_major_and_minor_ticks() {
+            let axis = TimeAxis::new(0.0, 1.0);
+            let ticks = ruler_ticks(&axis, 1000, 0.0, 1000.0);
+            assert_eq!(
+                ticks[0],
+                Tick {
+                    time_ms: 0,
+                    x: 0.0,
+                    major: true,
+                },
+                "the first tick is time zero"
+            );
+            assert_eq!(
+                ticks[1],
+                Tick {
+                    time_ms: 20,
+                    x: 20.0,
+                    major: false,
+                },
+                "a minor every 20 ms"
+            );
+            assert_eq!(
+                ticks[5],
+                Tick {
+                    time_ms: 100,
+                    x: 100.0,
+                    major: true,
+                },
+                "a major every 100 ms"
+            );
+            assert_eq!(ticks.iter().filter(|t| t.major).count(), 11);
+            assert_eq!(
+                ruler_ticks(&axis, 1000, 95.0, 105.0),
+                [Tick {
+                    time_ms: 100,
+                    x: 100.0,
+                    major: true,
+                }],
+                "only the ticks inside the window"
+            );
+        }
+
+        #[test]
+        fn a_keyframe_sits_at_its_time_on_the_axis() {
+            let axis = TimeAxis::new(100.0, 2.0);
+            assert_eq!(keyframe_x(&axis, &Keyframe::new(250, 0.5)), 600.0);
+            let mut scrolled = axis;
+            scrolled.scroll_by(50.0);
+            assert_eq!(
+                keyframe_x(&scrolled, &Keyframe::new(250, 0.5)),
+                550.0,
+                "scrolling moves the diamond with the axis"
+            );
+        }
+
+        #[test]
+        fn the_playhead_sits_at_its_time_on_the_axis() {
+            let axis = TimeAxis::new(20.0, 1.0).with_zoom(2.0);
+            let mut playback = Playback::new(1000);
+            playback.seek(300.0);
+            assert_eq!(playhead_x(&axis, &playback), 620.0);
+            playback.seek(5000.0);
+            assert_eq!(
+                playhead_x(&axis, &playback),
+                2020.0,
+                "the playhead stays inside the duration"
+            );
+        }
+
+        #[test]
+        fn lanes_stack_a_row_at_a_time_under_the_ruler() {
+            assert_eq!(lane_top(0), RULER_H);
+            assert_eq!(lane_center(0), RULER_H + ROW_H / 2.0);
+            assert_eq!(lane_top(2) - lane_top(1), ROW_H);
+            let scene = TimelineScene::fitted(
+                vec![
+                    TimelineRow::new("Position", Track::new()),
+                    TimelineRow::new("Opacity", Track::new()),
+                ],
+                Playback::new(2000),
+                640.0,
+            );
+            assert_eq!(
+                scene.axis.origin_x(),
+                LABEL_W,
+                "time zero starts after the labels"
+            );
+            assert_eq!(scene.axis.pt_per_ms(), (640.0 - LABEL_W) / 2000.0);
+            assert_eq!(scene.height(), RULER_H + 2.0 * ROW_H);
+        }
+
+        /// The timeline in a window of its own.
+        struct TimelineTestView {
+            scene: TimelineScene,
+        }
+
+        impl Render for TimelineTestView {
+            fn render(
+                &mut self,
+                _window: &mut gpui::Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                div()
+                    .w(px(600.0))
+                    .h(px(200.0))
+                    .child(TimelineView::of(self.scene.clone()).element())
+            }
+        }
+
+        #[gpui::test]
+        fn the_timeline_is_drawn_in_the_window(cx: &mut TestAppContext) {
+            let scene = TimelineScene::fitted(
+                vec![TimelineRow::new(
+                    "Opacity",
+                    Track::from_keys([Keyframe::new(0, 0.0), Keyframe::new(500, 1.0)]),
+                )],
+                Playback::new(1000),
+                600.0,
+            );
+            let (view, window) = cx.add_window_view(move |_, _cx| TimelineTestView { scene });
+            window.draw(
+                point(px(0.0), px(0.0)),
+                size(px(600.0), px(200.0)),
+                |_, _| view.clone().into_any_element(),
+            );
+            window.run_until_parked();
+            let bounds = window
+                .debug_bounds("motion-timeline")
+                .expect("the timeline is laid out");
+            assert_eq!(
+                (f32::from(bounds.size.width), f32::from(bounds.size.height)),
+                (600.0, 200.0),
+                "the timeline fills the window it is drawn in"
+            );
+        }
+    }
 }
