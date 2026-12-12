@@ -11,6 +11,9 @@ use crate::engine::dialog_credits::{
     self as dialog_credits, CreditsHandle, CreditsHost, CreditsState,
 };
 use crate::engine::dialog_find::{self as dialog_find, FindHandle, FindHost, FindState};
+use crate::engine::home::{HomeHost, HomeModel, Section};
+use crate::engine::home_projects::{Favorite, Page, ProjectsHost, Toggle, View};
+use crate::engine::home_recents::{RecentsHost, Sort};
 use crate::engine::panel_shortcuts::ShortcutsState;
 use crate::engine::present::{present_element, Host, Presenter};
 use crate::engine::tabs::{TabCommand, TabsHost, TabsModel, TabsState};
@@ -377,6 +380,8 @@ pub struct AppShell {
     /// document back to these files, so this is the one thing the shell must
     /// still know about the project on disk.
     project_root: Option<PathBuf>,
+    /// The home screen's state, drawn while no project is open.
+    home: HomeModel,
     /// The editor over the figcraft engine. This is the editor: the retired
     /// hand-written runtime is gone, and the engine's document is the only
     /// model of the open project.
@@ -525,8 +530,11 @@ impl AppShell {
                 shell.engine_canvas.update(cx, |_, cx| cx.notify());
             }),
         ];
+        let mut home = HomeModel::new();
+        home.now = now_seconds() as u64;
         Self {
             project_root: root,
+            home,
             engine_canvas,
             engine_layers,
             inspector,
@@ -802,6 +810,25 @@ impl AppShell {
         if let Some(engine) = engine {
             self.load_engine_document(engine.document, cx);
         }
+    }
+
+    /// Open the project at `path` through the one path a project reaches the
+    /// editor by.
+    ///
+    /// The home screen names a path it found on disk; this turns it into the
+    /// same [`ProjectRequest`] a command-line launch builds, so there is still
+    /// exactly one way a project is loaded.
+    fn open_path(&mut self, path: &str, cx: &mut Context<Self>) {
+        let request = ProjectRequest::Project(PathBuf::from(path));
+        let (message, engine, root) = load_requested_project(Some(&request));
+        self.project_root = root;
+        if let Some(message) = message {
+            self.save_status = Some((message, true));
+        }
+        if let Some(engine) = engine {
+            self.load_engine_document(engine.document, cx);
+        }
+        cx.notify();
     }
 
     /// Put a freshly opened document into the session both engine panels share.
@@ -1917,6 +1944,100 @@ impl TabsHost for AppShell {
     fn run_tab_command(&mut self, command: TabCommand, cx: &mut Context<Self>) {
         self.run_engine_command(command.id, command.params, cx);
     }
+}
+
+impl HomeHost for AppShell {
+    /// Open the shell's own New Project prompt, the one surface there is.
+    fn new_project(&mut self, cx: &mut Context<Self>) {
+        if self.new_project.is_none() {
+            self.new_project = Some(NewProjectPrompt::opening());
+        }
+        cx.notify();
+    }
+
+    /// Show a sidebar section, or a folder's page.
+    fn show_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        self.home.show_section(section);
+        cx.notify();
+    }
+
+    /// Store the search text and route it to both sections.
+    fn search(&mut self, query: &str, cx: &mut Context<Self>) {
+        self.home.set_query(query);
+        cx.notify();
+    }
+
+    /// No preferences surface exists in the shell yet, so there is nothing to
+    /// open.
+    fn preferences(&mut self, _cx: &mut Context<Self>) {}
+}
+
+impl RecentsHost for AppShell {
+    /// Open a recent file through the shell's project path.
+    fn open_recent(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.open_path(path, cx);
+    }
+
+    /// Order the recent files by `sort` from now on.
+    fn set_recents_sort(&mut self, sort: Sort, cx: &mut Context<Self>) {
+        self.home.recents.sort = sort;
+        cx.notify();
+    }
+}
+
+impl ProjectsHost for AppShell {
+    /// Open a library file through the shell's project path.
+    fn open_project(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.open_path(path, cx);
+    }
+
+    /// Show a library page: the section it belongs to, or the folder's page.
+    fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        match page {
+            Page::All => self.home.show_section(Section::Projects),
+            Page::Folders => self.home.show_section(Section::Folders),
+            Page::Favorites => self.home.show_section(Section::Favorites),
+            Page::Folder(id) => self.home.show_folder(&id),
+        }
+        cx.notify();
+    }
+
+    /// Order the library by `sort` from now on.
+    fn set_projects_sort(&mut self, sort: Sort, cx: &mut Context<Self>) {
+        self.home.projects_state.borrow_mut().sort = sort;
+        cx.notify();
+    }
+
+    /// Show the library as cards or a table from now on.
+    fn set_projects_view(&mut self, view: View, cx: &mut Context<Self>) {
+        self.home.projects_state.borrow_mut().view = view;
+        cx.notify();
+    }
+
+    /// No favorites store exists behind the library yet, so there is nothing to
+    /// record.
+    fn favorite(&mut self, _favorite: Favorite, _change: Toggle, _cx: &mut Context<Self>) {}
+
+    /// The shell owns no library to move files in yet.
+    fn move_files(&mut self, _paths: &[String], _folder: Option<&str>, _cx: &mut Context<Self>) {}
+
+    /// The shell owns no library to create folders in yet.
+    fn create_folder(&mut self, _name: &str, _files: &[String], _cx: &mut Context<Self>) {}
+
+    /// The shell owns no library to rename folders in yet.
+    fn rename_folder(&mut self, _id: &str, _name: &str, _cx: &mut Context<Self>) {}
+
+    /// The shell owns no library to delete folders from yet.
+    fn delete_folder(&mut self, _id: &str, _cx: &mut Context<Self>) {}
+
+    /// The shell owns no library to remove files from yet.
+    fn remove_files(&mut self, _paths: &[String], _cx: &mut Context<Self>) {}
+
+    /// No file picker exists in the shell yet.
+    fn add_file(&mut self, _folder: Option<&str>, _cx: &mut Context<Self>) {}
+
+    /// No file picker exists in the shell yet.
+    fn locate_file(&mut self, _path: &str, _cx: &mut Context<Self>) {}
 }
 
 /// The toolbar's window onto the shell's engine.
