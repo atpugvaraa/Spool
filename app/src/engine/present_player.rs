@@ -591,3 +591,371 @@ mod tests {
         assert!(player.anim.is_none());
     }
 }
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use figcraft_doc::proto::PrototypeSettings;
+use figcraft_doc::NodeKind;
+use figcraft_geom::Vec2;
+use gpui::{
+    canvas, div, point, px, size, Bounds, Corners, FocusHandle, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Pixels, Point as GPoint, Styled, Window,
+};
+
+use super::present_chrome::{BarState, ChromeAction, PresentBars};
+use super::present_layout::{Chrome, PresentInput, PresentLayout, PresentView};
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+
+/// The height of the presenter's top bar, which the prototype is laid out below.
+///
+/// [`PresentBars`] draws the bar this tall; its constant is private to
+/// `present_chrome`, so it is repeated here. Keep the two in step.
+const TOP_BAR_H: f32 = 40.0;
+
+// ---------------------------------------------------------------------------
+// The layer
+// ---------------------------------------------------------------------------
+
+/// The present player's drawing layer: the prototype on its device, the bars over it, and the
+/// input the presentation takes.
+///
+/// A plain element rather than an entity, like the canvas layers: the presenter mounts it, it
+/// paints what it is given, and it reports what input asked for through its callbacks. The
+/// player is shared (`Rc<RefCell<PresentPlayer>>`) rather than copied: the picture is
+/// rasterised from the player's laid-out document, which is too big to clone every frame, and
+/// the presenter keeps running the model on the same player.
+pub struct PresentPlayerLayer {
+    /// The player whose screen is drawn.
+    player: Rc<RefCell<PresentPlayer>>,
+    /// The focus the presentation takes, so keys reach the prototype.
+    focus: FocusHandle,
+    /// How the prototype is sized in the window.
+    view: PresentView,
+    /// How far the view is panned into what overflows the window.
+    pan: Vec2,
+    /// What the bars know at this frame.
+    bars: BarState,
+    /// What a bar control asked for.
+    on_chrome: Rc<dyn Fn(ChromeAction)>,
+    /// What a key press was, in the prototype's key names (`ArrowRight`, `Space`, `K`).
+    on_key: Rc<dyn Fn(&str)>,
+}
+
+impl PresentPlayerLayer {
+    /// A layer drawing `player`'s screen with `bars` over it, taking keys on `focus`.
+    pub fn new(player: Rc<RefCell<PresentPlayer>>, focus: FocusHandle, bars: BarState) -> Self {
+        Self {
+            player,
+            focus,
+            view: PresentView::default(),
+            pan: Vec2::ZERO,
+            bars,
+            on_chrome: Rc::new(|_| ()),
+            on_key: Rc::new(|_| ()),
+        }
+    }
+
+    /// Sets how the prototype is sized.
+    pub fn view(mut self, view: PresentView) -> Self {
+        self.view = view;
+        self
+    }
+
+    /// Sets how far the view is panned into what overflows the window.
+    pub fn pan(mut self, pan: Vec2) -> Self {
+        self.pan = pan;
+        self
+    }
+
+    /// Sets what a bar control asks for.
+    pub fn on_chrome(mut self, sink: impl Fn(ChromeAction) + 'static) -> Self {
+        self.on_chrome = Rc::new(sink);
+        self
+    }
+
+    /// Sets what a key press is reported to, in the prototype's key names.
+    ///
+    /// The presenter maps it back onto the player with its own clock
+    /// ([`PresentPlayer::key`]); the layer only translates GPUI's key names.
+    pub fn on_key(mut self, sink: impl Fn(&str) + 'static) -> Self {
+        self.on_key = Rc::new(sink);
+        self
+    }
+
+    /// The layer's element: the prototype, then the bars over it.
+    pub fn element(self) -> impl IntoElement {
+        let Self {
+            player,
+            focus,
+            view,
+            pan,
+            bars,
+            on_chrome,
+            on_key,
+        } = self;
+        let top = if bars.bars_visible() { TOP_BAR_H } else { 0.0 };
+        let chrome = PresentBars::new(bars).element(move |action| on_chrome(action));
+        let paint_player = Rc::clone(&player);
+        let click_focus = focus.clone();
+        div()
+            .id("present-player")
+            .debug_selector(|| "present-player".to_owned())
+            .absolute()
+            .size_full()
+            .track_focus(&focus)
+            .on_key_down(move |event, _window, _cx| {
+                if let Some(key) = prototype_key(&event.keystroke.key) {
+                    on_key(&key);
+                }
+            })
+            .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
+                click_focus.focus(window, cx);
+            })
+            .child(
+                canvas(
+                    |bounds, _window, _app| bounds,
+                    move |bounds, _prepainted, window, _app| {
+                        paint(&paint_player, view, pan, top, bounds, window);
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+            .child(chrome)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+/// Draw one frame of the player: the device's body, the picture and the glass.
+fn paint(
+    player: &Rc<RefCell<PresentPlayer>>,
+    view: PresentView,
+    pan: Vec2,
+    top: f32,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+) {
+    let Ok(player) = player.try_borrow() else {
+        return;
+    };
+    let Some(doc) = player.doc() else { return };
+    let frame = player.current;
+    let Some(frame_bounds) = doc.world_bounds(frame) else {
+        return;
+    };
+    let settings = page_settings(doc, frame);
+    let area = Rect::new(
+        0.0,
+        f64::from(top),
+        f64::from(bounds.size.width),
+        f64::from(bounds.size.height),
+    );
+    let layout = PresentLayout::of(&PresentInput {
+        frame: frame_bounds,
+        area,
+        settings: &settings,
+        view,
+        chrome: Chrome::FULL,
+        pan,
+        ppp: f64::from(window.scale_factor()),
+    });
+    let origin = point(f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+    layout.paint_body(origin, window);
+    if let Some(pixmap) =
+        figcraft_render::render_node_at(doc, frame, layout.scale, figcraft_render::Live::default())
+    {
+        if let Some(image) = crate::canvas_render::to_render_image(&pixmap) {
+            // The picture starts at the export bounds' top-left, which effects can push past
+            // the frame's own box; placing those bounds keeps the pixels on the frame.
+            let picture = figcraft_render::export_bounds(doc, frame).unwrap_or(frame_bounds);
+            let image_bounds = quad(layout.place.rect(picture), origin);
+            let clip = quad(layout.clip, origin);
+            let _ = window.paint_image(clip, image_bounds, Corners::all(px(0.0)), image, 0, false);
+        }
+    }
+    layout.paint_glass(origin, window);
+}
+
+/// `r` in window coordinates, offset by the canvas's origin.
+fn quad(r: Rect, origin: GPoint<f32>) -> Bounds<Pixels> {
+    Bounds::new(
+        point(px(r.x0 as f32 + origin.x), px(r.y0 as f32 + origin.y)),
+        size(px(r.width() as f32), px(r.height() as f32)),
+    )
+}
+
+/// The prototype settings of the page holding `id` (the defaults when there is none).
+fn page_settings(doc: &Document, id: NodeId) -> PrototypeSettings {
+    doc.page_of(id)
+        .and_then(|page| doc.node(page))
+        .and_then(|node| match &node.kind {
+            NodeKind::Page { prototype, .. } => Some(prototype.clone()),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+// ---------------------------------------------------------------------------
+// Keys
+// ---------------------------------------------------------------------------
+
+/// The prototype's name for a GPUI key, when it has one.
+///
+/// GPUI names keys lower-cased (`"right"`, `"space"`, `"k"`); prototype interactions are
+/// authored with figcraft's names (`"ArrowRight"`, `"Space"`, `"K"`). Keys with no prototype
+/// name (modifiers, function keys) are `None`.
+fn prototype_key(key: &str) -> Option<String> {
+    let name = match key {
+        "left" => "ArrowLeft",
+        "right" => "ArrowRight",
+        "up" => "ArrowUp",
+        "down" => "ArrowDown",
+        "home" => "Home",
+        "end" => "End",
+        "pageup" => "PageUp",
+        "pagedown" => "PageDown",
+        "backspace" => "Backspace",
+        "delete" | "del" => "Delete",
+        "enter" | "return" => "Enter",
+        "tab" => "Tab",
+        "escape" | "esc" => "Escape",
+        "space" => "Space",
+        _ => return single_char(key),
+    };
+    Some(name.to_owned())
+}
+
+/// A one-character key's name as figcraft writes it: upper-cased (`"k"` → `"K"`).
+fn single_char(key: &str) -> Option<String> {
+    let mut chars = key.chars();
+    let c = chars.next()?;
+    chars.next().is_none().then(|| c.to_uppercase().to_string())
+}
+
+// ---------------------------------------------------------------------------
+// The layer's tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod layer_tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    use figcraft_doc::NodeKind;
+    use figcraft_engine::Session;
+    use gpui::{point, px, Context, Modifiers, Render, TestAppContext, VisualTestContext, Window};
+
+    use super::*;
+
+    /// A player on a fresh document with one frame, and the bars for it.
+    fn player() -> (Rc<RefCell<PresentPlayer>>, BarState) {
+        let session = Session::new();
+        let mut doc = Document::clone(&session.docs[session.active].doc);
+        let page = doc.first_page().unwrap();
+        let frame = doc
+            .create(page, NodeKind::Frame, "Home", 0.0, 0.0, 400.0, 800.0)
+            .unwrap();
+        let doc = Arc::new(doc);
+        let player = PresentPlayer::new(&doc, frame, 0.0);
+        let bars = BarState::new(&[frame], frame, PrototypeSettings::default());
+        (Rc::new(RefCell::new(player)), bars)
+    }
+
+    /// The layer on its own, in a window.
+    struct LayerView {
+        player: Rc<RefCell<PresentPlayer>>,
+        focus: FocusHandle,
+        bars: BarState,
+        keys: Rc<RefCell<Vec<String>>>,
+    }
+
+    impl Render for LayerView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let keys = Rc::clone(&self.keys);
+            div().w(px(1200.0)).h(px(900.0)).child(
+                PresentPlayerLayer::new(
+                    Rc::clone(&self.player),
+                    self.focus.clone(),
+                    self.bars.clone(),
+                )
+                .on_key(move |key| keys.borrow_mut().push(key.to_owned()))
+                .element(),
+            )
+        }
+    }
+
+    /// The layer drawn in a window of its own, and the keys it reported.
+    fn open_layer(cx: &mut TestAppContext) -> (&mut VisualTestContext, Rc<RefCell<Vec<String>>>) {
+        let (player, bars) = player();
+        let keys = Rc::new(RefCell::new(Vec::new()));
+        let collected = Rc::clone(&keys);
+        let (view, window) = cx.add_window_view(move |_, cx| LayerView {
+            player,
+            focus: cx.focus_handle(),
+            bars,
+            keys,
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(1200.0), px(900.0)),
+            |_, _| view.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        (window, collected)
+    }
+
+    #[gpui::test]
+    fn the_layer_draws_the_prototype_and_its_bars(cx: &mut TestAppContext) {
+        let (window, _keys) = open_layer(cx);
+        let bounds = window
+            .debug_bounds("present-player")
+            .expect("the player is laid out");
+        assert_eq!(
+            (f32::from(bounds.size.width), f32::from(bounds.size.height)),
+            (1200.0, 900.0),
+            "the layer fills the window it is drawn in"
+        );
+        for id in [
+            "present-top-bar",
+            "present-nav-bar",
+            "present-back",
+            "present-next",
+            "present-counter",
+            "present-device",
+            "present-scale",
+        ] {
+            assert!(window.debug_bounds(id).is_some(), "{id} is drawn");
+        }
+    }
+
+    #[gpui::test]
+    fn a_key_press_is_reported_in_the_prototypes_name(cx: &mut TestAppContext) {
+        let (window, keys) = open_layer(cx);
+        let bounds = window
+            .debug_bounds("present-player")
+            .expect("the player is laid out");
+        window.simulate_click(bounds.center(), Modifiers::none());
+        window.run_until_parked();
+        window.simulate_keystrokes("right");
+        window.run_until_parked();
+        assert_eq!(
+            keys.borrow().first().map(String::as_str),
+            Some("ArrowRight")
+        );
+    }
+
+    #[test]
+    fn gpui_keys_map_to_the_prototypes_names() {
+        assert_eq!(prototype_key("right").as_deref(), Some("ArrowRight"));
+        assert_eq!(prototype_key("space").as_deref(), Some("Space"));
+        assert_eq!(prototype_key("k").as_deref(), Some("K"));
+        assert_eq!(prototype_key("shift"), None);
+    }
+}
