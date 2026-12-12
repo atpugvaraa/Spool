@@ -21,7 +21,7 @@
 //!
 //! A property of a *selection* is one of three things: a value every selected
 //! layer agrees on, agreement that nobody set it, or the absence of
-//! agreement. [`ExportValue`] is that fold, and the fold is per property: a
+//! agreement. [`Fold`] is that fold, and the fold is per property: a
 //! disagreement about the format says "Mixed" in the format field and leaves
 //! the size and the options alone. Folding the whole setting instead would
 //! hide every other property behind the one that differs.
@@ -50,6 +50,7 @@ use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Div, SharedString};
 use serde_json::{json, Value};
 
 use crate::inspector::draft::{KeyOutcome, TextDraft};
+use crate::inspector::fold::Fold;
 use crate::theme;
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -66,96 +67,6 @@ pub const MIXED: &str = "Mixed";
 pub const NOT_SET: &str = "Not set";
 
 // ═══════════════════════════════════════════════════════════════════════════
-// The three states
-// ═══════════════════════════════════════════════════════════════════════════
-
-/// One property's state across the selection.
-///
-/// Three states, never two. [`ExportValue::Set`] is a value every selected
-/// layer agrees on, [`ExportValue::Unset`] is agreement that the property was
-/// never authored, and [`ExportValue::Mixed`] is the absence of agreement. A
-/// panel that only had a value and a nothing would have to invent a third
-/// thing at every row that faced a disagreement, and inventing it per row is
-/// how a panel starts showing values the user never chose.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ExportValue<T> {
-    /// Every selected layer has this value, and they agree on it.
-    Set(T),
-    /// No selected layer has this value.
-    Unset,
-    /// The selected layers disagree.
-    Mixed,
-}
-
-/// A copyable value is a copyable state: the flags and the numbers the panel
-/// reads are small, and copying one is cheaper than cloning one.
-impl<T: Copy> Copy for ExportValue<T> {}
-
-impl<T: PartialEq> ExportValue<T> {
-    /// Fold a selection's readings into the one state that is honest for all
-    /// of them.
-    ///
-    /// A reading of `None` means "this property is not set on that layer",
-    /// which is an answer rather than missing data — so the fold is over
-    /// `Option<T>` and never has to invent a default.
-    pub fn across(readings: impl IntoIterator<Item = Option<T>>) -> Self {
-        let mut readings = readings.into_iter();
-        // An empty selection has no reading at all. `Unset` is the honest
-        // answer: nothing is set, and nothing claims to be.
-        let Some(first) = readings.next() else {
-            return Self::Unset;
-        };
-        readings.fold(Self::from(first), |state, next| {
-            let next = Self::from(next);
-            match (state, next) {
-                // A disagreement can only ever widen. Once two layers differ,
-                // no later agreement can make the selection uniform again, so
-                // `Mixed` absorbs everything after it.
-                (Self::Mixed, _) | (_, Self::Mixed) => Self::Mixed,
-                (state, next) if state == next => state,
-                _ => Self::Mixed,
-            }
-        })
-    }
-
-    fn from(reading: Option<T>) -> Self {
-        match reading {
-            Some(value) => Self::Set(value),
-            None => Self::Unset,
-        }
-    }
-
-    /// The value, when the selection agrees on one.
-    pub fn value(&self) -> Option<&T> {
-        match self {
-            Self::Set(value) => Some(value),
-            _ => None,
-        }
-    }
-
-    /// Whether the selection disagrees about this property.
-    pub fn is_mixed(&self) -> bool {
-        matches!(self, Self::Mixed)
-    }
-
-    /// Whether nobody has set it.
-    pub fn is_unset(&self) -> bool {
-        matches!(self, Self::Unset)
-    }
-
-    /// The word the panel shows for a state that is not a value.
-    ///
-    /// Empty for a value: the value says its own name.
-    pub fn word(&self) -> &'static str {
-        match self {
-            Self::Set(_) => "",
-            Self::Unset => NOT_SET,
-            Self::Mixed => MIXED,
-        }
-    }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
 // The model
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -165,24 +76,24 @@ pub struct ExportRow {
     /// Which setting this is: its index in the engine's list.
     pub index: usize,
     /// The size the export is made at: "2x", "512w", "512h".
-    pub size: ExportValue<ExportSize>,
+    pub size: Fold<ExportSize>,
     /// The suffix the exported file's name gets after the layer's name.
     ///
     /// An empty suffix is a suffix nobody set, so it reads as
-    /// [`ExportValue::Unset`] rather than as an empty string.
-    pub suffix: ExportValue<String>,
+    /// [`Fold::Unset`] rather than as an empty string.
+    pub suffix: Fold<String>,
     /// The file format.
-    pub format: ExportValue<ExportFormat>,
+    pub format: Fold<ExportFormat>,
     /// Only the layer itself, not everything that shows in its area.
-    pub contents_only: ExportValue<bool>,
+    pub contents_only: Fold<bool>,
     /// The layer's own box, cutting off what it paints outside it.
-    pub include_bounding_box: ExportValue<bool>,
+    pub include_bounding_box: Fold<bool>,
     /// SVG: the text as outlines rather than as `<text>` elements.
-    pub svg_outline_text: ExportValue<bool>,
+    pub svg_outline_text: Fold<bool>,
     /// SVG: the layer names as `id` attributes.
-    pub svg_id_attribute: ExportValue<bool>,
+    pub svg_id_attribute: Fold<bool>,
     /// SVG: the strokes as `stroke` attributes where that is exact.
-    pub svg_simplify_stroke: ExportValue<bool>,
+    pub svg_simplify_stroke: Fold<bool>,
     /// The print settings, for a PDF.
     pub print: PrintRow,
 }
@@ -191,13 +102,13 @@ pub struct ExportRow {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PrintRow {
     /// The bleed around each page, in points.
-    pub bleed: ExportValue<f64>,
+    pub bleed: Fold<f64>,
     /// Crop marks outside the bleed, at the trim's corners.
-    pub crop_marks: ExportValue<bool>,
+    pub crop_marks: Fold<bool>,
     /// Bleed marks outside the bleed, at the bleed's corners.
-    pub bleed_marks: ExportValue<bool>,
+    pub bleed_marks: Fold<bool>,
     /// CMYK colour, converted from RGB.
-    pub cmyk: ExportValue<bool>,
+    pub cmyk: Fold<bool>,
 }
 
 /// The export settings of the selection, as the panel shows them.
@@ -272,42 +183,42 @@ pub fn exports_of(doc: &Document, id: NodeId) -> Option<ExportModel> {
 fn row_at(lists: &[&[ExportSetting]], index: usize) -> ExportRow {
     ExportRow {
         index,
-        size: ExportValue::across(
+        size: Fold::from_iter(
             lists
                 .iter()
                 .map(|list| setting_at(list, index).map(|s| s.size)),
         ),
-        suffix: ExportValue::across(
+        suffix: Fold::from_iter(
             lists
                 .iter()
                 .map(|list| setting_at(list, index).and_then(suffix_of)),
         ),
-        format: ExportValue::across(
+        format: Fold::from_iter(
             lists
                 .iter()
                 .map(|list| setting_at(list, index).map(|s| s.format)),
         ),
-        contents_only: ExportValue::across(
+        contents_only: Fold::from_iter(
             lists
                 .iter()
                 .map(|list| setting_at(list, index).map(|s| s.contents_only)),
         ),
-        include_bounding_box: ExportValue::across(
+        include_bounding_box: Fold::from_iter(
             lists
                 .iter()
                 .map(|list| setting_at(list, index).map(|s| s.include_bounding_box)),
         ),
-        svg_outline_text: ExportValue::across(
+        svg_outline_text: Fold::from_iter(
             lists
                 .iter()
                 .map(|list| setting_at(list, index).map(|s| s.svg_outline_text)),
         ),
-        svg_id_attribute: ExportValue::across(
+        svg_id_attribute: Fold::from_iter(
             lists
                 .iter()
                 .map(|list| setting_at(list, index).map(|s| s.svg_id_attribute)),
         ),
-        svg_simplify_stroke: ExportValue::across(
+        svg_simplify_stroke: Fold::from_iter(
             lists
                 .iter()
                 .map(|list| setting_at(list, index).map(|s| s.svg_simplify_stroke)),
@@ -319,22 +230,22 @@ fn row_at(lists: &[&[ExportSetting]], index: usize) -> ExportRow {
 /// One setting's print settings, read across the selection.
 fn print_at(lists: &[&[ExportSetting]], index: usize) -> PrintRow {
     PrintRow {
-        bleed: ExportValue::across(
+        bleed: Fold::from_iter(
             lists
                 .iter()
                 .map(|list| setting_at(list, index).map(|s| s.print.bleed())),
         ),
-        crop_marks: ExportValue::across(
+        crop_marks: Fold::from_iter(
             lists
                 .iter()
                 .map(|list| setting_at(list, index).map(|s| s.print.crop_marks)),
         ),
-        bleed_marks: ExportValue::across(
+        bleed_marks: Fold::from_iter(
             lists
                 .iter()
                 .map(|list| setting_at(list, index).map(|s| s.print.bleed_marks)),
         ),
-        cmyk: ExportValue::across(
+        cmyk: Fold::from_iter(
             lists
                 .iter()
                 .map(|list| setting_at(list, index).map(|s| s.print.cmyk)),
@@ -756,7 +667,7 @@ fn setting_row<T: ExportHost>(
     if open == Some(ExportMenu::Options(index)) {
         block = block.child(options_menu(model, row, cx));
     }
-    if row.format.value() == Some(&ExportFormat::Pdf) {
+    if row.format.value() == Some(ExportFormat::Pdf) {
         block = block.child(print_row(model, row, state, cx));
     }
     block
@@ -771,13 +682,13 @@ fn size_field<T: ExportHost>(
 ) -> impl IntoElement {
     let index = row.index;
     let current = match &row.size {
-        ExportValue::Set(size) => Some(size.label()),
+        Fold::One(size) => Some(size.label()),
         _ => None,
     };
     let value_text = match &row.size {
-        ExportValue::Set(size) => size.label(),
-        ExportValue::Unset => NOT_SET.to_owned(),
-        ExportValue::Mixed => MIXED.to_owned(),
+        Fold::One(size) => size.label(),
+        Fold::Unset => NOT_SET.to_owned(),
+        Fold::Mixed => MIXED.to_owned(),
     };
     let shown = field_text(state, ExportField::Size(index), value_text.clone());
     let editing = is_editing(state, ExportField::Size(index));
@@ -841,13 +752,13 @@ fn suffix_field<T: ExportHost>(
 ) -> impl IntoElement {
     let index = row.index;
     let current = match &row.suffix {
-        ExportValue::Set(suffix) => Some(suffix.clone()),
+        Fold::One(suffix) => Some(suffix.clone()),
         _ => None,
     };
     let value_text = match &row.suffix {
-        ExportValue::Set(suffix) => suffix.clone(),
-        ExportValue::Unset => NOT_SET.to_owned(),
-        ExportValue::Mixed => MIXED.to_owned(),
+        Fold::One(suffix) => suffix.clone(),
+        Fold::Unset => NOT_SET.to_owned(),
+        Fold::Mixed => MIXED.to_owned(),
     };
     let shown = field_text(state, ExportField::Suffix(index), value_text.clone());
     let editing = is_editing(state, ExportField::Suffix(index));
@@ -884,9 +795,9 @@ fn format_field<T: ExportHost>(
 ) -> impl IntoElement {
     let index = row.index;
     let value_text = match &row.format {
-        ExportValue::Set(format) => format.label().to_owned(),
-        ExportValue::Unset => NOT_SET.to_owned(),
-        ExportValue::Mixed => MIXED.to_owned(),
+        Fold::One(format) => format.label().to_owned(),
+        Fold::Unset => NOT_SET.to_owned(),
+        Fold::Mixed => MIXED.to_owned(),
     };
     let shared = Rc::clone(state);
     field_box(
@@ -1070,7 +981,7 @@ fn options_menu<T: ExportHost>(
         index,
         cx,
     ));
-    if row.format.value() == Some(&ExportFormat::Svg) {
+    if row.format.value() == Some(ExportFormat::Svg) {
         list = list.child(checkbox_row(
             "Outline text",
             row.svg_outline_text,
@@ -1185,8 +1096,8 @@ fn print_options<T: ExportHost>(
     ));
     // Bleed marks with no bleed are marks with nothing to mark: the engine
     // would draw them outside a bleed that is not there.
-    let bleed = row.print.bleed.value().copied().unwrap_or(0.0);
-    if row.print.bleed_marks.value() == Some(&true) && bleed <= 0.0 {
+    let bleed = row.print.bleed.value().unwrap_or(0.0);
+    if row.print.bleed_marks.value() == Some(true) && bleed <= 0.0 {
         list = list.child(note("Bleed marks need a bleed"));
     }
     list
@@ -1200,16 +1111,11 @@ fn bleed_field<T: ExportHost>(
     cx: &mut Context<T>,
 ) -> impl IntoElement {
     let index = row.index;
-    let current = row
-        .print
-        .bleed
-        .value()
-        .copied()
-        .map(PrintSettings::length_label);
+    let current = row.print.bleed.value().map(PrintSettings::length_label);
     let value_text = match &row.print.bleed {
-        ExportValue::Set(bleed) => PrintSettings::length_label(*bleed),
-        ExportValue::Unset => NOT_SET.to_owned(),
-        ExportValue::Mixed => MIXED.to_owned(),
+        Fold::One(bleed) => PrintSettings::length_label(*bleed),
+        Fold::Unset => NOT_SET.to_owned(),
+        Fold::Mixed => MIXED.to_owned(),
     };
     let shown = field_text(state, ExportField::Bleed(index), value_text.clone());
     let editing = is_editing(state, ExportField::Bleed(index));
@@ -1252,7 +1158,7 @@ fn bleed_field<T: ExportHost>(
 /// One option: a box that is on, off, or neither, and its label.
 fn checkbox_row<T: ExportHost>(
     label: &'static str,
-    value: ExportValue<bool>,
+    value: Fold<bool>,
     make_edit: impl Fn(bool) -> ExportEdit + 'static,
     ids: Vec<NodeId>,
     index: usize,
@@ -1260,7 +1166,7 @@ fn checkbox_row<T: ExportHost>(
 ) -> impl IntoElement {
     // A disagreement has no answer to invert, so turning the option on is the
     // one answer that means something for a selection that disagrees.
-    let on = value.value().copied().unwrap_or(false);
+    let on = value.value().unwrap_or(false);
     let next = !on;
     let action = ExportAction::Update {
         ids,
@@ -1298,14 +1204,14 @@ fn checkbox_row<T: ExportHost>(
 }
 
 /// The box of a checkbox: on, off, or neither.
-fn checkbox_box(value: ExportValue<bool>) -> Div {
+fn checkbox_box(value: Fold<bool>) -> Div {
     let (fill, mark) = match value {
-        ExportValue::Set(true) => (theme::ACCENT, "✓"),
-        ExportValue::Set(false) => (theme::WINDOW, ""),
+        Fold::One(true) => (theme::ACCENT, "✓"),
+        Fold::One(false) => (theme::WINDOW, ""),
         // A disagreement is drawn as neither on nor off, so the eye reads the
         // word beside it as the answer.
-        ExportValue::Mixed => (theme::ACCENT_WASH, "–"),
-        ExportValue::Unset => (theme::WINDOW, ""),
+        Fold::Mixed => (theme::ACCENT_WASH, "–"),
+        Fold::Unset => (theme::WINDOW, ""),
     };
     div()
         .size(px(13.0))
@@ -1333,15 +1239,15 @@ fn print_summary(print: &PrintRow) -> String {
     {
         return MIXED.to_owned();
     }
-    let bleed = print.bleed.value().copied().unwrap_or(0.0);
+    let bleed = print.bleed.value().unwrap_or(0.0);
     let mut parts: Vec<String> = Vec::new();
     if bleed > 0.0 {
         parts.push(format!("{} bleed", PrintSettings::length_label(bleed)));
     }
-    if print.crop_marks.value() == Some(&true) {
+    if print.crop_marks.value() == Some(true) {
         parts.push("crop marks".to_owned());
     }
-    if print.bleed_marks.value() == Some(&true) && bleed > 0.0 {
+    if print.bleed_marks.value() == Some(true) && bleed > 0.0 {
         parts.push("bleed marks".to_owned());
     }
     parts.push(match print.cmyk.value() {
@@ -1361,9 +1267,9 @@ fn print_summary(print: &PrintRow) -> String {
 
 /// Whether the print settings draw any marks.
 fn print_marks(print: &PrintRow) -> bool {
-    let bleed = print.bleed.value().copied().unwrap_or(0.0);
-    print.crop_marks.value() == Some(&true)
-        || (print.bleed_marks.value() == Some(&true) && bleed > 0.0)
+    let bleed = print.bleed.value().unwrap_or(0.0);
+    print.crop_marks.value() == Some(true)
+        || (print.bleed_marks.value() == Some(true) && bleed > 0.0)
 }
 
 /// One choice in a menu.
@@ -1548,64 +1454,64 @@ mod tests {
         let first = &model.rows[0];
         assert_eq!(
             first.size,
-            ExportValue::Set(ExportSize::Scale { value: 2.0 }),
+            Fold::One(ExportSize::Scale { value: 2.0 }),
             "the size is the engine's size"
         );
         assert_eq!(
             first.suffix,
-            ExportValue::Set("@2x".to_owned()),
+            Fold::One("@2x".to_owned()),
             "the suffix is the engine's suffix"
         );
         assert_eq!(
             first.format,
-            ExportValue::Set(ExportFormat::Svg),
+            Fold::One(ExportFormat::Svg),
             "the format is the engine's format"
         );
         assert_eq!(
             first.contents_only,
-            ExportValue::Set(true),
+            Fold::One(true),
             "the engine's default is contents only"
         );
         assert_eq!(
             first.include_bounding_box,
-            ExportValue::Set(false),
+            Fold::One(false),
             "the engine's default is not to include the bounding box"
         );
         assert_eq!(
             first.svg_outline_text,
-            ExportValue::Set(true),
+            Fold::One(true),
             "the engine's default is outlined text"
         );
         assert_eq!(
             first.svg_id_attribute,
-            ExportValue::Set(false),
+            Fold::One(false),
             "the engine's default is no id attribute"
         );
         assert_eq!(
             first.svg_simplify_stroke,
-            ExportValue::Set(true),
+            Fold::One(true),
             "the engine's default is a simplified stroke"
         );
 
         let second = &model.rows[1];
         assert_eq!(
             second.size,
-            ExportValue::Set(ExportSize::Width { value: 512.0 }),
+            Fold::One(ExportSize::Width { value: 512.0 }),
             "the width is the engine's width"
         );
         assert_eq!(
             second.format,
-            ExportValue::Set(ExportFormat::Pdf),
+            Fold::One(ExportFormat::Pdf),
             "the format is the engine's format"
         );
         assert_eq!(
             second.print.bleed,
-            ExportValue::Set(PrintSettings::parse_length("3mm").expect("a length")),
+            Fold::One(PrintSettings::parse_length("3mm").expect("a length")),
             "the bleed is the engine's bleed, in points"
         );
-        assert_eq!(second.print.crop_marks, ExportValue::Set(true));
-        assert_eq!(second.print.bleed_marks, ExportValue::Set(false));
-        assert_eq!(second.print.cmyk, ExportValue::Set(true));
+        assert_eq!(second.print.crop_marks, Fold::One(true));
+        assert_eq!(second.print.bleed_marks, Fold::One(false));
+        assert_eq!(second.print.cmyk, Fold::One(true));
     }
 
     #[test]
@@ -1815,32 +1721,32 @@ mod tests {
 
         assert_eq!(
             row.size,
-            ExportValue::Mixed,
+            Fold::Mixed,
             "the two sizes differ, so there is no size to show"
         );
         assert_eq!(
             row.format,
-            ExportValue::Mixed,
+            Fold::Mixed,
             "the two formats differ, so there is no format to show"
         );
         assert_eq!(
             row.contents_only,
-            ExportValue::Set(true),
+            Fold::One(true),
             "the layers agree on this one, so it keeps its value"
         );
         assert_eq!(
             row.include_bounding_box,
-            ExportValue::Set(false),
+            Fold::One(false),
             "the layers agree on this one, so it keeps its value"
         );
         assert_eq!(
             row.svg_outline_text,
-            ExportValue::Set(true),
+            Fold::One(true),
             "the layers agree on this one, so it keeps its value"
         );
         assert_eq!(
             row.suffix,
-            ExportValue::Unset,
+            Fold::Unset,
             "neither layer has a suffix, so nobody set one"
         );
     }
@@ -1855,7 +1761,7 @@ mod tests {
         // setting instead would have hidden the flags behind it.
         assert!(row.size.is_mixed());
         assert!(!row.contents_only.is_mixed());
-        assert_eq!(row.contents_only, ExportValue::Set(true));
+        assert_eq!(row.contents_only, Fold::One(true));
     }
 
     #[test]
