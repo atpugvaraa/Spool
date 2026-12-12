@@ -493,3 +493,145 @@ fn cut_polygon(clip: &[ClipArea], poly: &[Point]) -> Vec<Vec<Point>> {
     parts
 }
 
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 100 × 100 circle, as the rounded square whose corners are half its side.
+    fn circle() -> BezPath {
+        figcraft_geom::rounded_rect(100.0, 100.0, [50.0; 4], 0.0)
+    }
+
+    #[test]
+    fn rows_cut_by_a_circle_split_into_parts_that_each_fill_and_together_cover_it() {
+        let clip = ClipArea::of(&circle(), 0.25);
+        let mut total = 0.0;
+        // Two equal rows meeting across the middle, where the outline has a vertex.
+        for (y0, y1) in [(0.0, 50.0), (50.0, 100.0)] {
+            let band = [
+                Point::new(0.0, y0),
+                Point::new(100.0, y0),
+                Point::new(100.0, y1),
+                Point::new(0.0, y1),
+            ];
+            for p in clip.polygon(&band) {
+                let a = area(&p);
+                assert!(a > 1e-6, "rows {y0}–{y1}: a part with no area, {p:?}");
+                assert!(
+                    p.iter().all(|q| q.y >= y0 - 1e-9 && q.y <= y1 + 1e-9),
+                    "rows {y0}–{y1}: a part outside the row, {p:?}"
+                );
+                total += a;
+            }
+        }
+        let disc = std::f64::consts::PI * 50.0 * 50.0;
+        assert!(
+            (total - disc).abs() < disc * 0.01,
+            "the parts cover the circle: {total} of {disc}"
+        );
+    }
+
+    #[test]
+    fn a_line_along_a_strip_boundary_comes_back_once() {
+        // A circle's outline has a vertex at its middle height, where two strips meet.
+        let clip = ClipArea::of(&circle(), 0.25);
+        let parts = clip.segment(Point::new(-10.0, 50.0), Point::new(110.0, 50.0));
+        assert_eq!(parts.len(), 1, "one line, not one per strip: {parts:?}");
+        let length = (parts[0].1 - parts[0].0).hypot();
+        assert!((length - 100.0).abs() < 0.5, "across the circle: {length}");
+    }
+
+    #[test]
+    fn a_small_piece_far_from_the_origin_keeps_its_area() {
+        let at = |x: f32, y: f32| point(10_000.0 + x, 10_000.0 + y);
+        let square = [at(0.0, 0.0), at(0.1, 0.0), at(0.1, 0.1), at(0.0, 0.1)];
+        let a = screen_area(&square);
+        assert!((a - 0.01).abs() < 0.001, "a tenth of a point square: {a}");
+    }
+
+    #[test]
+    fn a_concave_outline_cuts_a_line_into_the_parts_inside_it() {
+        // A U: a 30 × 30 square with a 10 × 20 notch cut from the middle of its top.
+        let mut u = BezPath::new();
+        u.move_to((0.0, 0.0));
+        for p in [
+            (10.0, 0.0),
+            (10.0, 20.0),
+            (20.0, 20.0),
+            (20.0, 0.0),
+            (30.0, 0.0),
+            (30.0, 30.0),
+            (0.0, 30.0),
+        ] {
+            u.line_to(p);
+        }
+        u.close_path();
+        let clip = ClipArea::of(&u, 0.1);
+        let across = clip.segment(Point::new(-5.0, 10.0), Point::new(35.0, 10.0));
+        assert_eq!(across.len(), 2, "both arms, not the notch: {across:?}");
+        assert!(across
+            .iter()
+            .all(|(a, b)| a.x.max(b.x) <= 10.0 + 1e-9 || a.x.min(b.x) >= 20.0 - 1e-9));
+        let length: f64 = across.iter().map(|(a, b)| (*b - *a).hypot()).sum();
+        assert!((length - 20.0).abs() < 1e-9, "the arms' width: {length}");
+        // A band over the notch keeps the two arms' parts.
+        let band = [
+            Point::new(5.0, 5.0),
+            Point::new(25.0, 5.0),
+            Point::new(25.0, 15.0),
+            Point::new(5.0, 15.0),
+        ];
+        let parts = clip.polygon(&band);
+        // Shoelace areas of the parts.
+        let area_of = |p: &Vec<Point>| {
+            (0..p.len())
+                .map(|i| p[i].to_vec2().cross(p[(i + 1) % p.len()].to_vec2()))
+                .sum::<f64>()
+                .abs()
+                / 2.0
+        };
+        let covered: f64 = parts.iter().map(area_of).sum();
+        assert!(
+            (covered - 100.0).abs() < 1e-6,
+            "two 5 × 10 parts: {covered}"
+        );
+    }
+
+    #[test]
+    fn the_tolerance_is_a_quarter_of_a_screen_point() {
+        assert!((tolerance(1.0) - 0.25).abs() < 1e-12);
+        assert!((tolerance(4.0) - 0.0625).abs() < 1e-12);
+        assert_eq!(tolerance(1e12), 1e-6, "a floor keeps the flattening finite");
+        for bad in [0.0, -2.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(tolerance(bad), 0.25, "a zoom of {bad} is no zoom");
+        }
+    }
+
+    #[test]
+    fn a_piece_with_no_area_fills_nothing() {
+        let square = |x: f32| {
+            vec![
+                point(x, 0.0),
+                point(x + 10.0, 0.0),
+                point(x + 10.0, 10.0),
+                point(x, 10.0),
+            ]
+        };
+        assert!(band_path(&[square(0.0)]).is_some(), "a real square fills");
+        let sliver = vec![
+            point(0.0, 0.0),
+            point(10.0, 0.0),
+            point(10.0, 0.0),
+            point(0.0, 0.0),
+        ];
+        assert!(
+            band_path(&[sliver]).is_none(),
+            "a piece with no area fills nothing"
+        );
+        assert!(band_path(&[]).is_none(), "no pieces, no path");
+    }
+}
