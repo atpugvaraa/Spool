@@ -30,7 +30,13 @@
 //! bars, their labels, the key, the ordering, the empty state and the colours
 //! are ported 1:1; the layout is GPUI's.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gpui::{div, prelude::*, px, relative, rgb, AnyElement, Context, Div, SharedString};
 use serde_json::Value;
+
+use crate::theme;
 
 /// Left and right inset, as the panel's rows have.
 pub const PAD: f32 = 16.0;
@@ -443,4 +449,492 @@ fn with_inserted(used: String, n: u64) -> String {
     } else {
         used
     }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// The panel
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// The detached bars' colour.
+///
+/// The canvas palette's danger, which is the reference's `t.danger`: a
+/// detachment is a bar hanging below the line, and red says which half it is
+/// on before the label does.
+const DETACHED: u32 = 0xe5534b;
+
+/// Which menu of the section is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UsageMenu {
+    /// The choice of list.
+    Kind,
+}
+
+/// The panel's own state. Presentation only: never in the document.
+///
+/// The state is a cell the surface that hosts the panel owns, so the kind
+/// chosen, the open menu and the hovered week stay put across repaints while
+/// the panel itself stays a function.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UsagePanelState {
+    /// Which list the host should read the answer for.
+    ///
+    /// The section draws the model it is given; a click here asks the host to
+    /// build the next one for this list.
+    pub kind: UsageKind,
+    /// Whether every row is listed, rather than the first [`USAGE_ROWS`].
+    pub all: bool,
+    /// Which menu is open, if any.
+    pub open: Option<UsageMenu>,
+    /// The week under the pointer: `(row, week)`.
+    ///
+    /// One week at a time, because one label is drawn: the chart's top line
+    /// has room for one week's date and counts.
+    pub hovered: Option<(usize, usize)>,
+}
+
+impl UsagePanelState {
+    /// The state a section starts in.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Record that the pointer is on (or has left) one week of one row.
+    ///
+    /// Leaving a week only clears the label when that week is the one shown:
+    /// moving from one week to the next may deliver the new week's entry
+    /// before the old week's exit, and the exit must not erase the new one.
+    pub fn set_hovered(&mut self, row: usize, week: usize, hovered: bool) {
+        if hovered {
+            self.hovered = Some((row, week));
+        } else if self.hovered == Some((row, week)) {
+            self.hovered = None;
+        }
+    }
+}
+
+/// The usage section, as an element.
+///
+/// Everything it needs is passed in: the model to show and the panel's own
+/// state. It returns an element, so the Inspector can put it in a section of
+/// its own and a test can put it in a window on its own.
+pub fn section<T: 'static>(
+    model: &UsageModel,
+    state: &Rc<RefCell<UsagePanelState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let mut column = div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .px(px(PAD))
+        .py(px(12.0))
+        .child(summary(model))
+        .child(kind_row(model, state, cx))
+        .child(totals_line(model));
+    if model.assets_known && model.rows.is_empty() {
+        column = column.child(
+            hint("Nothing counted yet")
+                .id("usage-nothing")
+                .debug_selector(|| "usage-nothing".to_owned()),
+        );
+    }
+    let all = state.borrow().all;
+    for row in model.rows_to_show(all) {
+        column = column.child(row_block(row, state, cx));
+    }
+    if model.is_long() {
+        column = column.child(show_all(all, state, cx));
+    }
+    column.into_any_element()
+}
+
+/// The header line: what uses the library, and whether detachments are counted.
+fn summary(model: &UsageModel) -> Div {
+    let used = format!(
+        "Used in {} · {}",
+        files_n(model.files as u64),
+        instances_n(model.instances)
+    );
+    let mut column = column().gap_1().child(hint(&with_detached(
+        model.detaches_known,
+        used,
+        model.detached,
+    )));
+    if !model.detaches_known {
+        column = column.child(hint("This server doesn't count detached instances"));
+    }
+    column
+}
+
+/// The period's totals: insertions and detachments over the period, or that
+/// the server does not count them.
+fn totals_line(model: &UsageModel) -> Div {
+    match model.totals {
+        Some((inserted, detached)) => {
+            // A variable mode is set, never detached: its period counts
+            // insertions alone.
+            let counts = if model.kind == UsageKind::Modes {
+                inserted_n(inserted)
+            } else {
+                format!("{} · {}", inserted_n(inserted), detached_n(detached))
+            };
+            hint(&format!("{}: {counts}", model.period_summary()))
+        }
+        None => hint("This server doesn't count insertions"),
+    }
+}
+
+/// The choice of list, and the menu it opens.
+fn kind_row<T: 'static>(
+    model: &UsageModel,
+    state: &Rc<RefCell<UsagePanelState>>,
+    cx: &mut Context<T>,
+) -> Div {
+    let mut body = column().gap_1();
+    if !model.assets_known {
+        body = body.child(hint("This server doesn't count styles and variables"));
+    }
+    let shared = Rc::clone(state);
+    let button = div()
+        .id("usage-kind")
+        .debug_selector(|| "usage-kind".to_owned())
+        .flex()
+        .items_center()
+        .justify_between()
+        .px(px(8.0))
+        .py(px(6.0))
+        .rounded_md()
+        .bg(rgb(theme::WINDOW))
+        .border_1()
+        .border_color(rgb(theme::BORDER_SOFT))
+        .text_xs()
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .child(model.kind.label())
+        .child("▾")
+        .on_click(cx.listener(move |_host, _event, _window, cx| {
+            let mut state = shared.borrow_mut();
+            state.open = if state.open == Some(UsageMenu::Kind) {
+                None
+            } else {
+                Some(UsageMenu::Kind)
+            };
+            cx.notify();
+        }));
+    body = body.child(button);
+    let open = state.borrow().open == Some(UsageMenu::Kind);
+    if open {
+        let mut list = column()
+            .gap_1()
+            .p(px(6.0))
+            .rounded_md()
+            .bg(rgb(theme::WINDOW))
+            .border_1()
+            .border_color(rgb(theme::BORDER));
+        for kind in UsageKind::ALL {
+            let shared = Rc::clone(state);
+            let key = kind.key();
+            let selected = kind == model.kind;
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("usage-kind-choice-{key}")))
+                    .debug_selector(move || format!("usage-kind-choice-{key}"))
+                    .px(px(6.0))
+                    .py(px(5.0))
+                    .rounded_sm()
+                    .text_xs()
+                    .text_color(rgb(if selected {
+                        theme::TEXT
+                    } else {
+                        theme::TEXT_SECONDARY
+                    }))
+                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .cursor_pointer()
+                    .child(kind.label())
+                    .on_click(cx.listener(move |_host, _event, _window, cx| {
+                        let mut state = shared.borrow_mut();
+                        state.kind = kind;
+                        state.open = None;
+                        state.hovered = None;
+                        cx.notify();
+                    })),
+            );
+        }
+        body = body.child(list);
+    }
+    body
+}
+
+/// One usage row: its name, its counts line and, when the server counts them,
+/// its weeks' chart.
+fn row_block<T: 'static>(
+    row: &UsageRow,
+    state: &Rc<RefCell<UsagePanelState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let order = row.order;
+    let mut block = column()
+        .gap_1()
+        .id(SharedString::from(format!("usage-row-{order}")))
+        .debug_selector(move || format!("usage-row-{order}"))
+        .child(
+            div()
+                .h(px(ROW_HEIGHT / 2.0))
+                .flex()
+                .items_center()
+                .truncate()
+                .text_size(px(11.0))
+                .text_color(rgb(theme::TEXT))
+                .child(SharedString::from(row.name.clone())),
+        )
+        .child(
+            div()
+                .h(px(ROW_HEIGHT / 2.0))
+                .flex()
+                .items_center()
+                .truncate()
+                .text_size(px(10.0))
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child(SharedString::from(row.detail.clone())),
+        );
+    if !row.weeks.is_empty() {
+        block = block.child(chart(row, state, cx));
+    }
+    block
+}
+
+/// One row's weekly chart: the key and the hovered week's label on top, then
+/// one column a week with insertions rising above the middle line and
+/// detachments hanging below it.
+///
+/// A history with nothing in it says so instead of drawing an empty chart.
+fn chart<T: 'static>(
+    row: &UsageRow,
+    state: &Rc<RefCell<UsagePanelState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let order = row.order;
+    if row
+        .weeks
+        .iter()
+        .all(|week| week.inserted == 0 && week.detached == 0)
+    {
+        return div()
+            .h(px(EMPTY_HEIGHT))
+            .flex()
+            .items_center()
+            .id(SharedString::from(format!("usage-chart-empty-{order}")))
+            .debug_selector(move || format!("usage-chart-empty-{order}"))
+            .text_size(px(10.0))
+            .text_color(rgb(theme::TEXT_SECONDARY))
+            .child("No insertions or detachments in this period");
+    }
+    let plot_height = HEIGHT - 16.0 - 4.0;
+    let half = plot_height / 2.0 - 1.0;
+    let most = row
+        .weeks
+        .iter()
+        .map(|week| week.inserted.max(week.detached))
+        .max()
+        .unwrap_or(1)
+        .max(1) as f32;
+    // A week with any count shows at least a sliver, so a 1 beside a 100
+    // isn't lost.
+    let tall = |n: u64| {
+        if n == 0 {
+            0.0
+        } else {
+            (half * n as f32 / most).max(1.5)
+        }
+    };
+
+    let mut plot = div()
+        .relative()
+        .h(px(plot_height))
+        .flex()
+        .items_stretch()
+        .child(
+            // The middle line: insertions rise from it, detachments hang
+            // from it.
+            div()
+                .absolute()
+                .top(px(plot_height / 2.0))
+                .left(px(0.0))
+                .right(px(0.0))
+                .h(px(1.0))
+                .bg(rgb(theme::BORDER)),
+        );
+    for (week, counts) in row.weeks.iter().enumerate() {
+        let shared = Rc::clone(state);
+        let (up, down) = (tall(counts.inserted), tall(counts.detached));
+        let mut column = div()
+            .flex_1()
+            .relative()
+            .flex()
+            .flex_col()
+            .id(SharedString::from(format!("usage-week-{order}-{week}")))
+            .debug_selector(move || format!("usage-week-{order}-{week}"))
+            .on_hover(cx.listener(move |_host, hovered: &bool, _window, cx| {
+                shared.borrow_mut().set_hovered(order, week, *hovered);
+                cx.notify();
+            }));
+        let mut above = div().flex_1().flex().items_end().justify_center();
+        if up > 0.0 {
+            above = above.child(bar(order, week, "inserted", up, theme::ACCENT));
+        }
+        let mut below = div().flex_1().flex().items_start().justify_center();
+        if down > 0.0 {
+            below = below.child(bar(order, week, "detached", down, DETACHED));
+        }
+        column = column.child(above).child(below);
+        plot = plot.child(column);
+    }
+
+    let hovered = state.borrow().hovered.filter(|(shown, _)| *shown == order);
+    let mut top = div()
+        .h(px(16.0))
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(key_item(
+            "Inserted",
+            "usage-key-inserted",
+            theme::ACCENT,
+            true,
+        ))
+        .child(key_item("Detached", "usage-key-detached", DETACHED, false));
+    if let Some((_, week)) = hovered {
+        if let Some(counts) = row.weeks.get(week) {
+            top = top.child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .truncate()
+                    .text_size(px(10.0))
+                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .id(SharedString::from(format!(
+                        "usage-week-label-{order}-{week}"
+                    )))
+                    .debug_selector(move || format!("usage-week-label-{order}-{week}"))
+                    .child(week_label(counts)),
+            );
+        }
+    }
+
+    div()
+        .flex()
+        .flex_col()
+        .h(px(HEIGHT))
+        .id(SharedString::from(format!("usage-chart-{order}")))
+        .debug_selector(move || format!("usage-chart-{order}"))
+        .child(top)
+        .child(plot)
+}
+
+/// One bar of one week: `kind` is "inserted" or "detached", and its selector
+/// names both, so a test can measure the bar it means.
+fn bar(order: usize, week: usize, kind: &'static str, height: f32, color: u32) -> impl IntoElement {
+    div()
+        .w(relative(0.6))
+        .min_w(px(1.0))
+        .max_w(px(8.0))
+        .h(px(height))
+        .rounded(px(1.0))
+        .bg(rgb(color))
+        .id(SharedString::from(format!(
+            "usage-bar-{order}-{week}-{kind}"
+        )))
+        .debug_selector(move || format!("usage-bar-{order}-{week}-{kind}"))
+}
+
+/// One entry of the key: a short line with a swatch above it (insertions) or
+/// below it (detachments), as the bars are.
+fn key_item(
+    label: &'static str,
+    selector: &'static str,
+    color: u32,
+    above: bool,
+) -> impl IntoElement {
+    let line = div()
+        .absolute()
+        .left(px(0.0))
+        .right(px(0.0))
+        .h(px(1.0))
+        .bg(rgb(theme::BORDER));
+    let swatch = div()
+        .absolute()
+        .left(px(2.0))
+        .w(px(4.0))
+        .h(px(4.0))
+        .bg(rgb(color));
+    let (line, swatch) = if above {
+        (line.bottom(px(0.0)), swatch.bottom(px(1.0)))
+    } else {
+        (line.top(px(0.0)), swatch.top(px(1.0)))
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .id(selector)
+        .debug_selector(move || selector.to_owned())
+        .child(
+            div()
+                .relative()
+                .w(px(8.0))
+                .h(px(8.0))
+                .child(line)
+                .child(swatch),
+        )
+        .child(
+            div()
+                .text_size(px(10.0))
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child(label),
+        )
+}
+
+/// The button that lists every row, or cuts the list back to its first.
+fn show_all<T: 'static>(
+    all: bool,
+    state: &Rc<RefCell<UsagePanelState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let shared = Rc::clone(state);
+    div()
+        .id("usage-all")
+        .debug_selector(|| "usage-all".to_owned())
+        .flex()
+        .items_center()
+        .justify_center()
+        .px(px(10.0))
+        .py(px(6.0))
+        .rounded_md()
+        .bg(rgb(theme::WINDOW))
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+        .text_xs()
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .child(if all { "Show fewer" } else { "Show all" })
+        .on_click(cx.listener(move |_host, _event, _window, cx| {
+            let mut state = shared.borrow_mut();
+            state.all = !state.all;
+            cx.notify();
+        }))
+}
+
+/// A line of text under a control.
+fn hint(text: &str) -> Div {
+    div()
+        .text_xs()
+        .text_color(rgb(theme::TEXT_MUTED))
+        .child(SharedString::from(text.to_owned()))
+}
+
+/// A plain vertical stack.
+fn column() -> Div {
+    div().flex().flex_col()
 }
