@@ -1,19 +1,22 @@
 use gpui::{
-    div, prelude::*, px, rgb, App, Context, Entity, Modifiers, Render, SharedString, Subscription,
-    Window,
+    div, prelude::*, px, rgb, App, Context, Entity, FocusHandle, Modifiers, Render, SharedString,
+    Subscription, Window,
 };
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::engine::dialog_credits::{
     self as dialog_credits, CreditsHandle, CreditsHost, CreditsState,
 };
 use crate::engine::dialog_find::{self as dialog_find, FindHandle, FindHost, FindState};
 use crate::engine::panel_shortcuts::ShortcutsState;
+use crate::engine::present::{present_element, Host, Presenter};
 use crate::engine::tabs::{TabCommand, TabsHost, TabsModel, TabsState};
 use crate::engine::toolbar::{Mode, Toolbar, ToolbarContext, ToolbarHost};
 use crate::{commands, inspector, project_open, theme, tools};
+use figcraft_doc::{Document, NodeId};
 use std::cell::RefCell;
 
 /// The tools the toolbar offers, in the order it shows them.
@@ -313,6 +316,53 @@ fn engine_covers(command: commands::Command) -> bool {
     )
 }
 
+/// What a presentation asked the shell to do.
+///
+/// [`Host`]'s methods are called from inside the presenter, often while its
+/// `RefCell` is borrowed, and they get no GPUI context. They therefore cannot
+/// close the presentation or open a link themselves: they record the request,
+/// and the shell drains the queue from a callback that has `cx`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum HostAction {
+    /// Close the presentation.
+    Exit,
+    /// Open a link the prototype asked for.
+    OpenLink(String),
+}
+
+/// The presentation's host: a queue the shell drains.
+///
+/// Sharing the queue rather than the shell keeps the host unable to re-enter
+/// the presenter that called it.
+struct ShellHost {
+    actions: Rc<RefCell<Vec<HostAction>>>,
+}
+
+impl Host for ShellHost {
+    fn exit(&self) {
+        self.actions.borrow_mut().push(HostAction::Exit);
+    }
+
+    fn open_link(&self, url: &str) {
+        self.actions
+            .borrow_mut()
+            .push(HostAction::OpenLink(url.to_owned()));
+    }
+}
+
+/// The presenter's clock: seconds since the shell first asked for one.
+///
+/// Monotonic, because the presenter compares it with stored timestamps (when
+/// the screen arrived, when a transition started) and a wall clock can step
+/// backwards.
+fn now_seconds() -> f64 {
+    use std::sync::OnceLock;
+    use std::time::Instant;
+
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_secs_f64()
+}
+
 /// The editor shell.
 ///
 /// The shell arranges the three surfaces and owns the editor-wide keyboard: which
@@ -352,6 +402,16 @@ pub struct AppShell {
     tabs: Rc<RefCell<TabsState>>,
     /// The floating tool pill over the canvas.
     toolbar: Entity<Toolbar>,
+    /// The presentation running over the editor, if one is.
+    present: Option<Rc<RefCell<Presenter>>>,
+    /// What the presentation's host queued for the shell to do.
+    ///
+    /// The host's methods run inside the presenter's borrow and get no GPUI
+    /// context, so they record the request here; the shell drains it where it
+    /// has `cx`.
+    present_actions: Rc<RefCell<Vec<HostAction>>>,
+    /// The focus the presentation takes, so keys reach the prototype.
+    present_focus: FocusHandle,
     /// The open New Project prompt, when one is.
     new_project: Option<NewProjectPrompt>,
     /// A message shown over the canvas, and whether it reports a failure.
@@ -486,8 +546,67 @@ impl AppShell {
             credits: Rc::new(RefCell::new(CreditsState::new())),
             tabs: Rc::new(RefCell::new(TabsState::default())),
             toolbar,
+            present: None,
+            present_actions: Rc::new(RefCell::new(Vec::new())),
+            present_focus: cx.focus_handle(),
             save_status: status,
         }
+    }
+
+    /// Open a presentation on the front document's first top-level frame.
+    fn start_presentation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((doc, frame)) = self.presentation_target(cx) else {
+            return;
+        };
+        let host = Rc::new(ShellHost {
+            actions: Rc::clone(&self.present_actions),
+        });
+        self.present = Some(Presenter::start(&doc, frame, now_seconds(), host).shared());
+        self.present_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// The front document and the frame a presentation starts on: the first
+    /// top-level frame of its page, in reading order.
+    fn presentation_target(&self, cx: &App) -> Option<(Arc<Document>, NodeId)> {
+        self.engine_canvas.read(cx).with_session(|session| {
+            let doc = Arc::clone(session.ds().ok()?.document_itself());
+            let page = session.page().ok()?;
+            let frame = doc.top_frames(page).first().copied()?;
+            Some((doc, frame))
+        })
+    }
+
+    /// Carry out what the presentation's host queued.
+    ///
+    /// The host could only record it (see [`ShellHost`]); this is the first
+    /// point with a context to close the presentation or open a link.
+    fn drain_present_actions(&mut self, cx: &mut Context<Self>) {
+        let actions: Vec<HostAction> = std::mem::take(&mut *self.present_actions.borrow_mut());
+        for action in actions {
+            match action {
+                HostAction::Exit => self.present = None,
+                HostAction::OpenLink(url) => cx.open_url(&url),
+            }
+        }
+    }
+
+    /// A key while a presentation is open.
+    ///
+    /// Escape walks the presenter's own ladder -- link notice, menu, comment
+    /// mode, then closing -- rather than the shell's. Every other key belongs
+    /// to the presentation element, which receives it first; the editor
+    /// underneath must not also answer it, or a tool shortcut would change
+    /// the canvas the presentation is covering.
+    fn handle_present_key(&mut self, key: &str, cx: &mut Context<Self>) {
+        if key != "escape" {
+            return;
+        }
+        if let Some(present) = &self.present {
+            present.borrow_mut().escape();
+        }
+        self.drain_present_actions(cx);
+        cx.notify();
     }
 
     /// Escape, as one ladder walked from the top.
@@ -731,6 +850,11 @@ impl AppShell {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        // A presentation is modal: it owns the keyboard while it is open.
+        if self.present.is_some() {
+            self.handle_present_key(key, cx);
+            return;
+        }
         // An open prompt owns the keyboard outright: it is the only surface
         // accepting a path right now, so letting the Inspector or an editor
         // shortcut answer first would type into the wrong place.
@@ -1193,6 +1317,25 @@ impl AppShell {
             );
         }
 
+        let present = div()
+            .id("present-button")
+            .flex()
+            .items_center()
+            .gap_2()
+            .px(px(12.0))
+            .py(px(8.0))
+            .rounded_md()
+            .bg(rgb(theme::ACCENT_WASH))
+            .hover(|style| style.bg(rgb(0x343954)))
+            .active(|style| style.opacity(0.78))
+            .text_sm()
+            .text_color(rgb(theme::ACCENT))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.start_presentation(window, cx);
+            }))
+            .child("▶")
+            .child("Present");
+
         let mut share = div().relative().child(
             div()
                 .id("share-button")
@@ -1290,6 +1433,7 @@ impl AppShell {
                     .items_center()
                     .gap_2()
                     .child(self.zoom_control(cx))
+                    .child(present)
                     .child(share)
                     .child(export)
                     .child(agent),
@@ -1830,6 +1974,9 @@ impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::diagnostics::count("shell_render", 1);
         let render_start = crate::diagnostics::start();
+        // The presentation's host cannot act itself (it gets no context), so
+        // whatever it queued is carried out before this frame is built.
+        self.drain_present_actions(cx);
         // The open documents, in the strip under the top bar.
         let tabs_model = self.engine_canvas.read(cx).with_session(TabsModel::read);
         let tabs = crate::engine::tabs::tabs_strip(&tabs_model, &self.tabs, cx);
@@ -2051,6 +2198,39 @@ impl Render for AppShell {
                     .flex()
                     .justify_center()
                     .child(dialog_credits::credits_dialog(&self.credits, window, cx))
+                    .into_any_element()
+            } else {
+                div().into_any_element()
+            })
+            // The presentation, over everything while it is open.
+            .child(if let Some(present) = &self.present {
+                div()
+                    .id("present-overlay")
+                    .absolute()
+                    .top(px(0.0))
+                    .left(px(0.0))
+                    .size_full()
+                    // A click is where the shell has `cx` again: the host
+                    // could only queue what a bar asked for (close, or a
+                    // link), so the queue is drained here.
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.drain_present_actions(cx);
+                            cx.notify();
+                        }),
+                    )
+                    .on_mouse_up(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.drain_present_actions(cx);
+                            cx.notify();
+                        }),
+                    )
+                    .child(present_element(
+                        Rc::clone(present),
+                        self.present_focus.clone(),
+                    ))
                     .into_any_element()
             } else {
                 div().into_any_element()
