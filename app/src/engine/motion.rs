@@ -817,7 +817,11 @@ impl TimeAxis {
 
     /// The axis that fits `duration_ms` into `width` points, at zoom 1.
     pub fn fitted(origin_x: f32, width: f32, duration_ms: u32) -> Self {
-        let width = if width.is_finite() { width.max(1.0) } else { 1.0 };
+        let width = if width.is_finite() {
+            width.max(1.0)
+        } else {
+            1.0
+        };
         Self::new(origin_x, width / duration_ms.max(1) as f32)
     }
 
@@ -886,8 +890,9 @@ impl TimeAxis {
 #[cfg(test)]
 mod tests {
     use super::{
-        spring_angular_frequency, spring_at, spring_damping_ratio, spring_overshoot,
-        spring_settle_secs, spring_stiffness_damping, Ease, SpringAlgorithm, SPRING_SETTLE_EPS,
+        Ease, Keyframe, LoopMode, Playback, SPRING_SETTLE_EPS, SpringAlgorithm, TimeAxis, Track,
+        content_duration_ms, spring_angular_frequency, spring_at, spring_damping_ratio,
+        spring_overshoot, spring_settle_secs, spring_stiffness_damping,
     };
 
     #[test]
@@ -1102,5 +1107,173 @@ mod tests {
         for (label, e) in Ease::PRESETS {
             assert_eq!(e.name(), label, "{e:?}");
         }
+    }
+
+    /// Two keys, 0 -> 0 and 100 -> 10, the first eased by `easing`.
+    fn eased_track(easing: Ease) -> Track {
+        Track::from_keys([
+            Keyframe::new(0, 0.0).with_easing(easing),
+            Keyframe::new(100, 10.0),
+        ])
+    }
+
+    #[test]
+    fn segment_lookup_at_boundaries() {
+        let track = Track::from_keys([
+            Keyframe::new(0, 0.0),
+            Keyframe::new(100, 10.0),
+            Keyframe::new(300, 4.0),
+        ]);
+        assert_eq!(track.segment_start(-1.0), None);
+        assert_eq!(track.segment_start(0.0), Some(0));
+        assert_eq!(track.segment_start(99.9), Some(0));
+        assert_eq!(track.segment_start(100.0), Some(1));
+        assert_eq!(track.segment_start(299.9), Some(1));
+        assert_eq!(track.segment_start(300.0), Some(2));
+        assert_eq!(track.segment_start(1e9), Some(2));
+        // The last keyframe starts no segment.
+        assert_eq!(track.segment(2), None);
+        assert_eq!(track.segment_at(300.0), None);
+        assert_eq!(
+            track.segment_at(150.0).map(|s| s.range_ms()),
+            Some((100, 300))
+        );
+        // At a keyframe's exact time the value is that keyframe's, whatever the easing.
+        for t in [0.0, 100.0, 300.0] {
+            assert_eq!(track.value_at(t), track.key_at(t as u32).map(|k| k.value));
+        }
+    }
+
+    #[test]
+    fn interpolation_between_keyframes_with_each_easing() {
+        let easings = [
+            Ease::Hold,
+            Ease::Linear,
+            Ease::EaseIn,
+            Ease::EaseOut,
+            Ease::EaseInOut,
+            Ease::EaseInBack,
+            Ease::EaseOutBack,
+            Ease::SpringBouncy,
+            Ease::bezier(0.2, 0.9, 0.4, 1.0),
+            Ease::spring(0.6),
+        ];
+        for easing in easings {
+            let track = eased_track(easing);
+            let segment = track.segment(0).expect("two keys make one segment");
+            for t in [0.0, 25.0, 50.0, 75.0, 100.0] {
+                let expected = 10.0 * easing.ease((t / 100.0) as f32);
+                let value = track.value_at(t).expect("two keys always have a value");
+                assert!(
+                    (value - expected).abs() < 1e-5,
+                    "{easing:?} at {t}: {value} vs {expected}"
+                );
+                assert!(
+                    (segment.value_at(t) - expected).abs() < 1e-5,
+                    "{easing:?} segment at {t}"
+                );
+            }
+            // Clamped outside the keys: the first value before, the last after.
+            assert_eq!(track.value_at(-50.0), Some(0.0));
+            assert_eq!(track.value_at(500.0), Some(10.0));
+        }
+        // Hold keeps the start value until the next key, then jumps.
+        let hold = eased_track(Ease::Hold);
+        assert_eq!(hold.value_at(99.9), Some(0.0));
+        assert_eq!(hold.value_at(100.0), Some(10.0));
+        // Linear is exactly the fraction of the way across.
+        assert_eq!(eased_track(Ease::Linear).value_at(25.0), Some(2.5));
+    }
+
+    #[test]
+    fn loop_wrap() {
+        let mut playback = Playback::new(1000);
+        playback.set_loop_mode(LoopMode::Loop);
+        playback.play();
+        playback.seek(900.0);
+        assert!(playback.advance(200.0));
+        assert!((playback.time_ms() - 100.0).abs() < 1e-9);
+        // Landing exactly on the end wraps to the start.
+        playback.seek(900.0);
+        playback.advance(100.0);
+        assert_eq!(playback.time_ms(), 0.0);
+        // Several laps wrap by the remainder.
+        playback.seek(100.0);
+        playback.advance(2500.0);
+        assert!((playback.time_ms() - 600.0).abs() < 1e-9);
+        // Once: stops at the end and pauses.
+        playback.set_loop_mode(LoopMode::Once);
+        playback.seek(900.0);
+        playback.play();
+        playback.advance(200.0);
+        assert_eq!(playback.time_ms(), 1000.0);
+        assert!(!playback.is_playing());
+        // Paused, or no time passing, never moves.
+        assert!(!playback.advance(100.0));
+        playback.play();
+        assert!(!playback.advance(0.0));
+        // The playhead stays inside the timeline.
+        playback.seek(5000.0);
+        assert_eq!(playback.time_ms(), 1000.0);
+        playback.set_duration(400);
+        assert_eq!(playback.time_ms(), 400.0);
+    }
+
+    #[test]
+    fn duration_comes_from_the_last_keyframe() {
+        let mut track = Track::from_keys([Keyframe::new(0, 0.0), Keyframe::new(250, 1.0)]);
+        assert_eq!(track.duration_ms(), 250);
+        track.set_key(Keyframe::new(800, 2.0));
+        assert_eq!(track.duration_ms(), 800);
+        track.set_key(Keyframe::new(900, 3.0));
+        track.remove_key(900);
+        assert_eq!(track.duration_ms(), 800);
+        assert_eq!(Track::new().duration_ms(), 0);
+        let other = Track::from_keys([Keyframe::new(1200, 0.0)]);
+        assert_eq!(content_duration_ms(&[track, other]), 1200);
+        assert_eq!(content_duration_ms(&[]), 0);
+        // Keys arriving out of order and twice on one time still give one sorted track.
+        let messy = Track::from_keys([
+            Keyframe::new(100, 5.0),
+            Keyframe::new(0, 1.0),
+            Keyframe::new(100, 7.0),
+        ]);
+        assert_eq!(messy.len(), 2);
+        assert_eq!(
+            messy.keys().iter().map(|k| k.time_ms).collect::<Vec<_>>(),
+            vec![0, 100]
+        );
+        assert_eq!(messy.key_at(100).map(|k| k.value), Some(7.0));
+    }
+
+    #[test]
+    fn time_x_round_trip_at_two_zooms() {
+        let base = TimeAxis::fitted(10.0, 600.0, 2000);
+        for zoom in [1.0, 4.0] {
+            let axis = base.with_zoom(zoom);
+            for t in [0.0, 250.0, 1000.0, 2000.0] {
+                let back = axis.time_of(axis.x_of(t));
+                assert!((back - t).abs() < 0.01, "zoom {zoom}, t {t}: {back}");
+            }
+            for x in [10.0, 250.0, 610.0] {
+                let back = axis.x_of(axis.time_of(x));
+                assert!((back - x).abs() < 0.01, "zoom {zoom}, x {x}: {back}");
+            }
+        }
+        // Zooming scales the distance from the origin.
+        let one = base.x_of(1000.0) - base.x_of(0.0);
+        let zoomed = base.with_zoom(4.0);
+        let four = zoomed.x_of(1000.0) - zoomed.x_of(0.0);
+        assert!((four - 4.0 * one).abs() < 0.01);
+        // Zooming around an anchor keeps the time under it on screen.
+        let mut axis = base;
+        let t = axis.time_of(250.0);
+        axis.zoom_around(8.0, 250.0);
+        assert!((axis.time_of(250.0) - t).abs() < 0.01);
+        assert!((axis.x_of(t) - 250.0).abs() < 0.01);
+        // The visible range inverts its edges.
+        let (lo, hi) = axis.visible_range(0.0, 500.0);
+        assert!(lo < hi);
+        assert!((axis.x_of(lo) - 0.0).abs() < 0.01 && (axis.x_of(hi) - 500.0).abs() < 0.01);
     }
 }
