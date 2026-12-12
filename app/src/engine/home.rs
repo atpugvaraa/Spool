@@ -672,3 +672,185 @@ fn heading(text: &str) -> Div {
         .text_color(rgb(theme::TEXT))
         .child(text.to_owned())
 }
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::home_projects::{Favorite, FileEntry, Toggle, View};
+    use crate::engine::home_recents::{Shown, Sort};
+
+    /// A host that only records what the home screen asked it to do.
+    #[derive(Default)]
+    struct TestHost {
+        calls: Vec<String>,
+    }
+
+    fn page_id(page: &Page) -> &'static str {
+        match page {
+            Page::All => "all",
+            Page::Folders => "folders",
+            Page::Favorites => "favorites",
+            Page::Folder(_) => "folder",
+        }
+    }
+
+    impl RecentsHost for TestHost {
+        fn open_recent(&mut self, path: &str, _cx: &mut Context<Self>) {
+            self.calls.push(format!("recent:{path}"));
+        }
+
+        fn set_recents_sort(&mut self, sort: Sort, _cx: &mut Context<Self>) {
+            self.calls.push(format!("recents-sort:{}", sort.key.id()));
+        }
+    }
+
+    impl ProjectsHost for TestHost {
+        fn open_project(&mut self, path: &str, _cx: &mut Context<Self>) {
+            self.calls.push(format!("open:{path}"));
+        }
+
+        fn show_page(&mut self, page: Page, _cx: &mut Context<Self>) {
+            self.calls.push(format!("page:{}", page_id(&page)));
+        }
+
+        fn set_projects_sort(&mut self, _sort: Sort, _cx: &mut Context<Self>) {}
+
+        fn set_projects_view(&mut self, _view: View, _cx: &mut Context<Self>) {}
+
+        fn favorite(&mut self, _favorite: Favorite, _change: Toggle, _cx: &mut Context<Self>) {}
+
+        fn move_files(
+            &mut self,
+            _paths: &[String],
+            _folder: Option<&str>,
+            _cx: &mut Context<Self>,
+        ) {
+        }
+
+        fn create_folder(&mut self, _name: &str, _files: &[String], _cx: &mut Context<Self>) {}
+
+        fn rename_folder(&mut self, _id: &str, _name: &str, _cx: &mut Context<Self>) {}
+
+        fn delete_folder(&mut self, _id: &str, _cx: &mut Context<Self>) {}
+
+        fn remove_files(&mut self, _paths: &[String], _cx: &mut Context<Self>) {}
+
+        fn add_file(&mut self, _folder: Option<&str>, _cx: &mut Context<Self>) {}
+
+        fn locate_file(&mut self, _path: &str, _cx: &mut Context<Self>) {}
+    }
+
+    impl HomeHost for TestHost {
+        fn new_project(&mut self, _cx: &mut Context<Self>) {
+            self.calls.push("new".to_owned());
+        }
+
+        fn show_section(&mut self, section: Section, _cx: &mut Context<Self>) {
+            self.calls.push(format!("section:{}", section.id()));
+        }
+
+        fn search(&mut self, query: &str, _cx: &mut Context<Self>) {
+            self.calls.push(format!("search:{query}"));
+        }
+
+        fn preferences(&mut self, _cx: &mut Context<Self>) {
+            self.calls.push("preferences".to_owned());
+        }
+    }
+
+    #[test]
+    fn the_sidebar_picks_the_page_in_front() {
+        let mut home = HomeModel::new();
+        assert_eq!(home.section, Section::Recents);
+        assert_eq!(Section::parse("projects"), Some(Section::Projects));
+        assert_eq!(Section::parse("folder"), Some(Section::Folder));
+        assert_eq!(Section::parse("nope"), None);
+        assert!(!Section::Recents.library());
+        home.show_section(Section::Favorites);
+        assert_eq!(home.section, Section::Favorites);
+        assert_eq!(home.projects.page, Page::Favorites);
+        assert!(Section::Favorites.library());
+        home.show_folder("f1");
+        assert_eq!(home.section, Section::Folder);
+        assert_eq!(home.folder.as_deref(), Some("f1"));
+        assert_eq!(home.projects.page, Page::Folder("f1".to_owned()));
+        home.show_section(Section::Recents);
+        assert_eq!(home.section, Section::Recents);
+        assert_eq!(home.folder, None);
+    }
+
+    #[test]
+    fn a_search_feeds_both_sections_and_routes_to_results() {
+        let mut home = HomeModel::new();
+        assert_eq!(home.route(), Route::Section);
+        home.set_query(" Alpha ");
+        assert!(home.searching());
+        assert_eq!(home.route(), Route::Search);
+        assert_eq!(home.query(), "Alpha");
+        assert_eq!(home.recents.query, "alpha");
+        assert_eq!(home.projects_state.borrow().filter, "alpha");
+        assert_eq!(home.projects.page, Page::All);
+        home.set_query("");
+        assert!(!home.searching());
+        assert_eq!(home.route(), Route::Section);
+        assert_eq!(home.recents.query, "");
+        assert_eq!(home.projects_state.borrow().filter, "");
+    }
+
+    #[test]
+    fn clearing_a_search_returns_to_the_folder_page() {
+        let mut home = HomeModel::new();
+        home.show_folder("f1");
+        home.set_query("a");
+        assert_eq!(
+            home.projects.page,
+            Page::All,
+            "a search looks at every page"
+        );
+        home.set_query("");
+        assert_eq!(home.projects.page, Page::Folder("f1".to_owned()));
+    }
+
+    #[test]
+    fn the_search_empty_state_needs_both_sections_empty() {
+        let mut home = HomeModel::new();
+        assert!(!home.search_empty(), "not searching is not an empty search");
+        home.set_query("zzz");
+        assert!(home.search_empty());
+        home.recents.files.push(Shown::new("/p/zzz.spool", None));
+        assert!(!home.search_empty(), "a recent file matched");
+        home.recents.files.clear();
+        home.projects
+            .files
+            .push(FileEntry::new("/p/zzz.spool", None, None));
+        assert!(!home.search_empty(), "a project file matched");
+        home.projects.files.clear();
+        assert!(home.search_empty());
+    }
+
+    #[gpui::test]
+    fn an_action_reaches_the_host(cx: &mut gpui::TestAppContext) {
+        let host = cx.new(|cx| {
+            let mut host = TestHost::default();
+            Action::ShowSection(Section::Favorites).apply(&mut host, cx);
+            Action::NewProject.apply(&mut host, cx);
+            Action::Search("alpha".to_owned()).apply(&mut host, cx);
+            Action::Preferences.apply(&mut host, cx);
+            host
+        });
+        let calls = cx.update(|cx| host.read(cx).calls.clone());
+        assert_eq!(
+            calls,
+            vec![
+                "section:favorites".to_owned(),
+                "new".to_owned(),
+                "search:alpha".to_owned(),
+                "preferences".to_owned(),
+            ]
+        );
+    }
+}
