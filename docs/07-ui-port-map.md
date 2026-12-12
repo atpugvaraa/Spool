@@ -68,7 +68,7 @@ Reference: `canvas.rs` + `canvas/*`.
 | rulers | `canvas/rulers.rs` | `canvas.rs::paint_rulers` | ✅ |
 | selection spacing | `canvas/selection_spacing.rs` | `canvas/selection_spacing.rs` | ✅ model `3910a6c`, layer `0b31e15`/`47bf0ea` (9 tests), mounted `d2c2d59`; gap drag not ported |
 | stamp wheel | `canvas/stamp_wheel.rs` | `canvas/stamp_wheel.rs` | ✅ `dbb9375`/`b7a6a3e`/`18c16ea`/`ab96063` (11 tests); not mounted |
-| variant add | `canvas/variant_add.rs` | | ⬜ |
+| variant add | `canvas/variant_add.rs` | `variant_add.rs` | 🔄 |
 | widget bar | `canvas/widget_bar.rs` | `canvas/widget_bar.rs` | ✅ `c005639`/`da87058`/`42371cb` (10 tests); not mounted |
 
 ## B. Inspector and panels
@@ -87,8 +87,8 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 | icons panel | `panels/icons_panel.rs` | `panel_icons.rs` | 🟡 `3579815`: model only |
 | list drag | `panels/list_drag.rs` | `panel_list_drag.rs` | ✅ `f33be80` (11 tests) |
 | markdown panel | `panels/markdown_panel.rs` | `panel_markdown.rs` | ✅ `e95e88b` (8 tests, 2 ignored on the blur-commit path) |
-| mind outline | `panels/mind_outline.rs` | | ⬜ |
-| proto media | `panels/proto_media.rs` | | ⬜ |
+| mind outline | `panels/mind_outline.rs` | `panel_mind_outline.rs` | 🔄 |
+| proto media | `panels/proto_media.rs` | `panel_proto_media.rs` | 🔄 |
 | selection colors | `panels/selection_colors.rs` | `panel_selection_colors.rs` | ✅ model `fc56b23`, drawing + 13 tests `136fae3`, mounted `2904a1e` (picker actions not wired) |
 | usage chart | `panels/usage_chart.rs` | `panel_usage_chart.rs` | ✅ `f9ab2c2`/`a1570b0`/`b086a65` (13 tests); not mounted |
 | versions | `panels/versions.rs` | `panel_versions.rs` | ✅ `31951e7`/`84c3519` (22 tests), mounted `8165891` |
@@ -129,7 +129,7 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 | toolbar | `toolbar.rs` | ✅ `83ed9a8`/`3db96ab`/`051c43b` (15 tests), mounted `bf7cbda` |
 | windows / open / restore / pending open | `windows.rs`, `open.rs`, `restore.rs`, `pending_open.rs` | ⬜ audit |
 | state, services, notices, packed, view-only | `state.rs`, `services.rs`, `notices.rs`, `packed.rs`, `view_only.rs` | ⬜ audit |
-| theme / ui scale / i18n / bidi / cjk / icons / clock / timer | `theme.rs`, `ui_scale.rs`, `i18n.rs`, `bidi.rs`, `cjk.rs`, `icons.rs`, `clock.rs`, `timer_music.rs` | ⬜ audit (Spool has `theme.rs`) |
+| theme / ui scale / i18n / bidi / cjk / icons / clock / timer | `theme.rs`, `ui_scale.rs`, `i18n.rs`, `bidi.rs`, `cjk.rs`, `icons.rs`, `clock.rs`, `timer_music.rs` | 🔧 audit (Spool has `theme.rs`); ui scale ✅ `61f955b`/`a723fd8` (5 tests), cjk ✅ `e886316`/`7d5099e` (9), icons ✅ `70ccc37`/`c69eb38` (3); bidi, clock 🔄 |
 | framework, channel, control | `framework.rs`, `channel.rs`, `control.rs` | ⬜ |
 
 ## E. Home and project management
@@ -153,7 +153,8 @@ Reference: `dialogs.rs` + `dialogs/*`.
 - ✅ `missing_fonts` (`dialog_missing_fonts.rs`, model `051aa47`, drawing + 8 tests)
 - ✅ the dialogs base (`dialogs.rs`, registry + shared chrome + dispatch, `197b2f4`/`4842716`/`89d4946`, 6 tests); the shell still draws Find and Credits individually
 - ⛔ `plugins_ui` (the wasm plugin sandbox is deferred)
-- ⬜ `branch_ui`, `color_profile`, `import_report`, `menu_input`, `sampled_color`, `updates_ui`, `variables_panel`, `version_compare`
+- 🔄 `branch_ui`, `import_report`, `menu_input`, `sampled_color`, `updates_ui`, `variables_panel`, `version_compare` (agents running)
+- ⬜ `color_profile`
 
 ## G. Present mode
 
@@ -163,7 +164,8 @@ Reference: `present.rs` + `present/*`.
 - ✅ `chrome` (`present_chrome.rs`, `bb8bd99`)
 - ✅ `player` (`present_player.rs`, model `3943ef3`/`827ca0f`, drawing `92de893`, 8 tests), mounted through present mode `93b18f1`
 - ✅ `present.rs` base (presenter `20a6a81`/`0afa6a4`/`2bb42ed`, 8 tests), mounted in the shell `93b18f1`
-- ⬜ `actions`, `detail`, `draw`, `input`, `media`, `navigate`, `scroll`, `transition`
+- ✅ `transition` (`present_transition.rs`, `483620e`/`1a580d6`, 8 tests)
+- 🔄 `actions`, `detail`, `draw`, `input`, `media`, `navigate`, `scroll` (agents running)
 
 ## H. Widgets and motion
 
@@ -172,7 +174,7 @@ Reference: `present.rs` + `present/*`.
 | colour picker | `widgets/colorpicker.rs` | ✅ `panel_colorpicker.rs` |
 | style picker | `widgets/style_picker.rs` | ✅ `panel_styles.rs` (audit) |
 | board picker | `widgets/board_picker.rs` | ✅ `35b7ad6` (6 tests); not mounted |
-| field math / field wheel | `widgets/field_math.rs`, `widgets/field_wheel.rs` | ⬜ (Spool's `inspect` fields exist; audit) |
+| field math / field wheel | `widgets/field_math.rs`, `widgets/field_wheel.rs` | 🔧 field wheel ✅ `e1bb7f3`/`a6eefcc`; field math audit remains (Spool's `inspect` fields exist) |
 | font preview | `widgets/font_preview.rs` | ⬜ |
 | plugin tile | `widgets/plugin_tile.rs` | ⛔ plugin sandbox deferred |
 | video fill | `widgets/video_fill.rs` | ⬜ |
