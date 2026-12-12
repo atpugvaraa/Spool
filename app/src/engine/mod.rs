@@ -100,6 +100,7 @@ pub mod panel_versions;
 pub mod source_edits;
 pub mod tabs;
 pub mod toolbar;
+pub mod typography_axes;
 pub mod typography_fields;
 pub mod typography_glyphs;
 pub mod typography_picker;
