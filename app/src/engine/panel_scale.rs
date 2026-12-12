@@ -347,7 +347,10 @@ impl ScalePanelState {
 /// command surface stays the one operation boundary.
 pub trait ScaleHost: Sized + 'static {
     /// The layers the panel's commands act on.
-    fn scale_selection(&self) -> Vec<NodeId>;
+    ///
+    /// Takes the context because a host may hold no selection itself: the
+    /// Inspector reads it from the engine canvas it is attached to.
+    fn scale_selection(&self, cx: &mut Context<Self>) -> Vec<NodeId>;
 
     /// Run one engine command. The only way the panel changes anything.
     fn run_scale_command(&mut self, id: &'static str, params: Value, cx: &mut Context<Self>);
@@ -557,7 +560,7 @@ fn on_factor_key<T: ScaleHost>(
             cx.stop_propagation();
         }
         FactorKey::Cancel => {
-            let (id, params) = ScaleCommand::MoveTool.command(&host.scale_selection());
+            let (id, params) = ScaleCommand::MoveTool.command(&host.scale_selection(cx));
             host.run_scale_command(id, params, cx);
             cx.stop_propagation();
         }
@@ -581,7 +584,7 @@ fn commit_factor<T: ScaleHost>(
     };
     let factor = text.trim().parse::<f64>().unwrap_or(f64::NAN);
     let anchor = state.borrow().anchor(&model);
-    let selection = host.scale_selection();
+    let selection = host.scale_selection(cx);
     for (id, params) in commands(&selection, bounds, anchor, factor) {
         host.run_scale_command(id, params, cx);
     }
@@ -643,7 +646,7 @@ fn anchor_grid<T: ScaleHost>(
                     .on_click(cx.listener(move |host, _event, _window, cx| {
                         shared.borrow_mut().picked = Some(anchor);
                         let (id, params) =
-                            ScaleCommand::Anchor(anchor).command(&host.scale_selection());
+                            ScaleCommand::Anchor(anchor).command(&host.scale_selection(cx));
                         host.run_scale_command(id, params, cx);
                         cx.notify();
                     })),

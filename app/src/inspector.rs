@@ -90,6 +90,7 @@ use crate::engine::panel_export::{
 use crate::engine::panel_prototyping::{
     self as panel_prototyping, ProtoAction, ProtoHost, ProtoModel, ProtoPanelState,
 };
+use crate::engine::panel_scale::{self as panel_scale, ScaleHost, ScaleModel, ScalePanelState};
 use crate::engine::panel_styles::{
     self as panel_styles, StylesAction, StylesHost, StylesModel, StylesPanelState,
 };
@@ -151,7 +152,7 @@ const NO_STROKE: &str = "No stroke to be wide";
 ///
 /// Fixed rather than growable, so a section's slot can be baked into the click
 /// closure that toggles it.
-pub const SECTION_COUNT: usize = 10;
+pub const SECTION_COUNT: usize = 11;
 
 /// A collapsible section, addressed by a slot.
 ///
@@ -174,6 +175,7 @@ impl SectionSlot {
     pub const VARIABLES: Self = Self(7);
     pub const ASSETS: Self = Self(8);
     pub const A11Y: Self = Self(9);
+    pub const SCALE: Self = Self(10);
 
     fn index(self) -> usize {
         self.0
@@ -1366,6 +1368,8 @@ pub struct Inspector {
     /// The export section's state: which row is being edited, and what is being
     /// typed into it.
     export_state: Rc<RefCell<ExportPanelState>>,
+    /// The Scale tool's state: the factor being typed and the anchor picked.
+    scale_state: Rc<RefCell<ScalePanelState>>,
     /// The styles section's state: which slot's browser is open, what is being
     /// typed into it, and which folders are folded away.
     styles_state: Rc<RefCell<StylesPanelState>>,
@@ -1430,6 +1434,7 @@ impl Inspector {
             effects: None,
             components_state: Rc::new(RefCell::new(ComponentsPanelState::default())),
             export_state: Rc::new(RefCell::new(ExportPanelState::default())),
+            scale_state: Rc::new(RefCell::new(ScalePanelState::default())),
             styles_state: Rc::new(RefCell::new(StylesPanelState::default())),
             variables_state: Rc::new(RefCell::new(VariablesPanelState::default())),
             prototyping_state: Rc::new(RefCell::new(ProtoPanelState::new())),
@@ -1699,6 +1704,12 @@ impl Inspector {
             return false;
         }
         let shift = modifiers.shift;
+        // The Scale tool's factor field handles its own keys through its
+        // element listener; the Inspector only has to keep them from reaching
+        // the global table while it is open.
+        if self.scale_state.borrow().is_editing() {
+            return true;
+        }
         // The Export section's own text fields: a size, a suffix or a bleed
         // being typed. The section owns the buffer; the Inspector routes the key
         // to it and runs the change it asks for.
@@ -2006,6 +2017,34 @@ impl Inspector {
         });
         let state = self.export_state.clone();
         panel_export::section(&model, &state, cx).into_any_element()
+    }
+
+    /// The Scale tool's panel: the selection's size, a factor and an anchor.
+    ///
+    /// Only while the Scale tool is active, as in figcraft: it is the tool's
+    /// panel, not a property of the layer.
+    fn scale_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let engine = self.engine.clone()?;
+        if engine.read(cx).active_tool() != "scale" {
+            return None;
+        }
+        let model = engine.read(cx).with_session(|session| {
+            let Ok(doc) = session.doc() else {
+                return ScaleModel::default();
+            };
+            ScaleModel::read(doc, &session.selection())
+        });
+        Some(panel_scale::section(&model, &self.scale_state, cx).into_any_element())
+    }
+
+    /// The Scale section, or nothing when the Scale tool is not active.
+    fn scale_inspector_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        match self.scale_section(cx) {
+            Some(body) => self
+                .inspector_section("Scale", SectionSlot::SCALE, body, cx)
+                .into_any_element(),
+            None => div().into_any_element(),
+        }
     }
 
     /// The components section: what the selected layer is, in the components
@@ -2574,6 +2613,21 @@ impl ExportHost for Inspector {
     }
 }
 
+impl ScaleHost for Inspector {
+    /// The layers the Scale panel acts on: the engine's selection.
+    fn scale_selection(&self, cx: &mut Context<Self>) -> Vec<figcraft_doc::NodeId> {
+        match self.engine.clone() {
+            Some(engine) => engine.read(cx).selection(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Run a scale command through the engine.
+    fn run_scale_command(&mut self, id: &'static str, params: JsonValue, cx: &mut Context<Self>) {
+        self.run(id, params, cx);
+    }
+}
+
 impl ComponentsHost for Inspector {
     /// Run a component change through the engine.
     fn run_component_action(&mut self, action: ComponentAction, cx: &mut Context<Self>) {
@@ -2801,6 +2855,7 @@ impl Inspector {
                         self.variables_section(cx),
                         cx,
                     ))
+                    .child(self.scale_inspector_section(cx))
                     .child(self.components_section(cx))
                     .child(self.comments_section(cx))
                     .into_any_element()
@@ -2852,6 +2907,7 @@ impl Inspector {
                     self.a11y_section(cx),
                     cx,
                 ));
+                sections = sections.child(self.scale_inspector_section(cx));
                 sections.into_any_element()
             }
         }
@@ -4315,6 +4371,7 @@ mod tests {
             SectionSlot::VARIABLES,
             SectionSlot::ASSETS,
             SectionSlot::A11Y,
+            SectionSlot::SCALE,
         ];
         assert_eq!(slots.len(), SECTION_COUNT, "every slot is accounted for");
         for (index, slot) in slots.iter().enumerate() {
