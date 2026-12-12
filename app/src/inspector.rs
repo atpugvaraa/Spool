@@ -90,6 +90,9 @@ use crate::engine::panel_effects::EffectsPanel;
 use crate::engine::panel_export::{
     self as panel_export, ExportAction, ExportHost, ExportModel, ExportPanelState,
 };
+use crate::engine::panel_paints::{
+    self as panel_paints, PaintAction, PaintListModel, PaintSlot, PaintsHost, PaintsState,
+};
 use crate::engine::panel_prototyping::{
     self as panel_prototyping, ProtoAction, ProtoHost, ProtoModel, ProtoPanelState,
 };
@@ -97,6 +100,9 @@ use crate::engine::panel_scale::{self as panel_scale, ScaleHost, ScaleModel, Sca
 use crate::engine::panel_selection_colors::{
     self as panel_selection_colors, InteractionLock, SelectionColorsAction, SelectionColorsHost,
     SelectionColorsModel, SelectionColorsState, SelectionColorsStateHandle,
+};
+use crate::engine::panel_stroke::{
+    self as panel_stroke, StrokeAction, StrokeHost, StrokeModel, StrokePanelState,
 };
 use crate::engine::panel_styles::{
     self as panel_styles, StylesAction, StylesHost, StylesModel, StylesPanelState,
@@ -1386,6 +1392,18 @@ pub struct Inspector {
     scale_state: Rc<RefCell<ScalePanelState>>,
     /// The Selection colors section's state: which row is being typed into.
     selection_colors_state: SelectionColorsStateHandle,
+    /// The Fill paint list's state: which row's picker is open and what is
+    /// being typed into it.
+    paints_state: Rc<RefCell<PaintsState>>,
+    /// The Stroke paint list's state.
+    ///
+    /// A second handle rather than one shared with Fill, because a draft
+    /// records only its row index: with one state the Inspector could not tell
+    /// which list a typed opacity belonged to.
+    stroke_paints_state: Rc<RefCell<PaintsState>>,
+    /// The stroke settings panel's state: which menu is open and what is being
+    /// typed into it.
+    stroke_state: Rc<RefCell<StrokePanelState>>,
     /// The Versions section's state: the open form, menus and delete confirm.
     versions_state: Rc<RefCell<VersionsPanelState>>,
     /// The styles section's state: which slot's browser is open, what is being
@@ -1456,6 +1474,9 @@ impl Inspector {
             export_state: Rc::new(RefCell::new(ExportPanelState::default())),
             scale_state: Rc::new(RefCell::new(ScalePanelState::default())),
             selection_colors_state: Rc::new(RefCell::new(SelectionColorsState::new())),
+            paints_state: Rc::new(RefCell::new(PaintsState::new())),
+            stroke_paints_state: Rc::new(RefCell::new(PaintsState::new())),
+            stroke_state: Rc::new(RefCell::new(StrokePanelState::new())),
             versions_state: Rc::new(RefCell::new(VersionsPanelState::default())),
             styles_state: Rc::new(RefCell::new(StylesPanelState::default())),
             variables_state: Rc::new(RefCell::new(VariablesPanelState::default())),
@@ -1569,6 +1590,12 @@ impl Inspector {
             || self.devmode_state.borrow().is_busy()
             || self.a11y_state.borrow().is_busy()
             || self.arrange_state.borrow().is_busy()
+            // The paint lists' opacity fields and the stroke panel's number
+            // fields. They are text buffers like any other, and the ladder has
+            // to know.
+            || self.paints_state.borrow().is_busy()
+            || self.stroke_paints_state.borrow().is_busy()
+            || self.stroke_state.borrow().is_busy()
             // The Variables section's field and the Prototype tab's. They are
             // text buffers like any other, and the ladder has to know.
             || self.variables_state.borrow().is_busy()
@@ -1597,6 +1624,9 @@ impl Inspector {
             || self.assets_state.borrow().is_busy()
             || self.devmode_state.borrow().is_busy()
             || self.a11y_state.borrow().is_busy()
+            || self.paints_state.borrow().is_busy()
+            || self.stroke_paints_state.borrow().is_busy()
+            || self.stroke_state.borrow().is_busy()
             || self.variables_state.borrow().is_busy()
             || self.prototyping_state.borrow().is_busy()
             || self.comments_state.borrow().is_searching(window)
@@ -1664,6 +1694,22 @@ impl Inspector {
         }
         let colour_cancelled = self.color_state.borrow_mut().cancel();
         if colour_cancelled {
+            cx.notify();
+            return true;
+        }
+        // The paint lists' opacity drafts and the stroke panel's number draft.
+        let paints_cancelled = self.paints_state.borrow_mut().cancel();
+        if paints_cancelled {
+            cx.notify();
+            return true;
+        }
+        let stroke_paints_cancelled = self.stroke_paints_state.borrow_mut().cancel();
+        if stroke_paints_cancelled {
+            cx.notify();
+            return true;
+        }
+        let stroke_cancelled = self.stroke_state.borrow_mut().cancel();
+        if stroke_cancelled {
             cx.notify();
             return true;
         }
@@ -1830,6 +1876,44 @@ impl Inspector {
             let action = self.color_state.borrow_mut().handle_key(key);
             if let Some(action) = action {
                 self.run_color_action(action, cx);
+            }
+            cx.notify();
+            return true;
+        }
+        // The paint lists' opacity fields and the stroke panel's number field.
+        // Each paint list has its own state, so the slot a draft belongs to is
+        // never a guess.
+        if self.paints_state.borrow().is_busy() {
+            let ids = self.selection(cx);
+            let action = self
+                .paints_state
+                .borrow_mut()
+                .handle_key(key, PaintSlot::Fill, &ids);
+            if let Some(action) = action {
+                self.run_paint_action(action, cx);
+            }
+            cx.notify();
+            return true;
+        }
+        if self.stroke_paints_state.borrow().is_busy() {
+            let ids = self.selection(cx);
+            let action =
+                self.stroke_paints_state
+                    .borrow_mut()
+                    .handle_key(key, PaintSlot::Stroke, &ids);
+            if let Some(action) = action {
+                self.run_paint_action(action, cx);
+            }
+            cx.notify();
+            return true;
+        }
+        if self.stroke_state.borrow().is_busy() {
+            let action = match self.stroke_model(cx) {
+                Some(model) => self.stroke_state.borrow_mut().handle_key(key, &model),
+                None => None,
+            };
+            if let Some(action) = action {
+                self.run_stroke_action(action, cx);
             }
             cx.notify();
             return true;
@@ -2156,6 +2240,45 @@ impl Inspector {
         let body = panel_selection_colors::section(&model, &self.selection_colors_state, cx);
         self.inspector_section("Selection colors", SectionSlot::SELECTION_COLORS, body, cx)
             .into_any_element()
+    }
+
+    /// One paint list of the selection, read from the engine's document.
+    fn paint_list_model(&self, slot: PaintSlot, cx: &mut Context<Self>) -> Option<PaintListModel> {
+        let engine = self.engine.clone()?;
+        engine.read(cx).with_session(|session| {
+            let doc = session.doc().ok()?;
+            Some(PaintListModel::read(doc, &session.selection(), slot))
+        })
+    }
+
+    /// The selection's stroke settings, read from the engine's document.
+    fn stroke_model(&self, cx: &mut Context<Self>) -> Option<StrokeModel> {
+        let engine = self.engine.clone()?;
+        engine.read(cx).with_session(|session| {
+            let doc = session.doc().ok()?;
+            Some(StrokeModel::read(doc, &session.selection()))
+        })
+    }
+
+    /// One paint list's section, mounted beside the paint row it edits.
+    fn paints_section(
+        &self,
+        slot: PaintSlot,
+        state: Rc<RefCell<PaintsState>>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(model) = self.paint_list_model(slot, cx) else {
+            return div().into_any_element();
+        };
+        panel_paints::section(&model, state, cx).into_any_element()
+    }
+
+    /// The stroke settings section, mounted beside the stroke paint row.
+    fn stroke_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(model) = self.stroke_model(cx) else {
+            return div().into_any_element();
+        };
+        panel_stroke::section(&model, self.stroke_state.clone(), cx).into_any_element()
     }
 
     /// The Versions section: the document's saved versions and branches.
@@ -2771,6 +2894,33 @@ impl SelectionColorsHost for Inspector {
         // ported: the Inspector's picker addresses fill, stroke and text only,
         // so the row's swatch and style buttons have nothing to open yet.
         cx.notify();
+    }
+}
+
+impl PaintsHost for Inspector {
+    /// Run one paint change through the engine.
+    fn run_paint_action(&mut self, action: PaintAction, cx: &mut Context<Self>) {
+        let (command, params) = action.command();
+        self.run(&command, params, cx);
+    }
+
+    /// Open the Inspector's colour picker for the list the swatch belongs to.
+    fn toggle_paint_picker(&mut self, slot: PaintSlot, cx: &mut Context<Self>) {
+        let target = match slot {
+            PaintSlot::Fill => panel_colorpicker::ColorTarget::Fill,
+            PaintSlot::Stroke => panel_colorpicker::ColorTarget::Stroke,
+        };
+        self.palette = None;
+        self.color_state.borrow_mut().toggle(target);
+        cx.notify();
+    }
+}
+
+impl StrokeHost for Inspector {
+    /// Run one stroke change through the engine.
+    fn run_stroke_action(&mut self, action: StrokeAction, cx: &mut Context<Self>) {
+        let (command, params) = action.command();
+        self.run(&command, params, cx);
     }
 }
 
@@ -3847,6 +3997,12 @@ impl Inspector {
         section_body()
             .child(self.paint_block(StyleProperty::Fill, fill, theme::SURFACE_RAISED, cx))
             .child(self.paint_block(StyleProperty::Stroke, stroke, theme::BORDER, cx))
+            // The paint lists and the stroke settings sit with the paint rows
+            // they edit: a fill's stack and a stroke's weight are the same
+            // section's business as the colour above them.
+            .child(self.paints_section(PaintSlot::Fill, self.paints_state.clone(), cx))
+            .child(self.paints_section(PaintSlot::Stroke, self.stroke_paints_state.clone(), cx))
+            .child(self.stroke_section(cx))
             .child(self.preset_row(
                 "Width",
                 Property::StrokeWidth,
