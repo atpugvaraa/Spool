@@ -473,6 +473,10 @@ pub fn key_down(
         return false;
     }
     let at = window.mouse_position();
+    // The wheel opens under the pointer, on the canvas: not from a panel.
+    if !state.borrow().viewport.bounds().contains(&at) {
+        return false;
+    }
     let at = point(f32::from(at.x), f32::from(at.y));
     let opened = {
         let session = session.borrow();
