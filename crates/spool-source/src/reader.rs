@@ -214,7 +214,9 @@ pub enum ReadError {
         selector: String,
     },
 
-    #[error("node {id} binds with selector {selector:?}, which matches {count} elements in {file}")]
+    #[error(
+        "node {id} binds with selector {selector:?}, which matches {count} elements in {file}"
+    )]
     AmbiguousBinding {
         id: u64,
         file: String,
@@ -1667,14 +1669,32 @@ fn apply_position(
         return;
     }
     if matches!(position.as_deref(), Some("absolute") | Some("fixed")) {
-        let x = declarations
-            .get("left")
-            .and_then(|value| read_length_value(value))
-            .unwrap_or(0.0);
-        let y = declarations
-            .get("top")
-            .and_then(|value| read_length_value(value))
-            .unwrap_or(0.0);
+        // An authored value that cannot be read is reported, never replaced by
+        // 0: the module's rule is that a `None` becomes an `Unresolved` entry.
+        let mut x = 0.0;
+        if let Some(value) = declarations.get("left") {
+            match read_length_value(value) {
+                Some(number) => x = number,
+                None => unresolved.push(Unresolved::new(
+                    record.node_id(),
+                    &record.key,
+                    "left",
+                    format!("{value:?} is not a px length"),
+                )),
+            }
+        }
+        let mut y = 0.0;
+        if let Some(value) = declarations.get("top") {
+            match read_length_value(value) {
+                Some(number) => y = number,
+                None => unresolved.push(Unresolved::new(
+                    record.node_id(),
+                    &record.key,
+                    "top",
+                    format!("{value:?} is not a px length"),
+                )),
+            }
+        }
         node.transform = Affine::translate((x, y));
         return;
     }
@@ -3083,6 +3103,27 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_offset_is_reported_rather_than_placed_at_zero() {
+        let (manifest, sources) = inline("position: absolute; left: 50%; top: 12px", 1, "card");
+        let read = read_with_diagnostics(&manifest, &sources).expect("compiles");
+        let left = read
+            .unresolved_property("left")
+            .next()
+            .expect("the percentage left is reported");
+        assert!(left.detail.contains("50%"), "{}", left.detail);
+        assert_eq!(
+            read.unresolved_property("top").count(),
+            0,
+            "a readable top is not reported"
+        );
+        assert_eq!(
+            node_of(&read.document, 1).transform,
+            Affine::translate((0.0, 12.0)),
+            "only the unreadable axis falls back to the engine's default"
+        );
+    }
+
+    #[test]
     fn a_supported_property_this_module_does_not_compile_is_still_reported() {
         // The contract with the writer: a declaration that resolves is either
         // compiled or reported. `margin` resolves and is not compiled.
@@ -3476,10 +3517,9 @@ mod tests {
         };
         let read =
             read_with_diagnostics(&manifest, &files(&[("index.html", html)])).expect("compiles");
-        assert!(
-            read.unresolved_property("stylesheet")
-                .any(|u| u.detail.contains("missing.css"))
-        );
+        assert!(read
+            .unresolved_property("stylesheet")
+            .any(|u| u.detail.contains("missing.css")));
     }
 
     #[test]
