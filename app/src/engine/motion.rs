@@ -1032,9 +1032,10 @@ impl StyleMenu {
 #[cfg(test)]
 mod tests {
     use super::{
-        Ease, Keyframe, LoopMode, Playback, SPRING_SETTLE_EPS, SpringAlgorithm, TimeAxis, Track,
-        content_duration_ms, spring_angular_frequency, spring_at, spring_damping_ratio,
-        spring_overshoot, spring_settle_secs, spring_stiffness_damping,
+        Ease, Keyframe, LoopMode, MotionCommand, Pick, Playback, SPRING_SETTLE_EPS,
+        SpringAlgorithm, StyleMenu, TimeAxis, Track, content_duration_ms, spring_angular_frequency,
+        spring_at, spring_damping_ratio, spring_overshoot, spring_settle_secs,
+        spring_stiffness_damping, styles, summary,
     };
 
     #[test]
@@ -1102,9 +1103,11 @@ mod tests {
                 && spring.mass().is_some_and(|m| m > 0.0)
         );
         let bezier = Ease::CustomBezier([f32::NAN, f32::INFINITY, 0.5, 1.0]).sanitized();
-        assert!(bezier
-            .control_points()
-            .is_some_and(|c| c.iter().all(|v| v.is_finite())));
+        assert!(
+            bezier
+                .control_points()
+                .is_some_and(|c| c.iter().all(|v| v.is_finite()))
+        );
     }
 
     fn close(a: f32, b: f32) -> bool {
@@ -1417,5 +1420,90 @@ mod tests {
         let (lo, hi) = axis.visible_range(0.0, 500.0);
         assert!(lo < hi);
         assert!((axis.x_of(lo) - 0.0).abs() < 0.01 && (axis.x_of(hi) - 500.0).abs() < 0.01);
+    }
+
+    /// The menu lists every preset in dropdown order, checks the one the selection uses, and
+    /// shows the selection's name; a custom curve is named but matches no preset.
+    #[test]
+    fn style_menu_lists_every_preset_and_marks_the_selections() {
+        let menu = styles(Some(Ease::EaseOut));
+        let names: Vec<&str> = menu.entries().iter().map(|e| e.name).collect();
+        let presets: Vec<&str> = Ease::PRESETS.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names, presets);
+        assert_eq!((menu.current(), menu.linked()), (Some(3), Some("Ease out")));
+        assert!((0..menu.entries().len()).all(|i| menu.is_checked(i) == (i == 3)));
+        assert!(menu.can_detach());
+        assert_eq!(summary(Ease::EaseOut), "Ease out · curve");
+
+        // A custom curve is not a preset: nothing is checked, but its name still shows.
+        let menu = styles(Some(Ease::bezier(0.2, 0.0, 0.2, 1.0)));
+        assert_eq!(
+            (menu.current(), menu.linked()),
+            (None, Some("Custom bezier"))
+        );
+        assert!((0..menu.entries().len()).all(|i| !menu.is_checked(i)));
+        assert_eq!(summary(Ease::SpringBouncy), "Bouncy · spring");
+
+        // No selection: the presets are still offered, and nothing is checked or linked.
+        let menu = styles(None);
+        assert_eq!(menu.entries().len(), Ease::PRESETS.len());
+        assert_eq!((menu.current(), menu.linked()), (None, None));
+        assert!(!menu.can_detach());
+    }
+
+    /// Every row runs its own command; Detach runs only with a selection, and nothing runs past
+    /// the end of the list.
+    #[test]
+    fn each_style_runs_its_own_command() {
+        let menu = styles(Some(Ease::Linear));
+        let commands: Vec<MotionCommand> = (0..menu.entries().len())
+            .map(|i| {
+                menu.command(Pick::Apply(i))
+                    .expect("every row runs a command")
+            })
+            .collect();
+        for (i, command) in commands.iter().enumerate() {
+            assert_eq!(*command, MotionCommand::SetEase(menu.entries()[i].ease));
+        }
+        for i in 0..commands.len() {
+            for j in (i + 1)..commands.len() {
+                assert_ne!(
+                    commands[i], commands[j],
+                    "entries {i} and {j} share a command"
+                );
+            }
+        }
+        assert_eq!(
+            menu.command(Pick::Apply(menu.entries().len())),
+            None,
+            "no command past the end"
+        );
+        assert_eq!(menu.command(Pick::Detach), Some(MotionCommand::Detach));
+        assert_eq!(styles(None).command(Pick::Detach), None);
+    }
+
+    /// The menu toggles open and closed, and a pick that runs a command shuts it.
+    #[test]
+    fn the_style_menu_opens_closes_and_shuts_on_a_pick() {
+        let menu = styles(Some(Ease::SpringBouncy));
+        let mut state = StyleMenu::new();
+        assert!(!state.is_open());
+        state.toggle();
+        assert!(state.is_open());
+        state.close();
+        assert!(!state.is_open());
+        state.open();
+        assert!(state.is_open());
+
+        assert_eq!(
+            state.pick(&menu, Pick::Apply(1)),
+            Some(MotionCommand::SetEase(Ease::Linear))
+        );
+        assert!(!state.is_open());
+
+        // A pick with nothing to run leaves the menu as it was.
+        state.open();
+        assert_eq!(state.pick(&menu, Pick::Apply(99)), None);
+        assert!(state.is_open());
     }
 }
