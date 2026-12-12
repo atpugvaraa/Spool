@@ -33,7 +33,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use figcraft_doc::{LetterSpacing, LineHeight};
-use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Div, IntoElement, SharedString};
+use gpui::{AnyElement, Context, Div, IntoElement, SharedString, div, prelude::*, px, rgb};
 use serde_json::Value as JsonValue;
 
 use crate::inspector::draft::{KeyOutcome, TextDraft};
@@ -41,8 +41,8 @@ use crate::inspector::fold::Fold;
 use crate::theme;
 
 use super::panel_typography::{
-    typography_command, SpacingUnit, TypographyAction, TypographyDraft, TypographyEdit,
-    TypographyField, TypographyHost, TypographyModel, TypographyPanelState, TypographyTarget,
+    SpacingUnit, TypographyAction, TypographyDraft, TypographyEdit, TypographyField,
+    TypographyHost, TypographyModel, TypographyPanelState, TypographyTarget, typography_command,
 };
 use super::typography_fields::{Field, FieldId, FieldSpec, FieldUnit};
 
@@ -147,8 +147,7 @@ impl SpacingId {
     /// A bare number keeps the unit the current value is in, exactly as the
     /// reference's spacing fields do.
     pub fn parse(self, unit: Option<SpacingUnit>, typed: &str) -> Option<TypographyEdit> {
-        self.field()
-            .parse(unit.map(FieldUnit::of_spacing), typed)
+        self.field().parse(unit.map(FieldUnit::of_spacing), typed)
     }
 
     /// The panel's draft for this field, its text selected.
@@ -405,4 +404,288 @@ fn stepper<T: TypographyHost>(
                 this.run_typography_action(action, cx);
             }
         }))
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Tests
+// ═══════════════════════════════════════════════════════════════════════════
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::panel_typography::{AUTO, MIXED, NOT_SET, TextRange};
+    use crate::engine::typography_fields::FieldReading;
+    use figcraft_doc::NodeId;
+    use serde_json::json;
+
+    fn target() -> TypographyTarget {
+        TypographyTarget {
+            ids: vec![NodeId(7)],
+            range: None,
+        }
+    }
+
+    #[test]
+    fn readings_are_per_property_and_three_ways() {
+        let mut model = TypographyModel::default();
+        model.line_height = Fold::One(LineHeight::Percent(150.0));
+        let height = SpacingId::LineHeight.read(&model);
+        assert_eq!(height.reading, FieldReading::Value(150.0));
+        assert_eq!(height.unit, Some(FieldUnit::Percent));
+        assert_eq!(height.text(), "150");
+        assert_eq!(height.suffix(), "%");
+
+        model.line_height = Fold::One(LineHeight::Auto);
+        let auto = SpacingId::LineHeight.read(&model);
+        assert_eq!(auto.reading, FieldReading::Unset);
+        assert_eq!(auto.text(), AUTO);
+
+        model.letter_spacing =
+            Fold::from_values([LetterSpacing::Pixels(2.0), LetterSpacing::Pixels(4.0)]);
+        let mixed = SpacingId::LetterSpacing.read(&model);
+        assert_eq!(mixed.reading, FieldReading::Mixed);
+        assert_eq!(mixed.text(), MIXED);
+        assert_eq!(mixed.suffix(), "");
+
+        model.paragraph_spacing = Fold::default();
+        let unset = SpacingId::ParagraphSpacing.read(&model);
+        assert_eq!(unset.reading, FieldReading::Unset);
+        assert_eq!(unset.text(), NOT_SET);
+
+        model.list_spacing = Fold::One(8.0);
+        assert_eq!(
+            SpacingId::ListSpacing.read(&model).reading,
+            FieldReading::Value(8.0)
+        );
+    }
+
+    #[test]
+    fn a_folded_value_reads_its_unit() {
+        assert_eq!(
+            line_height_unit(&Fold::One(LineHeight::Percent(150.0))),
+            Some(SpacingUnit::Percent)
+        );
+        assert_eq!(
+            line_height_unit(&Fold::One(LineHeight::Pixels(24.0))),
+            Some(SpacingUnit::Pixels)
+        );
+        assert_eq!(
+            line_height_unit(&Fold::One(LineHeight::Auto)),
+            Some(SpacingUnit::Auto)
+        );
+        assert_eq!(line_height_unit(&Fold::Mixed), None);
+        assert_eq!(line_height_unit(&Fold::Unset), None);
+
+        assert_eq!(
+            letter_spacing_unit(&Fold::One(LetterSpacing::Percent(2.0))),
+            Some(SpacingUnit::Percent)
+        );
+        assert_eq!(
+            letter_spacing_unit(&Fold::One(LetterSpacing::Pixels(2.0))),
+            Some(SpacingUnit::Pixels)
+        );
+        assert_eq!(letter_spacing_unit(&Fold::Mixed), None);
+        assert_eq!(letter_spacing_unit(&Fold::Unset), None);
+    }
+
+    #[test]
+    fn a_bare_number_keeps_the_current_unit() {
+        assert_eq!(
+            SpacingId::LineHeight.parse(Some(SpacingUnit::Percent), "120"),
+            Some(TypographyEdit::LineHeight(LineHeight::Percent(120.0)))
+        );
+        assert_eq!(
+            SpacingId::LineHeight.parse(Some(SpacingUnit::Pixels), "120"),
+            Some(TypographyEdit::LineHeight(LineHeight::Pixels(120.0)))
+        );
+        assert_eq!(SpacingId::LineHeight.parse(None, ""), None);
+        assert_eq!(
+            SpacingId::LineHeight.parse(Some(SpacingUnit::Auto), ""),
+            Some(TypographyEdit::LineHeight(LineHeight::Auto))
+        );
+        assert_eq!(
+            SpacingId::LineHeight.parse(None, "150%"),
+            Some(TypographyEdit::LineHeight(LineHeight::Percent(150.0)))
+        );
+        assert_eq!(
+            SpacingId::LetterSpacing.parse(Some(SpacingUnit::Pixels), "2"),
+            Some(TypographyEdit::LetterSpacing(LetterSpacing::Pixels(2.0)))
+        );
+        assert_eq!(
+            SpacingId::LetterSpacing.parse(None, "2"),
+            Some(TypographyEdit::LetterSpacing(LetterSpacing::Percent(2.0)))
+        );
+        assert_eq!(
+            SpacingId::LetterSpacing.parse(None, "1.5px"),
+            Some(TypographyEdit::LetterSpacing(LetterSpacing::Pixels(1.5)))
+        );
+        // Paragraph and list spaces are plain numbers: the unit does not
+        // change them.
+        assert_eq!(
+            SpacingId::ParagraphSpacing.parse(Some(SpacingUnit::Percent), "8"),
+            Some(TypographyEdit::ParagraphSpacing(8.0))
+        );
+    }
+
+    #[test]
+    fn the_grammar_rejects_what_the_engine_would() {
+        assert_eq!(SpacingId::LineHeight.parse(None, "abc"), None);
+        assert_eq!(SpacingId::LetterSpacing.parse(None, "inf"), None);
+    }
+
+    #[test]
+    fn the_spec_clamps_at_commit() {
+        assert_eq!(
+            SpacingId::LineHeight.parse(Some(SpacingUnit::Percent), "-4"),
+            Some(TypographyEdit::LineHeight(LineHeight::Percent(0.0)))
+        );
+        assert_eq!(
+            SpacingId::ParagraphSpacing.parse(None, "99999"),
+            Some(TypographyEdit::ParagraphSpacing(10_000.0))
+        );
+        assert_eq!(
+            SpacingId::ParagraphSpacing.parse(None, "-4"),
+            Some(TypographyEdit::ParagraphSpacing(0.0))
+        );
+        assert_eq!(
+            SpacingId::ListSpacing.parse(None, "99999"),
+            Some(TypographyEdit::ListSpacing(10_000.0))
+        );
+        assert_eq!(
+            SpacingId::ListSpacing.parse(None, "-4"),
+            Some(TypographyEdit::ListSpacing(0.0))
+        );
+    }
+
+    #[test]
+    fn commands_use_the_engine_spelling() {
+        assert_eq!(SpacingId::LineHeight.property(), "lineHeight");
+        assert_eq!(SpacingId::LetterSpacing.property(), "letterSpacing");
+        assert_eq!(SpacingId::ParagraphSpacing.property(), "paragraphSpacing");
+        assert_eq!(SpacingId::ParagraphIndent.property(), "paragraphIndent");
+        assert_eq!(SpacingId::ListSpacing.property(), "listSpacing");
+
+        let mut model = TypographyModel::default();
+        model.line_height = Fold::One(LineHeight::Percent(150.0));
+        let (id, params) = spacing_command(
+            SpacingId::LineHeight,
+            SpacingId::LineHeight.unit(&model),
+            "150",
+            &target(),
+        )
+        .unwrap();
+        assert_eq!(id, "node.set");
+        assert_eq!(params["ids"], json!([7]));
+        assert_eq!(params["props"]["lineHeight"], json!("150%"));
+
+        let (_, params) =
+            spacing_command(SpacingId::ParagraphSpacing, None, "8", &target()).unwrap();
+        assert_eq!(params["props"]["paragraphSpacing"], json!(8.0));
+
+        let (_, params) =
+            spacing_command(SpacingId::ParagraphIndent, None, "8", &target()).unwrap();
+        assert_eq!(params["props"]["paragraphIndent"], json!(8.0));
+
+        let (_, params) = spacing_command(SpacingId::ListSpacing, None, "8", &target()).unwrap();
+        assert_eq!(params["props"]["listSpacing"], json!(8.0));
+
+        assert_eq!(
+            spacing_prop(SpacingId::LetterSpacing, Some(SpacingUnit::Percent), "2"),
+            Some(("letterSpacing", json!("2%")))
+        );
+    }
+
+    #[test]
+    fn a_range_edit_goes_through_text_style() {
+        let target = TypographyTarget {
+            ids: vec![NodeId(7)],
+            range: Some(TextRange {
+                id: NodeId(7),
+                start: 1,
+                end: 3,
+            }),
+        };
+        let (id, params) = spacing_command(
+            SpacingId::LetterSpacing,
+            Some(SpacingUnit::Pixels),
+            "3",
+            &target,
+        )
+        .unwrap();
+        assert_eq!(id, "text.style");
+        assert_eq!(params["id"], json!(7));
+        assert_eq!(params["start"], json!(1));
+        assert_eq!(params["end"], json!(3));
+        assert_eq!(params["letterSpacing"], json!(3.0));
+    }
+
+    #[test]
+    fn a_draft_commits_through_the_field() {
+        let mut state = TypographyPanelState::new();
+        state.draft = Some(TypographyDraft {
+            field: TypographyField::LineHeight,
+            text: String::new(),
+            select_all: true,
+            target: target(),
+            unit: Some(SpacingUnit::Percent),
+        });
+        for key in ["1", "5", "0"] {
+            assert_eq!(draft_key(&mut state, key), None);
+        }
+        assert_eq!(
+            draft_key(&mut state, "enter"),
+            Some(TypographyAction::Edit {
+                edit: TypographyEdit::LineHeight(LineHeight::Percent(150.0)),
+                target: target(),
+            })
+        );
+        assert!(state.draft.is_none());
+    }
+
+    #[test]
+    fn escape_gives_the_draft_up() {
+        let mut state = TypographyPanelState::new();
+        state.draft = Some(TypographyDraft {
+            field: TypographyField::ListSpacing,
+            text: "12".to_owned(),
+            select_all: true,
+            target: target(),
+            unit: None,
+        });
+        assert_eq!(draft_key(&mut state, "escape"), None);
+        assert!(state.draft.is_none());
+    }
+
+    #[test]
+    fn a_draft_of_another_field_is_left_alone() {
+        let mut state = TypographyPanelState::new();
+        state.draft = Some(TypographyDraft {
+            field: TypographyField::MaxLines,
+            text: "3".to_owned(),
+            select_all: true,
+            target: target(),
+            unit: None,
+        });
+        assert_eq!(draft_key(&mut state, "enter"), None);
+        assert!(state.draft.is_some());
+    }
+
+    #[test]
+    fn every_spacing_field_is_drawn_once() {
+        let drawn: Vec<SpacingId> = ROWS.iter().flat_map(|row| row.iter().copied()).collect();
+        assert_eq!(drawn, SpacingId::ALL);
+    }
+
+    #[test]
+    fn stepping_stays_inside_the_spec() {
+        let mut model = TypographyModel::default();
+        model.list_spacing = Fold::One(10_000.0);
+        assert_eq!(
+            SpacingId::ListSpacing.read(&model).stepped(1, &target()),
+            Some(TypographyAction::Edit {
+                edit: TypographyEdit::ListSpacing(10_000.0),
+                target: target(),
+            })
+        );
+    }
 }
