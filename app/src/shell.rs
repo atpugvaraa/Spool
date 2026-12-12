@@ -1731,6 +1731,18 @@ impl Render for AppShell {
                         });
                         return;
                     }
+                    // CLOSING THE FILE IS CLOSING THE WINDOW, for now.
+                    //
+                    // The engine's table binds `file.close` to Cmd+W, and
+                    // lifecycle.rs binds the same chord to CloseWindow. Two
+                    // owners of one chord is the defect. A Spool window holds
+                    // one project, so the two mean the same thing, and the
+                    // shell answers the engine's command by removing the
+                    // window: the chord does one thing whichever binding wins.
+                    if id == "file.close" {
+                        window.remove_window();
+                        return;
+                    }
                     if id == "view.devMode" {
                         inspector.update(cx, |inspector, cx| {
                             inspector.toggle_dev_mode(cx);
