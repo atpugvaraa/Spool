@@ -4311,6 +4311,7 @@ fn ai_body() -> AnyElement {
 /// `on_key_down` ran. A unit test holds the `Window` that would do that work
 /// and never lets it, so it cannot see the defect.
 pub(crate) mod draft;
+pub(crate) mod fold;
 
 #[cfg(test)]
 mod field_tests;
