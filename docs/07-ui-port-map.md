@@ -73,7 +73,7 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 | inspector model | `right.rs`, `right/inspect.rs` | `engine/inspector_model.rs` | ✅ |
 | effects | `right/effects.rs` | `panel_effects.rs` | ✅ |
 | paints / stroke / menu | `right/paints.rs`, `right/stroke.rs`, `right/menu.rs` | `inspector.rs` inline? | 🔧 audit |
-| arrange | part of `right.rs` | `panel_arrange.rs` | 🟡 mount blocked (7 field tests broke) |
+| arrange | part of `right.rs` | `panel_arrange.rs` | ✅ mounted `7d746b2` after Appearance (the old 7 field-test failures were layout: the section pushed the colour trigger out of the window) |
 | section header / shared row | `panels/section_panel.rs` | `inspector_section` in `inspector.rs` | 🔧 audit |
 | layout panel | `panels/layout_panel.rs` | `inspector.rs` layout section | 🔧 audit |
 | design map | `panels/design_map.rs` | | ⬜ |
@@ -166,7 +166,26 @@ Reference: `present.rs` + `present/*`. All ⬜:
 `live.rs` + `live/agent.rs`, `chat.rs`, `agents.rs`: ⛔ the collaboration server
 and the AI agent runtime are deferred by `Agents.md`; the UI port waits for them.
 
-## J. Deferred by the project, not by the map
+## J. After 1:1 parity: the product backlog
+
+The UI port is the foundation, not the destination. Once the egui surface is
+ported, the product work starts, in this order:
+
+1. **The cross-product research** in `docs/research/matrices/` and
+   `docs/research/products/` (feature, interaction, keyboard, history and
+   document-model matrices over Affinity, Canva, Figma and tldraw; Photoshop
+   shares Affinity's imaging ground). That mapping was done once and is the
+   priority list for what Spool adds beyond figcraft.
+2. **VectorCraft** (`github.com/storytold/vectorcraft`) as a second reference:
+   the AI-generated-vector and from-scratch-creation proof of concept. Spool's
+   shape is figcraft's base plus vectorcraft's use case, so an AI that can
+   generate vectors and build something from nothing is a product goal, not a
+   later maybe.
+
+Neither changes any unit above: the port stays 1:1 figcraft behaviour until the
+whole map is ✅.
+
+## K. Deferred by the project, not by the map
 
 - wasm plugin sandbox (and `plugins_ui`, `plugin_tile`)
 - the browser/wasm build
