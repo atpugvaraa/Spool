@@ -38,8 +38,8 @@ use figcraft_doc::NodeId;
 use figcraft_engine::cmd::image::CROP_ZOOM_MAX;
 use figcraft_engine::Session;
 use gpui::{
-    div, px, rgb, AnyElement, Bounds, Div, Hsla, InteractiveElement, IntoElement,
-    ParentElement, Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    div, px, rgb, AnyElement, Bounds, Div, Hsla, InteractiveElement, IntoElement, ParentElement,
+    Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled,
 };
 use serde_json::{json, Value};
 
@@ -318,8 +318,16 @@ impl CropRect {
         let shaped = if (left || right) && (top || bottom) {
             let w = (x1 - x0).min((y1 - y0) * ratio);
             let h = w / ratio;
-            let avail_w = if left { x1 - bounds.x } else { bounds.right() - x0 };
-            let avail_h = if top { y1 - bounds.y } else { bounds.bottom() - y0 };
+            let avail_w = if left {
+                x1 - bounds.x
+            } else {
+                bounds.right() - x0
+            };
+            let avail_h = if top {
+                y1 - bounds.y
+            } else {
+                bounds.bottom() - y0
+            };
             let scale = (avail_w / w).min(avail_h / h).min(1.0);
             let (w, h) = (w * scale, h * scale);
             let x = if left { x1 - w } else { x0 };
@@ -327,14 +335,22 @@ impl CropRect {
             CropRect::new(x, y, w, h)
         } else if left || right {
             let h = y1 - y0;
-            let avail = if left { x1 - bounds.x } else { bounds.right() - x0 };
+            let avail = if left {
+                x1 - bounds.x
+            } else {
+                bounds.right() - x0
+            };
             let w = (h * ratio).min(avail);
             let h = w / ratio;
             let x = if left { x1 - w } else { x0 };
             CropRect::new(x, y0, w, h)
         } else {
             let w = x1 - x0;
-            let avail = if top { y1 - bounds.y } else { bounds.bottom() - y0 };
+            let avail = if top {
+                y1 - bounds.y
+            } else {
+                bounds.bottom() - y0
+            };
             let h = (w / ratio).min(avail);
             let w = h * ratio;
             let y = if top { y1 - h } else { y0 };
@@ -747,4 +763,206 @@ fn divider() -> AnyElement {
         .h(px(16.0))
         .bg(colour(theme::BORDER))
         .into_any_element()
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use figcraft_doc::Document;
+    use gpui::{point, size, Context, Render, TestAppContext, Window};
+
+    /// A 400 x 200 image at the origin.
+    fn image() -> CropRect {
+        CropRect::new(0.0, 0.0, 400.0, 200.0)
+    }
+
+    // --- the presets --------------------------------------------------------
+
+    #[test]
+    fn the_presets_name_their_ratio() {
+        let original = 2.0;
+        assert_eq!(Aspect::Free.ratio(original), None, "Free holds none");
+        assert_eq!(Aspect::Original.ratio(original), Some(2.0));
+        assert_eq!(Aspect::Square.ratio(original), Some(1.0));
+        assert!((Aspect::FourThree.ratio(original).unwrap() - 4.0 / 3.0).abs() < 1e-9);
+        assert_eq!(Aspect::SixteenNine.command(), Some("16:9"));
+        assert_eq!(Aspect::Free.command(), None);
+        assert_eq!(Aspect::ALL.len(), 5);
+    }
+
+    #[test]
+    fn a_quarter_turn_swaps_the_images_ratio() {
+        let mut model = CropModel::new(image());
+        assert!((model.original_ratio() - 2.0).abs() < 1e-9);
+        model.rotation = Rotation::QuarterTurn;
+        assert!((model.original_ratio() - 0.5).abs() < 1e-9);
+        assert_eq!(Rotation::from_degrees(95.0), Rotation::QuarterTurn);
+        assert_eq!(Rotation::from_degrees(-90.0), Rotation::ThreeQuarterTurn);
+        assert_eq!(Rotation::from_degrees(10.0), Rotation::Upright);
+    }
+
+    // --- the crop rectangle -------------------------------------------------
+
+    #[test]
+    fn a_crop_rect_is_clamped_to_the_image() {
+        let image = image();
+        // Hanging off the top left, and taller than the image allows.
+        let r = CropRect::new(-50.0, -20.0, 300.0, 100.0).clamp(image);
+        assert_eq!(r, CropRect::new(0.0, 0.0, 300.0, 100.0));
+        // Larger than the image on every side: the image itself.
+        assert_eq!(
+            CropRect::new(-10.0, -10.0, 900.0, 900.0).clamp(image),
+            image
+        );
+        // A sliver keeps the minimum side.
+        let r = CropRect::new(10.0, 10.0, 0.0, 0.0).clamp(image);
+        assert!(r.w >= CropRect::MIN_SIDE && r.h >= CropRect::MIN_SIDE);
+        assert!(image.contains(r));
+    }
+
+    #[test]
+    fn a_ratio_fits_inside_the_crop() {
+        let r = CropRect::new(0.0, 0.0, 100.0, 100.0).fit_ratio(2.0);
+        assert_eq!(r, CropRect::new(0.0, 25.0, 100.0, 50.0));
+        assert!((r.ratio() - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_drag_keeps_the_rect_on_the_image_and_its_ratio() {
+        let mut model = CropModel::new(image());
+        model.drag(Handle::East, (1000.0, 0.0), None);
+        assert_eq!(model.rect, image(), "an east drag can't leave the image");
+        model.drag(Handle::SouthEast, (200.0, 300.0), Some(1.0));
+        assert!(image().contains(model.rect));
+        assert!((model.ratio() - 1.0).abs() < 1e-9, "{:?}", model.rect);
+        // Moving keeps the size and stays inside.
+        let before = model.rect;
+        model.drag(Handle::Move, (-500.0, 500.0), None);
+        assert_eq!(model.rect.w, before.w);
+        assert_eq!(model.rect.h, before.h);
+        assert!(image().contains(model.rect));
+    }
+
+    #[test]
+    fn a_model_aspect_fits_the_crop() {
+        let mut model = CropModel::new(image());
+        assert_eq!(model.aspect(Aspect::Square), Some(1.0));
+        assert!((model.ratio() - 1.0).abs() < 1e-9);
+        assert!(image().contains(model.rect));
+        // Free leaves the crop as it was.
+        let before = model.rect;
+        assert_eq!(model.aspect(Aspect::Free), None);
+        assert_eq!(model.rect, before);
+        model.reset();
+        assert_eq!(model.rect, image());
+    }
+
+    // --- the state ----------------------------------------------------------
+
+    #[test]
+    fn choosing_a_preset_holds_its_ratio() {
+        let mut state = CropState::default();
+        assert_eq!(state.choose(Aspect::Original, 1.5), Some(1.5));
+        assert_eq!(state.aspect, Aspect::Original);
+        assert_eq!(state.choose(Aspect::Free, 1.5), None);
+        state.begin(Handle::NorthWest);
+        assert_eq!(state.drag, Some(Handle::NorthWest));
+        state.end();
+        assert_eq!(state.drag, None);
+    }
+
+    // --- the commands -------------------------------------------------------
+
+    #[test]
+    fn the_command_params_name_the_fill_and_the_preset() {
+        let id = NodeId(7);
+        assert_eq!(crop_params(id, 2), json!({ "ids": [7], "index": 2 }));
+        assert_eq!(ratio_params(id, 0, Aspect::Free), None);
+        assert_eq!(
+            ratio_params(id, 1, Aspect::SixteenNine),
+            Some(json!({ "ids": [7], "index": 1, "ratio": "16:9" }))
+        );
+        assert_eq!(fit_params(id, 3), json!({ "ids": [7], "index": 3 }));
+        assert_eq!(
+            zoom_params(id, 0, 9.0),
+            json!({ "ids": [7], "index": 0, "zoom": CROP_ZOOM_MAX }),
+            "the zoom is kept within the engine's limit"
+        );
+        assert_eq!(
+            zoom_params(id, 0, 0.1),
+            json!({ "ids": [7], "index": 0, "zoom": 1.0 })
+        );
+    }
+
+    // --- the drawing --------------------------------------------------------
+
+    /// The window the bar is drawn in.
+    const WINDOW: (f32, f32) = (1200.0, 900.0);
+
+    /// The bar on its own, under an image.
+    struct BarView {
+        session: Rc<RefCell<Session>>,
+        state: Rc<RefCell<CropState>>,
+        model: CropModel,
+        at: Bounds<Pixels>,
+    }
+
+    impl Render for BarView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(WINDOW.0)).h(px(WINDOW.1)).child(
+                CropBar::with_state(Rc::clone(&self.session), Rc::clone(&self.state)).element(
+                    self.at,
+                    &self.model,
+                    NodeId(1),
+                    0,
+                ),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn the_bar_is_drawn_under_the_image(cx: &mut TestAppContext) {
+        let session = Rc::new(RefCell::new(Session::with_document(Document::new(
+            "Project",
+        ))));
+        let state = Rc::new(RefCell::new(CropState::default()));
+        let model = CropModel::new(image());
+        let at = Bounds::new(point(px(100.0), px(80.0)), size(px(200.0), px(100.0)));
+        let (view, window) = cx.add_window_view(move |_, _cx| BarView {
+            session,
+            state,
+            model,
+            at,
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(WINDOW.0), px(WINDOW.1)),
+            |_, _| view.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let bounds = window
+            .debug_bounds("crop-bar")
+            .expect("the crop bar is laid out");
+        assert_eq!(bounds.origin.x, px(100.0), "left with the image");
+        assert!(
+            bounds.origin.y >= px(180.0),
+            "under the image, at 80 + 100 + a gap"
+        );
+        for key in [
+            "crop-ratio-free",
+            "crop-ratio-original",
+            "crop-ratio-1-1",
+            "crop-ratio-4-3",
+            "crop-ratio-16-9",
+            "crop-fit",
+            "crop-zoom-reset",
+        ] {
+            assert!(window.debug_bounds(key).is_some(), "{key} is drawn");
+        }
+    }
 }
