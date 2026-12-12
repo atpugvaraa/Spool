@@ -227,3 +227,178 @@ pub fn stepped(from: f64, steps: f64, step: f64) -> f64 {
         v
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unit_after_a_space() {
+        assert_eq!(parse("3px", Percent::Unit), Some(Typed::Value(3.0)));
+        assert_eq!(parse("3 px", Percent::Unit), Some(Typed::Value(3.0)));
+        assert_eq!(parse("10 °", Percent::Unit), Some(Typed::Value(10.0)));
+        assert_eq!(parse("50 %", Percent::Unit), Some(Typed::Value(50.0)));
+        assert_eq!(parse("3 px + 2 px", Percent::Unit), Some(Typed::Value(5.0)));
+    }
+
+    #[test]
+    fn arithmetic_and_brackets() {
+        assert_eq!(
+            parse("2 * (3 + 4)", Percent::Unit),
+            Some(Typed::Value(14.0))
+        );
+        assert_eq!(parse("10 - 2 - 3", Percent::Unit), Some(Typed::Value(5.0)));
+        assert_eq!(parse("8 / 2 / 2", Percent::Unit), Some(Typed::Value(2.0)));
+        assert_eq!(parse("1,5", Percent::Unit), Some(Typed::Value(1.5)));
+    }
+
+    #[test]
+    fn a_leading_minus_is_a_sign_not_an_edit() {
+        assert_eq!(parse("-4", Percent::Unit), Some(Typed::Value(-4.0)));
+        assert_eq!(parse("-(2 + 2)", Percent::Unit), Some(Typed::Value(-4.0)));
+    }
+
+    #[test]
+    fn relative_edits() {
+        assert_eq!(
+            parse("+10", Percent::Relative),
+            Some(Typed::Rel(Rel::Add(10.0)))
+        );
+        assert_eq!(
+            parse("*2", Percent::Relative),
+            Some(Typed::Rel(Rel::Mul(2.0)))
+        );
+        assert_eq!(
+            parse("x2", Percent::Relative),
+            Some(Typed::Rel(Rel::Mul(2.0)))
+        );
+        assert_eq!(
+            parse("X2", Percent::Relative),
+            Some(Typed::Rel(Rel::Mul(2.0)))
+        );
+        assert_eq!(
+            parse("×1.5", Percent::Relative),
+            Some(Typed::Rel(Rel::Mul(1.5)))
+        );
+        assert_eq!(
+            parse("/4", Percent::Relative),
+            Some(Typed::Rel(Rel::Div(4.0)))
+        );
+        assert_eq!(
+            parse("2x", Percent::Unit),
+            Some(Typed::Value(2.0)),
+            "a trailing x is a unit"
+        );
+    }
+
+    #[test]
+    fn percent_is_a_unit_or_an_edit_of_the_value() {
+        assert_eq!(parse("50%", Percent::Unit), Some(Typed::Value(50.0)));
+        assert_eq!(
+            parse("50%", Percent::Relative),
+            Some(Typed::Rel(Rel::Mul(0.5)))
+        );
+        assert_eq!(
+            parse("*50%", Percent::Relative),
+            Some(Typed::Rel(Rel::Mul(0.5)))
+        );
+        assert_eq!(
+            parse("/50%", Percent::Relative),
+            Some(Typed::Rel(Rel::Div(0.5)))
+        );
+        assert!(matches!(
+            parse("+10%", Percent::Relative),
+            Some(Typed::Rel(Rel::Mul(m))) if (m - 1.1).abs() < 1e-12
+        ));
+        assert!(matches!(
+            parse("-10%", Percent::Relative),
+            Some(Typed::Rel(Rel::Mul(m))) if (m - 0.9).abs() < 1e-12
+        ));
+    }
+
+    #[test]
+    fn division_by_zero_is_not_a_number() {
+        assert_eq!(parse("1 / 0", Percent::Unit), None);
+        assert_eq!(Rel::Div(0.0).apply(4.0), None);
+    }
+
+    #[test]
+    fn an_edit_stays_a_number() {
+        assert_eq!(Rel::Add(2.0).apply(3.0), Some(5.0));
+        assert_eq!(Rel::Mul(2.0).apply(3.0), Some(6.0));
+        assert_eq!(Rel::Div(2.0).apply(3.0), Some(1.5));
+        assert_eq!(
+            Rel::Add(f64::MAX).apply(f64::MAX),
+            None,
+            "an overflow is no number"
+        );
+    }
+
+    #[test]
+    fn eval_reads_a_value_or_applies_an_edit() {
+        assert_eq!(eval("+10", Some(5.0)), Some(15.0));
+        assert_eq!(eval("*2", Some(5.0)), Some(10.0));
+        assert_eq!(
+            eval("12", Some(5.0)),
+            Some(12.0),
+            "a value ignores what is there"
+        );
+        assert_eq!(
+            eval("50%", Some(10.0)),
+            Some(50.0),
+            "every unit is a unit here"
+        );
+        assert_eq!(eval("+4", None), Some(4.0), "an add works without a value");
+        assert_eq!(eval("*2", None), None, "a multiply has nothing to apply to");
+        assert_eq!(eval("1 / 0", Some(5.0)), None);
+    }
+
+    #[test]
+    fn what_is_not_a_number_is_none() {
+        for text in ["", "   ", "abc", "3 +", "(3", "3)", "1..2", "+"] {
+            assert_eq!(parse(text, Percent::Unit), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn brackets_nest_no_deeper_than_the_limit() {
+        let nested = |depth: usize| {
+            let text = format!("{}1{}", "(".repeat(depth), ")".repeat(depth));
+            parse(&text, Percent::Unit)
+        };
+        assert_eq!(nested(MAX_DEPTH), Some(Typed::Value(1.0)));
+        assert_eq!(nested(MAX_DEPTH + 1), None);
+
+        let negated = |depth: usize| parse(&format!("{}1", "-".repeat(depth)), Percent::Unit);
+        assert_eq!(
+            negated(MAX_DEPTH),
+            Some(Typed::Value(1.0)),
+            "an even number of negations"
+        );
+        assert_eq!(negated(MAX_DEPTH - 1), Some(Typed::Value(-1.0)));
+        assert_eq!(negated(MAX_DEPTH + 1), None, "a negation nests too");
+    }
+
+    #[test]
+    fn a_very_long_text_is_not_a_number() {
+        assert!(parse(&"1".repeat(MAX_LEN), Percent::Unit).is_some());
+        assert_eq!(parse(&"1".repeat(MAX_LEN + 1), Percent::Unit), None);
+    }
+
+    #[test]
+    fn stepped_has_no_dust() {
+        assert_eq!(stepped(0.1, 2.0, 0.1), 0.3);
+        assert_eq!(stepped(1.0, 3.0, 1.0), 4.0);
+        assert_eq!(
+            stepped(5.0, 1.0, f64::INFINITY),
+            5.0,
+            "a step that is no number moves nothing"
+        );
+    }
+
+    #[test]
+    fn stepped_keeps_a_huge_finite_value_finite() {
+        assert_eq!(stepped(1e305, 1.0, 1.0), 1e305);
+        assert!(stepped(f64::MAX / 2.0, 0.0, 1.0).is_finite());
+    }
+}
