@@ -21,7 +21,13 @@ use std::collections::HashMap;
 
 use figcraft_engine::ToolId;
 use figcraft_engine::keymap::{Platform, display};
+use gpui::{
+    ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, Svg, Window, div, px, rgb, svg,
+};
 use serde_json::{Value, json};
+
+use crate::theme;
 
 // ---------------------------------------------------------------------------
 // Layout constants (figcraft's toolbar grid)
@@ -104,7 +110,11 @@ impl Group {
     }
 
     /// A one-tool group drawn as its tool standing in the pill, its point up.
-    pub const fn standing(key: &'static str, name: &'static str, tools: &'static [ToolId]) -> Group {
+    pub const fn standing(
+        key: &'static str,
+        name: &'static str,
+        tools: &'static [ToolId],
+    ) -> Group {
         Group::new(key, name, tools, Options::None, true)
     }
 
@@ -221,7 +231,12 @@ pub const BOARD_GROUPS: &[Group] = &[
     Group::tools("btext", "Text tools", &[ToolId::Text, ToolId::CodeBlock]),
     Group::tools("section", "Section", &[ToolId::Section]),
     Group::with_options("stamp", "Stamps", &[ToolId::Stamp], Options::Stamps),
-    Group::with_options("tape", "Washi tape patterns", &[ToolId::Tape], Options::Tapes),
+    Group::with_options(
+        "tape",
+        "Washi tape patterns",
+        &[ToolId::Tape],
+        Options::Tapes,
+    ),
     Group::tools("comment", "Comment", &[ToolId::Comment]),
 ];
 
@@ -430,5 +445,617 @@ impl Mode {
             Mode::Animation => "Animation",
             Mode::Inspect => "Inspect",
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Marks
+// ---------------------------------------------------------------------------
+
+/// The mark on a toolbar button, on figcraft's 16×16 grid with the origin top-left.
+///
+/// figcraft's `icons.rs` paints these from primitives. Here they are carried over as path data,
+/// the same way the Layers panel carries its icons: GPUI's `svg()` hands the bytes to the window,
+/// which renders them to an alpha mask and tints that with the element's text colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ToolMark {
+    Blank,
+    Move,
+    Hand,
+    Scale,
+    Frame,
+    Section,
+    Slice,
+    Rectangle,
+    Line,
+    Arrow,
+    Ellipse,
+    Polygon,
+    Star,
+    Pen,
+    Pencil,
+    ShapeBuilder,
+    Text,
+    TextOnPath,
+    Comment,
+    Annotation,
+    Eyedropper,
+    Sticky,
+    Shapes,
+    Connector,
+    Marker,
+    Highlighter,
+    Eraser,
+    Lasso,
+    Stamp,
+    MindMap,
+    Code,
+    Tape,
+    Page,
+    Chevron,
+    Check,
+    Actions,
+    Prototype,
+    Timer,
+    Panels,
+}
+
+impl ToolMark {
+    /// The mark for an engine tool. Every `ToolId` maps to one, so a new tool fails to compile
+    /// here rather than drawing nothing.
+    pub const fn of(tool: ToolId) -> ToolMark {
+        match tool {
+            ToolId::Move => ToolMark::Move,
+            ToolId::Scale => ToolMark::Scale,
+            ToolId::Hand => ToolMark::Hand,
+            ToolId::Frame => ToolMark::Frame,
+            ToolId::Section => ToolMark::Section,
+            ToolId::Slice => ToolMark::Slice,
+            ToolId::Rectangle => ToolMark::Rectangle,
+            ToolId::Line => ToolMark::Line,
+            ToolId::Arrow => ToolMark::Arrow,
+            ToolId::Ellipse => ToolMark::Ellipse,
+            ToolId::Polygon => ToolMark::Polygon,
+            ToolId::Star => ToolMark::Star,
+            ToolId::Pen => ToolMark::Pen,
+            ToolId::Pencil => ToolMark::Pencil,
+            ToolId::Text => ToolMark::Text,
+            ToolId::TextOnPath => ToolMark::TextOnPath,
+            ToolId::Comment => ToolMark::Comment,
+            ToolId::Annotation => ToolMark::Annotation,
+            ToolId::Eyedropper => ToolMark::Eyedropper,
+            ToolId::ShapeBuilder => ToolMark::ShapeBuilder,
+            ToolId::Sticky => ToolMark::Sticky,
+            ToolId::BoardShape => ToolMark::Shapes,
+            ToolId::Connector => ToolMark::Connector,
+            ToolId::Marker => ToolMark::Marker,
+            ToolId::Highlighter => ToolMark::Highlighter,
+            ToolId::Eraser => ToolMark::Eraser,
+            ToolId::Stamp => ToolMark::Stamp,
+            ToolId::MindMap => ToolMark::MindMap,
+            ToolId::CodeBlock => ToolMark::Code,
+            ToolId::InkLasso => ToolMark::Lasso,
+            ToolId::Tape => ToolMark::Tape,
+            ToolId::Document => ToolMark::Page,
+        }
+    }
+
+    /// The SVG body of the mark, on the 16×16 grid. Paint is `#000` throughout because GPUI's
+    /// SVG path keeps only the alpha and tints with the element's text colour.
+    pub fn body(self) -> &'static str {
+        match self {
+            ToolMark::Blank => "",
+            ToolMark::Move => {
+                "<path d=\"M8 2v12M2 8h12M8 2 6 4M8 2l2 2M8 14l-2-2M8 14l2-2M2 8l2-2M2 8l2 2M14 8l-2-2M14 8l-2 2\" stroke=\"#000\" stroke-width=\"1.2\" fill=\"none\" stroke-linecap=\"round\"/>"
+            }
+            ToolMark::Hand => {
+                "<path d=\"M5 8V4.5a1 1 0 0 1 2 0V8M7 8V3.5a1 1 0 0 1 2 0V8M9 8V4.5a1 1 0 0 1 2 0V9M5 8V6.5a1 1 0 0 0-2 0V10c0 2 1.5 3.5 3.5 3.5h1.5c2 0 3.5-1.5 3.5-3.5V9\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
+            }
+            ToolMark::Scale => {
+                "<path d=\"M3 13 13 3M3 13v-4M3 13h4M13 3v4M13 3h-4\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\" stroke-linecap=\"round\"/>"
+            }
+            ToolMark::Frame => {
+                "<path d=\"M5.5 2v12M10.5 2v12M2 5.5h12M2 10.5h12\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\" stroke-linecap=\"round\"/>"
+            }
+            ToolMark::Section => {
+                "<rect x=\"2.5\" y=\"5.5\" width=\"11\" height=\"8\" rx=\"1\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\"/><rect x=\"2\" y=\"2\" width=\"7\" height=\"4\" rx=\"1\" fill=\"#000\"/>"
+            }
+            ToolMark::Slice => {
+                "<rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\" stroke-dasharray=\"2.4 2\"/><path d=\"M2.5 13.5 13.5 2.5\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\" stroke-linecap=\"round\"/>"
+            }
+            ToolMark::Rectangle => {
+                "<rect x=\"2.5\" y=\"2.5\" width=\"11\" height=\"11\" rx=\"1\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\"/>"
+            }
+            ToolMark::Line => {
+                "<path d=\"M2.5 13.5 13.5 2.5\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\" stroke-linecap=\"round\"/>"
+            }
+            ToolMark::Arrow => {
+                "<path d=\"M2.5 13.5 13 3\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\" stroke-linecap=\"round\"/><path d=\"M7.5 2.5H13.5V8.5\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
+            }
+            ToolMark::Ellipse => {
+                "<circle cx=\"8\" cy=\"8\" r=\"5.5\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\"/>"
+            }
+            ToolMark::Polygon => "<polygon points=\"8,2.5 13.5,12.5 2.5,12.5\" fill=\"#000\"/>",
+            ToolMark::Star => {
+                "<polygon points=\"8,2.6 9.59,6.42 13.71,6.75 10.57,9.43 11.53,13.45 8,11.3 4.47,13.45 5.43,9.43 2.29,6.75 6.41,6.42\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\" stroke-linejoin=\"round\"/>"
+            }
+            ToolMark::Pen => {
+                "<path d=\"M8 2 11.5 9 8 13 4.5 9Z\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\" stroke-linejoin=\"round\"/><path d=\"M8 6v7\" stroke=\"#000\" stroke-width=\"1.1\"/><circle cx=\"8\" cy=\"10\" r=\"1\" fill=\"#000\"/>"
+            }
+            ToolMark::Pencil => {
+                "<path d=\"M3 13l.5-2.5 7-7 2 2-7 7z\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\" stroke-linejoin=\"round\"/><path d=\"M10 4l2 2\" stroke=\"#000\" stroke-width=\"1.1\"/>"
+            }
+            ToolMark::ShapeBuilder => {
+                "<circle cx=\"6\" cy=\"6\" r=\"3.5\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\"/><circle cx=\"10\" cy=\"10\" r=\"3.5\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\"/>"
+            }
+            ToolMark::Text => {
+                "<path d=\"M2 3.5H13M7.5 3V13M2.5 3V6M12.5 3V6M5 12.5H10\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\" stroke-linecap=\"round\"/>"
+            }
+            ToolMark::TextOnPath => {
+                "<path d=\"M2 11c2-4 10-4 12 0\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\" stroke-linecap=\"round\"/><path d=\"M6 3h5M8.5 3v6\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\" stroke-linecap=\"round\"/>"
+            }
+            ToolMark::Comment => {
+                "<path d=\"M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\" stroke-linejoin=\"round\"/>"
+            }
+            ToolMark::Annotation => {
+                "<path d=\"M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\" stroke-linejoin=\"round\"/><circle cx=\"11\" cy=\"6\" r=\"1.2\" fill=\"#000\"/>"
+            }
+            ToolMark::Eyedropper => {
+                "<path d=\"M3 13l6-6M9 3l4 4M11 2l3 3-2 2-3-3z\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>"
+            }
+            ToolMark::Sticky => {
+                "<path d=\"M3 3h10v7l-3 3H3z\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\" stroke-linejoin=\"round\"/><path d=\"M10 13v-3h3\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\"/>"
+            }
+            ToolMark::Shapes => {
+                "<rect x=\"2.5\" y=\"2.5\" width=\"6\" height=\"6\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\"/><circle cx=\"10.5\" cy=\"10.5\" r=\"3\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\"/>"
+            }
+            ToolMark::Connector => {
+                "<circle cx=\"3\" cy=\"13\" r=\"1.4\" fill=\"#000\"/><circle cx=\"13\" cy=\"3\" r=\"1.4\" fill=\"#000\"/><path d=\"M3 12V8a2 2 0 0 1 2-2h6\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\"/>"
+            }
+            ToolMark::Marker => {
+                "<path d=\"M4 12l1-3 6-6 2 2-6 6z\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\" stroke-linejoin=\"round\"/><path d=\"M3 13h3\" stroke=\"#000\" stroke-width=\"1.4\" stroke-linecap=\"round\"/>"
+            }
+            ToolMark::Highlighter => {
+                "<path d=\"M4 11l2-2 6-6 2 2-6 6z\" fill=\"#000\"/><path d=\"M3 13h6\" stroke=\"#000\" stroke-width=\"2.4\" stroke-linecap=\"round\"/>"
+            }
+            ToolMark::Eraser => {
+                "<path d=\"M5 13l-2-2 6-6 2 2-6 6z\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\" stroke-linejoin=\"round\"/><path d=\"M9 13h4\" stroke=\"#000\" stroke-width=\"1.1\" stroke-linecap=\"round\"/>"
+            }
+            ToolMark::Lasso => {
+                "<ellipse cx=\"8\" cy=\"7\" rx=\"5.5\" ry=\"4\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\" stroke-dasharray=\"2.2 1.8\"/><path d=\"M6 10.5c-1 1 0 2.5 2 2.5\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\" stroke-linecap=\"round\"/>"
+            }
+            ToolMark::Stamp => {
+                "<path d=\"M6 3h4v4l2 3H4l2-3z\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\" stroke-linejoin=\"round\"/><path d=\"M3 12h10\" stroke=\"#000\" stroke-width=\"2\" stroke-linecap=\"round\"/>"
+            }
+            ToolMark::MindMap => {
+                "<rect x=\"6\" y=\"6\" width=\"4\" height=\"4\" rx=\"1\" fill=\"#000\"/><circle cx=\"3\" cy=\"3\" r=\"1.5\" fill=\"#000\"/><circle cx=\"13\" cy=\"3\" r=\"1.5\" fill=\"#000\"/><circle cx=\"3\" cy=\"13\" r=\"1.5\" fill=\"#000\"/><circle cx=\"13\" cy=\"13\" r=\"1.5\" fill=\"#000\"/><path d=\"M7 7 4 4M9 7l3-3M7 9l-3 3M9 9l3 3\" stroke=\"#000\" stroke-width=\"1.1\"/>"
+            }
+            ToolMark::Code => {
+                "<path d=\"M6 5 3 8l3 3M10 5l3 3-3 3\" stroke=\"#000\" stroke-width=\"1.2\" fill=\"none\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
+            }
+            ToolMark::Tape => {
+                "<circle cx=\"8\" cy=\"8\" r=\"5\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\"/><circle cx=\"8\" cy=\"8\" r=\"1.8\" fill=\"#000\"/><path d=\"M8 13v2h3\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\" stroke-linecap=\"round\"/>"
+            }
+            ToolMark::Page => {
+                "<polygon points=\"3.5,2.5 9.5,2.5 12.5,5.5 12.5,13.5 3.5,13.5\" fill=\"#000\"/><path d=\"M9.5 2.5V5.5H12.5\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>"
+            }
+            ToolMark::Chevron => {
+                "<path d=\"M4.5 6 8 9.5 11.5 6\" stroke=\"#000\" stroke-width=\"1.2\" fill=\"none\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
+            }
+            ToolMark::Check => {
+                "<path d=\"M3.5 8.5 6.5 11.5 12.5 4.5\" stroke=\"#000\" stroke-width=\"1.3\" fill=\"none\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
+            }
+            ToolMark::Actions => "<path d=\"M9 2 4 9h3l-1 5 5-7H8z\" fill=\"#000\"/>",
+            ToolMark::Prototype => "<path d=\"M5 3l7 5-7 5z\" fill=\"#000\"/>",
+            ToolMark::Timer => {
+                "<circle cx=\"8\" cy=\"9\" r=\"4.5\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\"/><path d=\"M8 9V6M6 2h4\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\" stroke-linecap=\"round\"/>"
+            }
+            ToolMark::Panels => {
+                "<rect x=\"2.5\" y=\"3.5\" width=\"11\" height=\"9\" rx=\"1\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\"/><path d=\"M5.5 4V12M10.5 4V12\" stroke=\"#000\" stroke-width=\"1.1\"/>"
+            }
+        }
+    }
+
+    /// The mark as a standalone SVG document on a 16×16 viewBox.
+    pub fn svg(self) -> String {
+        format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\">{}</svg>",
+            self.body()
+        )
+    }
+}
+
+/// The mode switcher's mark for `mode`.
+pub fn mode_mark(mode: Mode) -> ToolMark {
+    match mode {
+        Mode::Draw => ToolMark::Pencil,
+        Mode::Design => ToolMark::Frame,
+        Mode::Prototype => ToolMark::Prototype,
+        Mode::Animation => ToolMark::Timer,
+        Mode::Inspect => ToolMark::Code,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The view
+// ---------------------------------------------------------------------------
+
+/// The toolbar view: the pill, its groups, their flyouts and the mode switcher.
+///
+/// It owns no document state. The active tool and the file kind are read from the
+/// [`ToolbarHost`] every frame, and every choice goes back to it through [`ToolbarHost::set_tool`]
+/// and friends. What it does own is the toolbar's own state: the open flyout, the hovered button,
+/// and the tool each group last showed ([`ToolbarState`]).
+pub struct Toolbar {
+    host: Box<dyn ToolbarHost>,
+    state: ToolbarState,
+}
+
+impl Toolbar {
+    pub fn new(host: Box<dyn ToolbarHost>) -> Self {
+        Toolbar {
+            host,
+            state: ToolbarState::default(),
+        }
+    }
+
+    pub fn state(&self) -> &ToolbarState {
+        &self.state
+    }
+
+    pub fn state_mut(&mut self) -> &mut ToolbarState {
+        &mut self.state
+    }
+
+    pub fn host(&self) -> &dyn ToolbarHost {
+        self.host.as_ref()
+    }
+
+    /// An icon element, rendered from the SVG bytes of `mark`.
+    fn mark(mark: ToolMark, size_px: f32, color: u32) -> Svg {
+        svg()
+            .data(mark.svg().as_bytes())
+            .w(px(size_px))
+            .h(px(size_px))
+            .text_color(rgb(color))
+            .flex_shrink_0()
+    }
+
+    /// A square tool button: accent when active, tinted on hover, dimmed when the tool doesn't
+    /// belong to this file kind. figcraft's `tool_cell`.
+    fn tool_button(
+        &self,
+        tool: ToolId,
+        active: bool,
+        context: ToolbarContext,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let enabled = tool_enabled(tool, context);
+        let icon = if active {
+            theme::ACCENT
+        } else {
+            theme::TEXT_SECONDARY
+        };
+        let mut button = div()
+            .id(SharedString::from(format!("toolbar-tool-{}", tool.id())))
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(TOOL_CELL))
+            .h(px(TOOL_CELL))
+            .rounded_md()
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
+                this.state.hover_tool(hovered.then_some(tool));
+                cx.notify();
+            }))
+            .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                this.host.set_tool(tool);
+                this.state.close_group();
+                cx.notify();
+            }))
+            .child(Self::mark(ToolMark::of(tool), GLYPH, icon));
+        if active {
+            button = button.bg(rgb(theme::ACCENT_WASH));
+        }
+        if !enabled {
+            button = button.opacity(0.4);
+        }
+        button
+    }
+
+    /// A drawing tool in Draw mode: the tool itself standing in the pill, taller and in the
+    /// accent when chosen. figcraft's `standing_cell`, without its pencil-lead ink colour (the
+    /// ink bar owns that).
+    fn standing_button(
+        &self,
+        tool: ToolId,
+        active: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let rise = if active { -12.0 } else { -4.0 };
+        let body_h = if active { 30.0 } else { 22.0 };
+        div()
+            .id(SharedString::from(format!("toolbar-stand-{}", tool.id())))
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(TOOL_CELL))
+            .h(px(TOOL_CELL))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                this.host.set_tool(tool);
+                this.state.close_group();
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .mt(px(rise))
+                    .w(px(12.0))
+                    .h(px(body_h))
+                    .rounded_sm()
+                    .bg(rgb(if active {
+                        theme::ACCENT_WASH
+                    } else {
+                        theme::SURFACE_RAISED
+                    }))
+                    .border_1()
+                    .border_color(rgb(if active { theme::ACCENT } else { theme::BORDER }))
+                    .child(Self::mark(
+                        ToolMark::of(tool),
+                        10.0,
+                        if active {
+                            theme::ACCENT
+                        } else {
+                            theme::TEXT_SECONDARY
+                        },
+                    )),
+            )
+    }
+
+    /// The caret after a group's button: opens or closes its flyout.
+    fn flyout_caret(
+        &self,
+        group: &'static Group,
+        open: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let mut caret = div()
+            .id(SharedString::from(format!("toolbar-caret-{}", group.key)))
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(FLYOUT_W))
+            .h(px(TOOL_CELL))
+            .rounded_sm()
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                this.state.toggle_group(group.key);
+                cx.notify();
+            }))
+            .child(Self::mark(ToolMark::Chevron, CARET, theme::TEXT_MUTED));
+        if open {
+            caret = caret.bg(rgb(theme::SURFACE_HOVER));
+        }
+        caret
+    }
+
+    /// One flyout item: check, mark, name, shortcut. figcraft's `flyout` row.
+    fn flyout_item(
+        &self,
+        group: &'static Group,
+        tool: ToolId,
+        checked: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let shortcut = tool.shortcut();
+        let hint = if shortcut.is_empty() {
+            String::new()
+        } else {
+            pretty_shortcut(shortcut)
+        };
+        div()
+            .id(SharedString::from(format!(
+                "toolbar-flyout-{}-{}",
+                group.key,
+                tool.id()
+            )))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .h(px(MENU_ITEM_H))
+            .px(px(8.0))
+            .rounded_sm()
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                this.state.remember(group, tool);
+                this.host.set_tool(tool);
+                this.state.close_group();
+                cx.notify();
+            }))
+            .child(Self::mark(
+                if checked {
+                    ToolMark::Check
+                } else {
+                    ToolMark::Blank
+                },
+                12.0,
+                theme::ACCENT,
+            ))
+            .child(Self::mark(ToolMark::of(tool), 16.0, theme::TEXT_SECONDARY))
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(12.0))
+                    .text_color(rgb(theme::TEXT))
+                    .child(tool.label()),
+            )
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(rgb(theme::TEXT_MUTED))
+                    .child(hint),
+            )
+    }
+
+    /// A group's flyout above its button.
+    fn flyout(&self, group: &'static Group, cx: &mut Context<Self>) -> impl IntoElement {
+        let active = self.host.active_tool();
+        let mut menu = div()
+            .absolute()
+            .left(px(0.0))
+            .bottom(px(TOOL_CELL + 8.0))
+            .flex()
+            .flex_col()
+            .w(px(MENU_W))
+            .p(px(8.0))
+            .bg(rgb(theme::SURFACE_RAISED))
+            .border_1()
+            .border_color(rgb(theme::BORDER))
+            .rounded_lg();
+        for &tool in group.tools {
+            menu = menu.child(self.flyout_item(group, tool, tool == active, cx));
+        }
+        if group.options != Options::None {
+            menu = menu.child(
+                div()
+                    .px(px(8.0))
+                    .py(px(6.0))
+                    .text_size(px(11.0))
+                    .text_color(rgb(theme::TEXT_MUTED))
+                    .child("Board options are not ported yet"),
+            );
+        }
+        menu
+    }
+
+    /// One group: its shown tool, its caret, and its flyout while open. figcraft's `group_cell`.
+    fn group_cell(
+        &self,
+        group: &'static Group,
+        active: ToolId,
+        context: ToolbarContext,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let shown = self.state.shown(group, active);
+        let in_group = group.tools.contains(&active);
+        let open = self.state.is_open(group.key);
+        let mut cell = div().relative().flex().items_center().gap(px(FLYOUT_GAP));
+        if group.stand {
+            cell = cell.child(self.standing_button(shown, in_group, cx));
+        } else {
+            cell = cell.child(self.tool_button(shown, in_group, context, cx));
+        }
+        if group.has_flyout() {
+            cell = cell.child(self.flyout_caret(group, open, cx));
+        }
+        if open {
+            cell = cell.child(self.flyout(group, cx));
+        }
+        cell
+    }
+
+    /// The Actions palette's button: it reads on while the palette is open.
+    fn actions_button(&self, open: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut button = div()
+            .id("toolbar-actions")
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(TOOL_CELL))
+            .h(px(TOOL_CELL))
+            .rounded_md()
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .on_click(cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                this.host.toggle_actions();
+                cx.notify();
+            }))
+            .child(Self::mark(
+                ToolMark::Actions,
+                GLYPH,
+                if open {
+                    theme::ACCENT
+                } else {
+                    theme::TEXT_SECONDARY
+                },
+            ));
+        if open {
+            button = button.bg(rgb(theme::ACCENT_WASH));
+        }
+        button
+    }
+
+    /// The mode switcher: Draw · Design · Prototype · Animation · Inspect (code).
+    fn mode_switcher(&self, active: Mode, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut switcher = div()
+            .flex()
+            .items_center()
+            .h(px(TOOL_CELL))
+            .rounded_md()
+            .bg(rgb(theme::WINDOW));
+        for mode in Mode::ALL {
+            let on = mode == active;
+            let mut segment = div()
+                .id(SharedString::from(format!("toolbar-mode-{}", mode.label())))
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(TOOL_CELL))
+                .h(px(TOOL_CELL))
+                .rounded_sm()
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                    this.host.set_mode(mode);
+                    cx.notify();
+                }))
+                .child(Self::mark(
+                    mode_mark(mode),
+                    MODE_GLYPH,
+                    if on { theme::ACCENT } else { theme::TEXT_MUTED },
+                ));
+            if on {
+                segment = segment.bg(rgb(theme::SURFACE));
+            }
+            switcher = switcher.child(segment);
+        }
+        switcher
+    }
+}
+
+impl Render for Toolbar {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let context = self.host.context();
+        let active = self.host.active_tool();
+        let mode = self.host.mode();
+        let actions_open = self.host.actions_open();
+        let groups = groups_for(context);
+
+        let mut pill = div()
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(GAP))
+            .px(px(PAD))
+            .h(px(PILL_H))
+            .bg(rgb(theme::SURFACE))
+            .border_1()
+            .border_color(rgb(theme::BORDER))
+            .rounded_lg();
+        for group in groups {
+            pill = pill.child(self.group_cell(group, active, context, cx));
+        }
+        pill = pill.child(div().w(px(DIVIDER)));
+        pill = pill.child(self.actions_button(actions_open, cx));
+        pill = pill.child(self.mode_switcher(mode, cx));
+        pill
     }
 }
