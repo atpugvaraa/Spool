@@ -11,6 +11,7 @@ use crate::engine::dialog_credits::{
 };
 use crate::engine::dialog_find::{self as dialog_find, FindHandle, FindHost, FindState};
 use crate::engine::panel_shortcuts::ShortcutsState;
+use crate::engine::tabs::{TabCommand, TabsHost, TabsModel, TabsState};
 use crate::{commands, inspector, project_open, theme, tools};
 use std::cell::RefCell;
 
@@ -346,6 +347,8 @@ pub struct AppShell {
     find_toast: Option<SharedString>,
     /// The Credits dialog's state.
     credits: CreditsHandle,
+    /// The editor's tab strip: hover, drag, rename and the overflow list.
+    tabs: Rc<RefCell<TabsState>>,
     /// The open New Project prompt, when one is.
     new_project: Option<NewProjectPrompt>,
     /// A message shown over the canvas, and whether it reports a failure.
@@ -461,6 +464,7 @@ impl AppShell {
             find_state: Rc::new(RefCell::new(FindState::default())),
             find_toast: None,
             credits: Rc::new(RefCell::new(CreditsState::new())),
+            tabs: Rc::new(RefCell::new(TabsState::default())),
             save_status: status,
         }
     }
@@ -1743,6 +1747,13 @@ impl FindHost for AppShell {
     }
 }
 
+impl TabsHost for AppShell {
+    /// Run a tab change through the engine.
+    fn run_tab_command(&mut self, command: TabCommand, cx: &mut Context<Self>) {
+        self.run_engine_command(command.id, command.params, cx);
+    }
+}
+
 impl CreditsHost for AppShell {
     /// Close the credits: the state owns whether it is open.
     fn close_credits(&mut self, cx: &mut Context<Self>) {
@@ -1755,6 +1766,9 @@ impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::diagnostics::count("shell_render", 1);
         let render_start = crate::diagnostics::start();
+        // The open documents, in the strip under the top bar.
+        let tabs_model = self.engine_canvas.read(cx).with_session(TabsModel::read);
+        let tabs = crate::engine::tabs::tabs_strip(&tabs_model, &self.tabs, cx);
         let element = div()
             .id("spool-shell")
             .relative()
@@ -1903,6 +1917,7 @@ impl Render for AppShell {
                 );
             }))
             .child(self.top_bar(cx))
+            .child(tabs)
             .child(self.render_body(cx))
             .child(if self.shortcuts.borrow().is_open() {
                 div()
