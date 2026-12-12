@@ -84,6 +84,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::engine::canvas::EngineCanvas;
+use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::theme;
 
 /// The engine's colour: non-premultiplied sRGB with an alpha.
@@ -699,17 +700,18 @@ impl ColorPickerState {
 
     /// Handle one keystroke.
     ///
-    /// The whole grammar in one pure-ish function, because it is a grammar:
-    /// Enter commits, Escape abandons without touching the document, the first
-    /// printable key replaces the selected text, and an arrow is a nudge the
-    /// field does not have rather than a character.
+    /// The buffer and the selection are [`TextDraft`]'s grammar; Enter and
+    /// Escape keep the picker's own meaning: Enter commits the colour, Escape
+    /// abandons without touching the document.
     ///
     /// Returns the change the key asks for, if the key was the picker's own.
     pub fn handle_key(&mut self, key: &str) -> Option<ColorAction> {
-        let draft = self.draft.clone()?;
-        match key {
-            "enter" | "return" => {
-                self.draft = None;
+        let draft = self.draft.as_mut()?;
+        let outcome = TextDraft::edit(&mut draft.text, &mut draft.select_all, key);
+        match outcome {
+            // Enter: the text is a colour, when it is one.
+            KeyOutcome::Commit => {
+                let draft = self.draft.take()?;
                 let target = self.open?;
                 let color = field_value(self.model, draft.field, &draft.text, self.working)?;
                 // A typed colour is a choice, not a preview: it joins the
@@ -721,36 +723,14 @@ impl ColorPickerState {
                     ids: self.ids.clone(),
                 })
             }
-            "escape" => {
+            // Escape gives the field up and leaves the document alone.
+            KeyOutcome::Cancel => {
                 self.draft = None;
                 None
             }
-            "backspace" => {
-                if let Some(draft) = self.draft.as_mut() {
-                    // With the text selected, Backspace deletes the selection.
-                    if draft.select_all {
-                        draft.text.clear();
-                        draft.select_all = false;
-                    } else {
-                        draft.text.pop();
-                    }
-                }
-                None
-            }
-            // Arrows are not characters: the field has no nudge, so the key is
-            // swallowed rather than typed into it.
-            "up" | "down" | "left" | "right" => None,
-            other if other.chars().count() == 1 => {
-                if let Some(draft) = self.draft.as_mut() {
-                    if draft.select_all {
-                        draft.text.clear();
-                        draft.select_all = false;
-                    }
-                    draft.text.push_str(other);
-                }
-                None
-            }
-            _ => None,
+            // The keys the buffer took, and the ones it did not: either way
+            // there is nothing for the picker to ask the engine for.
+            KeyOutcome::Consumed | KeyOutcome::Ignored => None,
         }
     }
 
