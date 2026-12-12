@@ -17,15 +17,28 @@
 //! The drawing layer is [`MindHandlesLayer`], mounted over the canvas like the selection
 //! handles layer.
 
-use figcraft_doc::{BoardItem, NodeId};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use figcraft_doc::{BoardItem, Document, NodeId};
 use figcraft_engine::board::{
     edit_text, is_board, mind_child_sides, mind_fold, mind_folded_nodes, mind_sibling,
     owner_of_text, MindFold,
 };
-use figcraft_engine::{Session, ToolId};
+use figcraft_engine::{Session, ToolId, ViewState};
 use figcraft_geom::Rect;
-use gpui::{point, px, size, Bounds, Pixels, Point};
+use gpui::{
+    canvas, div, point, px, rgb, size, App, Bounds, Corners, Edges, Entity, FocusHandle, Hitbox,
+    HitboxBehavior, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    MouseUpEvent, PaintQuad, ParentElement, Pixels, Point, SharedString, Styled, TextAlign,
+    TextRun, Window,
+};
 use serde_json::json;
+
+use crate::theme;
+
+use super::{cursors, page_to_screen, Viewport};
 
 // ---------------------------------------------------------------------------
 // The model
@@ -289,7 +302,10 @@ impl FoldToggle {
         let s = self.size(text_width);
         let c = self.centre(b, text_width);
         Bounds::new(
-            point(px(f32::from(c.x) - f32::from(s.width) * 0.5), px(f32::from(c.y) - f32::from(s.height) * 0.5)),
+            point(
+                px(f32::from(c.x) - f32::from(s.width) * 0.5),
+                px(f32::from(c.y) - f32::from(s.height) * 0.5),
+            ),
             s,
         )
     }
@@ -298,7 +314,10 @@ impl FoldToggle {
 /// Add a child or sibling to `node` and start typing in it: what a click on a "+" does.
 /// Returns whether the command ran.
 pub fn add(session: &mut Session, node: NodeId, adds: Adds) -> bool {
-    if session.execute("board.mindMapAdd", &adds.params(node)).is_err() {
+    if session
+        .execute("board.mindMapAdd", &adds.params(node))
+        .is_err()
+    {
         return false;
     }
     // The command asks the UI to start typing; there is no UI beyond this layer, so the
@@ -339,3 +358,396 @@ fn drain_edit_text(session: &mut Session) {
 // ---------------------------------------------------------------------------
 // The layer
 // ---------------------------------------------------------------------------
+
+/// The width of a handle's ring, in logical pixels.
+const LINE_PX: f32 = 1.0;
+
+/// The thickness of the glyphs inside a handle, in logical pixels.
+const GLYPH_PX: f32 = 1.5;
+
+/// How far a glyph's arm reaches from its centre, in logical pixels.
+const ARM_PX: f32 = 4.5;
+
+/// The size of the count text in a folded toggle, in points.
+const COUNT_PT: f32 = 9.0;
+
+/// What a press on the layer grabbed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pressed {
+    /// A "+": the node it adds to, and what it adds.
+    Add { node: NodeId, adds: Adds },
+    /// A fold toggle: the node it folds, and whether it is folded now.
+    Fold { node: NodeId, folded: bool },
+}
+
+/// What the layer remembers between frames.
+struct LayerState {
+    /// Where the canvas is: the layer's own bounds, set in prepaint.
+    viewport: Viewport,
+    /// The control held down, until the release.
+    press: Option<Pressed>,
+}
+
+impl Default for LayerState {
+    fn default() -> Self {
+        Self {
+            viewport: Viewport::empty(),
+            press: None,
+        }
+    }
+}
+
+/// The layer's state for this window, kept across frames.
+///
+/// One helper, called from prepaint, the pointer handlers and paint, so every call site shares
+/// the same state: `Window::use_state` keys state by the caller's code location, and this
+/// function is that one location.
+fn layer_state(window: &mut Window, cx: &mut App) -> Entity<LayerState> {
+    window.use_state(cx, |_, _| LayerState::default())
+}
+
+/// The mind handles layer: the "+" handles, the sibling handle and the fold toggles drawn over
+/// the canvas, and the click that runs their command.
+///
+/// A plain element like the selection handles layer, mounted over the canvas. It keeps no state
+/// of its own between frames beyond what the window keeps for it ([`LayerState`]): the canvas
+/// owns no slot for it, so the viewport and the pressed control live in the window's state.
+pub struct MindHandlesLayer {
+    /// The engine, shared with the canvas.
+    session: Rc<RefCell<Session>>,
+    /// The canvas's keyboard focus: a press on a handle gives the canvas the keyboard, so the
+    /// text edit a "+" starts can take typing.
+    focus: FocusHandle,
+}
+
+impl MindHandlesLayer {
+    /// A layer over the canvas, reading the one session.
+    pub fn new(session: Rc<RefCell<Session>>, focus: FocusHandle) -> Self {
+        Self { session, focus }
+    }
+
+    /// The layer's element: the handles and toggles, and the pointer handlers.
+    pub fn element(self) -> impl IntoElement {
+        let down_session = Rc::clone(&self.session);
+        let down_focus = self.focus.clone();
+        let up_session = Rc::clone(&self.session);
+        let paint_session = Rc::clone(&self.session);
+        div()
+            .id("mind-handles-layer")
+            .debug_selector(|| "mind-handles-layer".to_string())
+            .absolute()
+            .size_full()
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                on_mouse_down(&down_session, &down_focus, event, window, cx);
+            })
+            .on_mouse_up(MouseButton::Left, move |event, window, cx| {
+                on_mouse_up(&up_session, event, window, cx);
+            })
+            .child(
+                canvas(
+                    move |bounds, window, app| {
+                        // The layer's own hitbox: the pointer cursor is set on it.
+                        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+                        let viewport = Viewport::new(bounds);
+                        let state = layer_state(window, app);
+                        let press = state.update(app, |state, _| {
+                            state.viewport = viewport;
+                            state.press
+                        });
+                        (viewport, hitbox, press)
+                    },
+                    move |bounds, (viewport, hitbox, press), window, app| {
+                        paint(&paint_session, window, app, bounds, viewport, hitbox, press);
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+    }
+}
+
+/// What the layer reads from the session, owned so the borrow ends before a click acts.
+struct Read {
+    doc: Arc<Document>,
+    view: ViewState,
+    handles: Option<MindHandles>,
+    toggles: Vec<FoldToggle>,
+}
+
+fn read(session: &Rc<RefCell<Session>>) -> Option<Read> {
+    let session = session.borrow();
+    let ds = session.ds().ok()?;
+    Some(Read {
+        doc: ds.doc.clone(),
+        view: ds.view.clone(),
+        handles: MindHandles::of(&session),
+        toggles: FoldToggle::targets(&session),
+    })
+}
+
+/// `r`'s box, in page coordinates, as a box on screen.
+fn screen_box(r: Rect, view: &ViewState, viewport: Viewport) -> Bounds<Pixels> {
+    let tl = page_to_screen(view, viewport, r.x0, r.y0);
+    let br = page_to_screen(view, viewport, r.x1, r.y1);
+    Bounds::new(
+        point(px(tl.x), px(tl.y)),
+        size(px(br.x - tl.x), px(br.y - tl.y)),
+    )
+}
+
+/// The control under `at` on screen, if any: the "+" handles first, then the fold toggles.
+fn hit_test(
+    read: &Read,
+    viewport: Viewport,
+    at: Point<Pixels>,
+    window: &mut Window,
+) -> Option<Pressed> {
+    if let Some(handles) = &read.handles {
+        let b = screen_box(handles.box_world(), &read.view, viewport);
+        for handle in handles.handles() {
+            if handle.hit(b, at) {
+                return Some(Pressed::Add {
+                    node: handles.node(),
+                    adds: handle.adds,
+                });
+            }
+        }
+    }
+    for toggle in &read.toggles {
+        let Some(world) = read.doc.world_bounds(toggle.node) else {
+            continue;
+        };
+        let b = screen_box(world, &read.view, viewport);
+        let width = count_width(window, toggle.fold);
+        if toggle.rect(b, width).contains(&at) {
+            return Some(Pressed::Fold {
+                node: toggle.node,
+                folded: toggle.fold.folded,
+            });
+        }
+    }
+    None
+}
+
+fn on_mouse_down(
+    session: &Rc<RefCell<Session>>,
+    focus: &FocusHandle,
+    event: &MouseDownEvent,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let state = layer_state(window, cx);
+    let viewport = state.read(cx).viewport;
+    let at = event.position;
+    let Some(r) = read(session) else { return };
+    let Some(pressed) = hit_test(&r, viewport, at, window) else {
+        return;
+    };
+    state.update(cx, |state, _| state.press = Some(pressed));
+    focus.focus(window, cx);
+    // The canvas must not see this press: it would start a move or a marquee under the handle.
+    cx.stop_propagation();
+    window.refresh();
+}
+
+fn on_mouse_up(
+    session: &Rc<RefCell<Session>>,
+    event: &MouseUpEvent,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let state = layer_state(window, cx);
+    let Some(pressed) = state.update(cx, |state, _| state.press.take()) else {
+        return;
+    };
+    let viewport = state.read(cx).viewport;
+    let at = event.position;
+    // Only a release over the control that was pressed runs it, as a button does.
+    let over = {
+        let Some(r) = read(session) else { return };
+        hit_test(&r, viewport, at, window)
+    };
+    if over != Some(pressed) {
+        return;
+    }
+    {
+        let mut session = session.borrow_mut();
+        match pressed {
+            Pressed::Add { node, adds } => {
+                add(&mut session, node, adds);
+            }
+            Pressed::Fold { node, folded } => {
+                set_folded(&mut session, node, !folded);
+            }
+        }
+    }
+    cx.stop_propagation();
+    window.refresh();
+}
+
+// --- the picture -----------------------------------------------------------
+
+fn paint(
+    session: &Rc<RefCell<Session>>,
+    window: &mut Window,
+    app: &mut App,
+    bounds: Bounds<Pixels>,
+    viewport: Viewport,
+    hitbox: Hitbox,
+    press: Option<Pressed>,
+) {
+    let Some(r) = read(session) else { return };
+    let pointer = window.mouse_position();
+    let cursor_at = point(f32::from(pointer.x), f32::from(pointer.y));
+    let hover = if bounds.contains(&pointer) {
+        hit_test(&r, viewport, pointer, window)
+    } else {
+        None
+    };
+    if hover.is_some() || press.is_some() {
+        cursors::Shown::System(gpui::CursorStyle::PointingHand).show(
+            window,
+            Some(&hitbox),
+            cursor_at,
+        );
+    }
+    if let Some(handles) = &r.handles {
+        let b = screen_box(handles.box_world(), &r.view, viewport);
+        for handle in handles.handles() {
+            let pressed = Pressed::Add {
+                node: handles.node(),
+                adds: handle.adds,
+            };
+            let lit = hover == Some(pressed) || press == Some(pressed);
+            paint_plus(window, handle.rect(b), lit);
+        }
+    }
+    for toggle in &r.toggles {
+        let Some(world) = r.doc.world_bounds(toggle.node) else {
+            continue;
+        };
+        let b = screen_box(world, &r.view, viewport);
+        let width = count_width(window, toggle.fold);
+        let pressed = Pressed::Fold {
+            node: toggle.node,
+            folded: toggle.fold.folded,
+        };
+        let lit = hover == Some(pressed) || press == Some(pressed);
+        paint_fold(window, app, toggle.rect(b, width), toggle.fold, lit);
+    }
+}
+
+/// A round "+" handle in `rect`, filled with the accent when lit.
+fn paint_plus(window: &mut Window, rect: Bounds<Pixels>, lit: bool) {
+    let accent = Hsla::from(rgb(theme::ACCENT));
+    let white = Hsla::from(rgb(0xffffff));
+    window.paint_quad(PaintQuad {
+        bounds: rect,
+        corner_radii: Corners::all(px(RADIUS)),
+        background: if lit { accent } else { white }.into(),
+        border_widths: ring(),
+        border_color: accent,
+        border_style: Default::default(),
+    });
+    let ink = if lit { white } else { accent };
+    let c = rect.center();
+    window.paint_quad(bar(c, 2.0 * ARM_PX, GLYPH_PX, ink));
+    window.paint_quad(bar(c, GLYPH_PX, 2.0 * ARM_PX, ink));
+}
+
+/// A fold toggle in `rect`: the count of hidden nodes when folded, a minus when open.
+fn paint_fold(window: &mut Window, app: &mut App, rect: Bounds<Pixels>, fold: MindFold, lit: bool) {
+    let accent = Hsla::from(rgb(theme::ACCENT));
+    let white = Hsla::from(rgb(0xffffff));
+    window.paint_quad(PaintQuad {
+        bounds: rect,
+        corner_radii: Corners::all(px(FOLD_RADIUS)),
+        background: if lit { accent } else { white }.into(),
+        border_widths: ring(),
+        border_color: accent,
+        border_style: Default::default(),
+    });
+    let ink = if lit { white } else { accent };
+    let c = rect.center();
+    if !fold.folded {
+        window.paint_quad(bar(c, 2.0 * ARM_PX * 0.7, GLYPH_PX, ink));
+        return;
+    }
+    let text = fold.count.to_string();
+    let run = TextRun {
+        len: text.len(),
+        font: window.text_style().font(),
+        color: ink.into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line =
+        window
+            .text_system()
+            .shape_line(SharedString::from(text), px(COUNT_PT), &[run], None);
+    let w = f32::from(line.width());
+    let _ = line.paint(
+        point(
+            px(f32::from(c.x) - w / 2.0),
+            px(f32::from(c.y) - COUNT_PT / 2.0),
+        ),
+        px(COUNT_PT),
+        TextAlign::Left,
+        None,
+        window,
+        app,
+    );
+}
+
+/// The width of a toggle's count text, shaped at the pill's size: zero when it shows no count.
+fn count_width(window: &mut Window, fold: MindFold) -> f32 {
+    if !fold.folded {
+        return 0.0;
+    }
+    let text = fold.count.to_string();
+    let run = TextRun {
+        len: text.len(),
+        font: window.text_style().font(),
+        color: Hsla::from(rgb(theme::ACCENT)).into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line =
+        window
+            .text_system()
+            .shape_line(SharedString::from(text), px(COUNT_PT), &[run], None);
+    f32::from(line.width())
+}
+
+/// A glyph bar centred on `c`.
+fn bar(c: Point<Pixels>, w: f32, h: f32, ink: Hsla) -> PaintQuad {
+    let bounds = Bounds::new(
+        point(px(f32::from(c.x) - w / 2.0), px(f32::from(c.y) - h / 2.0)),
+        size(px(w), px(h)),
+    );
+    PaintQuad {
+        bounds,
+        corner_radii: Corners::all(px(h / 2.0)),
+        background: ink.into(),
+        border_widths: Edges {
+            top: px(0.0),
+            bottom: px(0.0),
+            left: px(0.0),
+            right: px(0.0),
+        },
+        border_color: ink,
+        border_style: Default::default(),
+    }
+}
+
+/// A one-pixel ring on every side.
+fn ring() -> Edges<Pixels> {
+    Edges {
+        top: px(LINE_PX),
+        bottom: px(LINE_PX),
+        left: px(LINE_PX),
+        right: px(LINE_PX),
+    }
+}
