@@ -1,10 +1,15 @@
-//! Motion: the easing curves and the animation model behind the editor's motion.
+//! Motion: the easing curves and the timeline model behind the editor's motion.
 //!
 //! Ported from figcraft's `ui-egui/src/motion/*`. Slice in progress.
 //!
 //! An [`Ease`] maps normalised segment time `t` in `0..=1` to normalised progress (0 at the
 //! start value, 1 at the end value). Back and spring curves may leave `0..=1` in between; every
 //! curve is exactly 0 at `t = 0` and 1 at `t = 1`.
+//!
+//! The timeline is the model half only: a [`Track`] of [`Keyframe`]s, the [`Segment`]s between
+//! them (each eased by its starting keyframe's [`Ease`]), the [`Playback`] transport (playhead,
+//! duration, loop mode) and the [`TimeAxis`] time <-> x mapping with zoom. Drawing it is the next
+//! slice: the panel needs the inspector host to be placed, so nothing here paints.
 
 /// Elasticity of the default custom spring.
 pub const DEFAULT_ELASTICITY: f32 = 0.25;
@@ -456,6 +461,425 @@ impl Ease {
         self.sample(100)
             .iter()
             .fold((0.0f32, 1.0f32), |(lo, hi), p| (lo.min(p[1]), hi.max(p[1])))
+    }
+}
+
+/// Timeline time in milliseconds. Keyframes store whole milliseconds; the playhead is a float so
+/// playback and scrubbing stay continuous between frames.
+pub type TimeMs = f64;
+
+/// One keyframe: a value at a time, plus the easing of the segment that *starts* here.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Keyframe {
+    /// Position on the timeline in milliseconds.
+    pub time_ms: u32,
+    /// The channel's value at that time.
+    pub value: f32,
+    /// Easing from this keyframe to the next; the last keyframe's easing is never used.
+    pub easing: Ease,
+}
+
+impl Keyframe {
+    pub fn new(time_ms: u32, value: f32) -> Self {
+        Self {
+            time_ms,
+            value,
+            easing: Ease::Linear,
+        }
+    }
+
+    /// The same keyframe with another easing for the segment it starts.
+    pub fn with_easing(self, easing: Ease) -> Self {
+        Self { easing, ..self }
+    }
+}
+
+/// All keyframes of one animated channel, sorted by time with unique times.
+///
+/// A track holds one scalar channel: a vec2 or colour property is several tracks, one per
+/// component. Values are finite; [`Track::set_key`] refuses the rest.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Track {
+    keys: Vec<Keyframe>,
+}
+
+impl Track {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A track of `keys`, normalised: sorted by time, the last of any keys sharing a time kept.
+    pub fn from_keys(keys: impl IntoIterator<Item = Keyframe>) -> Self {
+        let mut track = Self {
+            keys: keys.into_iter().collect(),
+        };
+        track.normalize();
+        track
+    }
+
+    /// Sorts by time, keeps the last of keys sharing a time, and drops non-finite values.
+    pub fn normalize(&mut self) {
+        self.keys.retain(|k| k.value.is_finite());
+        self.keys.sort_by_key(|k| k.time_ms);
+        let mut out: Vec<Keyframe> = Vec::with_capacity(self.keys.len());
+        for k in self.keys.drain(..) {
+            match out.last_mut() {
+                Some(last) if last.time_ms == k.time_ms => *last = k,
+                _ => out.push(k),
+            }
+        }
+        self.keys = out;
+    }
+
+    pub fn keys(&self) -> &[Keyframe] {
+        &self.keys
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    pub fn start_ms(&self) -> Option<u32> {
+        self.keys.first().map(|k| k.time_ms)
+    }
+
+    pub fn end_ms(&self) -> Option<u32> {
+        self.keys.last().map(|k| k.time_ms)
+    }
+
+    /// Content length: the time of the last keyframe, 0 for an empty track.
+    pub fn duration_ms(&self) -> u32 {
+        self.end_ms().unwrap_or(0)
+    }
+
+    pub fn key_index(&self, time_ms: u32) -> Option<usize> {
+        self.keys.binary_search_by_key(&time_ms, |k| k.time_ms).ok()
+    }
+
+    pub fn key_at(&self, time_ms: u32) -> Option<&Keyframe> {
+        self.key_index(time_ms).map(|i| &self.keys[i])
+    }
+
+    /// Inserts `key`, replacing the keyframe at the same time. A non-finite value is ignored, so
+    /// a track only ever holds finite values.
+    pub fn set_key(&mut self, key: Keyframe) {
+        if !key.value.is_finite() {
+            return;
+        }
+        match self.keys.binary_search_by_key(&key.time_ms, |k| k.time_ms) {
+            Ok(i) => self.keys[i] = key,
+            Err(i) => self.keys.insert(i, key),
+        }
+    }
+
+    pub fn remove_key(&mut self, time_ms: u32) -> Option<Keyframe> {
+        self.key_index(time_ms).map(|i| self.keys.remove(i))
+    }
+
+    /// Index of the keyframe starting the segment that contains `t_ms`; `None` before the first
+    /// key. At a keyframe's exact time, the segment it starts is the one returned.
+    pub fn segment_start(&self, t_ms: TimeMs) -> Option<usize> {
+        let n = self.keys.partition_point(|k| (k.time_ms as f64) <= t_ms);
+        n.checked_sub(1)
+    }
+
+    /// The segment starting at keyframe `index`; `None` at the last keyframe.
+    pub fn segment(&self, index: usize) -> Option<Segment<'_>> {
+        let start = self.keys.get(index)?;
+        let end = self.keys.get(index + 1)?;
+        Some(Segment { index, start, end })
+    }
+
+    /// Every segment, in time order.
+    pub fn segments(&self) -> impl Iterator<Item = Segment<'_>> {
+        let keys = self.keys.as_slice();
+        (0..keys.len().saturating_sub(1)).map(move |index| Segment {
+            index,
+            start: &keys[index],
+            end: &keys[index + 1],
+        })
+    }
+
+    /// The segment that contains `t_ms`; `None` before the first key and at or after the last.
+    pub fn segment_at(&self, t_ms: TimeMs) -> Option<Segment<'_>> {
+        self.segment_start(t_ms).and_then(|i| self.segment(i))
+    }
+
+    /// Keyframed value at `t_ms`: the first value before the first key, the last value after the
+    /// last key, eased interpolation in between. `None` for an empty track.
+    pub fn value_at(&self, t_ms: TimeMs) -> Option<f32> {
+        let first = self.keys.first()?;
+        let Some(i) = self.segment_start(t_ms) else {
+            return Some(first.value);
+        };
+        let a = &self.keys[i];
+        let Some(b) = self.keys.get(i + 1) else {
+            return Some(a.value);
+        };
+        // Keys are sorted by construction, but saturate instead of letting a malformed pair
+        // overflow, and hold the start value when two keys share a time instead of dividing by 0.
+        let span = b.time_ms.saturating_sub(a.time_ms) as f32;
+        if span <= 0.0 {
+            return Some(a.value);
+        }
+        let p = a.easing.ease((t_ms - a.time_ms as f64) as f32 / span);
+        Some(a.value + (b.value - a.value) * p)
+    }
+}
+
+/// Content length of a set of tracks: the latest keyframe across them, 0 when all are empty.
+pub fn content_duration_ms(tracks: &[Track]) -> u32 {
+    tracks.iter().map(Track::duration_ms).max().unwrap_or(0)
+}
+
+/// Two consecutive keyframes: the span one easing runs across.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Segment<'a> {
+    /// Index of the starting keyframe in its track.
+    pub index: usize,
+    pub start: &'a Keyframe,
+    pub end: &'a Keyframe,
+}
+
+impl Segment<'_> {
+    /// The segment's time range in ms, `(start, end)`.
+    pub fn range_ms(&self) -> (u32, u32) {
+        (self.start.time_ms, self.end.time_ms)
+    }
+
+    pub fn span_ms(&self) -> u32 {
+        self.end.time_ms.saturating_sub(self.start.time_ms)
+    }
+
+    /// The easing of the segment: the one stored on its starting keyframe.
+    pub fn easing(&self) -> Ease {
+        self.start.easing
+    }
+
+    /// Linear progress of `t_ms` across the segment, clamped to `0..=1`.
+    pub fn progress(&self, t_ms: TimeMs) -> f32 {
+        let span = self.span_ms();
+        if span == 0 {
+            return 1.0;
+        }
+        (((t_ms - self.start.time_ms as f64) / span as f64) as f32).clamp(0.0, 1.0)
+    }
+
+    /// Eased value at `t_ms`.
+    pub fn value_at(&self, t_ms: TimeMs) -> f32 {
+        let p = self.easing().ease(self.progress(t_ms));
+        self.start.value + (self.end.value - self.start.value) * p
+    }
+}
+
+/// How playback treats the end of the timeline.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LoopMode {
+    /// Stop at the end and pause.
+    #[default]
+    Once,
+    /// Wrap back to the start and keep playing.
+    Loop,
+}
+
+/// The playhead and the transport: where time is, how long the timeline is, and whether it runs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Playback {
+    time_ms: TimeMs,
+    duration_ms: u32,
+    playing: bool,
+    loop_mode: LoopMode,
+}
+
+impl Playback {
+    pub fn new(duration_ms: u32) -> Self {
+        Self {
+            time_ms: 0.0,
+            duration_ms,
+            playing: false,
+            loop_mode: LoopMode::Once,
+        }
+    }
+
+    pub fn time_ms(&self) -> TimeMs {
+        self.time_ms
+    }
+
+    pub fn duration_ms(&self) -> u32 {
+        self.duration_ms
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.playing
+    }
+
+    pub fn loop_mode(&self) -> LoopMode {
+        self.loop_mode
+    }
+
+    /// Sets the timeline length, pulling the playhead inside it.
+    pub fn set_duration(&mut self, duration_ms: u32) {
+        self.duration_ms = duration_ms;
+        self.seek(self.time_ms);
+    }
+
+    pub fn set_loop_mode(&mut self, mode: LoopMode) {
+        self.loop_mode = mode;
+    }
+
+    /// Moves the playhead to `t_ms`, clamped to `0..=duration`.
+    pub fn seek(&mut self, t_ms: TimeMs) {
+        let t = if t_ms.is_finite() { t_ms } else { 0.0 };
+        self.time_ms = t.clamp(0.0, self.duration_ms as f64);
+    }
+
+    pub fn play(&mut self) {
+        self.playing = true;
+    }
+
+    pub fn pause(&mut self) {
+        self.playing = false;
+    }
+
+    pub fn toggle(&mut self) {
+        self.playing = !self.playing;
+    }
+
+    /// Position along the timeline, `0..=1`; 0 for an empty timeline.
+    pub fn progress(&self) -> f32 {
+        if self.duration_ms == 0 {
+            return 0.0;
+        }
+        ((self.time_ms / self.duration_ms as f64) as f32).clamp(0.0, 1.0)
+    }
+
+    /// Advances the playhead by `dt_ms` while playing: wraps under [`LoopMode::Loop`], stops at
+    /// the end under [`LoopMode::Once`]. Returns whether the playhead moved.
+    pub fn advance(&mut self, dt_ms: TimeMs) -> bool {
+        if !self.playing || !dt_ms.is_finite() || dt_ms <= 0.0 {
+            return false;
+        }
+        let duration = self.duration_ms as f64;
+        if duration <= 0.0 {
+            self.playing = false;
+            return false;
+        }
+        let before = self.time_ms;
+        let mut t = self.time_ms + dt_ms;
+        if t >= duration {
+            match self.loop_mode {
+                LoopMode::Loop => t %= duration,
+                LoopMode::Once => {
+                    t = duration;
+                    self.playing = false;
+                }
+            }
+        }
+        self.time_ms = t;
+        self.time_ms != before
+    }
+}
+
+/// The horizontal time scale of the timeline lane: points per millisecond, zoom and scroll.
+///
+/// `x = origin_x + t · pt_per_ms − scroll_x`, where `pt_per_ms = base_pt_per_ms · zoom`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TimeAxis {
+    origin_x: f32,
+    base_pt_per_ms: f32,
+    zoom: f32,
+    scroll_x: f32,
+}
+
+impl TimeAxis {
+    pub const MIN_ZOOM: f32 = 0.05;
+    pub const MAX_ZOOM: f32 = 64.0;
+
+    /// An axis starting at `origin_x` with `base_pt_per_ms` at zoom 1.
+    pub fn new(origin_x: f32, base_pt_per_ms: f32) -> Self {
+        let origin = if origin_x.is_finite() { origin_x } else { 0.0 };
+        let base = if base_pt_per_ms.is_finite() && base_pt_per_ms > 0.0 {
+            base_pt_per_ms
+        } else {
+            1.0
+        };
+        Self {
+            origin_x: origin,
+            base_pt_per_ms: base,
+            zoom: 1.0,
+            scroll_x: 0.0,
+        }
+    }
+
+    /// The axis that fits `duration_ms` into `width` points, at zoom 1.
+    pub fn fitted(origin_x: f32, width: f32, duration_ms: u32) -> Self {
+        let width = if width.is_finite() { width.max(1.0) } else { 1.0 };
+        Self::new(origin_x, width / duration_ms.max(1) as f32)
+    }
+
+    pub fn origin_x(&self) -> f32 {
+        self.origin_x
+    }
+
+    pub fn zoom(&self) -> f32 {
+        self.zoom
+    }
+
+    pub fn scroll_x(&self) -> f32 {
+        self.scroll_x
+    }
+
+    pub fn pt_per_ms(&self) -> f32 {
+        self.base_pt_per_ms * self.zoom
+    }
+
+    /// x of `t_ms` in points.
+    pub fn x_of(&self, t_ms: TimeMs) -> f32 {
+        self.origin_x + t_ms as f32 * self.pt_per_ms() - self.scroll_x
+    }
+
+    /// Time at `x` in ms; the inverse of [`TimeAxis::x_of`].
+    pub fn time_of(&self, x: f32) -> TimeMs {
+        ((x - self.origin_x + self.scroll_x) / self.pt_per_ms()) as f64
+    }
+
+    /// The same axis at `zoom`, clamped to [`TimeAxis::MIN_ZOOM`]..=[`TimeAxis::MAX_ZOOM`].
+    pub fn with_zoom(mut self, zoom: f32) -> Self {
+        self.zoom = Self::clamp_zoom(zoom);
+        self
+    }
+
+    /// Zooms while keeping the time under `anchor_x` where it is on screen.
+    pub fn zoom_around(&mut self, zoom: f32, anchor_x: f32) {
+        let t = self.time_of(anchor_x);
+        self.zoom = Self::clamp_zoom(zoom);
+        self.scroll_x = self.origin_x + t as f32 * self.pt_per_ms() - anchor_x;
+    }
+
+    /// Scrolls so time zero sits `scroll_x` points left of the origin.
+    pub fn scroll_to(&mut self, scroll_x: f32) {
+        self.scroll_x = if scroll_x.is_finite() { scroll_x } else { 0.0 };
+    }
+
+    pub fn scroll_by(&mut self, dx: f32) {
+        self.scroll_to(self.scroll_x + dx);
+    }
+
+    /// The times visible between `left` and `right` points, `(start, end)`.
+    pub fn visible_range(&self, left: f32, right: f32) -> (TimeMs, TimeMs) {
+        (self.time_of(left), self.time_of(right))
+    }
+
+    fn clamp_zoom(zoom: f32) -> f32 {
+        if zoom.is_finite() {
+            zoom.clamp(Self::MIN_ZOOM, Self::MAX_ZOOM)
+        } else {
+            1.0
+        }
     }
 }
 
