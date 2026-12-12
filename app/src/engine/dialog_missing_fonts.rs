@@ -1022,3 +1022,292 @@ pub fn missing_fonts_dialog<T: MissingFontsHost>(
     ));
     card.into_any_element()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use figcraft_doc::{FontRecord, NodeId};
+    use figcraft_text::FaceIdentity;
+    use gpui::{point, size, Entity, Render, VisualTestContext};
+
+    // ── The words ────────────────────────────────────────────────────────────
+
+    #[test]
+    fn a_family_counts_its_text_layers() {
+        assert_eq!(layers_label(0), "only in a text style or variable");
+        assert_eq!(layers_label(1), "1 text layer");
+        assert_eq!(layers_label(4), "4 text layers");
+    }
+
+    #[test]
+    fn a_download_is_a_percentage_of_its_files() {
+        assert_eq!(download_progress(0, 0), "Downloading… 0%");
+        assert_eq!(download_progress(1, 2), "Downloading… 50%");
+        assert_eq!(download_progress(2, 2), "Downloading… 100%");
+    }
+
+    #[test]
+    fn another_version_names_the_field_that_differs() {
+        let used = |recorded: (Option<&str>, Option<&str>),
+                    here: Option<(Option<&str>, Option<&str>)>| {
+            UsedFont {
+                recorded: FontRecord {
+                    family: "Inter".to_owned(),
+                    style: "Regular".to_owned(),
+                    postscript: recorded.0.map(str::to_owned),
+                    version: recorded.1.map(str::to_owned),
+                    source: None,
+                },
+                here: here.map(|(postscript, version)| FaceIdentity {
+                    postscript: postscript.map(str::to_owned),
+                    version: version.map(str::to_owned),
+                }),
+            }
+        };
+        assert_eq!(
+            other_version_line(&used(
+                (Some("Inter-Regular"), Some("Version 3.0")),
+                Some((Some("Inter-Regular"), Some("Version 4.0"))),
+            )),
+            "Saved with Version 3.0; this computer has Version 4.0"
+        );
+        assert_eq!(
+            other_version_line(&used(
+                (Some("Inter-Regular"), Some("Version 3.0")),
+                Some((Some("Inter-Regular-v2"), Some("Version 3.0"))),
+            )),
+            "Saved with Inter-Regular; this computer has Inter-Regular-v2",
+            "the versions match, so the face names are the difference"
+        );
+        assert_eq!(
+            other_version_line(&used((Some("Inter-Regular"), Some("Version 3.0")), None,)),
+            "Saved with Version 3.0; this computer has an unknown version"
+        );
+    }
+
+    // ── The Replace menu ────────────────────────────────────────────────────
+
+    fn missing(family: &str) -> Missing {
+        Missing {
+            family: family.to_owned(),
+            layers: 1,
+            source: None,
+            shown_in: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_replace_menu_offers_installed_fonts_only() {
+        let installed = vec!["Arial".to_owned(), "Inter".to_owned(), "Roboto".to_owned()];
+        let missing = vec![missing("Roboto")];
+        let recent = vec!["Inter".to_owned(), "Gone".to_owned()];
+        assert_eq!(
+            replacement_candidates(&installed, &missing, &recent, ""),
+            vec!["Inter".to_owned(), "Arial".to_owned()],
+            "recent first, the missing family and an uninstalled recent left out"
+        );
+        assert_eq!(
+            replacement_candidates(&installed, &missing, &recent, "AR"),
+            vec!["Arial".to_owned()],
+            "the search filters by name, ignoring case"
+        );
+        assert_eq!(
+            replacement_candidates(&installed, &missing, &recent, "rob"),
+            Vec::<String>::new(),
+            "a family missing in this document is never offered"
+        );
+    }
+
+    // ── The commands ────────────────────────────────────────────────────────
+
+    #[test]
+    fn the_commands_carry_the_family() {
+        assert_eq!(missing_fonts_params(), json!({}));
+        assert_eq!(used_fonts_params(), json!({}));
+        assert_eq!(
+            replace_params("Ghost Sans", "Inter"),
+            json!({"from": {"family": "Ghost Sans"}, "to": {"family": "Inter"}})
+        );
+        assert_eq!(
+            download_params("Ghost Sans"),
+            json!({"family": "Ghost Sans"})
+        );
+    }
+
+    #[test]
+    fn replacing_a_family_is_one_undo_step() {
+        let mut session = Session::new();
+        let id = NodeId(
+            session
+                .execute(
+                    "text.create",
+                    &json!({ "text": "hi", "props": { "fontFamily": "Ghost Sans" } }),
+                )
+                .expect("a text layer")["id"]
+                .as_u64()
+                .expect("an id"),
+        );
+        let family = |session: &Session| {
+            session
+                .doc()
+                .expect("the document")
+                .node(id)
+                .expect("the layer")
+                .kind
+                .text()
+                .expect("a text layer")
+                .style
+                .font_family
+                .clone()
+        };
+        assert_eq!(family(&session), "Ghost Sans");
+        // The test process indexes no fonts, so this machine usually has none
+        // to replace with: the engine then refuses, and the document keeps its
+        // family. With one installed, the replace is a single undo step.
+        match figcraft_text::family_names().into_iter().next() {
+            Some(to) => {
+                replace_font(&mut session, "Ghost Sans", &to).expect("the replace");
+                assert_eq!(family(&session), to);
+                session.undo().expect("an undo step");
+                assert_eq!(family(&session), "Ghost Sans", "one undo step restores it");
+            }
+            None => {
+                let error = replace_font(&mut session, "Ghost Sans", "Inter")
+                    .expect_err("an uninstalled family is refused");
+                assert!(error.contains("isn't installed"), "{error}");
+                assert_eq!(family(&session), "Ghost Sans", "the document keeps it");
+            }
+        }
+    }
+
+    // ── The dialog, in a real window ────────────────────────────────────────
+
+    /// A surface for the dialog to live on: it draws it and remembers what it
+    /// was asked to do.
+    struct Host {
+        state: MissingFontsHandle,
+        session: Rc<RefCell<Session>>,
+        closed: Rc<RefCell<bool>>,
+        toasts: Rc<RefCell<Vec<String>>>,
+    }
+
+    impl MissingFontsHost for Host {
+        fn close_missing_fonts(&mut self, cx: &mut Context<Self>) {
+            *self.closed.borrow_mut() = true;
+            cx.notify();
+        }
+
+        fn toast_missing_fonts(&mut self, message: &str, cx: &mut Context<Self>) {
+            self.toasts.borrow_mut().push(message.to_owned());
+            cx.notify();
+        }
+    }
+
+    impl Render for Host {
+        fn render(
+            &mut self,
+            _window: &mut gpui::Window,
+            cx: &mut Context<Self>,
+        ) -> impl IntoElement {
+            missing_fonts_dialog(&self.state, &self.session, cx)
+        }
+    }
+
+    /// The listing for the open document, needing no refresh.
+    fn model_of(session: &Session, families: Vec<Missing>) -> MissingFontsModel {
+        let ds = session.ds().expect("a document");
+        MissingFontsModel {
+            uid: Some(ds.uid),
+            families,
+            other_versions: Vec::new(),
+            indexing: false,
+            revision: ds.revision,
+            fonts: figcraft_text::layout_generation(),
+        }
+    }
+
+    /// Open a window with the dialog in it.
+    fn open(
+        cx: &mut gpui::TestAppContext,
+        session: Session,
+        model: MissingFontsModel,
+    ) -> (Entity<Host>, &mut VisualTestContext) {
+        let state = Rc::new(RefCell::new(MissingFontsState {
+            model,
+            ..MissingFontsState::new()
+        }));
+        let session = Rc::new(RefCell::new(session));
+        let closed = Rc::new(RefCell::new(false));
+        let toasts = Rc::new(RefCell::new(Vec::new()));
+        cx.add_window_view(|_, _| Host {
+            state,
+            session,
+            closed,
+            toasts,
+        })
+    }
+
+    /// Draw the dialog in the window and settle.
+    fn draw(root: &Entity<Host>, window: &mut VisualTestContext) {
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(700.0), px(900.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+    }
+
+    /// Whether the dialog drew an element.
+    fn drawn(window: &mut VisualTestContext, selector: &'static str) -> bool {
+        window.debug_bounds(selector).is_some()
+    }
+
+    #[gpui::test]
+    fn the_dialog_lists_each_missing_family(cx: &mut gpui::TestAppContext) {
+        let session = Session::new();
+        let model = model_of(
+            &session,
+            vec![Missing {
+                family: "Ghost Sans".to_owned(),
+                layers: 2,
+                source: Some("Google Fonts".to_owned()),
+                shown_in: vec!["Inter".to_owned()],
+            }],
+        );
+        let (root, window) = open(cx, session, model);
+        draw(&root, window);
+        assert!(
+            drawn(window, "missing-fonts-family-0"),
+            "the family is listed"
+        );
+        assert!(
+            drawn(window, "missing-fonts-replace-0"),
+            "with a Replace menu"
+        );
+        assert!(
+            drawn(window, "missing-fonts-download-0"),
+            "and a Download: the font store has it"
+        );
+        assert!(
+            !drawn(window, "missing-fonts-empty"),
+            "the empty state waits while a family is missing"
+        );
+    }
+
+    #[gpui::test]
+    fn the_dialog_says_when_no_font_is_missing(cx: &mut gpui::TestAppContext) {
+        let session = Session::new();
+        let model = model_of(&session, Vec::new());
+        let (root, window) = open(cx, session, model);
+        draw(&root, window);
+        assert!(
+            drawn(window, "missing-fonts-empty"),
+            "nothing missing is said"
+        );
+        assert!(
+            !drawn(window, "missing-fonts-family-0"),
+            "and no family is drawn"
+        );
+    }
+}
