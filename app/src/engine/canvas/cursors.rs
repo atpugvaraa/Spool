@@ -34,7 +34,6 @@
 //! The eyedropper's sampled swatch ([`sampled_swatch`]) needs the colour under
 //! the pointer, which Spool's canvas does not sample, so it is drawn only when
 //! a caller has a colour to give it.
-#![allow(dead_code)] // Until canvas.rs mounts the layer: nothing outside the tests calls it yet.
 
 use std::cell::RefCell;
 use std::rc::Rc;
