@@ -85,6 +85,7 @@ pub mod panel_proto_editor;
 pub mod panel_scale;
 pub mod panel_selection_colors;
 pub mod panel_shortcuts;
+pub mod panel_stroke;
 pub mod panel_styles;
 pub mod panel_typography;
 pub mod panel_usage_chart;
