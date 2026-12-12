@@ -5,7 +5,7 @@
 //!
 //! A *surface*, not a store. Three things live here:
 //!
-//! 1. The vocabulary every row is built from — [`Value`], [`Availability`],
+//! 1. The vocabulary every row is built from — [`Fold`], [`Availability`],
 //!    [`NumberSpec`], [`Property`], [`Paint`], [`Focus`].
 //! 2. The interaction grammars — [`NumberEdit`] for typing and [`Scrub`] for
 //!    dragging — as pure functions of what happened, so they can be pinned down
@@ -43,7 +43,7 @@
 //!
 //! A property of a *selection* is never just a value. It is one of three
 //! things — set, unset, or mixed — and all three are first class.
-//! [`Value::across`] folds a selection's readings into exactly one of them, so
+//! [`Fold::across`] folds a selection's readings into exactly one of them, so
 //! `Mixed` can never be produced by a row that forgot to check, and can never
 //! be a number the user did not choose and could not act on.
 //!
@@ -102,6 +102,7 @@ use crate::engine::panel_variables::{
 };
 use crate::engine::panel_vector;
 use crate::inspector::draft::{KeyOutcome, TextDraft};
+use crate::inspector::fold::Fold;
 use crate::theme;
 
 /// The word for a property the selected objects disagree about.
@@ -202,77 +203,6 @@ impl Sections {
 
     pub fn toggle(&mut self, slot: SectionSlot) {
         self.collapsed[slot.index()] = !self.collapsed[slot.index()];
-    }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// The three states of a property
-// ═══════════════════════════════════════════════════════════════════════════
-
-/// What one property is across a whole selection.
-///
-/// Three states, never two. [`Value::Set`] is a value every selected object
-/// agrees on, [`Value::Unset`] is agreement that the property is off or was
-/// never authored, and [`Value::Mixed`] is the absence of agreement. A panel
-/// that only had a value and a nothing would have to invent a third thing at
-/// every row that faced a disagreement, and inventing it per row is how a panel
-/// starts showing numbers the user never chose.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Value<T> {
-    Set(T),
-    Unset,
-    Mixed,
-}
-
-impl<T: PartialEq> Value<T> {
-    /// Fold a selection's per-object readings into the one state that is honest
-    /// for all of them.
-    ///
-    /// `None` for an object means "this property is not set on that object",
-    /// which is an answer rather than missing data — so the fold is over
-    /// `Option<T>` and never has to invent a default.
-    pub fn across(readings: impl IntoIterator<Item = Option<T>>) -> Self {
-        let mut readings = readings.into_iter();
-        // An empty selection has no reading at all. `Unset` is the honest
-        // answer: nothing is set, and nothing claims to be.
-        let Some(first) = readings.next() else {
-            return Self::Unset;
-        };
-        readings.fold(Self::from(first), |state, next| {
-            let next = Self::from(next);
-            match (state, next) {
-                // A disagreement can only ever widen. Once two objects
-                // differ, no later agreement can make the selection
-                // uniform again, so `Mixed` absorbs everything after it.
-                (Self::Mixed, _) | (_, Self::Mixed) => Self::Mixed,
-                (state, next) if state == next => state,
-                _ => Self::Mixed,
-            }
-        })
-    }
-
-    fn from(reading: Option<T>) -> Self {
-        match reading {
-            Some(value) => Self::Set(value),
-            None => Self::Unset,
-        }
-    }
-
-    /// Whether the selection disagrees about this property.
-    ///
-    /// Taken by reference because `is_*` is a question about the value, not a
-    /// consuming transform of it. `Value` is `Copy`, so the borrow costs nothing
-    /// and the name stays the clearest one at the call site.
-    pub fn is_mixed(&self) -> bool {
-        matches!(self, Self::Mixed)
-    }
-
-    /// Whether the selection agrees the property is off or was never authored.
-    ///
-    /// Taken by reference because `is_*` is a question about the value, not a
-    /// consuming transform of it.
-    pub fn is_unset(&self) -> bool {
-        matches!(self, Self::Unset)
     }
 }
 
@@ -510,14 +440,14 @@ impl NumberWords {
     }
 
     /// The word this field shows for a value.
-    fn shown(self, value: Value<f32>, spec: NumberSpec) -> String {
+    fn shown(self, value: Fold<f32>, spec: NumberSpec) -> String {
         match value {
-            Value::Set(number) => match self.automatic {
+            Fold::One(number) => match self.automatic {
                 Some(word) => word.to_owned(),
                 None => format_number(number, spec),
             },
-            Value::Unset => self.unset.to_owned(),
-            Value::Mixed => self.mixed.to_owned(),
+            Fold::Unset => self.unset.to_owned(),
+            Fold::Mixed => self.mixed.to_owned(),
         }
     }
 }
@@ -999,8 +929,8 @@ pub struct Focus {
 ///
 /// The single place a number becomes a three-state value, so a property cannot
 /// be shown with one selection rule in one row and another in the next.
-fn selected_value(selected: &[model::DesignObject], property: Property) -> Value<f32> {
-    Value::across(selected.iter().map(|object| property.read(object)))
+fn selected_value(selected: &[model::DesignObject], property: Property) -> Fold<f32> {
+    Fold::from_iter(selected.iter().map(|object| property.read(object)))
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1053,9 +983,9 @@ impl StyleProperty {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Paint {
     /// Whether the paint is applied at all.
-    pub present: Value<bool>,
+    pub present: Fold<bool>,
     /// The colour it is applied with.
-    pub color: Value<model::Color>,
+    pub color: Fold<model::Color>,
     /// The first colour the paint *is* applied with, even when the selection
     /// disagrees.
     ///
@@ -1071,9 +1001,9 @@ impl Paint {
         selected: &[model::DesignObject],
         read: impl Fn(&model::DesignObject) -> Option<model::Color>,
     ) -> Self {
-        let color = Value::across(selected.iter().map(&read));
+        let color = Fold::from_iter(selected.iter().map(&read));
         Self {
-            present: Value::across(selected.iter().map(|object| Some(read(object).is_some()))),
+            present: Fold::from_iter(selected.iter().map(|object| Some(read(object).is_some()))),
             color,
             representative: selected.iter().find_map(&read),
         }
@@ -1082,9 +1012,9 @@ impl Paint {
     /// What the colour trigger reads.
     pub fn label(&self) -> String {
         match self.color {
-            Value::Set(color) => color_hex(color),
-            Value::Unset => UNSET.to_owned(),
-            Value::Mixed => MIXED.to_owned(),
+            Fold::One(color) => color_hex(color),
+            Fold::Unset => UNSET.to_owned(),
+            Fold::Mixed => MIXED.to_owned(),
         }
     }
 
@@ -1093,7 +1023,7 @@ impl Paint {
     /// looking like black.
     pub fn swatch(&self, fallback: u32) -> u32 {
         match self.color {
-            Value::Set(color) => color.to_rgb(),
+            Fold::One(color) => color.to_rgb(),
             _ => self.representative.map_or(fallback, model::Color::to_rgb),
         }
     }
@@ -1142,37 +1072,37 @@ const MIXED_AUTO_LAYOUT: &str = "Mixed selection has no agreed auto layout";
 #[derive(Clone, Copy, Debug)]
 struct LayoutState {
     /// Whether the selected layers have an auto layout.
-    present: Value<bool>,
-    mode: Value<model::LayoutMode>,
-    wrap: Value<bool>,
-    gap: Value<f32>,
-    cross_gap: Value<f32>,
-    padding_horizontal: Value<f32>,
-    padding_vertical: Value<f32>,
-    main_align: Value<model::MainAlign>,
-    cross_align: Value<model::CrossAlign>,
-    content_align: Value<model::ContentAlign>,
-    grid_columns: Value<f32>,
-    grid_rows: Value<f32>,
+    present: Fold<bool>,
+    mode: Fold<model::LayoutMode>,
+    wrap: Fold<bool>,
+    gap: Fold<f32>,
+    cross_gap: Fold<f32>,
+    padding_horizontal: Fold<f32>,
+    padding_vertical: Fold<f32>,
+    main_align: Fold<model::MainAlign>,
+    cross_align: Fold<model::CrossAlign>,
+    content_align: Fold<model::ContentAlign>,
+    grid_columns: Fold<f32>,
+    grid_rows: Fold<f32>,
 }
 
 impl LayoutState {
     /// Read the auto layout of a selection.
     fn read(selected: &[model::DesignObject]) -> Self {
-        let present = Value::across(
+        let present = Fold::from_iter(
             selected
                 .iter()
                 .map(|object| Some(object.auto_layout.is_some())),
         );
         let numbers = |read: fn(&model::AutoLayout) -> f32| {
-            Value::across(
+            Fold::from_iter(
                 selected
                     .iter()
                     .map(|object| object.auto_layout.as_ref().map(read)),
             )
         };
         let padding = |read: fn(&model::AutoLayout) -> (f32, f32)| {
-            Value::across(selected.iter().map(|object| {
+            Fold::from_iter(selected.iter().map(|object| {
                 object.auto_layout.as_ref().and_then(|layout| {
                     let (first, second) = read(layout);
                     agreeing(first, second)
@@ -1181,12 +1111,12 @@ impl LayoutState {
         };
         Self {
             present,
-            mode: Value::across(
+            mode: Fold::from_iter(
                 selected
                     .iter()
                     .map(|object| object.auto_layout.as_ref().map(|layout| layout.mode)),
             ),
-            wrap: Value::across(
+            wrap: Fold::from_iter(
                 selected
                     .iter()
                     .map(|object| object.auto_layout.as_ref().map(|layout| layout.wrap)),
@@ -1203,17 +1133,17 @@ impl LayoutState {
                 padding(|layout| (layout.padding[0], layout.padding[2])),
                 present,
             ),
-            main_align: Value::across(
+            main_align: Fold::from_iter(
                 selected
                     .iter()
                     .map(|object| object.auto_layout.as_ref().map(|layout| layout.main_align)),
             ),
-            cross_align: Value::across(
+            cross_align: Fold::from_iter(
                 selected
                     .iter()
                     .map(|object| object.auto_layout.as_ref().map(|layout| layout.cross_align)),
             ),
-            content_align: Value::across(selected.iter().map(|object| {
+            content_align: Fold::from_iter(selected.iter().map(|object| {
                 object
                     .auto_layout
                     .as_ref()
@@ -1228,24 +1158,24 @@ impl LayoutState {
     ///
     /// A grid has no wrap: its tracks are its lines.
     fn wraps(&self) -> bool {
-        self.wrap == Value::Set(true) && !self.is_grid()
+        self.wrap == Fold::One(true) && !self.is_grid()
     }
 
     /// Whether the flow is a grid.
     fn is_grid(&self) -> bool {
-        self.mode == Value::Set(model::LayoutMode::Grid)
+        self.mode == Fold::One(model::LayoutMode::Grid)
     }
 
     /// Whether the items are spread along the main axis by the free space.
     fn auto_gap(&self) -> bool {
-        matches!(self.main_align, Value::Set(align) if align.is_auto_gap())
+        matches!(self.main_align, Fold::One(align) if align.is_auto_gap())
     }
 
     /// Whether the wrapped lines are spread across the flow.
     fn spread_lines(&self) -> bool {
         !self.is_grid()
-            && self.wrap == Value::Set(true)
-            && self.content_align == Value::Set(model::ContentAlign::SpaceBetween)
+            && self.wrap == Fold::One(true)
+            && self.content_align == Fold::One(model::ContentAlign::SpaceBetween)
     }
 }
 
@@ -1253,10 +1183,10 @@ impl LayoutState {
 ///
 /// Only when there is an auto layout to disagree about: a frame without one
 /// has no padding at all, and that is a different answer.
-fn disagreeing(value: Value<f32>, present: Value<bool>) -> Value<f32> {
+fn disagreeing(value: Fold<f32>, present: Fold<bool>) -> Fold<f32> {
     match present {
-        Value::Set(true) => match value {
-            Value::Unset => Value::Mixed,
+        Fold::One(true) => match value {
+            Fold::Unset => Fold::Mixed,
             other => other,
         },
         _ => value,
@@ -1273,11 +1203,11 @@ fn layout_availability(state: &LayoutState, frames: bool) -> Availability {
         return Availability::Disabled(NO_FRAME);
     }
     match state.present {
-        Value::Set(true) => Availability::Supported,
+        Fold::One(true) => Availability::Supported,
         // Agreement that there is no auto layout, and no reading at all, are
         // the same answer here: there is no layout to put a gap in.
-        Value::Set(false) | Value::Unset => Availability::Disabled(NO_AUTO_LAYOUT),
-        Value::Mixed => Availability::Disabled(MIXED_AUTO_LAYOUT),
+        Fold::One(false) | Fold::Unset => Availability::Disabled(NO_AUTO_LAYOUT),
+        Fold::Mixed => Availability::Disabled(MIXED_AUTO_LAYOUT),
     }
 }
 
@@ -2497,7 +2427,7 @@ impl Inspector {
         self.cancel_in_flight(cx);
         let selected = self.selected(cx);
         let text = match selected_value(&selected, focus.property) {
-            Value::Set(value) => format_number(value, focus.property.spec()),
+            Fold::One(value) => format_number(value, focus.property.spec()),
             // `Mixed` and `Unset` both open empty. A field the user cannot read
             // has nothing to select, and the first keystroke supplies it.
             _ => String::new(),
@@ -2538,7 +2468,7 @@ impl Inspector {
     /// selection because "make these all this colour" is one operation, so a
     /// mixed colour is still editable. Geometry cannot, because there is no one
     /// position to show and therefore no one position to set.
-    fn availability(&self, property: Property, value: &Value<f32>, count: usize) -> Availability {
+    fn availability(&self, property: Property, value: &Fold<f32>, count: usize) -> Availability {
         if count > 1 && property.is_geometry() {
             return Availability::Disabled(MIXED_GEOMETRY);
         }
@@ -3085,7 +3015,7 @@ impl Inspector {
         // The engine's own name for the section: "Auto layout" once there is
         // one, "Layout" before that.
         let title = match state.present {
-            Value::Set(true) => "Auto layout",
+            Fold::One(true) => "Auto layout",
             _ => "Layout",
         };
         let body = self.layout_body(&state, availability, cx);
@@ -3112,10 +3042,10 @@ impl Inspector {
             // Adding a layout to a frame that already has one would wrap it in
             // a new frame instead, so the button is only offered when there is
             // none to add.
-            Value::Set(false) if frames => {
+            Fold::One(false) if frames => {
                 ("layout.add", "＋ Add auto layout", "inspector-layout-add")
             }
-            Value::Set(true) | Value::Mixed => (
+            Fold::One(true) | Fold::Mixed => (
                 "layout.remove",
                 "− Remove auto layout",
                 "inspector-layout-remove",
@@ -3178,9 +3108,9 @@ impl Inspector {
     ) -> Div {
         let enabled = availability.is_editable();
         let selected = match state.mode {
-            Value::Set(model::LayoutMode::Vertical) => Some(0),
-            Value::Set(model::LayoutMode::Horizontal) => Some(1),
-            Value::Set(model::LayoutMode::Grid) => Some(2),
+            Fold::One(model::LayoutMode::Vertical) => Some(0),
+            Fold::One(model::LayoutMode::Horizontal) => Some(1),
+            Fold::One(model::LayoutMode::Grid) => Some(2),
             _ => None,
         };
         let word = if state.mode.is_mixed() {
@@ -3223,7 +3153,7 @@ impl Inspector {
 
     /// The wrap toggle.
     fn layout_wrap(&self, state: &LayoutState, enabled: bool, cx: &mut Context<Self>) -> Div {
-        let on = state.wrap == Value::Set(true);
+        let on = state.wrap == Fold::One(true);
         let word = if state.wrap.is_mixed() {
             Some(MIXED)
         } else {
@@ -3259,7 +3189,7 @@ impl Inspector {
         );
         // Text baselines: a horizontal stack only, because a vertical one
         // stacks the text on top of itself.
-        if matches!(state.mode, Value::Set(model::LayoutMode::Horizontal)) {
+        if matches!(state.mode, Fold::One(model::LayoutMode::Horizontal)) {
             body = body.child(self.layout_baselines(state, availability, cx));
         }
         body
@@ -3273,7 +3203,7 @@ impl Inspector {
         cx: &mut Context<Self>,
     ) -> Div {
         let enabled = availability.is_editable();
-        let on = state.cross_align == Value::Set(model::CrossAlign::Baseline);
+        let on = state.cross_align == Fold::One(model::CrossAlign::Baseline);
         let word = if state.cross_align.is_mixed() {
             Some(MIXED)
         } else {
@@ -3310,12 +3240,12 @@ impl Inspector {
     ) -> Div {
         let enabled = availability.is_editable();
         // A vertical flow runs down, so its main axis is the column.
-        let horizontal = !matches!(state.mode, Value::Set(model::LayoutMode::Vertical));
+        let horizontal = !matches!(state.mode, Fold::One(model::LayoutMode::Vertical));
         let main = match state.main_align {
-            Value::Set(align) if align.is_auto_gap() => SPREAD,
-            Value::Set(model::MainAlign::Min) => 0,
-            Value::Set(model::MainAlign::Center) => 1,
-            Value::Set(model::MainAlign::Max) => 2,
+            Fold::One(align) if align.is_auto_gap() => SPREAD,
+            Fold::One(model::MainAlign::Min) => 0,
+            Fold::One(model::MainAlign::Center) => 1,
+            Fold::One(model::MainAlign::Max) => 2,
             _ => NOTHING,
         };
         // Wrapped lines spread across the flow light the whole cross axis, the
@@ -3324,9 +3254,9 @@ impl Inspector {
             SPREAD
         } else {
             match state.cross_align {
-                Value::Set(model::CrossAlign::Min) | Value::Set(model::CrossAlign::Baseline) => 0,
-                Value::Set(model::CrossAlign::Center) => 1,
-                Value::Set(model::CrossAlign::Max) => 2,
+                Fold::One(model::CrossAlign::Min) | Fold::One(model::CrossAlign::Baseline) => 0,
+                Fold::One(model::CrossAlign::Center) => 1,
+                Fold::One(model::CrossAlign::Max) => 2,
                 _ => NOTHING,
             }
         };
@@ -3368,7 +3298,7 @@ impl Inspector {
     ) -> Stateful<Div> {
         let grid = state.is_grid();
         let current = match state.main_align {
-            Value::Set(align) => Some(align),
+            Fold::One(align) => Some(align),
             _ => None,
         };
         // An auto gap keeps its mode: the cells pick the cross alignment.
@@ -3448,12 +3378,12 @@ impl Inspector {
         cx: &mut Context<Self>,
     ) -> Div {
         let label = match state.main_align {
-            Value::Set(model::MainAlign::SpaceBetween) => "Space between",
-            Value::Set(model::MainAlign::SpaceAround) => "Space around",
-            Value::Set(model::MainAlign::SpaceEvenly) => "Space evenly",
-            Value::Set(_) => "Fixed gap",
-            Value::Unset => NOT_SET,
-            Value::Mixed => MIXED,
+            Fold::One(model::MainAlign::SpaceBetween) => "Space between",
+            Fold::One(model::MainAlign::SpaceAround) => "Space around",
+            Fold::One(model::MainAlign::SpaceEvenly) => "Space evenly",
+            Fold::One(_) => "Fixed gap",
+            Fold::Unset => NOT_SET,
+            Fold::Mixed => MIXED,
         };
         self.layout_menu(
             LayoutMenu::GapMode,
@@ -3542,18 +3472,18 @@ impl Inspector {
         availability: Availability,
         cx: &mut Context<Self>,
     ) -> Div {
-        let vertical = matches!(state.mode, Value::Set(model::LayoutMode::Vertical));
+        let vertical = matches!(state.mode, Fold::One(model::LayoutMode::Vertical));
         let name = if vertical { "Column gap" } else { "Row gap" };
-        let spread = state.content_align == Value::Set(model::ContentAlign::SpaceBetween);
+        let spread = state.content_align == Fold::One(model::ContentAlign::SpaceBetween);
         let words = NumberWords {
             automatic: spread.then_some(AUTO),
             ..NumberWords::layout()
         };
         let label = match state.content_align {
-            Value::Set(model::ContentAlign::SpaceBetween) => "Space between",
-            Value::Set(_) => "Fixed gap",
-            Value::Unset => NOT_SET,
-            Value::Mixed => MIXED,
+            Fold::One(model::ContentAlign::SpaceBetween) => "Space between",
+            Fold::One(_) => "Fixed gap",
+            Fold::Unset => NOT_SET,
+            Fold::Mixed => MIXED,
         };
         let gap = self.number_field(
             Property::CrossGap,
@@ -3730,7 +3660,7 @@ impl Inspector {
         &self,
         property: Property,
         object: Option<model::EngineObjectId>,
-        value: Value<f32>,
+        value: Fold<f32>,
         availability: Availability,
         words: NumberWords,
         cx: &mut Context<Self>,
@@ -3824,7 +3754,7 @@ impl Inspector {
         &self,
         property: Property,
         object: Option<model::EngineObjectId>,
-        value: Value<f32>,
+        value: Fold<f32>,
         count: usize,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -3850,7 +3780,7 @@ impl Inspector {
         &self,
         label: &'static str,
         property: Property,
-        value: Value<f32>,
+        value: Fold<f32>,
         count: usize,
         presets: &'static [&'static str],
         cx: &mut Context<Self>,
@@ -3859,9 +3789,9 @@ impl Inspector {
         let availability = self.availability(property, &value, count);
         let editable = availability.is_editable();
         let text = match value {
-            Value::Set(number) => format_number(number, spec),
-            Value::Unset => NO_VALUE.to_owned(),
-            Value::Mixed => MIXED.to_owned(),
+            Fold::One(number) => format_number(number, spec),
+            Fold::Unset => NO_VALUE.to_owned(),
+            Fold::Mixed => MIXED.to_owned(),
         };
         let mut row = div()
             .flex()
@@ -3956,8 +3886,8 @@ impl Inspector {
     ) -> Div {
         let color = model::Color::from_rgb(paint.swatch(fallback));
         let selected = match paint.present {
-            Value::Set(true) => Some(0),
-            Value::Set(false) => Some(1),
+            Fold::One(true) => Some(0),
+            Fold::One(false) => Some(1),
             _ => None,
         };
         let state = if paint.present.is_mixed() {
@@ -4426,44 +4356,44 @@ mod tests {
 
     #[test]
     fn a_uniform_selection_has_a_value_and_an_unapplied_one_does_not() {
-        assert_eq!(Value::across([Some(4.0), Some(4.0)]), Value::Set(4.0));
+        assert_eq!(Fold::from_iter([Some(4.0), Some(4.0)]), Fold::One(4.0));
         assert_eq!(
-            Value::<f32>::across([None, None]),
-            Value::Unset,
+            Fold::<f32>::from_iter([None, None]),
+            Fold::Unset,
             "agreement that nothing is set is still agreement"
         );
     }
 
     #[test]
     fn a_disagreement_is_mixed_and_stays_mixed() {
-        assert_eq!(Value::across([Some(1.0), Some(2.0)]), Value::Mixed);
+        assert_eq!(Fold::from_iter([Some(1.0), Some(2.0)]), Fold::Mixed);
         assert_eq!(
-            Value::across([Some(1.0), None]),
-            Value::Mixed,
+            Fold::from_iter([Some(1.0), None]),
+            Fold::Mixed,
             "one object having a value the other lacks is a disagreement"
         );
         // A later agreement cannot make a selection uniform again: the two
         // objects already differ, so the selection is mixed whatever the rest
         // say. Folding left to right gets this right without buffering.
         assert_eq!(
-            Value::across([Some(1.0), Some(2.0), Some(1.0)]),
-            Value::Mixed
+            Fold::from_iter([Some(1.0), Some(2.0), Some(1.0)]),
+            Fold::Mixed
         );
-        assert_eq!(Value::across([Some(1.0), None, Some(1.0)]), Value::Mixed);
+        assert_eq!(Fold::from_iter([Some(1.0), None, Some(1.0)]), Fold::Mixed);
     }
 
     #[test]
     fn an_empty_selection_has_no_value_and_does_not_claim_one() {
         let empty: Vec<Option<f32>> = Vec::new();
-        assert_eq!(Value::across(empty), Value::Unset);
+        assert_eq!(Fold::from_iter(empty), Fold::Unset);
     }
 
     #[test]
     fn a_number_never_reads_as_zero_just_because_nothing_set_it() {
         // `Unset` and `Mixed` are different claims, and both are claims the
         // panel has to be able to make out loud.
-        assert!(Value::<f32>::Mixed.is_mixed() && !Value::<f32>::Mixed.is_unset());
-        assert!(Value::<f32>::Unset.is_unset() && !Value::<f32>::Unset.is_mixed());
+        assert!(Fold::<f32>::Mixed.is_mixed() && !Fold::<f32>::Mixed.is_unset());
+        assert!(Fold::<f32>::Unset.is_unset() && !Fold::<f32>::Unset.is_mixed());
         assert_eq!(
             format_number(0.0, Property::StrokeWidth.spec()),
             "0",
@@ -4813,11 +4743,8 @@ mod tests {
             object(Some(theme::PAPER), None, None, None),
         ];
         let paint = Paint::read(&uniform, fill_of);
-        assert_eq!(paint.present, Value::Set(true));
-        assert_eq!(
-            paint.color,
-            Value::Set(model::Color::from_rgb(theme::PAPER))
-        );
+        assert_eq!(paint.present, Fold::One(true));
+        assert_eq!(paint.color, Fold::One(model::Color::from_rgb(theme::PAPER)));
         assert_eq!(
             paint.label(),
             color_hex(model::Color::from_rgb(theme::PAPER))
@@ -4829,8 +4756,8 @@ mod tests {
             object(None, None, None, None),
         ];
         let paint = Paint::read(&absent, fill_of);
-        assert_eq!(paint.present, Value::Set(false));
-        assert_eq!(paint.color, Value::Unset);
+        assert_eq!(paint.present, Fold::One(false));
+        assert_eq!(paint.color, Fold::Unset);
         assert_eq!(paint.label(), UNSET);
     }
 
@@ -4841,8 +4768,8 @@ mod tests {
             object(None, None, None, None),
         ];
         let paint = Paint::read(&selected, fill_of);
-        assert_eq!(paint.present, Value::Mixed);
-        assert_eq!(paint.color, Value::Mixed);
+        assert_eq!(paint.present, Fold::Mixed);
+        assert_eq!(paint.color, Fold::Mixed);
         assert_eq!(paint.label(), MIXED);
         assert_eq!(
             paint.representative,
@@ -4860,8 +4787,8 @@ mod tests {
             object(Some(theme::INK), None, None, None),
         ];
         let paint = Paint::read(&selected, fill_of);
-        assert_eq!(paint.present, Value::Set(true));
-        assert_eq!(paint.color, Value::Mixed);
+        assert_eq!(paint.present, Fold::One(true));
+        assert_eq!(paint.color, Fold::Mixed);
         assert_eq!(
             paint.representative,
             Some(model::Color::from_rgb(theme::PAPER)),
@@ -4877,12 +4804,12 @@ mod tests {
         ];
         assert_eq!(
             selected_value(&selected, Property::StrokeWidth),
-            Value::Mixed,
+            Fold::Mixed,
             "two widths are a disagreement"
         );
         assert_eq!(
             selected_value(&[object(None, None, None, None)], Property::StrokeWidth),
-            Value::Unset,
+            Fold::Unset,
             "a width with no stroke is not a width of zero"
         );
         let uniform = [
@@ -4891,11 +4818,11 @@ mod tests {
         ];
         assert_eq!(
             selected_value(&uniform, Property::StrokeWidth),
-            Value::Set(2.0)
+            Fold::One(2.0)
         );
         assert_eq!(
             selected_value(&uniform, Property::BorderRadius),
-            Value::Set(0.0),
+            Fold::One(0.0),
             "a property with a value on every object is never unset"
         );
     }
@@ -4906,10 +4833,10 @@ mod tests {
             object(None, None, None, None),
             object(None, None, None, Some(16.0)),
         ];
-        assert_eq!(selected_value(&selected, Property::FontSize), Value::Mixed);
+        assert_eq!(selected_value(&selected, Property::FontSize), Fold::Mixed);
         assert_eq!(
             selected_value(&[object(None, None, None, None)], Property::FontSize),
-            Value::Unset
+            Fold::Unset
         );
     }
 
@@ -4946,7 +4873,7 @@ mod tests {
             frame_with(Some(layout(20.0))),
         ];
         let state = LayoutState::read(&selected);
-        assert_eq!(state.gap, Value::Mixed, "two gaps are a disagreement");
+        assert_eq!(state.gap, Fold::Mixed, "two gaps are a disagreement");
         assert_eq!(
             NumberWords::layout().shown(state.gap, Property::Gap.spec()),
             MIXED,
@@ -4954,17 +4881,17 @@ mod tests {
         );
         // The direction the two frames agree about is still shown: a
         // disagreement about the gap is not a disagreement about everything.
-        assert_eq!(state.mode, Value::Set(model::LayoutMode::Horizontal));
+        assert_eq!(state.mode, Fold::One(model::LayoutMode::Horizontal));
         assert!(!state.mode.is_mixed());
     }
 
     #[test]
     fn a_selection_without_an_auto_layout_has_no_gap_to_show() {
         let state = LayoutState::read(&[frame_with(None)]);
-        assert_eq!(state.present, Value::Set(false));
+        assert_eq!(state.present, Fold::One(false));
         assert_eq!(
             state.gap,
-            Value::Unset,
+            Fold::Unset,
             "a frame without an auto layout has no gap at all, which is not a gap of zero"
         );
         assert_eq!(
@@ -4998,10 +4925,10 @@ mod tests {
         // for it.
         layout.padding = [4.0, 8.0, 4.0, 10.0];
         let state = LayoutState::read(&[frame_with(Some(layout))]);
-        assert_eq!(state.padding_horizontal, Value::Mixed);
+        assert_eq!(state.padding_horizontal, Fold::Mixed);
         assert_eq!(
             state.padding_vertical,
-            Value::Set(4.0),
+            Fold::One(4.0),
             "the sides that do agree are a value"
         );
     }
