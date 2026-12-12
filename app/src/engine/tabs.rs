@@ -397,3 +397,312 @@ pub trait TabsHost: Sized + 'static {
     fn run_tab_command(&mut self, command: TabCommand, cx: &mut Context<Self>);
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// The drawing
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// The tab strip: one tab per open document, the new-tab button, the
+/// overflow button and, when it is open, the list of every tab.
+pub fn tabs_strip<T: TabsHost>(
+    model: &TabsModel,
+    state: &Rc<RefCell<TabsState>>,
+    cx: &mut Context<T>,
+) -> Div {
+    let bar_state = Rc::clone(state);
+    let mut bar = div()
+        .id("tabs-bar")
+        .debug_selector(|| "tabs-bar".to_owned())
+        .flex()
+        .items_center()
+        .h(px(TAB_HEIGHT))
+        .w_full()
+        .overflow_x_scroll()
+        .bg(rgb(theme::WINDOW))
+        .border_b_1()
+        .border_color(rgb(theme::BORDER))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(move |_host, _event, _window, cx| {
+                // A press that ended outside a tab leaves no drag behind.
+                if bar_state.borrow_mut().cancel_drag() {
+                    cx.notify();
+                }
+            }),
+        );
+    for (index, tab) in model.tabs.iter().enumerate() {
+        bar = bar.child(tab_element(tab, index, state, cx));
+    }
+    bar = bar.child(new_tab_button(cx));
+    bar = bar.child(overflow_button(state, cx));
+
+    let mut strip = div().flex().flex_col().w_full();
+    strip = strip.child(bar);
+    if state.borrow().overflow_open {
+        strip = strip.child(overflow_list(model, state, cx));
+    }
+    strip
+}
+
+/// One document tab: its mark, its name, its unsaved dot and its close
+/// button. A press that does not move switches; a drag that lands elsewhere
+/// reorders; a middle click closes.
+fn tab_element<T: TabsHost>(
+    tab: &Tab,
+    index: usize,
+    state: &Rc<RefCell<TabsState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let id = tab.id;
+    let selector = format!("tab-{id}");
+    let close_selector = format!("tab-close-{id}");
+    let renaming = state
+        .borrow()
+        .rename
+        .as_ref()
+        .filter(|rename| rename.tab == id)
+        .map(|rename| rename.draft.clone());
+    let label = renaming.unwrap_or_else(|| tab.title.clone());
+    let hovered = state.borrow().hovered == Some(id);
+    let background = if tab.active {
+        theme::ACCENT_WASH
+    } else if hovered {
+        theme::SURFACE_HOVER
+    } else {
+        theme::WINDOW
+    };
+    let down_state = Rc::clone(state);
+    let move_state = Rc::clone(state);
+    let up_state = Rc::clone(state);
+    let middle_state = Rc::clone(state);
+    let close_state = Rc::clone(state);
+    let mark = tab.mark();
+    let dirty_mark = tab.dirty_mark();
+
+    div()
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || selector.clone())
+        .flex_none()
+        .flex()
+        .items_center()
+        .h(px(TAB_HEIGHT))
+        .w(px(preferred_width(tab)))
+        .min_w(px(MIN_TAB_WIDTH))
+        .max_w(px(MAX_TAB_WIDTH))
+        .pl(px(10.0))
+        .pr(px(4.0))
+        .gap_1()
+        .cursor_pointer()
+        .bg(rgb(background))
+        .border_r_1()
+        .border_color(rgb(theme::BORDER))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |_host, _event, _window, cx| {
+                down_state.borrow_mut().begin_drag(id, index);
+                cx.notify();
+            }),
+        )
+        .on_mouse_move(cx.listener(move |_host, _event, _window, cx| {
+            let changed = {
+                let mut state = move_state.borrow_mut();
+                let hovered = state.hover(id);
+                let dragged = state.drag_over(index);
+                hovered || dragged
+            };
+            if changed {
+                cx.notify();
+            }
+        }))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(move |host, _event, _window, cx| {
+                let action = up_state
+                    .borrow_mut()
+                    .finish_drag()
+                    .unwrap_or(TabAction::Switch(index));
+                host.run_tab_command(action.command(), cx);
+                cx.notify();
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Middle,
+            cx.listener(move |host, _event, _window, cx| {
+                let action = middle_state.borrow_mut().cancel_drag();
+                if action {
+                    host.run_tab_command(TabAction::Close(index).command(), cx);
+                }
+            }),
+        )
+        .child(
+            div()
+                .debug_selector(move || format!("tab-mark-{id}"))
+                .flex_none()
+                .text_xs()
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child(mark),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .truncate()
+                .text_xs()
+                .font_weight(if tab.active {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::NORMAL
+                })
+                .text_color(rgb(if tab.active {
+                    theme::TEXT
+                } else {
+                    theme::TEXT_SECONDARY
+                }))
+                .child(label),
+        )
+        .child(
+            div()
+                .debug_selector(move || format!("tab-dirty-{id}"))
+                .flex_none()
+                .text_xs()
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child(dirty_mark),
+        )
+        .child(
+            div()
+                .id(SharedString::from(close_selector.clone()))
+                .debug_selector(move || close_selector.clone())
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(CLOSE_ICON))
+                .rounded_sm()
+                .text_xs()
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|_host, _event, _window, cx| {
+                        cx.stop_propagation();
+                    }),
+                )
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|_host, _event, _window, cx| {
+                        cx.stop_propagation();
+                    }),
+                )
+                .on_click(cx.listener(move |host, _event, _window, cx| {
+                    cx.stop_propagation();
+                    let action = close_state.borrow_mut().cancel_drag();
+                    if action {
+                        host.run_tab_command(TabAction::Close(index).command(), cx);
+                    }
+                }))
+                .child("×"),
+        )
+}
+
+/// The new-tab button after the last tab.
+fn new_tab_button<T: TabsHost>(cx: &mut Context<T>) -> impl IntoElement {
+    div()
+        .id("tab-new")
+        .debug_selector(|| "tab-new".to_owned())
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(BAR_BUTTON))
+        .rounded_md()
+        .text_sm()
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .on_click(cx.listener(|host, _event, _window, cx| {
+            host.run_tab_command(TabAction::New.command(), cx);
+        }))
+        .child("+")
+}
+
+/// The chevron that opens the list of every open tab.
+fn overflow_button<T: TabsHost>(
+    state: &Rc<RefCell<TabsState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let open = state.borrow().overflow_open;
+    let toggle_state = Rc::clone(state);
+    let mut button = div()
+        .id("tab-overflow")
+        .debug_selector(|| "tab-overflow".to_owned())
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(BAR_BUTTON))
+        .rounded_md()
+        .text_sm()
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .on_click(cx.listener(move |_host, _event, _window, cx| {
+            toggle_state.borrow_mut().toggle_overflow();
+            cx.notify();
+        }));
+    if open {
+        button = button.bg(rgb(theme::SURFACE_HOVER));
+    }
+    button.child("▾")
+}
+
+/// The list of every open tab, for the tabs the strip has scrolled past.
+fn overflow_list<T: TabsHost>(
+    model: &TabsModel,
+    state: &Rc<RefCell<TabsState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let mut list = div()
+        .id("tab-overflow-list")
+        .debug_selector(|| "tab-overflow-list".to_owned())
+        .flex()
+        .flex_col()
+        .w_full()
+        .max_h(px(400.0))
+        .overflow_y_scroll()
+        .bg(rgb(theme::WINDOW))
+        .border_b_1()
+        .border_color(rgb(theme::BORDER));
+    for (index, tab) in model.tabs.iter().enumerate() {
+        let selector = format!("tab-overflow-{}", tab.id);
+        let row_state = Rc::clone(state);
+        let label = if tab.dirty {
+            format!("{} •", tab.title)
+        } else {
+            tab.title.clone()
+        };
+        let check = if tab.active { "✓" } else { " " };
+        list = list.child(
+            div()
+                .id(SharedString::from(selector.clone()))
+                .debug_selector(move || selector.clone())
+                .flex()
+                .items_center()
+                .gap_2()
+                .px(px(12.0))
+                .py(px(5.0))
+                .text_xs()
+                .text_color(rgb(theme::TEXT))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .on_click(cx.listener(move |host, _event, _window, cx| {
+                    row_state.borrow_mut().overflow_open = false;
+                    host.run_tab_command(TabAction::Switch(index).command(), cx);
+                    cx.notify();
+                }))
+                .child(check)
+                .child(label),
+        );
+    }
+    list
+}
+
