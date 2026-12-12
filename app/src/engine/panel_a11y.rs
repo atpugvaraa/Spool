@@ -100,6 +100,7 @@ use figcraft_doc::{Document, Node, NodeId};
 use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Point, SharedString};
 use serde_json::{json, Value};
 
+use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::theme;
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -494,14 +495,17 @@ impl A11yPanelState {
     /// Handle one keystroke.
     ///
     /// Returns the change the key asks for, if the key was the section's own.
-    /// Escape is not claimed: it belongs to the editor's ladder, which walks
-    /// down from the topmost thing, and a text buffer that answered it first
-    /// would make the rung it belongs to depend on which listener saw the key
-    /// first.
+    /// The buffer and the selection are [`TextDraft`]'s grammar; Enter and
+    /// Escape keep the section's own meaning. Escape is not claimed: it belongs
+    /// to the editor's ladder, which walks down from the topmost thing, and a
+    /// text buffer that answered it first would make the rung it belongs to
+    /// depend on which listener saw the key first.
     pub fn handle_key(&mut self, key: &str) -> Option<A11yAction> {
         let draft = self.draft.as_mut()?;
-        match key {
-            "enter" | "return" => {
+        let outcome = TextDraft::edit(&mut draft.text, &mut draft.select_all, key);
+        match outcome {
+            // Enter: the text is the new name, when it is one.
+            KeyOutcome::Commit => {
                 let draft = self.draft.take()?;
                 let name = draft.text.trim().to_owned();
                 if name.is_empty() {
@@ -511,26 +515,10 @@ impl A11yPanelState {
                 }
                 Some(A11yAction::Rename { id: draft.id, name })
             }
-            "backspace" => {
-                if draft.select_all {
-                    draft.text.clear();
-                    draft.select_all = false;
-                } else {
-                    draft.text.pop();
-                }
-                None
-            }
-            // Arrows are not characters, and the section has nothing to nudge.
-            "up" | "down" | "left" | "right" => None,
-            other if other.chars().count() == 1 => {
-                if draft.select_all {
-                    draft.text.clear();
-                    draft.select_all = false;
-                }
-                draft.text.push_str(other);
-                None
-            }
-            _ => None,
+            // Escape is the ladder's, and the keys the buffer did not take are
+            // nobody's here: either way the draft stays open and the section
+            // asks the engine for nothing.
+            KeyOutcome::Cancel | KeyOutcome::Consumed | KeyOutcome::Ignored => None,
         }
     }
 }
