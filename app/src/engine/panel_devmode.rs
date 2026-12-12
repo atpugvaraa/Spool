@@ -90,6 +90,7 @@ use serde_json::{json, Value};
 
 use crate::engine::canvas::{Palette, Viewport};
 use crate::inspector::draft::{KeyOutcome, TextDraft};
+use crate::inspector::fold::Fold;
 use crate::theme;
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -112,90 +113,6 @@ pub const NOT_SET: &str = "Not set";
 
 /// The word for a layer the document no longer holds.
 pub const MISSING_LAYER: &str = "Missing layer";
-
-// ═══════════════════════════════════════════════════════════════════════════
-// The three states
-// ═══════════════════════════════════════════════════════════════════════════
-
-/// One property's state across a selection.
-///
-/// Three states, never two: a value every selected layer agrees on, agreement
-/// that nobody set it, and the absence of agreement. The Inspector's own
-/// properties have the same three, and the same words, so "Mixed" means one
-/// thing in the panel.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub enum DevValue<T> {
-    /// Every selected layer has this value, and they agree on it.
-    Set(T),
-    /// No selected layer has this value.
-    #[default]
-    Unset,
-    /// The selected layers disagree.
-    Mixed,
-}
-
-impl<T: PartialEq> DevValue<T> {
-    /// Fold a selection's readings into the one state that is honest for all
-    /// of them.
-    ///
-    /// `None` for a layer means "this property is not set on that layer",
-    /// which is an answer rather than missing data — so the fold is over
-    /// `Option<T>` and never has to invent a default.
-    pub fn across(readings: impl IntoIterator<Item = Option<T>>) -> Self {
-        let mut readings = readings.into_iter();
-        // An empty selection has no reading at all. `Unset` is the honest
-        // answer: nothing is set, and nothing claims to be.
-        let Some(first) = readings.next() else {
-            return Self::Unset;
-        };
-        readings.fold(Self::from(first), |state, next| {
-            let next = Self::from(next);
-            match (state, next) {
-                // A disagreement can only ever widen. Once two layers differ,
-                // no later agreement can make the selection uniform again.
-                (Self::Mixed, _) | (_, Self::Mixed) => Self::Mixed,
-                (state, next) if state == next => state,
-                _ => Self::Mixed,
-            }
-        })
-    }
-
-    fn from(reading: Option<T>) -> Self {
-        match reading {
-            Some(value) => Self::Set(value),
-            None => Self::Unset,
-        }
-    }
-
-    /// The value, when the selection agrees on one.
-    pub fn value(&self) -> Option<&T> {
-        match self {
-            Self::Set(value) => Some(value),
-            _ => None,
-        }
-    }
-
-    /// Whether the selection disagrees about this property.
-    pub fn is_mixed(&self) -> bool {
-        matches!(self, Self::Mixed)
-    }
-
-    /// Whether no selected layer has this property set.
-    pub fn is_unset(&self) -> bool {
-        matches!(self, Self::Unset)
-    }
-
-    /// The word the panel shows for a state that is not a value.
-    ///
-    /// Empty for a value: the value says its own name.
-    pub fn word(&self) -> &'static str {
-        match self {
-            Self::Set(_) => "",
-            Self::Unset => NOT_SET,
-            Self::Mixed => MIXED,
-        }
-    }
-}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Which annotations the canvas shows
@@ -271,7 +188,7 @@ impl CategoryFilter {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DevStatusState {
     /// The status, folded across the selection.
-    pub status: DevValue<DevStatus>,
+    pub status: Fold<DevStatus>,
     /// Whether the layers changed since they were marked ready for dev.
     ///
     /// figcraft's "Changed": a layer marked ready for dev that has been edited
@@ -293,10 +210,10 @@ impl DevStatusState {
     /// disagree say "Mixed".
     pub fn label(&self) -> String {
         match (&self.status, self.changed) {
-            (DevValue::Set(DevStatus::ReadyForDev), true) => "Changed".to_owned(),
-            (DevValue::Set(status), _) => status.label().to_owned(),
-            (DevValue::Mixed, _) => MIXED.to_owned(),
-            (DevValue::Unset, _) => DevStatus::None.label().to_owned(),
+            (Fold::One(DevStatus::ReadyForDev), true) => "Changed".to_owned(),
+            (Fold::One(status), _) => status.label().to_owned(),
+            (Fold::Mixed, _) => MIXED.to_owned(),
+            (Fold::Unset, _) => DevStatus::None.label().to_owned(),
         }
     }
 }
@@ -322,7 +239,7 @@ pub struct DevPinned {
     /// The engine's own label for it ("Width", "Font size"…).
     pub label: &'static str,
     /// Its value, or "Not set" when the layer does not have it.
-    pub value: DevValue<String>,
+    pub value: Fold<String>,
     /// The colour it is, when it is a colour.
     pub color: Option<String>,
     /// The style or variable it comes from.
@@ -369,7 +286,7 @@ pub struct DevRow {
     /// The engine's own label for it ("Width", "Font size"…).
     pub label: String,
     /// Its value, folded across the selection.
-    pub value: DevValue<String>,
+    pub value: Fold<String>,
     /// The colour it is, when it is a colour.
     pub color: Option<String>,
     /// The style or variable it comes from.
@@ -521,7 +438,7 @@ impl DevModeModel {
         let first = first_id.and_then(|id| doc.node(id));
 
         // ── The handoff status ──
-        let status = DevValue::across(nodes.iter().map(|node| Some(node.dev_status)));
+        let status = Fold::from_iter(nodes.iter().map(|node| Some(node.dev_status)));
         let changed = nodes.iter().all(|node| node.dev_changed);
         let can_have_status =
             !selection.is_empty() && selection.iter().all(|id| devinspect::has_status(doc, *id));
@@ -695,10 +612,7 @@ fn pinned_rows(doc: &Document, id: NodeId, a: &Annotation) -> Vec<DevPinned> {
         .map(|(pinnable, prop)| DevPinned {
             id: pinnable.id,
             label: pinnable.label,
-            value: match prop.as_ref() {
-                Some(prop) => DevValue::Set(prop.value.clone()),
-                None => DevValue::Unset,
-            },
+            value: Fold::from(prop.as_ref().map(|prop| prop.value.clone())),
             color: prop.as_ref().and_then(|p| p.color.clone()),
             token: prop.as_ref().and_then(|p| p.token.clone()),
         })
@@ -736,7 +650,7 @@ fn fold_sections(layers: &[Vec<devinspect::Section>]) -> Vec<DevSection> {
             let rows = labels
                 .into_iter()
                 .map(|label| {
-                    let value = DevValue::across(layers.iter().map(|layer| {
+                    let value = Fold::from_iter(layers.iter().map(|layer| {
                         layer
                             .iter()
                             .find(|s| s.title == title)
@@ -1632,9 +1546,8 @@ fn annotation_row<T: DevHost>(
 /// One pinned property, with its value.
 fn pinned_row(pinned: &DevPinned) -> Div {
     let value = match &pinned.value {
-        DevValue::Set(value) => value.clone(),
-        DevValue::Unset => NOT_SET.to_owned(),
-        DevValue::Mixed => MIXED.to_owned(),
+        Fold::One(value) => value.clone(),
+        state => state.word().unwrap_or("").to_owned(),
     };
     div()
         .flex()
@@ -1785,9 +1698,8 @@ fn property_section(section: &DevSection) -> Div {
 /// comes from.
 fn property_row(row: &DevRow) -> Div {
     let value = match &row.value {
-        DevValue::Set(value) => value.clone(),
-        DevValue::Unset => NOT_SET.to_owned(),
-        DevValue::Mixed => MIXED.to_owned(),
+        Fold::One(value) => value.clone(),
+        state => state.word().unwrap_or("").to_owned(),
     };
     let mut line = div()
         .flex()
@@ -2946,7 +2858,7 @@ mod tests {
             .expect("the width's row");
         assert_eq!(
             width.value,
-            DevValue::Set("80".to_owned()),
+            Fold::One("80".to_owned()),
             "the width is the engine's own, in the engine's own words"
         );
 
@@ -2964,7 +2876,7 @@ mod tests {
         assert_eq!(model.annotations[0].pinned[0].id, "width");
         assert_eq!(
             model.annotations[0].pinned[0].value,
-            DevValue::Set("80".to_owned()),
+            Fold::One("80".to_owned()),
             "the pinned width is the layer's own"
         );
 
@@ -3032,10 +2944,10 @@ mod tests {
             .expect("the width's row");
         assert_eq!(
             width.value,
-            DevValue::Mixed,
+            Fold::Mixed,
             "the two layers disagree about their width"
         );
-        assert_eq!(width.value.word(), MIXED);
+        assert_eq!(width.value.word().unwrap_or(""), MIXED);
     }
 
     #[test]
@@ -3058,7 +2970,7 @@ mod tests {
         );
         assert_eq!(
             model.status.status,
-            DevValue::Set(DevStatus::ReadyForDev),
+            Fold::One(DevStatus::ReadyForDev),
             "and it has one"
         );
         assert_eq!(model.status.label(), "Ready for dev");
