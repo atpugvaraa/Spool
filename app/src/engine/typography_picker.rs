@@ -1200,3 +1200,356 @@ pub fn style_menu<T: FontPickerHost>(menu: &StyleMenu, cx: &mut Context<T>) -> A
     }
     column.into_any_element()
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// The tests
+// ═══════════════════════════════════════════════════════════════════════════
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{
+        point, size, AppContext, Entity, Render, TestAppContext, VisualTestContext, Window,
+    };
+
+    // ─── the model ───────────────────────────────────────────────────────
+
+    /// The family names of the rows, in order, headers left out.
+    fn listed(rows: &FontRows) -> Vec<&str> {
+        rows.rows
+            .iter()
+            .filter_map(|row| match row {
+                FontRow::Family(family) => Some(family.family.as_str()),
+                FontRow::Header(_) => None,
+            })
+            .collect()
+    }
+
+    /// The headers of the rows, in order.
+    fn headers(rows: &FontRows) -> Vec<&'static str> {
+        rows.rows
+            .iter()
+            .filter_map(|row| match row {
+                FontRow::Header(label) => Some(*label),
+                FontRow::Family(_) => None,
+            })
+            .collect()
+    }
+
+    /// A catalog over the three families the model tests list from.
+    fn catalog() -> FontCatalog {
+        FontCatalog::from_families(vec![
+            "Alpha".to_owned(),
+            "Beta".to_owned(),
+            "Gamma".to_owned(),
+        ])
+    }
+
+    #[test]
+    fn each_filter_lists_only_its_own_families_and_the_query_narrows_them() {
+        let mut catalog = catalog();
+        catalog.in_file = vec!["Beta".to_owned()];
+        catalog.variable = vec!["Alpha".to_owned()];
+        catalog.installed = vec!["Gamma".to_owned()];
+        let model = FontPickerModel::new(catalog, None, Vec::new());
+
+        assert_eq!(
+            listed(&model.rows("", FontFilter::All)),
+            ["Alpha", "Beta", "Gamma"]
+        );
+        assert_eq!(listed(&model.rows("", FontFilter::InFile)), ["Beta"]);
+        assert_eq!(listed(&model.rows("", FontFilter::Variable)), ["Alpha"]);
+        assert_eq!(listed(&model.rows("", FontFilter::Installed)), ["Gamma"]);
+        assert!(listed(&model.rows("", FontFilter::ToDownload)).is_empty());
+
+        // The query is trimmed and case-insensitive, and narrows every filter.
+        assert_eq!(listed(&model.rows("  BE  ", FontFilter::All)), ["Beta"]);
+        assert_eq!(listed(&model.rows("et", FontFilter::InFile)), ["Beta"]);
+        assert!(listed(&model.rows("delta", FontFilter::Variable)).is_empty());
+    }
+
+    #[test]
+    fn the_recent_header_lists_the_recent_families_before_all_of_them() {
+        let model =
+            FontPickerModel::new(catalog(), None, vec!["Beta".to_owned(), "Ghost".to_owned()]);
+        let rows = model.rows("", FontFilter::All);
+        assert_eq!(headers(&rows), ["Recent", "All fonts"]);
+        // Beta is listed under Recent and again among all the families; Ghost
+        // is not in the catalog, so it is not listed at all.
+        assert_eq!(listed(&rows), ["Beta", "Alpha", "Beta", "Gamma"]);
+
+        // A query has no recent section, and neither has a catalog with none
+        // of the recent families in it.
+        assert!(headers(&model.rows("a", FontFilter::All)).is_empty());
+        let model = FontPickerModel::new(
+            FontCatalog::from_families(vec!["Alpha".to_owned()]),
+            None,
+            vec!["Ghost".to_owned()],
+        );
+        assert!(headers(&model.rows("", FontFilter::All)).is_empty());
+    }
+
+    #[test]
+    fn the_store_section_follows_the_installed_families_and_says_where_it_starts() {
+        let catalog = FontCatalog::from_families(vec!["Alpha".to_owned()])
+            .with_store("al", vec!["Delta".to_owned()]);
+        let model = FontPickerModel::new(catalog, None, Vec::new());
+
+        let rows = model.rows("al", FontFilter::All);
+        assert_eq!(headers(&rows), ["Available to download"]);
+        assert_eq!(listed(&rows), ["Alpha", "Delta"]);
+        assert_eq!(rows.store_from, 1);
+        assert!(!rows.family_row(0).unwrap().in_store);
+        assert!(rows.family_row(2).unwrap().in_store);
+        // Only an installed family has something to preview.
+        assert_eq!(rows.highlight(Some(0)), Some("Alpha"));
+        assert_eq!(rows.highlight(Some(1)), None); // the header
+        assert_eq!(rows.highlight(Some(2)), None); // a store family
+
+        // The filter names the store already, so it has no header of its own.
+        let rows = model.rows("al", FontFilter::ToDownload);
+        assert!(headers(&rows).is_empty());
+        assert_eq!(listed(&rows), ["Delta"]);
+        assert_eq!(rows.store_from, 0);
+
+        // The store is only listed for a search, not for the empty query.
+        let rows = model.rows("", FontFilter::All);
+        assert_eq!(listed(&rows), ["Alpha"]);
+
+        // The store's matches belong to the query they were worked out for,
+        // and the same query is not asked again.
+        let mut catalog =
+            FontCatalog::from_families(Vec::new()).with_store("cached", vec!["Kept".to_owned()]);
+        catalog.refresh_store(" Cached ");
+        assert_eq!(
+            catalog.store_matches("cached").to_vec(),
+            ["Kept".to_owned()]
+        );
+        assert!(catalog.store_matches("other").is_empty());
+    }
+
+    #[test]
+    fn stepping_skips_headers_and_enter_falls_back_to_the_first_family() {
+        let model = FontPickerModel::new(catalog(), Some("Beta"), vec!["Beta".to_owned()]);
+        let rows = model.rows("", FontFilter::All);
+        // 0 "Recent", 1 Beta, 2 "All fonts", 3 Alpha, 4 Beta, 5 Gamma.
+        assert_eq!(rows.len(), 6);
+        assert_eq!(rows.current_index(), Some(4));
+
+        // The first step starts from the current family, and the walk skips
+        // the headers on the way.
+        assert_eq!(rows.step(None, 1), Some(5));
+        assert_eq!(rows.step(None, -1), Some(3));
+        assert_eq!(rows.step(Some(1), 1), Some(3));
+        assert_eq!(rows.step(Some(3), -1), Some(1));
+        // At either end the highlight stays where it was.
+        assert_eq!(rows.step(Some(1), -1), Some(1));
+        assert_eq!(rows.step(Some(5), 1), Some(5));
+        // No step asked for, no step taken.
+        assert_eq!(rows.step(Some(3), 0), Some(3));
+
+        // Enter picks the highlighted family, else the first family.
+        assert_eq!(rows.enter(Some(3)), Some("Alpha"));
+        assert_eq!(rows.enter(None), Some("Beta"));
+        // A highlight on a header is not a family: Enter falls back to the first.
+        assert_eq!(rows.enter(Some(0)), Some("Beta"));
+
+        // A store family can be entered: the caller downloads it.
+        let model = FontPickerModel::new(
+            FontCatalog::from_families(vec!["Alpha".to_owned()])
+                .with_store("del", vec!["Delta".to_owned()]),
+            None,
+            Vec::new(),
+        );
+        let rows = model.rows("del", FontFilter::All);
+        assert_eq!(rows.enter(Some(2)), Some("Delta"));
+
+        // Nothing to step to or enter on an empty list.
+        let empty = FontRows::default();
+        assert_eq!(empty.step(None, 1), None);
+        assert_eq!(empty.enter(None), None);
+    }
+
+    #[test]
+    fn the_recent_list_is_capped_and_deduped_case_insensitively() {
+        let mut recent = Vec::new();
+        for family in ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"] {
+            remember_family(&mut recent, family);
+        }
+        assert_eq!(recent.len(), RECENT_LIMIT);
+        assert_eq!(recent.first().map(String::as_str), Some("j"));
+        assert_eq!(recent.last().map(String::as_str), Some("c"));
+
+        // A family already remembered moves to the front under the new
+        // spelling, rather than being listed twice.
+        let mut recent = vec!["Inter".to_owned(), "Mono".to_owned()];
+        remember_family(&mut recent, "mono");
+        assert_eq!(recent, ["mono", "Inter"]);
+        remember_family(&mut recent, "Mono");
+        assert_eq!(recent, ["Mono", "Inter"]);
+
+        // The state remembers through the same rule.
+        let mut state = FontPickerState::new();
+        state.remember("Inter");
+        state.remember("inter");
+        assert_eq!(state.recent, ["inter"]);
+    }
+
+    #[test]
+    fn the_style_menu_states_what_it_has_to_list() {
+        let none = StyleMenu::of(None, None);
+        assert_eq!(none, StyleMenu::NoFamily);
+        assert_eq!(none.family(), None);
+        assert!(none.rows().is_empty());
+        assert_eq!(none.note(), Some("Pick one font family first"));
+
+        let missing = StyleMenu::from_weights("Ghost", Vec::new(), None);
+        assert_eq!(
+            missing,
+            StyleMenu::NotInstalled {
+                family: "Ghost".to_owned()
+            }
+        );
+        assert_eq!(missing.family(), Some("Ghost"));
+        assert_eq!(missing.note(), Some("Font not installed"));
+
+        let styles = StyleMenu::from_weights(
+            "Inter",
+            vec![("Regular".to_owned(), 400), ("Bold".to_owned(), 700)],
+            Some("Bold"),
+        );
+        assert_eq!(styles.family(), Some("Inter"));
+        assert_eq!(styles.note(), None);
+        assert_eq!(
+            styles.rows().to_vec(),
+            [
+                StyleRow {
+                    style: "Regular".to_owned(),
+                    weight: 400,
+                    current: false,
+                },
+                StyleRow {
+                    style: "Bold".to_owned(),
+                    weight: 700,
+                    current: true,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_new_query_starts_the_highlight_again_and_the_filter_menu_steps_itself() {
+        let mut state = FontPickerState::new();
+        state.open();
+        state.set_query("alp");
+        state.set_highlight(Some(2));
+        assert_eq!(state.highlight(), Some(2));
+        state.push_str("ha");
+        assert_eq!(state.query(), "alpha");
+        assert_eq!(state.highlight(), None);
+        state.backspace();
+        assert_eq!(state.query(), "alph");
+
+        state.toggle_filter();
+        assert!(state.filter_open);
+        assert_eq!(state.filter_highlight(), Some(0));
+        state.step_filter(1);
+        assert_eq!(state.filter_highlight(), Some(1));
+        state.pick_filter();
+        assert_eq!(state.filter(), FontFilter::InFile);
+        assert!(!state.filter_open);
+    }
+
+    // ─── the window ──────────────────────────────────────────────────────
+
+    /// The picker's host in a window: it holds the model and the state, and
+    /// records the family the user picks.
+    struct Picker {
+        model: FontPickerModel,
+        state: Rc<RefCell<FontPickerState>>,
+        picked: Rc<RefCell<Vec<String>>>,
+    }
+
+    impl FontPickerHost for Picker {
+        fn pick_family(&mut self, family: &str, _cx: &mut Context<Self>) {
+            self.picked.borrow_mut().push(family.to_owned());
+        }
+    }
+
+    impl Render for Picker {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            font_picker(&mut self.model, &self.state, 300.0, cx)
+        }
+    }
+
+    /// Draw the picker in the window.
+    fn draw(window: &mut VisualTestContext, picker: &Entity<Picker>) {
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(400.0), px(600.0)),
+            |_, _| picker.clone().into_any_element(),
+        );
+        window.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn the_list_regrows_after_a_search_matches_nothing_and_the_search_field_stays_put(
+        cx: &mut TestAppContext,
+    ) {
+        let state = Rc::new(RefCell::new(FontPickerState::new()));
+        state.borrow_mut().open();
+        let (picker, window) = cx.add_window_view({
+            let state = Rc::clone(&state);
+            move |_, _cx| Picker {
+                model: FontPickerModel::new(
+                    FontCatalog::from_families(vec!["Alpha".to_owned(), "Beta".to_owned()])
+                        .with_store("q", Vec::new()),
+                    None,
+                    Vec::new(),
+                ),
+                state,
+                picked: Rc::new(RefCell::new(Vec::new())),
+            }
+        });
+        draw(window, &picker);
+
+        let search = window
+            .debug_bounds("font-picker-search")
+            .expect("the search field is drawn");
+        assert!(window.debug_bounds("font-picker-family-Alpha").is_some());
+        assert!(window.debug_bounds("font-picker-family-Beta").is_some());
+
+        let focus = state
+            .borrow()
+            .focus
+            .clone()
+            .expect("the search field made its focus handle");
+        window.update(|window, cx| focus.focus(window, cx));
+
+        // A query that matches nothing empties the list...
+        window.simulate_keystrokes("q");
+        window.run_until_parked();
+        draw(window, &picker);
+        assert!(window.debug_bounds("font-picker-family-Alpha").is_none());
+        assert!(window.debug_bounds("font-picker-family-Beta").is_none());
+        assert!(window.debug_bounds("font-picker-empty").is_some());
+        assert_eq!(
+            window.debug_bounds("font-picker-search"),
+            Some(search),
+            "the search field does not move when the list shrinks"
+        );
+
+        // ...and clearing it brings every family back, with the field still
+        // where it was.
+        window.simulate_keystrokes("backspace");
+        window.run_until_parked();
+        draw(window, &picker);
+        assert!(window.debug_bounds("font-picker-family-Alpha").is_some());
+        assert!(window.debug_bounds("font-picker-family-Beta").is_some());
+        assert_eq!(
+            window.debug_bounds("font-picker-search"),
+            Some(search),
+            "the search field does not move when the list grows again"
+        );
+    }
+}
