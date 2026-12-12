@@ -5177,15 +5177,6 @@ mod tests {
 
     // ── Which layer a request names ─────────────────────────────────────────
 
-    #[test]
-    fn the_engines_node_id_names_a_layer() {
-        // One id space, and it is the engine's. The retired runtime's ids were
-        // runtime handles that could not name a layer in the engine's document
-        // at all, so there is nothing to compare them against.
-        let id = model::EngineObjectId(7);
-        assert_eq!(id, model::EngineObjectId(7));
-    }
-
     // ── Which layer a request names ─────────────────────────────────────────
 
     #[gpui::test]

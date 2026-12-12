@@ -1182,7 +1182,7 @@ mod tests {
             .visible(None, "undo")
             .iter()
             .any(|row| row.id == "edit.undo"));
-        // ...and by its command id.
+        // ...and by its command id, which its label does not contain.
         assert!(model
             .visible(None, "edit.undo")
             .iter()

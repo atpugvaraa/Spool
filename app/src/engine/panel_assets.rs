@@ -1482,11 +1482,8 @@ mod tests {
         assert_eq!(base64(b"M"), "TQ==");
         assert_eq!(base64(b"Ma"), "TWE=");
         assert_eq!(base64(b"Man"), "TWFu");
-        assert_eq!(base64(b"Ma"), "TWE=");
         assert_eq!(base64(b"abc"), "YWJj");
-        // And it is what the engine's own decoder reads back.
-        assert_eq!(base64(PNG), base64(PNG));
-        assert!(!base64(PNG).is_empty());
+        // And a real image comes out padded to a whole number of quanta.
         assert_eq!(base64(PNG).len() % 4, 0, "the length is a multiple of four");
     }
 
