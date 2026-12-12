@@ -1171,6 +1171,8 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
+    use gpui::{point, size, Entity, Render, VisualTestContext};
+
     fn c(
         login: &'static str,
         display: Option<&'static str>,
@@ -1380,5 +1382,221 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    // ── The dialog, in a real window ────────────────────────────────────────
+
+    /// A surface for the dialog to live on: it draws it and remembers what it
+    /// was asked to do.
+    struct Host {
+        state: CreditsHandle,
+        closed: Rc<RefCell<bool>>,
+        links: Rc<RefCell<Vec<String>>>,
+    }
+
+    impl CreditsHost for Host {
+        fn close_credits(&mut self, cx: &mut Context<Self>) {
+            self.state.borrow_mut().hide();
+            *self.closed.borrow_mut() = true;
+            cx.notify();
+        }
+
+        fn open_credits_link(&mut self, url: &str, cx: &mut Context<Self>) {
+            self.links.borrow_mut().push(url.to_owned());
+            cx.notify();
+        }
+    }
+
+    impl Render for Host {
+        fn render(
+            &mut self,
+            window: &mut gpui::Window,
+            cx: &mut Context<Self>,
+        ) -> impl IntoElement {
+            credits_dialog(&self.state, window, cx)
+        }
+    }
+
+    /// Open a window with the dialog in it, on the Contributors tab.
+    fn open(cx: &mut gpui::TestAppContext) -> (Entity<Host>, &mut VisualTestContext) {
+        let state = Rc::new(RefCell::new(CreditsState::new()));
+        state.borrow_mut().show();
+        let closed = Rc::new(RefCell::new(false));
+        let links = Rc::new(RefCell::new(Vec::new()));
+        cx.add_window_view(|_, _| Host {
+            state,
+            closed,
+            links,
+        })
+    }
+
+    /// Draw the dialog in the window and settle.
+    fn draw(root: &Entity<Host>, window: &mut VisualTestContext) {
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(900.0), px(900.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+    }
+
+    /// The bounds of an element the dialog draws.
+    fn bounds(
+        window: &mut VisualTestContext,
+        selector: &'static str,
+    ) -> gpui::Bounds<gpui::Pixels> {
+        window
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("the dialog draws {selector}"))
+    }
+
+    /// Click an element the dialog draws, then draw what the click changed.
+    fn click(root: &Entity<Host>, window: &mut VisualTestContext, selector: &'static str) {
+        let at = bounds(window, selector).center();
+        window.simulate_click(at, gpui::Modifiers::none());
+        window.run_until_parked();
+        draw(root, window);
+    }
+
+    /// Read something from the host through the window's app context.
+    fn host<R>(
+        window: &mut VisualTestContext,
+        root: &Entity<Host>,
+        f: impl FnOnce(&Host) -> R,
+    ) -> R {
+        window.update(|_, cx| f(root.read(cx)))
+    }
+
+    /// The Contributors view, as the dialog's state holds it.
+    fn view(window: &mut VisualTestContext, root: &Entity<Host>) -> (SortKey, bool, bool) {
+        host(window, root, |host| {
+            let state = host.state.borrow();
+            (state.view.key, state.view.ascending, state.view.table)
+        })
+    }
+
+    #[gpui::test]
+    fn the_dialog_draws_its_sections(cx: &mut gpui::TestAppContext) {
+        let (root, window) = open(cx);
+        draw(&root, window);
+
+        assert!(bounds(window, "credits-dialog").size.height > px(0.0));
+        assert!(bounds(window, "credits-close").size.height > px(0.0));
+        assert!(bounds(window, "credits-tab-Contributors").size.height > px(0.0));
+        assert!(bounds(window, "credits-tab-Models").size.height > px(0.0));
+        assert!(bounds(window, "credits-names-Username").size.height > px(0.0));
+        assert!(bounds(window, "credits-sort").size.height > px(0.0));
+        assert!(bounds(window, "credits-reverse").size.height > px(0.0));
+        assert!(bounds(window, "credits-view-Grab bag").size.height > px(0.0));
+        assert!(bounds(window, "credits-view-Table").size.height > px(0.0));
+        assert!(bounds(window, "credits-counts").size.height > px(0.0));
+        assert!(bounds(window, "credits-bag").size.height > px(0.0));
+        assert!(bounds(window, "credits-link-echelon").size.height > px(0.0));
+
+        // The Models tab: its table, and no grab bag.
+        click(&root, window, "credits-tab-Models");
+        assert!(bounds(window, "credits-models").size.height > px(0.0));
+        assert!(window.debug_bounds("credits-bag").is_none());
+    }
+
+    #[gpui::test]
+    fn clicking_a_header_sorts_by_it(cx: &mut gpui::TestAppContext) {
+        let (root, window) = open(cx);
+        draw(&root, window);
+        click(&root, window, "credits-view-Table");
+        assert_eq!(
+            view(window, &root),
+            (SortKey::FirstCommit, true, true),
+            "the default view"
+        );
+
+        click(&root, window, "credits-head-Commits");
+        assert_eq!(
+            view(window, &root),
+            (SortKey::Commits, false, true),
+            "a count sorts biggest first"
+        );
+
+        click(&root, window, "credits-head-Commits");
+        assert_eq!(
+            view(window, &root),
+            (SortKey::Commits, true, true),
+            "clicking again reverses"
+        );
+
+        click(&root, window, "credits-head-First");
+        assert_eq!(
+            view(window, &root),
+            (SortKey::FirstCommit, true, true),
+            "a date sorts oldest first"
+        );
+    }
+
+    #[gpui::test]
+    fn the_name_mode_toggles(cx: &mut gpui::TestAppContext) {
+        let (root, window) = open(cx);
+        draw(&root, window);
+        click(&root, window, "credits-names-Display name");
+        let names = host(window, &root, |host| host.state.borrow().view.names);
+        assert_eq!(names, NameMode::DisplayName);
+        // Nobody has a recorded display name, so the link still reads @login.
+        assert!(bounds(window, "credits-link-echelon").size.height > px(0.0));
+    }
+
+    #[gpui::test]
+    fn the_grab_bag_and_table_switch(cx: &mut gpui::TestAppContext) {
+        let (root, window) = open(cx);
+        draw(&root, window);
+        assert!(bounds(window, "credits-bag").size.height > px(0.0));
+
+        click(&root, window, "credits-view-Table");
+        assert!(view(window, &root).2, "Table is the view");
+        assert!(bounds(window, "credits-table").size.height > px(0.0));
+        assert!(window.debug_bounds("credits-bag").is_none());
+
+        click(&root, window, "credits-view-Grab bag");
+        assert!(!view(window, &root).2, "Grab bag is the view");
+        assert!(bounds(window, "credits-bag").size.height > px(0.0));
+        assert!(window.debug_bounds("credits-table").is_none());
+    }
+
+    #[gpui::test]
+    fn the_sort_menu_sets_the_key_and_its_natural_direction(cx: &mut gpui::TestAppContext) {
+        let (root, window) = open(cx);
+        draw(&root, window);
+        click(&root, window, "credits-sort");
+        assert!(bounds(window, "credits-sort-menu").size.height > px(0.0));
+
+        click(&root, window, "credits-sort-Commits");
+        let (key, ascending, menu) = host(window, &root, |host| {
+            let state = host.state.borrow();
+            (state.view.key, state.view.ascending, state.sort_menu)
+        });
+        assert_eq!(
+            (key, ascending, menu),
+            (SortKey::Commits, false, false),
+            "the key takes its natural direction, and the menu closes"
+        );
+        assert!(window.debug_bounds("credits-sort-menu").is_none());
+    }
+
+    #[gpui::test]
+    fn the_close_button_asks_the_host_to_close(cx: &mut gpui::TestAppContext) {
+        let (root, window) = open(cx);
+        draw(&root, window);
+        click(&root, window, "credits-close");
+        assert!(host(window, &root, |host| *host.closed.borrow()));
+        assert!(!host(window, &root, |host| host.state.borrow().is_open()));
+    }
+
+    #[gpui::test]
+    fn a_link_opens_its_url(cx: &mut gpui::TestAppContext) {
+        let (root, window) = open(cx);
+        draw(&root, window);
+        click(&root, window, "credits-link-echelon");
+        assert_eq!(
+            host(window, &root, |host| host.links.borrow().clone()),
+            vec!["https://github.com/echelon".to_owned()]
+        );
     }
 }
