@@ -45,9 +45,12 @@
 use figcraft_doc::{Document, Node, NodeId, NodeKind};
 use figcraft_engine::ViewState;
 use figcraft_geom::kurbo::{BezPath, PathEl};
-use gpui::{Hsla, Point as GPoint};
+use gpui::{
+    point, px, size, App, Bounds, Corners, Edges, FontWeight, Hsla, PaintQuad, PathBuilder, Pixels,
+    Point as GPoint, SharedString, TextAlign, TextRun, Window,
+};
 
-use super::{page_to_screen, Palette, Viewport};
+use super::{page_to_screen, px_point, Palette, Viewport};
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -211,7 +214,8 @@ pub fn outline_path(doc: &Document, n: &Node) -> Option<BezPath> {
 /// hovered, so a heavy vector keeps about as many points as the fixed 0.5 gave
 /// it.
 pub fn outline_tolerance(curves: usize) -> f64 {
-    (SMOOTH_TOLERANCE * curves as f64 / SMOOTH_CURVES as f64).clamp(SMOOTH_TOLERANCE, COARSE_TOLERANCE)
+    (SMOOTH_TOLERANCE * curves as f64 / SMOOTH_CURVES as f64)
+        .clamp(SMOOTH_TOLERANCE, COARSE_TOLERANCE)
 }
 
 /// [`outline_path`] on screen, flattened into polylines: the path in window
@@ -237,8 +241,10 @@ pub fn outline_polylines(
     let zoom = view.zoom.max(1e-9);
     let mut out = Vec::new();
     let mut cur: Vec<GPoint<f32>> = Vec::new();
-    figcraft_geom::kurbo::flatten(path.iter(), outline_tolerance(curves) / zoom, |el| {
-        match el {
+    figcraft_geom::kurbo::flatten(
+        path.iter(),
+        outline_tolerance(curves) / zoom,
+        |el| match el {
             PathEl::MoveTo(p) => {
                 if cur.len() > 1 {
                     out.push(std::mem::take(&mut cur));
@@ -257,8 +263,8 @@ pub fn outline_polylines(
                 }
             }
             _ => {}
-        }
-    });
+        },
+    );
     if cur.len() > 1 {
         out.push(cur);
     }
@@ -345,4 +351,316 @@ pub fn slots_shown(
         }
     }
     slots
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+/// A badge's text size, in logical points.
+const LABEL_PT: f32 = 10.0;
+
+/// A badge's line box, as a multiple of the point size.
+const LABEL_LINE: f32 = 1.2;
+
+/// A badge's horizontal padding, in logical points.
+const BADGE_PAD_X: f32 = 5.0;
+
+/// A badge's vertical padding, in logical points.
+const BADGE_PAD_Y: f32 = 3.0;
+
+/// The gap between a badge's glyph and its text, in logical points.
+const BADGE_GAP: f32 = 4.0;
+
+/// A badge glyph's size, in logical points.
+const GLYPH_PT: f32 = 10.0;
+
+/// A badge's height, in logical points: its line box plus its padding.
+const BADGE_H: f32 = LABEL_PT * LABEL_LINE + BADGE_PAD_Y * 2.0;
+
+/// The small mark a badge leads with, drawn from GPUI primitives rather than an
+/// asset.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Glyph {
+    /// A slot: a socket, an outlined square with a dot in it.
+    Slot,
+    /// An instance: a diamond.
+    Instance,
+}
+
+/// Page coordinates in, GPUI primitives out, for the outlines and badges over
+/// the canvas.
+///
+/// The same shape as the guides layer's painter: the canvas owns where it
+/// paints, and this owns what an outline looks like.
+pub struct OutlinePainter<'a> {
+    window: &'a mut Window,
+    app: &'a mut App,
+    view: ViewState,
+    viewport: Viewport,
+    palette: Palette,
+}
+
+impl<'a> OutlinePainter<'a> {
+    /// A painter for the canvas at `viewport`, on the camera `view`.
+    pub fn new(
+        window: &'a mut Window,
+        app: &'a mut App,
+        view: ViewState,
+        viewport: Viewport,
+        palette: Palette,
+    ) -> Self {
+        Self {
+            window,
+            app,
+            view,
+            viewport,
+            palette,
+        }
+    }
+
+    /// A page point on screen.
+    fn at(&self, x: f64, y: f64) -> GPoint<f32> {
+        page_to_screen(&self.view, self.viewport, x, y)
+    }
+
+    /// One polyline as a solid stroke.
+    fn stroke(&mut self, points: &[GPoint<f32>], width: f32, colour: Hsla) {
+        let Some((first, rest)) = points.split_first() else {
+            return;
+        };
+        if rest.is_empty() {
+            return;
+        }
+        let mut path = PathBuilder::stroke(px(width));
+        path.move_to(px_point(*first));
+        for p in rest {
+            path.line_to(px_point(*p));
+        }
+        if let Ok(p) = path.build() {
+            self.window.paint_path(p, colour);
+        }
+    }
+
+    /// One polyline in dashes: `dash[0]` drawn, `dash[1]` skipped.
+    fn dash(&mut self, points: &[GPoint<f32>], width: f32, colour: Hsla, dash: [f32; 2]) {
+        for pair in points.windows(2) {
+            self.dash_line(pair[0], pair[1], width, colour, dash);
+        }
+    }
+
+    /// One segment in dashes.
+    fn dash_line(
+        &mut self,
+        a: GPoint<f32>,
+        b: GPoint<f32>,
+        width: f32,
+        colour: Hsla,
+        dash: [f32; 2],
+    ) {
+        let on = dash[0].max(0.1);
+        let off = dash[1].max(0.0);
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let length = (dx * dx + dy * dy).sqrt();
+        if length <= f32::EPSILON {
+            return;
+        }
+        let (ux, uy) = (dx / length, dy / length);
+        let mut start = 0.0;
+        while start < length {
+            let end = (start + on).min(length);
+            let mut path = PathBuilder::stroke(px(width));
+            path.move_to(px_point(point(a.x + ux * start, a.y + uy * start)));
+            path.line_to(px_point(point(a.x + ux * end, a.y + uy * end)));
+            if let Ok(p) = path.build() {
+                self.window.paint_path(p, colour);
+            }
+            start += on + off;
+        }
+    }
+
+    /// The outlines of hovered, selected and operand layers, styled once.
+    pub fn draw_outline(&mut self, style: OutlineStyle, polylines: &[Vec<GPoint<f32>>]) {
+        for line in polylines {
+            match style.dash {
+                Some(dash) => self.dash(line, style.width, style.colour, dash),
+                None => self.stroke(line, style.width, style.colour),
+            }
+        }
+    }
+
+    /// A rounded rectangle in `colour`.
+    fn fill(&mut self, bounds: Bounds<Pixels>, radius: f32, colour: Hsla) {
+        if bounds.size.width <= px(0.0) || bounds.size.height <= px(0.0) {
+            return;
+        }
+        self.window.paint_quad(PaintQuad {
+            bounds,
+            corner_radii: Corners::all(px(radius)),
+            background: colour.into(),
+            border_widths: Default::default(),
+            border_color: self.palette.none,
+            border_style: Default::default(),
+        });
+    }
+
+    /// A rounded rectangle's outline, `width` wide, in `colour`.
+    fn ring(&mut self, bounds: Bounds<Pixels>, width: f32, radius: f32, colour: Hsla) {
+        if bounds.size.width <= px(0.0) || bounds.size.height <= px(0.0) {
+            return;
+        }
+        self.window.paint_quad(PaintQuad {
+            bounds,
+            corner_radii: Corners::all(px(radius)),
+            background: self.palette.none.into(),
+            border_widths: Edges::all(px(width)),
+            border_color: colour,
+            border_style: Default::default(),
+        });
+    }
+
+    /// A badge glyph at `at`, `extent` points square, in `colour`.
+    fn glyph(&mut self, glyph: Glyph, at: GPoint<f32>, extent: f32, colour: Hsla) {
+        match glyph {
+            Glyph::Instance => {
+                // A diamond: the mark of an instance.
+                let c = point(at.x + extent / 2.0, at.y + extent / 2.0);
+                let mut path = PathBuilder::fill();
+                path.move_to(px_point(point(c.x, at.y)));
+                path.line_to(px_point(point(at.x + extent, c.y)));
+                path.line_to(px_point(point(c.x, at.y + extent)));
+                path.line_to(px_point(point(at.x, c.y)));
+                path.close();
+                if let Ok(p) = path.build() {
+                    self.window.paint_path(p, colour);
+                }
+            }
+            Glyph::Slot => {
+                // A socket: an outlined square with a dot in it.
+                let b = Bounds::new(point(px(at.x), px(at.y)), size(px(extent), px(extent)));
+                self.ring(b, 1.0, 2.0, colour);
+                let dot = extent * 0.4;
+                let d = Bounds::new(
+                    point(
+                        px(at.x + (extent - dot) / 2.0),
+                        px(at.y + (extent - dot) / 2.0),
+                    ),
+                    size(px(dot), px(dot)),
+                );
+                self.fill(d, dot / 2.0, colour);
+            }
+        }
+    }
+
+    /// A badge: `glyph`, then `text` in semibold, on a rounded pill whose
+    /// top-left is `at`.
+    fn pill(&mut self, glyph: Glyph, text: &str, at: GPoint<f32>, fill: Hsla, ink: Hsla) {
+        let height = LABEL_PT * LABEL_LINE;
+        let mut font = self.window.text_style().font();
+        font.weight = FontWeight::SEMIBOLD;
+        let run = TextRun {
+            len: text.len(),
+            font,
+            color: ink,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = self.window.text_system().shape_line(
+            SharedString::from(text.to_owned()),
+            px(LABEL_PT),
+            &[run],
+            None,
+        );
+        let w = f32::from(line.width());
+        let b = Bounds::new(
+            point(px(at.x), px(at.y)),
+            size(
+                px(BADGE_PAD_X * 2.0 + GLYPH_PT + BADGE_GAP + w),
+                px(BADGE_H),
+            ),
+        );
+        self.fill(b, BADGE_H / 2.0, fill);
+        self.glyph(
+            glyph,
+            point(
+                at.x + BADGE_PAD_X,
+                at.y + BADGE_PAD_Y + (height - GLYPH_PT) / 2.0,
+            ),
+            GLYPH_PT,
+            ink,
+        );
+        let _ = line.paint(
+            point(
+                px(at.x + BADGE_PAD_X + GLYPH_PT + BADGE_GAP),
+                px(at.y + BADGE_PAD_Y),
+            ),
+            px(height),
+            TextAlign::Left,
+            None,
+            self.window,
+            self.app,
+        );
+    }
+
+    /// Where a badge for `bounds` sits: just above its top-left corner, kept
+    /// inside the viewport.
+    fn badge_at(&self, bounds: Bounds<Pixels>) -> GPoint<f32> {
+        let viewport = self.viewport.bounds();
+        let (left, top) = (f32::from(viewport.left()), f32::from(viewport.top()));
+        point(
+            f32::from(bounds.left()).max(left + 2.0),
+            (f32::from(bounds.top()) - BADGE_H - 2.0).max(top + 2.0),
+        )
+    }
+
+    /// The slots [`slots_shown`] names: each slot's dashed component-coloured
+    /// outline, and a badge with the slot icon and the slot's name.
+    pub fn slot_badges(
+        &mut self,
+        doc: &Document,
+        sel: &[NodeId],
+        drop: Option<NodeId>,
+        page: NodeId,
+    ) {
+        for (id, name) in slots_shown(doc, sel, drop, page) {
+            let Some(rect) = doc.world_bounds(id) else {
+                continue;
+            };
+            let a = self.at(rect.x0, rect.y0);
+            let b = self.at(rect.x1, rect.y1);
+            let outline = vec![
+                point(a.x, a.y),
+                point(b.x, a.y),
+                point(b.x, b.y),
+                point(a.x, b.y),
+                point(a.x, a.y),
+            ];
+            self.draw_outline(OutlineStyle::slot(self.palette.component), &[outline]);
+            let bounds = Bounds::from_corners(px_point(a), px_point(b));
+            let at = self.badge_at(bounds);
+            self.pill(
+                Glyph::Slot,
+                &name,
+                at,
+                self.palette.component,
+                self.palette.white,
+            );
+        }
+    }
+
+    /// The instance an Alt-drop of a component would swap: its box tinted, a
+    /// 2 px component outline, and a badge with the instance icon and `label`.
+    pub fn swap_highlight(&mut self, bounds: Bounds<Pixels>, label: &str) {
+        self.fill(bounds, 2.0, self.palette.component.alpha(0.12));
+        self.ring(bounds, 2.0, 2.0, self.palette.component);
+        let at = self.badge_at(bounds);
+        self.pill(
+            Glyph::Instance,
+            label,
+            at,
+            self.palette.component,
+            self.palette.white,
+        );
+    }
 }
