@@ -202,6 +202,18 @@ ported, the product work starts, in this order:
 Neither changes any unit above: the port stays 1:1 figcraft behaviour until the
 whole map is ✅.
 
+**Then, and only then, the trim.** Once the port is 100% (and byte-for-byte
+where the reference is exact), remove UI code that neither adds functionality
+nor belongs to the ported FigCraft surface - Spool-only chrome that was a
+placeholder for the real surface, experimental widgets with no behaviour behind
+them, and any parallel copy of something the ported code now owns. The GPUI
+ecosystem (gpui-liquid-glass, gpui-kit, elygpui) is the toolkit for the
+*redesign* that follows, not for the parity port itself: during the port the
+reference stays FigCraft.
+
+Do not trim before parity: an "extra" today may be the only thing exercising a
+behaviour the port has not covered yet.
+
 ## K. Deferred by the project, not by the map
 
 - wasm plugin sandbox (and `plugins_ui`, `plugin_tile`)
