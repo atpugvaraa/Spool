@@ -94,6 +94,10 @@ use crate::engine::panel_prototyping::{
     self as panel_prototyping, ProtoAction, ProtoHost, ProtoModel, ProtoPanelState,
 };
 use crate::engine::panel_scale::{self as panel_scale, ScaleHost, ScaleModel, ScalePanelState};
+use crate::engine::panel_selection_colors::{
+    self as panel_selection_colors, InteractionLock, SelectionColorsAction, SelectionColorsHost,
+    SelectionColorsModel, SelectionColorsState, SelectionColorsStateHandle,
+};
 use crate::engine::panel_styles::{
     self as panel_styles, StylesAction, StylesHost, StylesModel, StylesPanelState,
 };
@@ -155,7 +159,7 @@ const NO_STROKE: &str = "No stroke to be wide";
 ///
 /// Fixed rather than growable, so a section's slot can be baked into the click
 /// closure that toggles it.
-pub const SECTION_COUNT: usize = 12;
+pub const SECTION_COUNT: usize = 13;
 
 /// A collapsible section, addressed by a slot.
 ///
@@ -179,6 +183,7 @@ impl SectionSlot {
     pub const ASSETS: Self = Self(8);
     pub const A11Y: Self = Self(9);
     pub const SCALE: Self = Self(10);
+    pub const SELECTION_COLORS: Self = Self(12);
     /// The Arrange section: alignment, order, distribution and booleans.
     pub const ARRANGE: Self = Self(11);
 
@@ -1375,6 +1380,8 @@ pub struct Inspector {
     export_state: Rc<RefCell<ExportPanelState>>,
     /// The Scale tool's state: the factor being typed and the anchor picked.
     scale_state: Rc<RefCell<ScalePanelState>>,
+    /// The Selection colors section's state: which row is being typed into.
+    selection_colors_state: SelectionColorsStateHandle,
     /// The styles section's state: which slot's browser is open, what is being
     /// typed into it, and which folders are folded away.
     styles_state: Rc<RefCell<StylesPanelState>>,
@@ -1442,6 +1449,7 @@ impl Inspector {
             components_state: Rc::new(RefCell::new(ComponentsPanelState::default())),
             export_state: Rc::new(RefCell::new(ExportPanelState::default())),
             scale_state: Rc::new(RefCell::new(ScalePanelState::default())),
+            selection_colors_state: Rc::new(RefCell::new(SelectionColorsState::new())),
             styles_state: Rc::new(RefCell::new(StylesPanelState::default())),
             variables_state: Rc::new(RefCell::new(VariablesPanelState::default())),
             prototyping_state: Rc::new(RefCell::new(ProtoPanelState::new())),
@@ -1722,6 +1730,20 @@ impl Inspector {
         // element listener; the Inspector only has to keep them from reaching
         // the global table while it is open.
         if self.scale_state.borrow().is_editing() {
+            return true;
+        }
+        // The Selection colors field owns its buffer, so the Inspector routes
+        // the key to it and runs the paint change it asks for.
+        if self.selection_colors_state.borrow().is_busy() {
+            let model = self.selection_colors_model(cx);
+            let action = self
+                .selection_colors_state
+                .borrow_mut()
+                .handle_key(key, &model);
+            if let Some(action) = action {
+                self.run_selection_colors_action(action, cx);
+            }
+            cx.notify();
             return true;
         }
         // The Export section's own text fields: a size, a suffix or a bleed
@@ -2080,6 +2102,31 @@ impl Inspector {
                 .into_any_element(),
             None => div().into_any_element(),
         }
+    }
+
+    /// The selection's colours, read from the engine's document.
+    fn selection_colors_model(&self, cx: &mut Context<Self>) -> SelectionColorsModel {
+        let Some(engine) = self.engine.clone() else {
+            return SelectionColorsModel::default();
+        };
+        engine.read(cx).with_session(|session| {
+            let Ok(doc) = session.doc() else {
+                return SelectionColorsModel::default();
+            };
+            SelectionColorsModel::read(doc, &session.selection(), InteractionLock::of(session))
+        })
+    }
+
+    /// The Selection colors section, or nothing when the selection has no
+    /// colour worth a section ([`SelectionColorsModel::is_visible`]).
+    fn selection_colors_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let model = self.selection_colors_model(cx);
+        if !model.is_visible() {
+            return div().into_any_element();
+        }
+        let body = panel_selection_colors::section(&model, &self.selection_colors_state, cx);
+        self.inspector_section("Selection colors", SectionSlot::SELECTION_COLORS, body, cx)
+            .into_any_element()
     }
 
     /// The components section: what the selected layer is, in the components
@@ -2670,6 +2717,24 @@ impl ScaleHost for Inspector {
     }
 }
 
+impl SelectionColorsHost for Inspector {
+    /// Run a colour change through the engine, or open the picker it asks for.
+    fn run_selection_colors_action(
+        &mut self,
+        action: SelectionColorsAction,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((id, params)) = action.command() {
+            self.run(&id, params, cx);
+            return;
+        }
+        // The colour and style pickers for arbitrary paint slots are not
+        // ported: the Inspector's picker addresses fill, stroke and text only,
+        // so the row's swatch and style buttons have nothing to open yet.
+        cx.notify();
+    }
+}
+
 impl ComponentsHost for Inspector {
     /// Run a component change through the engine.
     fn run_component_action(&mut self, action: ComponentAction, cx: &mut Context<Self>) {
@@ -2904,6 +2969,7 @@ impl Inspector {
                         cx,
                     ))
                     .child(self.scale_inspector_section(cx))
+                    .child(self.selection_colors_section(cx))
                     .child(self.components_section(cx))
                     .child(self.comments_section(cx))
                     .into_any_element()
@@ -2962,6 +3028,7 @@ impl Inspector {
                     cx,
                 ));
                 sections = sections.child(self.scale_inspector_section(cx));
+                sections = sections.child(self.selection_colors_section(cx));
                 sections.into_any_element()
             }
         }
@@ -4427,6 +4494,7 @@ mod tests {
             SectionSlot::A11Y,
             SectionSlot::SCALE,
             SectionSlot::ARRANGE,
+            SectionSlot::SELECTION_COLORS,
         ];
         assert_eq!(slots.len(), SECTION_COUNT, "every slot is accounted for");
         for (index, slot) in slots.iter().enumerate() {
