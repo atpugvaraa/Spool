@@ -6,10 +6,22 @@
 //! start value, 1 at the end value). Back and spring curves may leave `0..=1` in between; every
 //! curve is exactly 0 at `t = 0` and 1 at `t = 1`.
 //!
-//! The timeline is the model half only: a [`Track`] of [`Keyframe`]s, the [`Segment`]s between
-//! them (each eased by its starting keyframe's [`Ease`]), the [`Playback`] transport (playhead,
-//! duration, loop mode) and the [`TimeAxis`] time <-> x mapping with zoom. Drawing it is the next
-//! slice: the panel needs the inspector host to be placed, so nothing here paints.
+//! The timeline model: a [`Track`] of [`Keyframe`]s, the [`Segment`]s between them (each eased by
+//! its starting keyframe's [`Ease`]), the [`Playback`] transport (playhead, duration, loop mode)
+//! and the [`TimeAxis`] time <-> x mapping with zoom. [`TimelineView`] draws all of it as a plain
+//! GPUI element: the ruler, one lane per track, the keyframes, the eased segments, the playhead
+//! and the row labels. It is read-only; scrub and zoom gestures are a later unit, as is mounting
+//! it in the panel.
+
+use std::rc::Rc;
+
+use gpui::{
+    canvas, div, point, px, rgb, size, App, Bounds, Corners, Edges, Hsla, InteractiveElement,
+    IntoElement, PaintQuad, ParentElement, PathBuilder, Pixels, Point as GPoint, SharedString,
+    Styled, TextAlign, TextRun, Window,
+};
+
+use crate::theme;
 
 /// Elasticity of the default custom spring.
 pub const DEFAULT_ELASTICITY: f32 = 0.25;
@@ -1691,6 +1703,491 @@ pub fn parse_clip_field(field: ClipField, text: &str) -> Option<ClipEdit> {
         ClipField::Direction => Direction::parse(text).map(ClipEdit::Direction),
         ClipField::Iterations => parse_iterations(text).map(ClipEdit::Iterations),
         ClipField::Fill => FillMode::parse(text).map(ClipEdit::Fill),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The timeline drawing
+// ---------------------------------------------------------------------------
+
+/// Height of the time ruler above the lanes, in points.
+pub const RULER_H: f32 = 24.0;
+
+/// Height of one track lane, in points.
+pub const ROW_H: f32 = 24.0;
+
+/// Width of the row-label column left of the lanes, in points.
+pub const LABEL_W: f32 = 140.0;
+
+/// The smallest on-screen spacing between major ruler ticks, in points.
+pub const MIN_TICK_PX: f32 = 56.0;
+
+/// Half-width of a keyframe diamond, in points.
+pub const KEY_R: f32 = 3.5;
+
+/// One row of the timeline: a labelled track.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimelineRow {
+    /// The label in the left column.
+    pub label: SharedString,
+    /// The track drawn in the lane.
+    pub track: Track,
+}
+
+impl TimelineRow {
+    /// A row labelled `label` for `track`.
+    pub fn new(label: impl Into<SharedString>, track: Track) -> Self {
+        Self {
+            label: label.into(),
+            track,
+        }
+    }
+}
+
+/// Everything the timeline draws: the rows, the transport, and the time scale.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimelineScene {
+    /// One lane per row, top to bottom.
+    pub rows: Vec<TimelineRow>,
+    /// The playhead and the timeline's duration.
+    pub playback: Playback,
+    /// The time <-> x mapping of the lanes.
+    pub axis: TimeAxis,
+}
+
+impl TimelineScene {
+    /// A scene whose axis fits `width` points: time zero starts after the label column and the
+    /// whole duration fits in the rest.
+    pub fn fitted(rows: Vec<TimelineRow>, playback: Playback, width: f32) -> Self {
+        let lane_width = (width - LABEL_W).max(1.0);
+        Self {
+            axis: TimeAxis::fitted(LABEL_W, lane_width, playback.duration_ms()),
+            rows,
+            playback,
+        }
+    }
+
+    /// The height the rows need: the ruler plus one row per track.
+    pub fn height(&self) -> f32 {
+        RULER_H + self.rows.len() as f32 * ROW_H
+    }
+}
+
+/// One tick of the time ruler.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tick {
+    /// The time it marks, in milliseconds.
+    pub time_ms: u32,
+    /// Its x on the timeline, from [`TimeAxis::x_of`].
+    pub x: f32,
+    /// Whether it is a labelled major tick (a minor one is shorter and unlabelled).
+    pub major: bool,
+}
+
+/// The smallest round step (1, 2 or 5 × 10ⁿ ms) whose ticks are at least [`MIN_TICK_PX`] apart on
+/// `axis`.
+pub fn tick_step(axis: &TimeAxis) -> u32 {
+    let min_ms = MIN_TICK_PX / axis.pt_per_ms();
+    let mut decade = 1u32;
+    loop {
+        for digit in [1, 2, 5] {
+            let step = decade.saturating_mul(digit);
+            if step as f32 >= min_ms {
+                return step;
+            }
+        }
+        if decade == u32::MAX {
+            return u32::MAX;
+        }
+        decade = decade.saturating_mul(10);
+    }
+}
+
+/// The ruler ticks between `left` and `right` points, up to `duration_ms`: a major tick every
+/// [`tick_step`], with four minors between majors when the step divides.
+pub fn ruler_ticks(axis: &TimeAxis, duration_ms: u32, left: f32, right: f32) -> Vec<Tick> {
+    let step = tick_step(axis);
+    let minor = if step % 5 == 0 {
+        (step / 5).max(1)
+    } else if step % 2 == 0 {
+        (step / 2).max(1)
+    } else {
+        step.max(1)
+    };
+    // Start at the first minor at or before the left edge instead of walking from zero.
+    let start = axis.time_of(left).max(0.0);
+    let first = ((start / minor as f64).floor() as u64).saturating_mul(minor as u64);
+    if first > duration_ms as u64 {
+        return Vec::new();
+    }
+    let mut ticks = Vec::new();
+    let mut t = first as u32;
+    loop {
+        let x = axis.x_of(t as f64);
+        if x >= left && x <= right {
+            ticks.push(Tick {
+                time_ms: t,
+                x,
+                major: t % step == 0,
+            });
+        }
+        let Some(next) = t.checked_add(minor) else {
+            break;
+        };
+        if next > duration_ms {
+            break;
+        }
+        t = next;
+    }
+    ticks
+}
+
+/// The x of a keyframe's diamond: its time on the axis.
+pub fn keyframe_x(axis: &TimeAxis, key: &Keyframe) -> f32 {
+    axis.x_of(key.time_ms as f64)
+}
+
+/// The x of the playhead: the transport's time on the axis.
+pub fn playhead_x(axis: &TimeAxis, playback: &Playback) -> f32 {
+    axis.x_of(playback.time_ms())
+}
+
+/// The top y of lane `index`: lanes stack under the ruler, one row each.
+pub fn lane_top(index: usize) -> f32 {
+    RULER_H + index as f32 * ROW_H
+}
+
+/// The y of lane `index`'s centre line.
+pub fn lane_center(index: usize) -> f32 {
+    lane_top(index) + ROW_H / 2.0
+}
+
+/// The timeline as a plain GPUI element: the ruler, one lane per track, the keyframe diamonds at
+/// [`TimeAxis::x_of`] of their times, the eased segment lines, the playhead at
+/// [`Playback::time_ms`], and the row labels.
+///
+/// Read-only: it draws the scene it is given and handles no pointer input. Scrub and zoom
+/// gestures are a later unit, which is why nothing here borrows the editor's live state.
+pub struct TimelineView {
+    scene: Rc<TimelineScene>,
+}
+
+impl TimelineView {
+    /// The view of `scene`, shared with the caller so a redraw does not copy the tracks.
+    pub fn new(scene: Rc<TimelineScene>) -> Self {
+        Self { scene }
+    }
+
+    /// The view of a scene the caller does not need to keep.
+    pub fn of(scene: TimelineScene) -> Self {
+        Self::new(Rc::new(scene))
+    }
+
+    /// The scene this view draws.
+    pub fn scene(&self) -> Rc<TimelineScene> {
+        Rc::clone(&self.scene)
+    }
+
+    /// The element: the whole timeline, filling the bounds it is given.
+    pub fn element(self) -> impl IntoElement {
+        let scene = self.scene;
+        div()
+            .id("motion-timeline")
+            .debug_selector(|| "motion-timeline".to_string())
+            .size_full()
+            .child(
+                canvas(
+                    move |bounds, _window, _app| bounds,
+                    move |_bounds, bounds, window, app| {
+                        paint_timeline(&scene, bounds, window, app);
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+    }
+}
+
+/// The timeline's colours, read from the editor's theme.
+struct TimelineInk {
+    panel: Hsla,
+    band: Hsla,
+    border: Hsla,
+    text: Hsla,
+    muted: Hsla,
+    accent: Hsla,
+}
+
+impl TimelineInk {
+    fn of() -> Self {
+        Self {
+            panel: Hsla::from(rgb(theme::SURFACE)),
+            band: Hsla::from(rgb(theme::SURFACE_RAISED)),
+            border: Hsla::from(rgb(theme::BORDER)),
+            text: Hsla::from(rgb(theme::TEXT)),
+            muted: Hsla::from(rgb(theme::TEXT_SECONDARY)),
+            accent: Hsla::from(rgb(theme::ACCENT)),
+        }
+    }
+}
+
+/// Draws the timeline's primitives into the window.
+struct TimelinePainter<'a> {
+    window: &'a mut Window,
+    app: &'a mut App,
+}
+
+impl TimelinePainter<'_> {
+    /// A filled rounded rectangle.
+    fn fill(&mut self, bounds: Bounds<Pixels>, radius: f32, colour: Hsla) {
+        if bounds.size.width <= px(0.0) || bounds.size.height <= px(0.0) {
+            return;
+        }
+        self.window.paint_quad(PaintQuad {
+            bounds,
+            corner_radii: Corners::all(px(radius)),
+            background: colour.into(),
+            border_widths: Default::default(),
+            border_color: colour.alpha(0.0),
+            border_style: Default::default(),
+        });
+    }
+
+    /// A rectangular outline `width` thick.
+    fn outline(&mut self, bounds: Bounds<Pixels>, width: f32, colour: Hsla) {
+        if bounds.size.width <= px(0.0) || bounds.size.height <= px(0.0) {
+            return;
+        }
+        self.window.paint_quad(PaintQuad {
+            bounds,
+            corner_radii: Corners::all(px(0.0)),
+            background: colour.alpha(0.0).into(),
+            border_widths: Edges::all(px(width)),
+            border_color: colour,
+            border_style: Default::default(),
+        });
+    }
+
+    /// A line through two window points.
+    fn line(&mut self, a: GPoint<f32>, b: GPoint<f32>, width: f32, colour: Hsla) {
+        let mut path = PathBuilder::stroke(px(width));
+        path.move_to(px_point(a));
+        path.line_to(px_point(b));
+        if let Ok(path) = path.build() {
+            self.window.paint_path(path, colour);
+        }
+    }
+
+    /// A filled diamond centred at `c`.
+    fn diamond(&mut self, c: GPoint<f32>, r: f32, colour: Hsla) {
+        let mut path = PathBuilder::fill();
+        path.move_to(px_point(point(c.x, c.y - r)));
+        path.line_to(px_point(point(c.x + r, c.y)));
+        path.line_to(px_point(point(c.x, c.y + r)));
+        path.line_to(px_point(point(c.x - r, c.y)));
+        path.close();
+        if let Ok(path) = path.build() {
+            self.window.paint_path(path, colour);
+        }
+    }
+
+    /// A filled triangle: the playhead's head.
+    fn triangle(&mut self, a: GPoint<f32>, b: GPoint<f32>, c: GPoint<f32>, colour: Hsla) {
+        let mut path = PathBuilder::fill();
+        path.move_to(px_point(a));
+        path.line_to(px_point(b));
+        path.line_to(px_point(c));
+        path.close();
+        if let Ok(path) = path.build() {
+            self.window.paint_path(path, colour);
+        }
+    }
+
+    /// Text with its top-left at `at`.
+    fn text(&mut self, text: &str, at: GPoint<f32>, size: f32, colour: Hsla) {
+        let run = TextRun {
+            len: text.len(),
+            font: self.window.text_style().font(),
+            color: colour,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = self.window.text_system().shape_line(
+            SharedString::from(text.to_owned()),
+            px(size),
+            &[run],
+            None,
+        );
+        let _ = line.paint(
+            point(px(at.x), px(at.y)),
+            px(size * 1.2),
+            TextAlign::Left,
+            None,
+            self.window,
+            self.app,
+        );
+    }
+
+    /// A small rounded badge at `centre` holding `curve`, an easing's sampled `[t, value]` points.
+    fn curve_badge(&mut self, centre: GPoint<f32>, curve: &[[f32; 2]], ink: &TimelineInk) {
+        let r = 8.0;
+        let bounds = Bounds::new(
+            point(px(centre.x - r), px(centre.y - r)),
+            size(px(r * 2.0), px(r * 2.0)),
+        );
+        self.fill(bounds, 3.0, ink.panel);
+        self.outline(bounds, 1.0, ink.accent.alpha(0.8));
+        let (inner, lo, hi) = (r - 2.0, centre.y - r + 2.0, centre.y + r - 2.0);
+        let mut path = PathBuilder::stroke(px(1.0));
+        for (i, [t, v]) in curve.iter().enumerate() {
+            let x = centre.x - inner + t * inner * 2.0;
+            let y = (centre.y + inner - v * inner * 2.0).clamp(lo, hi);
+            if i == 0 {
+                path.move_to(px_point(point(x, y)));
+            } else {
+                path.line_to(px_point(point(x, y)));
+            }
+        }
+        if let Ok(path) = path.build() {
+            self.window.paint_path(path, ink.text);
+        }
+    }
+}
+
+/// A point in points as one in pixels.
+fn px_point(p: GPoint<f32>) -> GPoint<Pixels> {
+    point(px(p.x), px(p.y))
+}
+
+/// A ruler tick's label: seconds with two decimals.
+fn tick_label(time_ms: u32) -> String {
+    format!("{:.2}s", time_ms as f64 / 1000.0)
+}
+
+/// Draw the timeline: the ruler, the lanes with their labels, the segments, the keyframes, and
+/// the playhead.
+fn paint_timeline(
+    scene: &TimelineScene,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    app: &mut App,
+) {
+    let ink = TimelineInk::of();
+    let mut p = TimelinePainter { window, app };
+    let (left, top) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+    let (right, bottom) = (
+        left + f32::from(bounds.size.width),
+        top + f32::from(bounds.size.height),
+    );
+    p.fill(bounds, 0.0, ink.panel);
+    // The label column and its divider.
+    let labels = Bounds::new(
+        bounds.origin,
+        size(px(LABEL_W.min(right - left)), bounds.size.height),
+    );
+    p.fill(labels, 0.0, ink.band);
+    let lane_left = (left + LABEL_W).min(right);
+    p.line(
+        point(lane_left, top),
+        point(lane_left, bottom),
+        1.0,
+        ink.border,
+    );
+    // The ruler band and its bottom edge.
+    let ruler = Bounds::new(
+        point(px(lane_left), px(top)),
+        size(
+            px((right - lane_left).max(0.0)),
+            px(RULER_H.min(bottom - top)),
+        ),
+    );
+    p.fill(ruler, 0.0, ink.band);
+    p.line(
+        point(left, top + RULER_H),
+        point(right, top + RULER_H),
+        1.0,
+        ink.border,
+    );
+    for tick in ruler_ticks(&scene.axis, scene.playback.duration_ms(), lane_left, right) {
+        let h = if tick.major { 7.0 } else { 3.0 };
+        let colour = if tick.major { ink.muted } else { ink.border };
+        p.line(
+            point(tick.x, top + RULER_H - h),
+            point(tick.x, top + RULER_H),
+            1.0,
+            colour,
+        );
+        if tick.major {
+            p.text(
+                &tick_label(tick.time_ms),
+                point(tick.x + 3.0, top + 2.0),
+                9.0,
+                ink.muted,
+            );
+        }
+    }
+    // One lane per row: its label, its baseline, its eased segments, and its keyframes.
+    for (i, row) in scene.rows.iter().enumerate() {
+        let y = top + lane_top(i);
+        if y > bottom {
+            break;
+        }
+        let cy = y + ROW_H / 2.0;
+        p.line(
+            point(left, y + ROW_H),
+            point(right, y + ROW_H),
+            1.0,
+            ink.border.alpha(0.5),
+        );
+        p.text(
+            row.label.as_str(),
+            point(left + 10.0, cy - 6.0),
+            10.5,
+            ink.text,
+        );
+        p.line(point(lane_left, cy), point(right, cy), 1.0, ink.border);
+        for segment in row.track.segments() {
+            let xa = keyframe_x(&scene.axis, segment.start);
+            let xb = keyframe_x(&scene.axis, segment.end);
+            if xb < lane_left || xa > right {
+                continue;
+            }
+            let (xa, xb) = (xa.max(lane_left), xb.min(right));
+            let off = KEY_R.min((xb - xa) / 2.0);
+            p.line(
+                point(xa + off, cy),
+                point(xb - off, cy),
+                1.0,
+                ink.accent.alpha(0.45),
+            );
+            if xb - xa >= 24.0 {
+                p.curve_badge(
+                    point((xa + xb) / 2.0, cy),
+                    &segment.easing().sample(16),
+                    &ink,
+                );
+            }
+        }
+        for key in row.track.keys() {
+            let x = keyframe_x(&scene.axis, key);
+            if x < lane_left || x > right {
+                continue;
+            }
+            p.diamond(point(x, cy), KEY_R, ink.accent);
+        }
+    }
+    // The playhead over everything, from the ruler's tick line to the bottom.
+    let x = playhead_x(&scene.axis, &scene.playback);
+    if x >= lane_left && x <= right {
+        let head = top + RULER_H;
+        p.line(point(x, head - 6.0), point(x, bottom), 1.0, ink.accent);
+        p.triangle(
+            point(x - 4.0, head - 8.0),
+            point(x + 4.0, head - 8.0),
+            point(x, head - 1.0),
+            ink.accent,
+        );
     }
 }
 
