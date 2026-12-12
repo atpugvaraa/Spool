@@ -854,3 +854,676 @@ fn gpui_color(color: EngineColor) -> Hsla {
     let [r, g, b, a] = color.to_rgba8();
     rgba(u32::from_be_bytes([r, g, b, a])).into()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use figcraft_doc::NodeKind;
+    use gpui::{
+        Entity, IntoElement, Modifiers, Render, TestAppContext, VisualTestContext, Window, point,
+        size,
+    };
+
+    /// A document with one rectangle painted with two fills.
+    fn document_with_two_fills() -> (Document, NodeId) {
+        let mut doc = Document::new("test");
+        let page = doc.add_page("Page 1");
+        let id = doc
+            .create(
+                page,
+                NodeKind::Rectangle,
+                "Rectangle",
+                0.0,
+                0.0,
+                100.0,
+                100.0,
+            )
+            .expect("a rectangle");
+        doc.get_mut(id).expect("the layer").fills = vec![
+            Paint::solid(EngineColor::from_rgb8_const(0x33, 0x66, 0x99)),
+            Paint::solid(EngineColor::from_rgb8_const(0x99, 0x66, 0x33)),
+        ];
+        (doc, id)
+    }
+
+    // ── The rows ────────────────────────────────────────────────────────────
+
+    #[test]
+    fn the_rows_are_the_list_topmost_first() {
+        let (doc, id) = document_with_two_fills();
+        let model = PaintListModel::read(&doc, &[id], PaintSlot::Fill);
+        assert_eq!(model.state(), PaintListState::Paints);
+        assert_eq!(model.rows.len(), 2, "one row per paint");
+        assert_eq!(model.rows[0].index, 1, "the last paint is on top");
+        assert_eq!(model.rows[1].index, 0);
+        assert_eq!(model.rows[0].label, "996633");
+    }
+
+    #[test]
+    fn a_row_reads_the_paints_own_fields() {
+        let (mut doc, id) = document_with_two_fills();
+        let mut paint = Paint::solid(EngineColor::from_rgb8_const(0x11, 0x22, 0x33));
+        paint.opacity = 0.5;
+        paint.visible = false;
+        paint.blend = BlendMode::Multiply;
+        paint.show_in_export = false;
+        doc.get_mut(id).expect("the layer").fills = vec![paint];
+        let model = PaintListModel::read(&doc, &[id], PaintSlot::Fill);
+        let row = &model.rows[0];
+        assert_eq!(row.label, "112233");
+        assert_eq!(
+            row.color,
+            Some(EngineColor::from_rgb8_const(0x11, 0x22, 0x33))
+        );
+        assert_eq!(row.opacity, 50.0, "the engine's fraction is a percentage");
+        assert_eq!(row.blend, BlendMode::Multiply);
+        assert!(!row.visible);
+        assert!(!row.show_in_export);
+    }
+
+    #[test]
+    fn a_paint_without_a_solid_colour_is_named_instead() {
+        let (mut doc, id) = document_with_two_fills();
+        doc.get_mut(id).expect("the layer").fills = vec![Paint::pattern(7)];
+        let model = PaintListModel::read(&doc, &[id], PaintSlot::Fill);
+        assert_eq!(model.rows[0].color, None);
+        assert_eq!(model.rows[0].label, "Pattern");
+    }
+
+    #[test]
+    fn a_selection_that_agrees_has_one_list() {
+        let (mut doc, id) = document_with_two_fills();
+        let page = doc.page_of(id).expect("the page");
+        let other = doc
+            .create(page, NodeKind::Rectangle, "Other", 0.0, 0.0, 10.0, 10.0)
+            .expect("a rectangle");
+        doc.get_mut(other).expect("the layer").fills =
+            doc.node(id).expect("the layer").fills.clone();
+        let model = PaintListModel::read(&doc, &[id, other], PaintSlot::Fill);
+        assert_eq!(model.state(), PaintListState::Paints);
+        assert_eq!(model.rows.len(), 2);
+        assert!(!model.add_replaces());
+    }
+
+    #[test]
+    fn a_selection_that_disagrees_reads_as_mixed() {
+        let (mut doc, id) = document_with_two_fills();
+        let page = doc.page_of(id).expect("the page");
+        let other = doc
+            .create(page, NodeKind::Rectangle, "Other", 0.0, 0.0, 10.0, 10.0)
+            .expect("a rectangle");
+        doc.get_mut(other).expect("the layer").fills =
+            vec![Paint::solid(EngineColor::from_rgb8_const(0x00, 0x00, 0x00))];
+        let model = PaintListModel::read(&doc, &[id, other], PaintSlot::Fill);
+        assert_eq!(model.state(), PaintListState::Mixed);
+        assert!(model.rows.is_empty(), "a disagreement shows no rows");
+        assert!(
+            model.add_replaces(),
+            "the + replaces every layer's list so there is one list again"
+        );
+        assert_eq!(model.next_index(), 0);
+    }
+
+    #[test]
+    fn an_empty_list_is_an_answer_and_not_a_disagreement() {
+        let (mut doc, id) = document_with_two_fills();
+        doc.get_mut(id).expect("the layer").fills = Vec::new();
+        let model = PaintListModel::read(&doc, &[id], PaintSlot::Fill);
+        assert_eq!(model.state(), PaintListState::Empty);
+        assert!(model.rows.is_empty());
+        assert!(
+            !model.add_replaces(),
+            "the + adds to the empty list rather than replacing it"
+        );
+        assert_eq!(model.next_index(), 0);
+    }
+
+    #[test]
+    fn no_layer_reads_as_unset() {
+        let doc = Document::new("test");
+        let model = PaintListModel::read(&doc, &[NodeId(9)], PaintSlot::Fill);
+        assert_eq!(model.state(), PaintListState::Unset);
+        assert!(model.rows.is_empty());
+        assert!(model.add_replaces());
+    }
+
+    #[test]
+    fn a_stale_id_is_skipped_rather_than_read_as_empty() {
+        let (doc, id) = document_with_two_fills();
+        let model = PaintListModel::read(&doc, &[id, NodeId(999)], PaintSlot::Fill);
+        assert_eq!(
+            model.state(),
+            PaintListState::Paints,
+            "a missing layer is not a disagreement"
+        );
+        assert_eq!(model.rows.len(), 2);
+    }
+
+    #[test]
+    fn the_stroke_slot_reads_the_stroke_list() {
+        let (mut doc, id) = document_with_two_fills();
+        doc.get_mut(id).expect("the layer").strokes =
+            vec![Paint::solid(EngineColor::from_rgb8_const(0xAA, 0xBB, 0xCC))];
+        let fills = PaintListModel::read(&doc, &[id], PaintSlot::Fill);
+        let strokes = PaintListModel::read(&doc, &[id], PaintSlot::Stroke);
+        assert_eq!(fills.rows.len(), 2);
+        assert_eq!(strokes.rows.len(), 1);
+        assert_eq!(strokes.rows[0].label, "AABBCC");
+    }
+
+    // ── The commands ────────────────────────────────────────────────────────
+
+    #[test]
+    fn adding_a_paint_names_the_engines_command() {
+        let (command, params) = PaintAction::Add {
+            slot: PaintSlot::Fill,
+            ids: vec![NodeId(3)],
+            replace: false,
+        }
+        .command();
+        assert_eq!(command, "fill.add");
+        assert_eq!(params["ids"], serde_json::json!([3]));
+        assert!(
+            params.get("replace").is_none(),
+            "an added paint keeps the list"
+        );
+
+        let (command, params) = PaintAction::Add {
+            slot: PaintSlot::Stroke,
+            ids: vec![NodeId(3)],
+            replace: true,
+        }
+        .command();
+        assert_eq!(command, "stroke.add");
+        assert_eq!(params["replace"], serde_json::json!(true));
+    }
+
+    #[test]
+    fn removing_and_moving_name_their_command_and_indices() {
+        let (command, params) = PaintAction::Remove {
+            slot: PaintSlot::Stroke,
+            ids: vec![NodeId(1)],
+            index: 2,
+        }
+        .command();
+        assert_eq!(command, "stroke.remove");
+        assert_eq!(params["index"], serde_json::json!(2));
+
+        let (command, params) = PaintAction::Move {
+            slot: PaintSlot::Fill,
+            ids: vec![NodeId(1)],
+            from: 0,
+            to: 3,
+        }
+        .command();
+        assert_eq!(command, "fill.move");
+        assert_eq!(params["from"], serde_json::json!(0));
+        assert_eq!(params["to"], serde_json::json!(3));
+    }
+
+    #[test]
+    fn setting_a_colour_sends_the_engines_hex() {
+        let (command, params) = PaintAction::SetColor {
+            slot: PaintSlot::Fill,
+            ids: vec![NodeId(1)],
+            index: 0,
+            color: EngineColor::from_rgb8_const(0x33, 0x66, 0x99),
+        }
+        .command();
+        assert_eq!(command, "fill.set");
+        assert_eq!(params["index"], serde_json::json!(0));
+        assert_eq!(params["color"], serde_json::json!("#336699"));
+
+        let (_, params) = PaintAction::SetColor {
+            slot: PaintSlot::Stroke,
+            ids: vec![NodeId(1)],
+            index: 1,
+            color: EngineColor::new(1.0, 0.0, 0.0, 0.5),
+        }
+        .command();
+        assert_eq!(
+            params["color"],
+            serde_json::json!("#FF000080"),
+            "an alpha is the engine's #RRGGBBAA"
+        );
+    }
+
+    #[test]
+    fn the_opacity_field_is_a_percentage_and_the_engine_takes_a_fraction() {
+        let (_, params) = PaintAction::SetOpacity {
+            slot: PaintSlot::Fill,
+            ids: vec![NodeId(1)],
+            index: 0,
+            opacity: 50.0,
+        }
+        .command();
+        assert_eq!(params["opacity"], serde_json::json!(0.5));
+
+        let (_, params) = PaintAction::SetOpacity {
+            slot: PaintSlot::Fill,
+            ids: vec![NodeId(1)],
+            index: 0,
+            opacity: 150.0,
+        }
+        .command();
+        assert_eq!(params["opacity"], serde_json::json!(1.0), "clamped");
+    }
+
+    #[test]
+    fn visibility_and_export_are_booleans_on_the_set_command() {
+        let (command, params) = PaintAction::SetVisible {
+            slot: PaintSlot::Fill,
+            ids: vec![NodeId(1)],
+            index: 2,
+            visible: false,
+        }
+        .command();
+        assert_eq!(command, "fill.set");
+        assert_eq!(params["visible"], serde_json::json!(false));
+
+        let (command, params) = PaintAction::SetExport {
+            ids: vec![NodeId(1)],
+            index: 0,
+            show_in_export: false,
+        }
+        .command();
+        assert_eq!(command, "fill.set", "only a fill carries an export setting");
+        assert_eq!(params["showInExport"], serde_json::json!(false));
+    }
+
+    #[test]
+    fn a_blend_mode_is_sent_by_its_label_and_read_back() {
+        for blend in BlendMode::ALL {
+            let (command, params) = PaintAction::SetBlend {
+                slot: PaintSlot::Fill,
+                ids: vec![NodeId(1)],
+                index: 0,
+                blend,
+            }
+            .command();
+            assert_eq!(command, "fill.set");
+            let label = params["blend"].as_str().expect("a label");
+            assert_eq!(
+                BlendMode::from_name(label),
+                Some(blend),
+                "the engine reads back the label the panel sends"
+            );
+        }
+    }
+
+    // ── The engine accepts them ────────────────────────────────────────────
+
+    #[test]
+    fn the_engine_adds_moves_and_removes_the_paint() {
+        let (doc, id) = document_with_two_fills();
+        let mut session = figcraft_engine::Session::with_document(doc);
+        let ids = vec![id];
+
+        let (command, params) = PaintAction::Add {
+            slot: PaintSlot::Fill,
+            ids: ids.clone(),
+            replace: false,
+        }
+        .command();
+        session
+            .execute(&command, &params)
+            .expect("the engine adds a fill");
+        let added = session
+            .doc()
+            .expect("a document")
+            .node(id)
+            .expect("the layer")
+            .fills[2]
+            .kind
+            .clone();
+        assert_eq!(
+            session
+                .doc()
+                .expect("a document")
+                .node(id)
+                .expect("the layer")
+                .fills
+                .len(),
+            3
+        );
+
+        let (command, params) = PaintAction::Move {
+            slot: PaintSlot::Fill,
+            ids: ids.clone(),
+            from: 2,
+            to: 0,
+        }
+        .command();
+        session
+            .execute(&command, &params)
+            .expect("the engine moves the fill");
+        assert_eq!(
+            session
+                .doc()
+                .expect("a document")
+                .node(id)
+                .expect("the layer")
+                .fills[0]
+                .kind,
+            added,
+            "the moved paint is the one that was on top"
+        );
+
+        let (command, params) = PaintAction::Remove {
+            slot: PaintSlot::Fill,
+            ids,
+            index: 0,
+        }
+        .command();
+        session
+            .execute(&command, &params)
+            .expect("the engine removes the fill");
+        assert_eq!(
+            session
+                .doc()
+                .expect("a document")
+                .node(id)
+                .expect("the layer")
+                .fills
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn the_engine_sets_the_colour_opacity_and_visibility() {
+        let (doc, id) = document_with_two_fills();
+        let mut session = figcraft_engine::Session::with_document(doc);
+        let ids = vec![id];
+
+        let (command, params) = PaintAction::SetColor {
+            slot: PaintSlot::Fill,
+            ids: ids.clone(),
+            index: 0,
+            color: EngineColor::from_rgb8_const(0x11, 0x22, 0x33),
+        }
+        .command();
+        session
+            .execute(&command, &params)
+            .expect("the engine sets the colour");
+        let (command, params) = PaintAction::SetOpacity {
+            slot: PaintSlot::Fill,
+            ids: ids.clone(),
+            index: 0,
+            opacity: 50.0,
+        }
+        .command();
+        session
+            .execute(&command, &params)
+            .expect("the engine sets the opacity");
+        let (command, params) = PaintAction::SetVisible {
+            slot: PaintSlot::Fill,
+            ids,
+            index: 0,
+            visible: false,
+        }
+        .command();
+        session
+            .execute(&command, &params)
+            .expect("the engine hides the fill");
+
+        let node = session
+            .doc()
+            .expect("a document")
+            .node(id)
+            .expect("the layer");
+        let paint = &node.fills[0];
+        assert_eq!(
+            paint.solid_color().map(|c| c.to_hex()).as_deref(),
+            Some("112233")
+        );
+        assert!((paint.opacity - 0.5).abs() < 0.01, "{}", paint.opacity);
+        assert!(!paint.visible);
+    }
+
+    // ── Where an index goes ────────────────────────────────────────────────
+
+    #[test]
+    fn moving_an_item_shifts_the_ones_between() {
+        // Moving 0 to 3: the items after it move down one.
+        assert_eq!(moved_index(1, 0, 3), 0);
+        assert_eq!(moved_index(2, 0, 3), 1);
+        assert_eq!(moved_index(3, 0, 3), 2);
+        assert_eq!(moved_index(0, 0, 3), 3);
+        // Moving 3 to 0: the items before it move up one.
+        assert_eq!(moved_index(0, 3, 0), 1);
+        assert_eq!(moved_index(2, 3, 0), 3);
+        assert_eq!(moved_index(3, 3, 0), 0);
+        // Outside the range: unchanged.
+        assert_eq!(moved_index(4, 0, 3), 4);
+    }
+
+    #[test]
+    fn removing_an_item_closes_the_gap() {
+        assert_eq!(removed_index(0, 1), Some(0));
+        assert_eq!(removed_index(1, 1), None, "the removed row has no index");
+        assert_eq!(removed_index(2, 1), Some(1));
+    }
+
+    // ── The state ──────────────────────────────────────────────────────────
+
+    #[test]
+    fn a_row_toggles_open_and_closed() {
+        let mut state = PaintsState::new();
+        state.toggle(1);
+        assert_eq!(state.open, Some(1));
+        state.toggle(2);
+        assert_eq!(state.open, Some(2), "one row at a time");
+        state.toggle(2);
+        assert_eq!(state.open, None);
+    }
+
+    #[test]
+    fn a_typed_opacity_is_one_change() {
+        let mut state = PaintsState::new();
+        state.begin_opacity(1, 50.0);
+        assert_eq!(
+            state.draft.as_ref().map(|draft| draft.text.as_str()),
+            Some("50"),
+            "the field starts on the paint's own value, selected"
+        );
+        // The first key replaces the selection.
+        state.handle_key("7", PaintSlot::Fill, &[NodeId(1)]);
+        state.handle_key("5", PaintSlot::Fill, &[NodeId(1)]);
+        assert_eq!(
+            state.draft.as_ref().map(|draft| draft.text.as_str()),
+            Some("75")
+        );
+        let action = state
+            .handle_key("enter", PaintSlot::Fill, &[NodeId(1)])
+            .expect("Enter commits the number");
+        match action {
+            PaintAction::SetOpacity {
+                index,
+                opacity,
+                ids,
+                ..
+            } => {
+                assert_eq!(index, 1);
+                assert_eq!(opacity, 75.0);
+                assert_eq!(ids, vec![NodeId(1)]);
+            }
+            other => panic!("unexpected action: {other:?}"),
+        }
+        assert!(state.draft.is_none(), "the draft is done");
+    }
+
+    #[test]
+    fn escape_abandons_the_opacity_without_a_change() {
+        let mut state = PaintsState::new();
+        state.begin_opacity(0, 100.0);
+        assert_eq!(
+            state.handle_key("escape", PaintSlot::Fill, &[NodeId(1)]),
+            None
+        );
+        assert!(state.draft.is_none());
+        assert!(!state.is_busy());
+    }
+
+    #[test]
+    fn a_field_that_is_not_a_number_commits_nothing() {
+        let mut state = PaintsState::new();
+        state.begin_opacity(0, 100.0);
+        state.handle_key("-", PaintSlot::Fill, &[NodeId(1)]);
+        state.handle_key("x", PaintSlot::Fill, &[NodeId(1)]);
+        assert_eq!(
+            state.handle_key("enter", PaintSlot::Fill, &[NodeId(1)]),
+            None
+        );
+    }
+
+    // ── The panel, in a real window ────────────────────────────────────────
+
+    /// A host that records what the panel asked for.
+    struct TestHost {
+        model: PaintListModel,
+        state: Rc<RefCell<PaintsState>>,
+        commands: Vec<(String, JsonValue)>,
+        pickers: Vec<PaintSlot>,
+    }
+
+    impl TestHost {
+        fn new(model: PaintListModel) -> Self {
+            Self {
+                model,
+                state: Rc::new(RefCell::new(PaintsState::new())),
+                commands: Vec::new(),
+                pickers: Vec::new(),
+            }
+        }
+    }
+
+    impl PaintsHost for TestHost {
+        fn run_paint_action(&mut self, action: PaintAction, cx: &mut Context<Self>) {
+            self.commands.push(action.command());
+            cx.notify();
+        }
+
+        fn toggle_paint_picker(&mut self, slot: PaintSlot, cx: &mut Context<Self>) {
+            self.pickers.push(slot);
+            cx.notify();
+        }
+    }
+
+    impl Render for TestHost {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            section(&self.model, self.state.clone(), cx)
+        }
+    }
+
+    /// Draw the panel into a real window and hand back the window.
+    fn draw_panel(
+        cx: &mut TestAppContext,
+        model: PaintListModel,
+    ) -> (Entity<TestHost>, &mut VisualTestContext) {
+        let (host, window) = cx.add_window_view(move |_, _| TestHost::new(model));
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(280.0), px(400.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        (host, window)
+    }
+
+    #[gpui::test]
+    fn the_paints_panel_lays_out_its_rows(cx: &mut TestAppContext) {
+        let (doc, id) = document_with_two_fills();
+        let model = PaintListModel::read(&doc, &[id], PaintSlot::Fill);
+        let (_host, window) = draw_panel(cx, model);
+        for selector in [
+            "paints-fill-add",
+            "paint-fill-0-swatch",
+            "paint-fill-1-swatch",
+            "paint-fill-0-opacity",
+            "paint-fill-0-visibility",
+            "paint-fill-0-remove",
+        ] {
+            assert!(
+                window.debug_bounds(selector).is_some(),
+                "{selector} is laid out"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn a_mixed_selection_draws_the_note_and_no_rows(cx: &mut TestAppContext) {
+        let (mut doc, id) = document_with_two_fills();
+        let page = doc.page_of(id).expect("the page");
+        let other = doc
+            .create(page, NodeKind::Rectangle, "Other", 0.0, 0.0, 10.0, 10.0)
+            .expect("a rectangle");
+        doc.get_mut(other).expect("the layer").fills =
+            vec![Paint::solid(EngineColor::from_rgb8_const(0x00, 0x00, 0x00))];
+        let model = PaintListModel::read(&doc, &[id, other], PaintSlot::Fill);
+        let (_host, window) = draw_panel(cx, model);
+        assert!(window.debug_bounds("paints-fill-add").is_some());
+        assert!(
+            window.debug_bounds("paint-fill-0-swatch").is_none(),
+            "a disagreement shows no rows"
+        );
+    }
+
+    #[gpui::test]
+    fn clicking_add_runs_the_add_command_and_opens_the_picker(cx: &mut TestAppContext) {
+        let (doc, id) = document_with_two_fills();
+        let model = PaintListModel::read(&doc, &[id], PaintSlot::Fill);
+        let (host, window) = draw_panel(cx, model);
+        let add = window
+            .debug_bounds("paints-fill-add")
+            .expect("the add button is laid out");
+        window.simulate_click(add.center(), Modifiers::none());
+        window.run_until_parked();
+        let (commands, pickers, open) = window.update(|_, cx| {
+            host.read_with(cx, |host, _| {
+                (
+                    host.commands.clone(),
+                    host.pickers.clone(),
+                    host.state.borrow().open,
+                )
+            })
+        });
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].0, "fill.add");
+        assert_eq!(pickers, vec![PaintSlot::Fill]);
+        assert_eq!(open, Some(2), "the new paint is on top and open");
+    }
+
+    #[gpui::test]
+    fn clicking_the_eye_hides_the_paint(cx: &mut TestAppContext) {
+        let (doc, id) = document_with_two_fills();
+        let model = PaintListModel::read(&doc, &[id], PaintSlot::Fill);
+        let (host, window) = draw_panel(cx, model);
+        let eye = window
+            .debug_bounds("paint-fill-1-visibility")
+            .expect("the eye is laid out");
+        window.simulate_click(eye.center(), Modifiers::none());
+        window.run_until_parked();
+        let commands = window.update(|_, cx| host.read_with(cx, |host, _| host.commands.clone()));
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].0, "fill.set");
+        assert_eq!(commands[0].1["index"], serde_json::json!(1));
+        assert_eq!(commands[0].1["visible"], serde_json::json!(false));
+    }
+
+    #[gpui::test]
+    fn clicking_remove_runs_the_remove_command(cx: &mut TestAppContext) {
+        let (doc, id) = document_with_two_fills();
+        let model = PaintListModel::read(&doc, &[id], PaintSlot::Fill);
+        let (host, window) = draw_panel(cx, model);
+        let remove = window
+            .debug_bounds("paint-fill-0-remove")
+            .expect("the remove button is laid out");
+        window.simulate_click(remove.center(), Modifiers::none());
+        window.run_until_parked();
+        let commands = window.update(|_, cx| host.read_with(cx, |host, _| host.commands.clone()));
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].0, "fill.remove");
+        assert_eq!(commands[0].1["index"], serde_json::json!(0));
+    }
+}
