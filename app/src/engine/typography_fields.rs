@@ -802,3 +802,250 @@ fn stepper<T: TypographyHost>(
             }
         }))
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Tests
+// ═══════════════════════════════════════════════════════════════════════════
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::panel_typography::TextRange;
+    use figcraft_doc::NodeId;
+    use serde_json::json;
+
+    fn target() -> TypographyTarget {
+        TypographyTarget {
+            ids: vec![NodeId(7)],
+            range: None,
+        }
+    }
+
+    fn empty_model() -> TypographyModel {
+        TypographyModel::default()
+    }
+
+    fn field(id: FieldId, model: &TypographyModel) -> Field {
+        Field::read(id, model)
+    }
+
+    #[test]
+    fn readings_are_per_property_and_three_ways() {
+        let mut model = empty_model();
+        model.font_size = Fold::from_values([24.0, 24.0]);
+        assert_eq!(
+            field(FieldId::FontSize, &model).reading,
+            FieldReading::Value(24.0)
+        );
+
+        model.font_size = Fold::from_values([24.0, 12.0]);
+        let mixed = field(FieldId::FontSize, &model);
+        assert_eq!(mixed.reading, FieldReading::Mixed);
+        assert_eq!(mixed.text(), MIXED);
+        assert_eq!(mixed.suffix(), "");
+
+        model.font_size = Fold::default();
+        let unset = field(FieldId::FontSize, &model);
+        assert_eq!(unset.reading, FieldReading::Unset);
+        assert_eq!(unset.text(), NOT_SET);
+        assert_eq!(unset.suffix(), "");
+    }
+
+    #[test]
+    fn a_line_height_reads_its_unit_and_suffix() {
+        let mut model = empty_model();
+        model.line_height = Fold::One(LineHeight::Percent(150.0));
+        let percent = field(FieldId::LineHeight, &model);
+        assert_eq!(percent.reading, FieldReading::Value(150.0));
+        assert_eq!(percent.unit, Some(FieldUnit::Percent));
+        assert_eq!(percent.text(), "150");
+        assert_eq!(percent.suffix(), "%");
+
+        model.line_height = Fold::One(LineHeight::Auto);
+        let auto = field(FieldId::LineHeight, &model);
+        assert_eq!(auto.reading, FieldReading::Unset);
+        assert_eq!(auto.unit, Some(FieldUnit::Auto));
+        assert_eq!(auto.text(), AUTO);
+        assert_eq!(auto.suffix(), "");
+
+        model.line_height = Fold::One(LineHeight::Pixels(24.0));
+        let pixels = field(FieldId::LineHeight, &model);
+        assert_eq!(pixels.reading, FieldReading::Value(24.0));
+        assert_eq!(pixels.suffix(), "");
+    }
+
+    #[test]
+    fn a_path_start_reads_and_writes_percent() {
+        let mut model = empty_model();
+        model.path_start = Fold::One(0.25);
+        let start = field(FieldId::PathStart, &model);
+        assert_eq!(start.reading, FieldReading::Value(25.0));
+        assert_eq!(start.text(), "25");
+        assert_eq!(start.suffix(), "%");
+        assert_eq!(start.parse("50"), Some(TypographyEdit::PathStart(0.5)));
+        assert_eq!(start.parse("150"), None);
+    }
+
+    #[test]
+    fn a_bare_number_keeps_the_current_unit() {
+        assert_eq!(
+            FieldId::LineHeight.parse(Some(FieldUnit::Percent), "120"),
+            Some(TypographyEdit::LineHeight(LineHeight::Percent(120.0)))
+        );
+        assert_eq!(
+            FieldId::LineHeight.parse(Some(FieldUnit::Pixels), "120"),
+            Some(TypographyEdit::LineHeight(LineHeight::Pixels(120.0)))
+        );
+        assert_eq!(FieldId::LineHeight.parse(None, ""), None);
+        assert_eq!(
+            FieldId::LineHeight.parse(Some(FieldUnit::Auto), ""),
+            Some(TypographyEdit::LineHeight(LineHeight::Auto))
+        );
+        assert_eq!(
+            FieldId::LetterSpacing.parse(Some(FieldUnit::Pixels), "2"),
+            Some(TypographyEdit::LetterSpacing(LetterSpacing::Pixels(2.0)))
+        );
+        assert_eq!(
+            FieldId::LetterSpacing.parse(None, "2"),
+            Some(TypographyEdit::LetterSpacing(LetterSpacing::Percent(2.0)))
+        );
+    }
+
+    #[test]
+    fn the_grammar_rejects_what_the_engine_would() {
+        assert_eq!(FieldId::FontSize.parse(None, "abc"), None);
+        assert_eq!(FieldId::FontSize.parse(None, "inf"), None);
+        assert_eq!(FieldId::MaxLines.parse(None, "-1"), None);
+        assert_eq!(
+            FieldId::MaxLines.parse(None, "2.6"),
+            Some(TypographyEdit::MaxLines(3))
+        );
+    }
+
+    #[test]
+    fn the_spec_clamps_at_commit() {
+        assert_eq!(
+            FieldId::FontSize.parse(None, "0"),
+            Some(TypographyEdit::FontSize(1.0))
+        );
+        assert_eq!(
+            FieldId::FontSize.parse(None, "9000"),
+            Some(TypographyEdit::FontSize(5000.0))
+        );
+        assert_eq!(
+            FieldId::ParagraphSpacing.parse(None, "99999"),
+            Some(TypographyEdit::ParagraphSpacing(10_000.0))
+        );
+        assert_eq!(
+            FieldId::ParagraphSpacing.parse(None, "-4"),
+            Some(TypographyEdit::ParagraphSpacing(0.0))
+        );
+    }
+
+    #[test]
+    fn stepping_stays_inside_the_spec() {
+        let mut model = empty_model();
+        model.font_size = Fold::One(24.0);
+        assert_eq!(
+            field(FieldId::FontSize, &model).stepped(1, &target()),
+            Some(TypographyAction::Edit {
+                edit: TypographyEdit::FontSize(25.0),
+                target: target(),
+            })
+        );
+        model.font_size = Fold::One(5000.0);
+        assert_eq!(
+            field(FieldId::FontSize, &model).stepped(1, &target()),
+            Some(TypographyAction::Edit {
+                edit: TypographyEdit::FontSize(5000.0),
+                target: target(),
+            })
+        );
+        model.max_lines = Fold::One(0);
+        assert_eq!(
+            field(FieldId::MaxLines, &model).stepped(-1, &target()),
+            Some(TypographyAction::Edit {
+                edit: TypographyEdit::MaxLines(0),
+                target: target(),
+            })
+        );
+    }
+
+    #[test]
+    fn commands_use_the_engine_spelling() {
+        let mut model = empty_model();
+        model.font_size = Fold::One(24.0);
+        let (id, params) = field(FieldId::FontSize, &model)
+            .command("24", &target())
+            .unwrap();
+        assert_eq!(id, "node.set");
+        assert_eq!(params["ids"], json!([7]));
+        assert_eq!(params["props"]["fontSize"], json!(24.0));
+
+        model.line_height = Fold::One(LineHeight::Percent(150.0));
+        let (id, params) = field(FieldId::LineHeight, &model)
+            .command("150", &target())
+            .unwrap();
+        assert_eq!(id, "node.set");
+        assert_eq!(params["props"]["lineHeight"], json!("150%"));
+    }
+
+    #[test]
+    fn a_range_edit_goes_through_text_style() {
+        let mut model = empty_model();
+        model.line_height = Fold::One(LineHeight::Pixels(32.0));
+        let target = TypographyTarget {
+            ids: vec![NodeId(7)],
+            range: Some(TextRange {
+                id: NodeId(7),
+                start: 2,
+                end: 5,
+            }),
+        };
+        let (id, params) = field(FieldId::LineHeight, &model)
+            .command("32", &target)
+            .unwrap();
+        assert_eq!(id, "text.style");
+        assert_eq!(params["id"], json!(7));
+        assert_eq!(params["start"], json!(2));
+        assert_eq!(params["end"], json!(5));
+        assert_eq!(params["lineHeight"], json!(32.0));
+    }
+
+    #[test]
+    fn a_draft_commits_through_the_spec() {
+        let mut state = TypographyPanelState::new();
+        state.draft = Some(TypographyDraft {
+            field: TypographyField::ParagraphSpacing,
+            text: String::new(),
+            select_all: true,
+            target: target(),
+            unit: None,
+        });
+        for key in ["9", "9", "9", "9", "9"] {
+            assert_eq!(draft_key(&mut state, key), None);
+        }
+        assert_eq!(
+            draft_key(&mut state, "enter"),
+            Some(TypographyAction::Edit {
+                edit: TypographyEdit::ParagraphSpacing(10_000.0),
+                target: target(),
+            })
+        );
+        assert!(state.draft.is_none());
+    }
+
+    #[test]
+    fn escape_gives_the_draft_up() {
+        let mut state = TypographyPanelState::new();
+        state.draft = Some(TypographyDraft {
+            field: TypographyField::MaxLines,
+            text: "3".to_owned(),
+            select_all: true,
+            target: target(),
+            unit: None,
+        });
+        assert_eq!(draft_key(&mut state, "escape"), None);
+        assert!(state.draft.is_none());
+    }
+}
