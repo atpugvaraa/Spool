@@ -23,11 +23,15 @@
 //! Nothing here mutates the document. Every change is a command id and its
 //! parameters, built once and executed by the surface that owns the engine.
 
-use figcraft_doc::{Document, NodeId, NodeKind, StrokeAlign, StrokeCap, StrokeJoin};
+use figcraft_doc::{Document, NodeId, NodeKind, StrokeAlign, StrokeCap, StrokeJoin, StrokeProps};
+use gpui::{Context, SharedString, div, prelude::*, px, rgb};
 use serde_json::{Map, Value as JsonValue};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
+use crate::theme;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // The model
@@ -731,4 +735,622 @@ pub fn format_number(value: f64) -> String {
 fn number(text: &str) -> Option<f64> {
     let value: f64 = text.trim().parse().ok()?;
     value.is_finite().then_some(value)
+}
+
+/// The value every layer agrees on, if they agree.
+fn one<T: Copy>(fold: &Fold<T>) -> Option<T> {
+    match fold {
+        Fold::One(value) => Some(*value),
+        Fold::Mixed | Fold::Unset => None,
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// The panel
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// The surface that runs the stroke panel's changes.
+///
+/// The Inspector is the one that implements it: the panel asks, and the
+/// surface that owns the engine runs the command.
+pub trait StrokeHost: Sized + 'static {
+    /// Run one stroke change through the engine.
+    fn run_stroke_action(&mut self, action: StrokeAction, cx: &mut Context<Self>);
+}
+
+/// The stroke panel: the weight, alignment and side rows, then the settings
+/// block when it is open.
+pub fn section<T: StrokeHost>(
+    model: &StrokeModel,
+    state: Rc<RefCell<StrokePanelState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let open = state.borrow().open;
+    let settings = state.borrow().settings_open;
+    let mut column = div().flex().flex_col().gap_1().id("stroke-panel");
+    column = column.child(header(state.clone(), cx));
+    column = column.child(weight_row(model, state.clone(), cx));
+    column = column.child(align_row(model, state.clone(), open, cx));
+    if model.sides_available {
+        column = column.child(sides_rows(model, state.clone(), cx));
+    }
+    if settings {
+        column = column.child(settings_section(model, state, cx));
+    }
+    column
+}
+
+/// The section's title and the button that opens the settings.
+fn header<T: StrokeHost>(
+    state: Rc<RefCell<StrokePanelState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let open = state.borrow().settings_open;
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child("Stroke"),
+        )
+        .child(
+            small_button("stroke-settings-toggle".to_owned(), "⋯").on_click(cx.listener(
+                move |_host, _, _, cx| {
+                    let mut state = state.borrow_mut();
+                    state.settings_open = !open;
+                    drop(state);
+                    cx.notify();
+                },
+            )),
+        )
+}
+
+/// The weight row: a click starts typing a new weight.
+fn weight_row<T: StrokeHost>(
+    model: &StrokeModel,
+    state: Rc<RefCell<StrokePanelState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let text = draft_text(&state, StrokeField::Weight).unwrap_or_else(|| {
+        one(&model.weight).map_or("Mixed".to_owned(), format_number)
+    });
+    let start = model.weight_or_default();
+    setting_row(
+        "Weight",
+        field("stroke-weight".to_owned(), text).on_click(cx.listener(move |_host, _, _, cx| {
+            state.borrow_mut().begin(StrokeField::Weight, start);
+            cx.notify();
+        })),
+    )
+}
+
+/// The alignment row and its menu.
+fn align_row<T: StrokeHost>(
+    model: &StrokeModel,
+    state: Rc<RefCell<StrokePanelState>>,
+    open: Option<StrokeMenu>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let label = one(&model.align).map_or("Mixed", align_label);
+    let is_open = open == Some(StrokeMenu::Align);
+    let toggling = state.clone();
+    let mut column = div().flex().flex_col().gap_1();
+    column = column.child(setting_row(
+        "Align",
+        dropdown("stroke-align".to_owned(), label, is_open).on_click(cx.listener(
+            move |_host, _, _, cx| {
+                toggling.borrow_mut().toggle(StrokeMenu::Align);
+                cx.notify();
+            },
+        )),
+    ));
+    if is_open {
+        for align in ALIGNS {
+            let selected = one(&model.align) == Some(align);
+            let ids = model.ids.clone();
+            let closing = state.clone();
+            column = column.child(
+                menu_item(
+                    format!("stroke-align-{}", align_name(align)),
+                    align_label(align),
+                    selected,
+                )
+                .on_click(cx.listener(move |host, _, _, cx| {
+                    host.run_stroke_action(
+                        StrokeAction::SetAlign {
+                            ids: ids.clone(),
+                            align,
+                        },
+                        cx,
+                    );
+                    closing.borrow_mut().close();
+                    cx.notify();
+                })),
+            );
+        }
+    }
+    column
+}
+
+/// The individual-strokes toggle and, when it is on, one row per side weight.
+fn sides_rows<T: StrokeHost>(
+    model: &StrokeModel,
+    state: Rc<RefCell<StrokePanelState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let shown = model.sides_shown();
+    let on = shown.is_some();
+    let weight = model.weight_or_default();
+    let ids = model.ids.clone();
+    let mut column = div().flex().flex_col().gap_1();
+    column = column.child(setting_row(
+        "Individual strokes",
+        toggle("stroke-sides".to_owned(), on).on_click(cx.listener(move |host, _, _, cx| {
+            host.run_stroke_action(
+                StrokeAction::SetSides {
+                    ids: ids.clone(),
+                    sides: if on { None } else { Some([weight; 4]) },
+                },
+                cx,
+            );
+            cx.notify();
+        })),
+    ));
+    if let Some(sides) = shown {
+        for side in StrokeSide::ALL {
+            let value = sides[side.index()];
+            let text = draft_text(&state, StrokeField::Side(side))
+                .unwrap_or_else(|| format_number(value));
+            let beginning = state.clone();
+            column = column.child(setting_row(
+                side.label(),
+                field(format!("stroke-side-{}", side.slug()), text).on_click(cx.listener(
+                    move |_host, _, _, cx| {
+                        beginning.borrow_mut().begin(StrokeField::Side(side), value);
+                        cx.notify();
+                    },
+                )),
+            ));
+        }
+    }
+    column
+}
+
+/// The settings block: the stroke style, the join with its miter angle, and
+/// the end points of open paths.
+fn settings_section<T: StrokeHost>(
+    model: &StrokeModel,
+    state: Rc<RefCell<StrokePanelState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let mut column = div().flex().flex_col().gap_1().id("stroke-settings");
+    column = column.child(dash_row(model, state.clone(), cx));
+    if model.dash_pattern().is_some() {
+        column = column.child(cap_row(model, state.clone(), CapKey::Dash, cx));
+    }
+    column = column.child(join_row(model, state.clone(), cx));
+    if model.join_is_miter() {
+        column = column.child(miter_row(model, state.clone(), cx));
+    }
+    if model.open_paths {
+        column = column.child(cap_row(model, state.clone(), CapKey::Start, cx));
+        column = column.child(cap_row(model, state, CapKey::End, cx));
+    }
+    column
+}
+
+/// The stroke style row, its menu, and the dash and gap fields of a dashed
+/// stroke.
+fn dash_row<T: StrokeHost>(
+    model: &StrokeModel,
+    state: Rc<RefCell<StrokePanelState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let pattern = model.dash_pattern();
+    let style = DashStyle::read(pattern.as_deref(), state.borrow().custom_dashes);
+    let label = style.map_or("Mixed", DashStyle::label);
+    let is_open = state.borrow().open == Some(StrokeMenu::DashStyle);
+    let weight = model.weight_or_default();
+    let ids = model.ids.clone();
+    let mut column = div().flex().flex_col().gap_1();
+    let toggling = state.clone();
+    column = column.child(setting_row(
+        "Stroke style",
+        dropdown("stroke-dash-style".to_owned(), label, is_open).on_click(cx.listener(
+            move |_host, _, _, cx| {
+                toggling.borrow_mut().toggle(StrokeMenu::DashStyle);
+                cx.notify();
+            },
+        )),
+    ));
+    if is_open {
+        for dash_style in DashStyle::ALL {
+            let selected = style == Some(dash_style);
+            let ids = ids.clone();
+            let closing = state.clone();
+            column = column.child(
+                menu_item(
+                    format!("stroke-dash-style-{}", dash_style.label().to_lowercase()),
+                    dash_style.label(),
+                    selected,
+                )
+                .on_click(cx.listener(move |host, _, _, cx| {
+                    if let Some(pattern) = dash_style.pattern(weight) {
+                        host.run_stroke_action(
+                            StrokeAction::SetDashes {
+                                ids: ids.clone(),
+                                dashes: pattern,
+                            },
+                            cx,
+                        );
+                    }
+                    let mut state = closing.borrow_mut();
+                    state.custom_dashes = dash_style == DashStyle::Custom;
+                    state.close();
+                    drop(state);
+                    cx.notify();
+                })),
+            );
+        }
+    }
+    let Some(dashes) = pattern else {
+        return column;
+    };
+    let pair = first_pair(&dashes);
+    let linked = state.borrow().dash_gap_linked(pair);
+    for (i, (field_kind, label)) in [
+        (StrokeField::Dash, "Dash"),
+        (StrokeField::Gap, "Gap"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let value = pair[i];
+        let text =
+            draft_text(&state, field_kind).unwrap_or_else(|| format_number(value));
+        let beginning = state.clone();
+        column = column.child(setting_row(
+            label,
+            field(format!("stroke-{}", label.to_lowercase()), text).on_click(cx.listener(
+                move |_host, _, _, cx| {
+                    beginning.borrow_mut().begin(field_kind, value);
+                    cx.notify();
+                },
+            )),
+        ));
+    }
+    let linking = state;
+    column = column.child(setting_row(
+        "Link dash and gap",
+        toggle("stroke-dash-link".to_owned(), linked).on_click(cx.listener(
+            move |_host, _, _, cx| {
+                linking.borrow_mut().toggle_dash_link(pair);
+                cx.notify();
+            },
+        )),
+    ));
+    column
+}
+
+/// The join row and its menu.
+fn join_row<T: StrokeHost>(
+    model: &StrokeModel,
+    state: Rc<RefCell<StrokePanelState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let label = one(&model.join).map_or("Mixed", join_label);
+    let is_open = state.borrow().open == Some(StrokeMenu::Join);
+    let toggling = state.clone();
+    let mut column = div().flex().flex_col().gap_1();
+    column = column.child(setting_row(
+        "Join",
+        dropdown("stroke-join".to_owned(), label, is_open).on_click(cx.listener(
+            move |_host, _, _, cx| {
+                toggling.borrow_mut().toggle(StrokeMenu::Join);
+                cx.notify();
+            },
+        )),
+    ));
+    if is_open {
+        for join in StrokeJoin::ALL {
+            let selected = one(&model.join) == Some(join);
+            let ids = model.ids.clone();
+            let closing = state.clone();
+            column = column.child(
+                menu_item(
+                    format!("stroke-join-{}", join_name(join)),
+                    join_label(join),
+                    selected,
+                )
+                .on_click(cx.listener(move |host, _, _, cx| {
+                    host.run_stroke_action(
+                        StrokeAction::SetJoin {
+                            ids: ids.clone(),
+                            join,
+                        },
+                        cx,
+                    );
+                    closing.borrow_mut().close();
+                    cx.notify();
+                })),
+            );
+        }
+    }
+    column
+}
+
+/// The miter angle row: a click starts typing a new angle.
+fn miter_row<T: StrokeHost>(
+    model: &StrokeModel,
+    state: Rc<RefCell<StrokePanelState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let text = draft_text(&state, StrokeField::MiterAngle).unwrap_or_else(|| {
+        one(&model.miter_angle).map_or("Mixed".to_owned(), format_number)
+    });
+    let start = one(&model.miter_angle).unwrap_or_else(|| StrokeProps::default().miter_angle());
+    setting_row(
+        "Miter angle",
+        field("stroke-miter".to_owned(), text).on_click(cx.listener(move |_host, _, _, cx| {
+            state.borrow_mut().begin(StrokeField::MiterAngle, start);
+            cx.notify();
+        })),
+    )
+}
+
+/// A cap row and its menu: every cap, plus "Auto" for a dash cap.
+fn cap_row<T: StrokeHost>(
+    model: &StrokeModel,
+    state: Rc<RefCell<StrokePanelState>>,
+    key: CapKey,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let (label, menu, shown) = match key {
+        CapKey::Start => (
+            one(&model.cap_start).map_or("Mixed", cap_label),
+            StrokeMenu::StartCap,
+            one(&model.cap_start),
+        ),
+        CapKey::End => (
+            one(&model.cap_end).map_or("Mixed", cap_label),
+            StrokeMenu::EndCap,
+            one(&model.cap_end),
+        ),
+        CapKey::Dash => (
+            match &model.dash_cap {
+                Fold::One(Some(cap)) => cap.label(),
+                Fold::One(None) => "Auto",
+                Fold::Mixed | Fold::Unset => "Mixed",
+            },
+            StrokeMenu::DashCap,
+            match &model.dash_cap {
+                Fold::One(cap) => *cap,
+                Fold::Mixed | Fold::Unset => None,
+            },
+        ),
+        CapKey::Stroke => (
+            one(&model.cap_start).map_or("Mixed", cap_label),
+            StrokeMenu::StartCap,
+            one(&model.cap_start),
+        ),
+    };
+    let slug = match key {
+        CapKey::Start => "start-cap",
+        CapKey::End => "end-cap",
+        CapKey::Dash => "dash-cap",
+        CapKey::Stroke => "cap",
+    };
+    let is_open = state.borrow().open == Some(menu);
+    let mut column = div().flex().flex_col().gap_1();
+    let toggling = state.clone();
+    column = column.child(setting_row(
+        key.label(),
+        dropdown(format!("stroke-{slug}"), label, is_open).on_click(cx.listener(
+            move |_host, _, _, cx| {
+                toggling.borrow_mut().toggle(menu);
+                cx.notify();
+            },
+        )),
+    ));
+    if !is_open {
+        return column;
+    }
+    let ids = model.ids.clone();
+    if key.takes_auto() {
+        let auto = matches!(&model.dash_cap, Fold::One(None));
+        let ids = ids.clone();
+        let closing = state.clone();
+        column = column.child(
+            menu_item("stroke-dash-cap-auto".to_owned(), "Auto", auto).on_click(cx.listener(
+                move |host, _, _, cx| {
+                    host.run_stroke_action(
+                        StrokeAction::SetCap {
+                            ids: ids.clone(),
+                            key,
+                            cap: None,
+                        },
+                        cx,
+                    );
+                    closing.borrow_mut().close();
+                    cx.notify();
+                },
+            )),
+        );
+    }
+    for cap in key.caps() {
+        let cap = *cap;
+        let selected = shown == Some(cap);
+        let ids = ids.clone();
+        let closing = state.clone();
+        column = column.child(
+            menu_item(
+                format!("stroke-{slug}-{}", cap_name(cap)),
+                cap_label(cap),
+                selected,
+            )
+            .on_click(cx.listener(move |host, _, _, cx| {
+                host.run_stroke_action(
+                    StrokeAction::SetCap {
+                        ids: ids.clone(),
+                        key,
+                        cap: Some(cap),
+                    },
+                    cx,
+                );
+                closing.borrow_mut().close();
+                cx.notify();
+            })),
+        );
+    }
+    column
+}
+
+/// The number field being typed into, as its text.
+fn draft_text(state: &Rc<RefCell<StrokePanelState>>, field: StrokeField) -> Option<String> {
+    state
+        .borrow()
+        .draft
+        .as_ref()
+        .filter(|draft| draft.field == field)
+        .map(|draft| draft.text.clone())
+}
+
+/// A stroke cap's name in the interface.
+fn cap_label(cap: StrokeCap) -> &'static str {
+    cap.label()
+}
+
+/// A setting row: its label on the left, its control on the right.
+fn setting_row(label: &str, control: impl IntoElement) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .h(px(28.0))
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child(label.to_owned()),
+        )
+        .child(control)
+}
+
+/// A small square button with a text glyph.
+fn small_button(selector: String, glyph: &'static str) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || selector.clone())
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(18.0))
+        .h(px(18.0))
+        .rounded_sm()
+        .text_xs()
+        .text_color(rgb(theme::TEXT_MUTED))
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .cursor_pointer()
+        .child(glyph)
+}
+
+/// A number field: a click starts typing into it.
+fn field(selector: String, text: String) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || selector.clone())
+        .w(px(64.0))
+        .px(px(5.0))
+        .py(px(3.0))
+        .rounded_sm()
+        .bg(rgb(theme::WINDOW))
+        .border_1()
+        .border_color(rgb(theme::BORDER_SOFT))
+        .text_xs()
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .cursor_text()
+        .child(text)
+}
+
+/// A dropdown button showing what is chosen.
+fn dropdown(selector: String, label: &str, open: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || selector.clone())
+        .flex()
+        .items_center()
+        .justify_between()
+        .w(px(120.0))
+        .px(px(6.0))
+        .py(px(3.0))
+        .rounded_sm()
+        .bg(if open {
+            rgb(theme::SURFACE_HOVER)
+        } else {
+            rgb(theme::WINDOW)
+        })
+        .border_1()
+        .border_color(rgb(theme::BORDER_SOFT))
+        .text_xs()
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .cursor_pointer()
+        .child(label.to_owned())
+        .child("⌄")
+}
+
+/// A toggle button: filled while it is on.
+fn toggle(selector: String, on: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || selector.clone())
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(44.0))
+        .py(px(3.0))
+        .rounded_sm()
+        .bg(if on {
+            rgb(theme::ACCENT_WASH)
+        } else {
+            rgb(theme::WINDOW)
+        })
+        .border_1()
+        .border_color(rgb(theme::BORDER_SOFT))
+        .text_xs()
+        .text_color(if on {
+            rgb(theme::ACCENT)
+        } else {
+            rgb(theme::TEXT_MUTED)
+        })
+        .cursor_pointer()
+        .child(if on { "On" } else { "Off" })
+}
+
+/// One row of an open menu.
+fn menu_item(selector: String, label: &str, active: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || selector.clone())
+        .flex()
+        .items_center()
+        .h(px(22.0))
+        .px(px(6.0))
+        .rounded_sm()
+        .text_xs()
+        .text_color(if active {
+            rgb(theme::ACCENT)
+        } else {
+            rgb(theme::TEXT_SECONDARY)
+        })
+        .bg(if active {
+            rgb(theme::ACCENT_WASH)
+        } else {
+            rgb(theme::WINDOW)
+        })
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .cursor_pointer()
+        .child(label.to_owned())
 }
