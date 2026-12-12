@@ -706,3 +706,156 @@ fn overflow_list<T: TabsHost>(
     list
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// Tests
+// ═══════════════════════════════════════════════════════════════════════════
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn tab(id: u64, title: &str, active: bool, dirty: bool) -> Tab {
+        Tab {
+            id,
+            title: title.to_owned(),
+            kind: TabKind::Design,
+            active,
+            dirty,
+            branch: false,
+        }
+    }
+
+    fn model_of(tabs: Vec<Tab>) -> TabsModel {
+        TabsModel { tabs }
+    }
+
+    #[test]
+    fn the_model_keeps_the_engines_order_and_marks_the_active_tab() {
+        let model = model_of(vec![
+            tab(3, "C", false, false),
+            tab(1, "A", true, false),
+            tab(2, "B", false, true),
+        ]);
+        let titles: Vec<&str> = model.tabs.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(titles, ["C", "A", "B"]);
+        assert_eq!(model.len(), 3);
+        assert!(!model.is_empty());
+        assert_eq!(model.active().map(|t| t.id), Some(1));
+        assert_eq!(model.active_index(), Some(1));
+        assert_eq!(model.position(2), Some(2));
+        assert_eq!(model.tab(3).map(|t| t.title.as_str()), Some("C"));
+        assert!(model.tab(9).is_none());
+    }
+
+    #[test]
+    fn the_dirty_mark_and_width_follow_the_unsaved_changes() {
+        let clean = tab(1, "Ten letters", true, false);
+        let dirty = tab(1, "Ten letters", true, true);
+        assert_eq!(clean.dirty_mark(), "");
+        assert_eq!(dirty.dirty_mark(), "•");
+        assert!(preferred_width(&dirty) > preferred_width(&clean));
+        assert!(preferred_width(&clean) >= MIN_TAB_WIDTH);
+        let long = tab(2, &"x".repeat(200), false, false);
+        assert_eq!(preferred_width(&long), MAX_TAB_WIDTH);
+    }
+
+    #[test]
+    fn every_action_builds_the_engines_own_command_and_params() {
+        let switch = TabAction::Switch(2).command();
+        assert_eq!(switch.id, "doc.switch");
+        assert_eq!(switch.params, json!({ "index": 2 }));
+
+        let close = TabAction::Close(1).command();
+        assert_eq!(close.id, "file.close");
+        assert_eq!(close.params, json!({ "index": 1 }));
+
+        let discard = TabAction::Discard(1).command();
+        assert_eq!(discard.id, "file.close");
+        assert_eq!(discard.params, json!({ "index": 1, "force": true }));
+
+        let reorder = TabAction::Reorder { from: 0, to: 2 }.command();
+        assert_eq!(reorder.id, "file.moveTab");
+        assert_eq!(reorder.params, json!({ "from": 0, "to": 2 }));
+
+        let new = TabAction::New.command();
+        assert_eq!(new.id, "file.new");
+        assert_eq!(new.params, json!({}));
+    }
+
+    #[test]
+    fn closing_a_tab_leaves_a_sensible_active_tab() {
+        let model = model_of(vec![
+            tab(1, "A", false, false),
+            tab(2, "B", true, false),
+            tab(3, "C", false, false),
+            tab(4, "D", false, false),
+        ]);
+        // The active tab closes: the next one takes its place.
+        assert_eq!(model.after_close(1), Some(1));
+        // A tab before it closes: it moves down one.
+        assert_eq!(model.after_close(0), Some(0));
+        // A tab after it closes: it stays.
+        assert_eq!(model.after_close(3), Some(1));
+        // A position that is not a tab asks for nothing.
+        assert_eq!(model.after_close(9), None);
+
+        let last_active = model_of(vec![tab(1, "A", false, false), tab(2, "B", true, false)]);
+        assert_eq!(last_active.after_close(1), Some(0));
+
+        let only = model_of(vec![tab(1, "A", true, false)]);
+        assert_eq!(only.after_close(0), None);
+    }
+
+    #[test]
+    fn a_drag_that_lands_elsewhere_asks_for_a_reorder_and_a_click_does_not() {
+        let mut state = TabsState::default();
+        assert!(state.begin_drag(5, 1));
+        assert_eq!(
+            state.drag,
+            Some(TabDrag {
+                tab: 5,
+                from: 1,
+                over: Some(1)
+            })
+        );
+        assert!(state.drag_over(3));
+        assert!(!state.drag_over(3));
+        assert_eq!(
+            state.finish_drag(),
+            Some(TabAction::Reorder { from: 1, to: 3 })
+        );
+        assert_eq!(state.finish_drag(), None);
+
+        state.begin_drag(5, 1);
+        state.drag_over(1);
+        assert_eq!(state.finish_drag(), None);
+        assert!(!state.cancel_drag());
+    }
+
+    #[test]
+    fn the_hover_and_the_rename_are_the_strips_own_state() {
+        let mut state = TabsState::default();
+        assert!(state.hover(9));
+        assert!(!state.hover(9));
+        assert!(state.clear_hover());
+        assert!(!state.clear_hover());
+
+        state.begin_rename(7, "Alpha");
+        assert_eq!(state.rename_text(), Some("Alpha"));
+        state.rename_push('!');
+        assert_eq!(state.rename_text(), Some("Alpha!"));
+        state.rename_backspace();
+        assert_eq!(
+            state.take_rename(),
+            Some(TabRename {
+                tab: 7,
+                draft: "Alpha".to_owned()
+            })
+        );
+        assert_eq!(state.rename_text(), None);
+
+        assert!(state.toggle_overflow());
+        assert!(!state.toggle_overflow());
+    }
+}
