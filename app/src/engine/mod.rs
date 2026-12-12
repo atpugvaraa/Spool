@@ -66,6 +66,7 @@ pub mod layers;
 #[cfg(test)]
 mod layers_focus_tests;
 pub mod menus;
+pub mod motion;
 pub mod palette;
 pub mod panel_a11y;
 pub mod panel_arrange;
