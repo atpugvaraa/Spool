@@ -34,9 +34,11 @@ use std::rc::Rc;
 use figcraft_doc::{Document, NodeId};
 use figcraft_engine::Session;
 use figcraft_engine::widgets::{MenuItem, MenuKind, menu_of};
+use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    Point as GPoint, SharedString, Styled, TextRun, Window, div, point, px, rgb, rgba,
+    Point as GPoint, SharedString, StatefulInteractiveElement, Styled, TextRun, Window, div, point,
+    px, rgb, rgba,
 };
 use serde_json::{Value, json};
 
@@ -378,6 +380,7 @@ fn button(
     let name = item.item.clone();
     let label = item.label.clone();
     div()
+        .id(SharedString::from(format!("widget-cell-{name}")))
         .h(px(CELL))
         .w(px(width - GAP))
         .flex_none()
@@ -431,6 +434,7 @@ fn swatches(
         };
         row = row.child(
             div()
+                .id(SharedString::from(format!("widget-swatch-{name}-{hex}")))
                 .w(px(SWATCH + GAP))
                 .h(px(CELL))
                 .flex()
@@ -477,5 +481,192 @@ fn run(session: &Rc<RefCell<Session>>, widget: NodeId, item: &str, value: Value)
     let mut session = session.borrow_mut();
     if let Err(error) = session.execute("widget.menu", &params(widget, item, value)) {
         eprintln!("spool_engine_command_failed id=widget.menu error={error}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A rectangle from two corners.
+    fn area(x0: f32, y0: f32, x1: f32, y1: f32) -> Area {
+        Area::new(point(x0, y0), point(x1, y1))
+    }
+
+    /// An action item.
+    fn action(label: &str) -> MenuItem {
+        MenuItem {
+            item: label.to_lowercase(),
+            label: label.to_owned(),
+            ..Default::default()
+        }
+    }
+
+    /// A toggle item.
+    fn toggle(label: &str, checked: bool) -> MenuItem {
+        MenuItem {
+            item: label.to_lowercase(),
+            label: label.to_owned(),
+            kind: MenuKind::Toggle,
+            checked,
+            ..Default::default()
+        }
+    }
+
+    /// A colour item with `hexes` as its options and `current` as its value.
+    fn colours(hexes: &[&str], current: Option<&str>) -> MenuItem {
+        MenuItem {
+            item: "colour".to_owned(),
+            label: "Colour".to_owned(),
+            kind: MenuKind::Color,
+            options: hexes.iter().map(|h| (*h).to_owned()).collect(),
+            value: current.map(str::to_owned),
+            ..Default::default()
+        }
+    }
+
+    // --- widths ------------------------------------------------------------
+
+    #[test]
+    fn a_text_item_is_its_label_plus_padding_and_a_colour_item_its_swatches() {
+        let measure = |label: &str| label.len() as f32 * 6.0;
+        assert_eq!(
+            width(&action("Reset"), &measure),
+            5.0 * 6.0 + PAD * 2.0 + GAP,
+            "a text item is measured, padded on both sides, and gapped"
+        );
+        assert_eq!(
+            width(&colours(&["#000", "#fff"], None), &measure),
+            2.0 * (SWATCH + GAP),
+            "a colour item is one swatch and gap per option"
+        );
+    }
+
+    #[test]
+    fn the_bar_is_its_padding_the_items_and_a_divider_between_each_two() {
+        let widths = [10.0, 20.0, 30.0];
+        let (w, h) = size(&widths);
+        assert_eq!(h, HEIGHT);
+        assert_eq!(
+            w,
+            PAD + 60.0 + 2.0 * DIVIDER + PAD - GAP + 4.0,
+            "the padding, the items, two dividers and the slack"
+        );
+        let (single, _) = size(&[10.0]);
+        assert_eq!(
+            single,
+            PAD + 10.0 + PAD - GAP + 4.0,
+            "no divider for one item"
+        );
+    }
+
+    // --- placement ---------------------------------------------------------
+
+    #[test]
+    fn the_bar_sits_above_the_selection_when_it_fits() {
+        let canvas = area(0.0, 0.0, 1200.0, 900.0);
+        let sel = area(500.0, 400.0, 600.0, 500.0);
+        let at = place(sel, (100.0, HEIGHT), canvas);
+        assert_eq!(at.y, 400.0 - OFFSET - HEIGHT, "above, with the offset");
+        assert_eq!(at.x, 500.0, "centred over the selection");
+    }
+
+    #[test]
+    fn the_bar_sits_below_the_selection_when_above_is_out_of_reach() {
+        let canvas = area(0.0, 0.0, 1200.0, 900.0);
+        let sel = area(500.0, 4.0, 600.0, 120.0);
+        let at = place(sel, (100.0, HEIGHT), canvas);
+        assert_eq!(at.y, 120.0 + OFFSET, "below, with the offset");
+    }
+
+    #[test]
+    fn the_bar_keeps_an_eight_point_margin() {
+        let canvas = area(0.0, 0.0, 300.0, 200.0);
+        // No room above, and below runs past the canvas's bottom.
+        let sel = area(0.0, 0.0, 40.0, 190.0);
+        let at = place(sel, (100.0, HEIGHT), canvas);
+        assert_eq!(at.x, MARGIN, "clamped to the left margin");
+        assert_eq!(
+            at.y,
+            200.0 - MARGIN - HEIGHT,
+            "clamped to the bottom margin"
+        );
+        // A selection at the right edge.
+        let sel = area(280.0, 400.0, 300.0, 500.0);
+        let at = place(sel, (100.0, HEIGHT), canvas);
+        assert_eq!(at.x, 300.0 - MARGIN - 100.0, "clamped to the right margin");
+    }
+
+    #[test]
+    fn a_selection_off_the_canvas_does_not_intersect_it() {
+        let canvas = area(0.0, 0.0, 300.0, 200.0);
+        assert!(area(10.0, 10.0, 20.0, 20.0).intersects(canvas));
+        assert!(!area(310.0, 10.0, 400.0, 20.0).intersects(canvas));
+        assert!(!area(10.0, 210.0, 20.0, 300.0).intersects(canvas));
+    }
+
+    // --- commands ----------------------------------------------------------
+
+    #[test]
+    fn each_entry_kind_sends_its_own_value() {
+        assert_eq!(
+            command(&action("Reset")),
+            Some(Value::Null),
+            "an action sends null"
+        );
+        assert_eq!(
+            command(&toggle("Bold", false)),
+            Some(json!(true)),
+            "a toggle sends its new state"
+        );
+        assert_eq!(command(&toggle("Bold", true)), Some(json!(false)));
+        assert_eq!(
+            command(&colours(&["#fff"], Some("#fff"))),
+            None,
+            "a colour is chosen per swatch"
+        );
+    }
+
+    #[test]
+    fn a_colour_sends_its_hex_unless_it_is_the_current_one() {
+        let item = colours(&["#fff", "#000"], Some("#fff"));
+        assert_eq!(colour(&item, "#000"), Some(json!("#000")));
+        assert_eq!(
+            colour(&item, "#fff"),
+            None,
+            "the current colour is not sent again"
+        );
+    }
+
+    #[test]
+    fn the_params_name_the_widget_the_item_and_the_value() {
+        let widget = NodeId(3);
+        let p = params(widget, "reset", Value::Null);
+        assert_eq!(p["id"], json!(widget));
+        assert_eq!(p["item"], json!("reset"));
+        assert_eq!(p["value"], Value::Null);
+    }
+
+    // --- colours -----------------------------------------------------------
+
+    #[test]
+    fn hex_colours_are_read_in_every_css_form() {
+        assert_eq!(hex_colour("#fff"), hex_colour("#ffffff"));
+        assert_eq!(
+            hex_colour("#ff0000"),
+            Some(Hsla::from(rgba(0xff0000ff))),
+            "six digits are opaque"
+        );
+        assert_eq!(
+            hex_colour("#00ff0080"),
+            Some(Hsla::from(rgba(0x00ff0080))),
+            "eight digits keep their alpha"
+        );
+        assert_eq!(hex_colour("nope"), None);
+        assert_eq!(hex_colour("#12345"), None);
     }
 }
