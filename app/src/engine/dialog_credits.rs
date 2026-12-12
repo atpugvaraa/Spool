@@ -1,8 +1,8 @@
 //! The Credits dialog: the people and projects behind the editor.
 //!
-//! Ported from figcraft's `ui-egui/src/dialogs/credits.rs`. This unit is the
-//! model only: the types, the ordering and the formatting the dialog will draw
-//! from. The GPUI drawing and its window tests come next.
+//! Ported from figcraft's `ui-egui/src/dialogs/credits.rs`: the model (the
+//! types, the ordering and the formatting) and the dialog that draws it (the
+//! Contributors and Models tabs, the toolbar, the grab bag and the tables).
 //!
 //! # The tables
 //!
@@ -19,7 +19,14 @@
 //! for now (as in `dialog_find.rs`), so the reference's `tr(..)` strings are
 //! plain literals here, with the text unchanged.
 
+use std::cell::RefCell;
 use std::cmp::Ordering;
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{AnyElement, Context, Div, SharedString, Stateful, TextRun, Window, div, px, rgb};
+
+use crate::theme;
 
 /// One person credited in the About window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -363,6 +370,800 @@ pub fn model_cells(m: &Model, total: u64) -> [String; 6] {
         percent(m.commits, total),
         format!("+{} / −{}", group(m.lines_added), group(m.lines_deleted)),
     ]
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// The dialog
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// The About window's credits tabs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CreditsTab {
+    /// The people who wrote the editor.
+    #[default]
+    Contributors,
+    /// The AI models that helped.
+    Models,
+}
+
+impl CreditsTab {
+    /// Every tab, in the order the strip offers them.
+    pub const ALL: [CreditsTab; 2] = [CreditsTab::Contributors, CreditsTab::Models];
+
+    /// The tab's word.
+    pub fn label(self) -> &'static str {
+        match self {
+            CreditsTab::Contributors => "Contributors",
+            CreditsTab::Models => "Models",
+        }
+    }
+}
+
+/// The dialog's own state: whether it is open, which tab is in front, and how
+/// the Contributors list is shown.
+///
+/// Presentation only: never in the document.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CreditsState {
+    /// Whether the dialog is open.
+    pub open: bool,
+    /// The tab in front.
+    pub tab: CreditsTab,
+    /// The Contributors view: names, sort, direction and list style.
+    pub view: View,
+    /// Whether the sort menu is open.
+    pub sort_menu: bool,
+}
+
+impl Default for CreditsState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            tab: CreditsTab::Contributors,
+            view: View::default(),
+            sort_menu: false,
+        }
+    }
+}
+
+impl CreditsState {
+    /// The state a dialog starts in: closed, on the Contributors tab.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Open the dialog.
+    pub fn show(&mut self) {
+        self.open = true;
+    }
+
+    /// Close the dialog, and the menu it had open.
+    pub fn hide(&mut self) {
+        self.open = false;
+        self.sort_menu = false;
+    }
+
+    /// Whether the dialog is open.
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+}
+
+/// The shared state a surface holds for the dialog.
+pub type CreditsHandle = Rc<RefCell<CreditsState>>;
+
+/// What a surface hosting the Credits dialog must be able to do.
+pub trait CreditsHost: Sized + 'static {
+    /// Close the dialog.
+    fn close_credits(&mut self, cx: &mut Context<Self>);
+
+    /// Open a link from the credits.
+    ///
+    /// The host owns it rather than the drawing: a platform with no browser
+    /// can decline, and a test can see the URL. The default hands it to the
+    /// platform.
+    fn open_credits_link(&mut self, url: &str, cx: &mut Context<Self>) {
+        cx.open_url(url);
+    }
+}
+
+/// The dialog's width: figcraft's `ABOUT_WIDTH`.
+const DIALOG_W: f32 = 660.0;
+/// The text size of the tabs, the tables and their headers.
+const TEXT_PX: f32 = 11.0;
+/// The height of the Contributors list, grab bag or table, header included.
+const LIST_HEIGHT: f32 = 320.0;
+/// The height of a table's header row.
+const TABLE_HEADER_H: f32 = 24.0;
+/// The height of a table's rows.
+const TABLE_ROW_H: f32 = 22.0;
+/// Room kept for the sort arrow in every header, so columns do not move when
+/// the sort does.
+const SORT_ARROW_W: f32 = 12.0;
+/// Padding inside a cell, on each side.
+const CELL_PAD: f32 = 6.0;
+/// The narrowest the name column may be.
+const NAME_MIN_W: f32 = 110.0;
+
+/// The width of `text` at the table's text size.
+///
+/// The font is the window's own, so the measurement is of what will be drawn:
+/// GPUI has no grid layout, so a table's columns are measured here.
+fn text_width(window: &mut Window, text: &str) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    let run = TextRun {
+        len: text.len(),
+        font: window.text_style().font(),
+        color: rgb(theme::TEXT).into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window.text_system().shape_line(
+        SharedString::from(text.to_owned()),
+        px(TEXT_PX),
+        &[run],
+        None,
+    );
+    f32::from(line.width())
+}
+
+/// A column's width: its widest cell, or its header plus the sort arrow's
+/// room, so no column changes width when the sort or the rows change.
+fn column_width<'a>(
+    window: &mut Window,
+    header: &str,
+    cells: impl Iterator<Item = &'a str>,
+) -> f32 {
+    let widest = cells.map(|c| text_width(window, c)).fold(0.0, f32::max);
+    let head = text_width(window, header) + SORT_ARROW_W;
+    (widest.max(head) + 2.0 * CELL_PAD).ceil()
+}
+
+/// The width of each Contributors column; the name column (`None`) takes what
+/// the others leave.
+fn contributor_widths(window: &mut Window, list: &[&Contributor]) -> Vec<Option<f32>> {
+    SortKey::ALL
+        .iter()
+        .map(|&k| {
+            let cells: Vec<String> = list.iter().map(|c| k.cell(c)).collect();
+            (k != SortKey::Name)
+                .then(|| column_width(window, k.label().1, cells.iter().map(String::as_str)))
+        })
+        .collect()
+}
+
+/// The width of each Models column; the model name (`None`) takes the spare
+/// width.
+fn model_widths(window: &mut Window, rows: &[[String; 6]]) -> Vec<Option<f32>> {
+    MODEL_HEADS
+        .iter()
+        .enumerate()
+        .map(|(i, h)| {
+            (i != 1).then(|| {
+                column_width(
+                    window,
+                    h,
+                    rows.iter().filter_map(|r| r.get(i)).map(String::as_str),
+                )
+            })
+        })
+        .collect()
+}
+
+/// A quiet label before a group of controls.
+fn toolbar_label(text: &'static str) -> Div {
+    div()
+        .text_size(px(TEXT_PX))
+        .text_color(rgb(theme::TEXT_MUTED))
+        .child(text)
+}
+
+/// A quiet note, for an empty table.
+fn note(text: &'static str) -> Div {
+    div()
+        .text_size(px(TEXT_PX))
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .child(text)
+}
+
+/// One small text button: quiet until hovered, lit when it is the choice.
+fn choice<T: CreditsHost>(
+    id: SharedString,
+    label: String,
+    active: bool,
+    on_click: impl Fn(&mut T, &mut Context<T>) + 'static,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let debug = id.clone();
+    div()
+        .id(id)
+        .debug_selector(move || debug.to_string())
+        .h(px(22.0))
+        .px(px(8.0))
+        .rounded_md()
+        .flex()
+        .items_center()
+        .text_size(px(TEXT_PX))
+        .text_color(rgb(if active {
+            theme::TEXT
+        } else {
+            theme::TEXT_SECONDARY
+        }))
+        .bg(rgb(if active {
+            theme::SURFACE_HOVER
+        } else {
+            theme::SURFACE_RAISED
+        }))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .child(label)
+        .on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)))
+}
+
+/// One tab of the strip: the current one highlighted.
+fn tab_button<T: CreditsHost>(
+    tab: CreditsTab,
+    active: bool,
+    state: &CreditsHandle,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let shared = Rc::clone(state);
+    let id = format!("credits-tab-{}", tab.label());
+    let debug = id.clone();
+    let mut button = div()
+        .id(SharedString::from(id))
+        .debug_selector(move || debug.clone())
+        .h(px(24.0))
+        .px(px(8.0))
+        .rounded_md()
+        .flex()
+        .items_center()
+        .text_size(px(12.0))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(rgb(if active {
+            theme::TEXT
+        } else {
+            theme::TEXT_SECONDARY
+        }))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .child(tab.label().to_owned())
+        .on_click(cx.listener(move |_host, _, _, cx| {
+            let mut state = shared.borrow_mut();
+            state.tab = tab;
+            state.sort_menu = false;
+            cx.notify();
+        }));
+    if active {
+        button = button.bg(rgb(theme::SURFACE_HOVER));
+    }
+    button
+}
+
+/// The dialog's close button.
+fn close_button<T: CreditsHost>(cx: &mut Context<T>) -> Stateful<Div> {
+    div()
+        .id("credits-close")
+        .debug_selector(|| "credits-close".to_owned())
+        .text_size(px(12.0))
+        .text_color(rgb(theme::TEXT_MUTED))
+        .cursor_pointer()
+        .hover(|style| style.text_color(rgb(theme::TEXT)))
+        .child("×")
+        .on_click(cx.listener(|host, _, _, cx| host.close_credits(cx)))
+}
+
+/// The card's header: the dialog's name and its close button.
+fn header<T: CreditsHost>(cx: &mut Context<T>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(
+            div()
+                .text_size(px(12.0))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(rgb(theme::TEXT))
+                .child("About Spool"),
+        )
+        .child(close_button(cx))
+}
+
+/// The Credits dialog: the people and the AI models behind the editor.
+///
+/// figcraft draws these as the Contributors and Models tabs of its About
+/// window. Nothing is drawn when the dialog is closed, so a surface can mount
+/// it unconditionally in its overlay pass.
+///
+/// `window` is the drawing surface: GPUI has no grid layout, so the tables
+/// measure their columns with its text system.
+pub fn credits_dialog<T: CreditsHost>(
+    state: &CreditsHandle,
+    window: &mut Window,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    if !state.borrow().is_open() {
+        return div().into_any_element();
+    }
+    let tab = state.borrow().tab;
+    let mut card = div()
+        .id("credits-dialog")
+        .debug_selector(|| "credits-dialog".to_owned())
+        .absolute()
+        .left(px(160.0))
+        .top(px(80.0))
+        .w(px(DIALOG_W))
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p(px(10.0))
+        .rounded_md()
+        .bg(rgb(theme::WINDOW))
+        .border_1()
+        .border_color(rgb(theme::BORDER));
+    card = card.child(header(cx));
+    let mut strip = div().flex().items_center().gap(px(2.0));
+    for each in CreditsTab::ALL {
+        strip = strip.child(tab_button(each, each == tab, state, cx));
+    }
+    card = card.child(strip);
+    card = card.child(match tab {
+        CreditsTab::Contributors => contributors_body(state, window, cx),
+        CreditsTab::Models => models_body(window),
+    });
+    card.into_any_element()
+}
+
+/// The Contributors tab: the toolbar, the counted line, and the list.
+fn contributors_body<T: CreditsHost>(
+    state: &CreditsHandle,
+    window: &mut Window,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let (view, sort_menu) = {
+        let state = state.borrow();
+        (state.view, state.sort_menu)
+    };
+    let list = sorted(CONTRIBUTORS, view.names, view.key, view.ascending);
+
+    let mut body = div().flex().flex_col().gap_2();
+    body = body.child(toolbar(state, view, sort_menu, cx));
+    if sort_menu {
+        body = body.child(sort_menu_box(state, view, cx));
+    }
+    body = body.child(
+        div()
+            .debug_selector(|| "credits-counts".to_owned())
+            .text_size(px(TEXT_PX))
+            .text_color(rgb(theme::TEXT_SECONDARY))
+            .child(format!(
+                "Contributors: {} · Commits: {}",
+                group(list.len() as u64),
+                group(TOTAL_COMMITS)
+            )),
+    );
+    body = body.child(div().h(px(1.0)).w_full().bg(rgb(theme::BORDER_SOFT)));
+    body = body.child(if list.is_empty() {
+        note("No contributor data was built into this copy.").into_any_element()
+    } else if view.table {
+        contributors_table(&list, view, state, window, cx)
+    } else {
+        grab_bag(&list, view.names, cx).into_any_element()
+    });
+    body.into_any_element()
+}
+
+/// The Contributors toolbar: names, sort, direction, and list style.
+fn toolbar<T: CreditsHost>(
+    state: &CreditsHandle,
+    view: View,
+    sort_menu: bool,
+    cx: &mut Context<T>,
+) -> Div {
+    let mut bar = div().flex().flex_wrap().items_center().gap_1();
+    bar = bar.child(toolbar_label("Show"));
+    for mode in NameMode::ALL {
+        let shared = Rc::clone(state);
+        bar = bar.child(choice(
+            SharedString::from(format!("credits-names-{}", mode.label())),
+            mode.label().to_owned(),
+            view.names == mode,
+            move |_host, cx| {
+                shared.borrow_mut().view.names = mode;
+                cx.notify();
+            },
+            cx,
+        ));
+    }
+    bar = bar.child(div().w(px(8.0)));
+    bar = bar.child(toolbar_label("Sort"));
+    {
+        let shared = Rc::clone(state);
+        let (long, _) = view.key.label();
+        bar = bar.child(choice(
+            "credits-sort".into(),
+            format!("{long} {}", if sort_menu { "▾" } else { "▸" }),
+            sort_menu,
+            move |_host, cx| {
+                let mut state = shared.borrow_mut();
+                state.sort_menu = !state.sort_menu;
+                cx.notify();
+            },
+            cx,
+        ));
+    }
+    {
+        let shared = Rc::clone(state);
+        bar = bar.child(choice(
+            "credits-reverse".into(),
+            if view.ascending { "↑" } else { "↓" }.to_owned(),
+            false,
+            move |_host, cx| {
+                let mut state = shared.borrow_mut();
+                state.view.ascending = !state.view.ascending;
+                cx.notify();
+            },
+            cx,
+        ));
+    }
+    bar = bar.child(div().w(px(8.0)));
+    for (table, label) in [(false, "Grab bag"), (true, "Table")] {
+        let shared = Rc::clone(state);
+        bar = bar.child(choice(
+            SharedString::from(format!("credits-view-{label}")),
+            label.to_owned(),
+            view.table == table,
+            move |_host, cx| {
+                shared.borrow_mut().view.table = table;
+                cx.notify();
+            },
+            cx,
+        ));
+    }
+    bar
+}
+
+/// The sort menu: every key, the current one checked.
+fn sort_menu_box<T: CreditsHost>(
+    state: &CreditsHandle,
+    view: View,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let mut menu = div()
+        .id("credits-sort-menu")
+        .debug_selector(|| "credits-sort-menu".to_owned())
+        .flex()
+        .flex_col()
+        .gap(px(1.0))
+        .p(px(4.0))
+        .rounded_md()
+        .bg(rgb(theme::SURFACE_RAISED))
+        .border_1()
+        .border_color(rgb(theme::BORDER));
+    for key in SortKey::ALL {
+        let shared = Rc::clone(state);
+        let (long, short) = key.label();
+        let id = format!("credits-sort-{short}");
+        let debug = id.clone();
+        menu = menu.child(
+            div()
+                .id(SharedString::from(id))
+                .debug_selector(move || debug.clone())
+                .px(px(6.0))
+                .py(px(3.0))
+                .rounded_sm()
+                .text_size(px(TEXT_PX))
+                .text_color(rgb(if key == view.key {
+                    theme::TEXT
+                } else {
+                    theme::TEXT_SECONDARY
+                }))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .child(if key == view.key {
+                    format!("✓ {long}")
+                } else {
+                    long.to_owned()
+                })
+                .on_click(cx.listener(move |_host, _, _, cx| {
+                    let mut state = shared.borrow_mut();
+                    state.view.key = key;
+                    state.view.ascending = key.default_ascending();
+                    state.sort_menu = false;
+                    cx.notify();
+                })),
+        );
+    }
+    menu
+}
+
+/// One contributor's name, linked to their GitHub profile.
+fn contributor_link<T: CreditsHost>(
+    c: &Contributor,
+    names: NameMode,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let url = format!("https://github.com/{}", c.login);
+    let id = format!("credits-link-{}", c.login);
+    let debug = id.clone();
+    div()
+        .id(SharedString::from(id))
+        .debug_selector(move || debug.clone())
+        .text_size(px(TEXT_PX))
+        .text_color(rgb(theme::ACCENT))
+        .cursor_pointer()
+        .hover(|style| style.text_color(rgb(theme::TEXT)))
+        .child(c.name(names))
+        .on_click(cx.listener(move |host, _, _, cx| host.open_credits_link(&url, cx)))
+}
+
+/// The grab bag: every contributor as a link, wrapped.
+fn grab_bag<T: CreditsHost>(
+    list: &[&Contributor],
+    names: NameMode,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let mut bag = div()
+        .id("credits-bag")
+        .debug_selector(|| "credits-bag".to_owned())
+        .h(px(LIST_HEIGHT))
+        .overflow_y_scroll()
+        .flex()
+        .flex_wrap()
+        .items_start()
+        .gap_2();
+    for c in list {
+        bag = bag.child(contributor_link(c, names, cx));
+    }
+    bag
+}
+
+/// One table cell: a fixed width, or the flexible name column; counts line up
+/// on the right.
+fn table_cell(width: Option<f32>, numeric: bool, text: String) -> Div {
+    let mut cell = div()
+        .flex()
+        .items_center()
+        .h_full()
+        .px(px(CELL_PAD))
+        .text_size(px(TEXT_PX))
+        .text_color(rgb(theme::TEXT_SECONDARY));
+    if let Some(width) = width {
+        cell = cell.w(px(width)).flex_shrink_0();
+    } else {
+        cell = cell.flex_1().min_w(px(NAME_MIN_W));
+    }
+    if numeric {
+        cell = cell.justify_end();
+    }
+    cell.child(div().truncate().child(text))
+}
+
+/// One sortable header: its label, and the sort arrow when it is the sort.
+fn header_cell<T: CreditsHost>(
+    key: SortKey,
+    width: Option<f32>,
+    view: View,
+    state: &CreditsHandle,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let sort = (key == view.key).then_some(view.ascending);
+    let shared = Rc::clone(state);
+    let (_, short) = key.label();
+    let id = format!("credits-head-{short}");
+    let debug = id.clone();
+    let mut cell = div()
+        .id(SharedString::from(id))
+        .debug_selector(move || debug.clone())
+        .flex()
+        .items_center()
+        .h_full()
+        .px(px(CELL_PAD))
+        .text_size(px(TEXT_PX))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(rgb(if sort.is_some() {
+            theme::TEXT
+        } else {
+            theme::TEXT_SECONDARY
+        }))
+        .cursor_pointer()
+        .hover(|style| style.text_color(rgb(theme::TEXT)))
+        .child(short.to_owned())
+        .on_click(cx.listener(move |_host, _, _, cx| {
+            let mut state = shared.borrow_mut();
+            if state.view.key == key {
+                state.view.ascending = !state.view.ascending;
+            } else {
+                state.view.key = key;
+                state.view.ascending = key.default_ascending();
+            }
+            cx.notify();
+        }));
+    if let Some(width) = width {
+        cell = cell.w(px(width)).flex_shrink_0();
+    } else {
+        cell = cell.flex_1().min_w(px(NAME_MIN_W));
+    }
+    if key.numeric() {
+        cell = cell.justify_end();
+    }
+    if let Some(ascending) = sort {
+        cell = cell.child(div().text_color(rgb(theme::ACCENT)).child(if ascending {
+            "▲"
+        } else {
+            "▼"
+        }));
+    }
+    cell
+}
+
+/// One Models header: a label, right-aligned over the counts.
+fn model_header_cell(head: &str, width: Option<f32>, numeric: bool) -> Div {
+    let mut cell = div()
+        .flex()
+        .items_center()
+        .h_full()
+        .px(px(CELL_PAD))
+        .text_size(px(TEXT_PX))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .child(head.to_owned());
+    if let Some(width) = width {
+        cell = cell.w(px(width)).flex_shrink_0();
+    } else {
+        cell = cell.flex_1().min_w(px(NAME_MIN_W));
+    }
+    if numeric {
+        cell = cell.justify_end();
+    }
+    cell
+}
+
+/// The Contributors table: measured columns, a header that sorts, striped
+/// rows.
+fn contributors_table<T: CreditsHost>(
+    list: &[&Contributor],
+    view: View,
+    state: &CreditsHandle,
+    window: &mut Window,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let widths = contributor_widths(window, list);
+    let width_of = |key: SortKey| {
+        SortKey::ALL
+            .iter()
+            .position(|k| *k == key)
+            .and_then(|i| widths[i])
+    };
+    let min_width: f32 = widths.iter().flatten().sum::<f32>() + NAME_MIN_W;
+
+    let mut header = div()
+        .flex()
+        .items_center()
+        .h(px(TABLE_HEADER_H))
+        .border_b_1()
+        .border_color(rgb(theme::BORDER));
+    for key in SortKey::ALL {
+        header = header.child(header_cell(key, width_of(key), view, state, cx));
+    }
+
+    let mut rows = div()
+        .id("credits-table-rows")
+        .debug_selector(|| "credits-table-rows".to_owned())
+        .flex()
+        .flex_col()
+        .flex_1()
+        .overflow_y_scroll();
+    for (k, c) in list.iter().enumerate() {
+        let id = format!("credits-row-{}", c.login);
+        let debug = id.clone();
+        let mut row = div()
+            .id(SharedString::from(id))
+            .debug_selector(move || debug.clone())
+            .flex()
+            .items_center()
+            .h(px(TABLE_ROW_H))
+            .bg(rgb(if k % 2 == 1 {
+                theme::SURFACE
+            } else {
+                theme::WINDOW
+            }));
+        row = row.child(
+            div()
+                .flex_1()
+                .min_w(px(NAME_MIN_W))
+                .px(px(CELL_PAD))
+                .child(contributor_link(c, view.names, cx)),
+        );
+        for key in SortKey::ALL.into_iter().skip(1) {
+            row = row.child(table_cell(width_of(key), key.numeric(), key.cell(c)));
+        }
+        rows = rows.child(row);
+    }
+
+    div()
+        .id("credits-table")
+        .debug_selector(|| "credits-table".to_owned())
+        .h(px(LIST_HEIGHT))
+        .overflow_x_scroll()
+        .child(
+            div()
+                .min_w(px(min_width))
+                .h_full()
+                .flex()
+                .flex_col()
+                .child(header)
+                .child(rows),
+        )
+        .into_any_element()
+}
+
+/// The Models tab: the AI models credited in Co-Authored-By trailers.
+fn models_body(window: &mut Window) -> AnyElement {
+    // Counted against every commit, or the busiest model's if the total
+    // somehow trails it.
+    let total = TOTAL_COMMITS.max(MODELS.iter().map(|m| m.commits).max().unwrap_or(0));
+    let rows: Vec<[String; 6]> = MODELS.iter().map(|m| model_cells(m, total)).collect();
+    let mut body = div().flex().flex_col().gap_2();
+    if rows.is_empty() {
+        body = body.child(note("No model credits were built into this copy."));
+        return body.into_any_element();
+    }
+    let widths = model_widths(window, &rows);
+    let min_width: f32 = widths.iter().flatten().sum::<f32>() + NAME_MIN_W;
+    let height = (TABLE_HEADER_H + rows.len() as f32 * TABLE_ROW_H).min(LIST_HEIGHT);
+
+    let mut header = div()
+        .flex()
+        .items_center()
+        .h(px(TABLE_HEADER_H))
+        .border_b_1()
+        .border_color(rgb(theme::BORDER));
+    for (i, head) in MODEL_HEADS.iter().enumerate() {
+        header = header.child(model_header_cell(head, widths[i], i >= 3));
+    }
+    let mut table_rows = div()
+        .id("credits-model-rows")
+        .debug_selector(|| "credits-model-rows".to_owned())
+        .flex()
+        .flex_col()
+        .flex_1()
+        .overflow_y_scroll();
+    for (k, cells) in rows.iter().enumerate() {
+        let mut row = div()
+            .flex()
+            .items_center()
+            .h(px(TABLE_ROW_H))
+            .bg(rgb(if k % 2 == 1 {
+                theme::SURFACE
+            } else {
+                theme::WINDOW
+            }));
+        for (i, text) in cells.iter().enumerate() {
+            row = row.child(table_cell(widths[i], i >= 3, text.clone()));
+        }
+        table_rows = table_rows.child(row);
+    }
+    body = body.child(
+        div()
+            .id("credits-models")
+            .debug_selector(|| "credits-models".to_owned())
+            .h(px(height))
+            .overflow_x_scroll()
+            .child(
+                div()
+                    .min_w(px(min_width))
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .child(header)
+                    .child(table_rows),
+            ),
+    );
+    body.into_any_element()
 }
 
 #[cfg(test)]
