@@ -113,14 +113,14 @@ impl Anchor {
     /// Where the anchor sits inside the bounds: 0 start, 0.5 middle, 1 end.
     fn fractions(self) -> (f64, f64) {
         let fx = match self {
-            Self::Tl | Self::T | Self::Tr => 0.0,
-            Self::L | Self::C | Self::R => 0.5,
-            Self::Bl | Self::B | Self::Br => 1.0,
-        };
-        let fy = match self {
             Self::Tl | Self::L | Self::Bl => 0.0,
             Self::T | Self::C | Self::B => 0.5,
             Self::Tr | Self::R | Self::Br => 1.0,
+        };
+        let fy = match self {
+            Self::Tl | Self::T | Self::Tr => 0.0,
+            Self::L | Self::C | Self::R => 0.5,
+            Self::Bl | Self::B | Self::Br => 1.0,
         };
         (fx, fy)
     }
@@ -525,11 +525,9 @@ fn factor_field<T: ScaleHost>(
             click_focus.focus(window, cx);
             cx.notify();
         }))
-        .on_key_down(
-            cx.listener(move |host, event: &KeyDownEvent, _window, cx| {
-                on_factor_key(host, model, &key_state, event, cx);
-            }),
-        )
+        .on_key_down(cx.listener(move |host, event: &KeyDownEvent, _window, cx| {
+            on_factor_key(host, model, &key_state, event, cx);
+        }))
 }
 
 /// One keystroke in the factor field: the draft's grammar, then its meaning.
@@ -633,7 +631,11 @@ fn anchor_grid<T: ScaleHost>(
                     .w(px(16.0))
                     .h(px(16.0))
                     .rounded_sm()
-                    .bg(rgb(if on { theme::ACCENT } else { theme::SURFACE_HOVER }))
+                    .bg(rgb(if on {
+                        theme::ACCENT
+                    } else {
+                        theme::SURFACE_HOVER
+                    }))
                     .cursor_pointer()
                     .hover(move |style| {
                         style.bg(rgb(if on { theme::ACCENT } else { theme::BORDER }))
@@ -666,5 +668,143 @@ fn number(value: f64) -> String {
         format!("{}", rounded.round() as i64)
     } else {
         format!("{rounded}")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use figcraft_doc::NodeKind;
+
+    /// A document with one `30 x 40` rectangle at `(10, 20)`.
+    fn rect_doc() -> (Document, NodeId) {
+        let mut doc = Document::new("scale-test");
+        let page = doc.first_page().expect("a new document has a page");
+        let id = doc
+            .create(page, NodeKind::Rectangle, "Rect", 10.0, 20.0, 30.0, 40.0)
+            .expect("a rectangle can be created on a page");
+        (doc, id)
+    }
+
+    #[test]
+    fn anchor_names_are_the_engines_in_reading_order() {
+        let names: Vec<_> = Anchor::ALL.iter().map(|a| a.name()).collect();
+        assert_eq!(
+            names,
+            ["tl", "t", "tr", "l", "c", "r", "bl", "b", "br"],
+            "the engine's spelling, row by row"
+        );
+        assert_eq!(Anchor::default(), Anchor::C, "centre is the engine default");
+    }
+
+    #[test]
+    fn anchor_points_split_the_bounds() {
+        let b = kurbo::Rect::new(0.0, 0.0, 100.0, 50.0);
+        assert_eq!(Anchor::Tl.point(b), (0.0, 0.0));
+        assert_eq!(Anchor::T.point(b), (50.0, 0.0));
+        assert_eq!(Anchor::L.point(b), (0.0, 25.0));
+        assert_eq!(Anchor::C.point(b), (50.0, 25.0));
+        assert_eq!(Anchor::Br.point(b), (100.0, 50.0));
+        assert_eq!(Anchor::B.point(b), (50.0, 50.0));
+    }
+
+    #[test]
+    fn usable_factor_rejects_what_would_do_nothing() {
+        for bad in [f64::NAN, f64::INFINITY, 0.0, -2.0, 1.0, 1.0 + 1e-12] {
+            assert_eq!(usable_factor(bad), None, "factor {bad}");
+        }
+        assert_eq!(usable_factor(2.0), Some(2.0));
+        assert_eq!(usable_factor(0.001), Some(0.01), "clamped up");
+        assert_eq!(usable_factor(1000.0), Some(100.0), "clamped down");
+    }
+
+    #[test]
+    fn side_factor_never_divides_by_zero() {
+        assert_eq!(side_factor(0.0, 100.0), None);
+        assert_eq!(side_factor(f64::NAN, 100.0), None);
+        assert_eq!(side_factor(100.0, 50.0), Some(0.5));
+        assert_eq!(side_factor(100.0, 100.0), None, "no change");
+        assert_eq!(side_factor(100.0, -1.0), None, "a negative target");
+    }
+
+    #[test]
+    fn the_model_reads_the_selection_bounds() {
+        let (doc, id) = rect_doc();
+        let m = ScaleModel::read(&doc, &[id]);
+        assert_eq!(
+            m.bounds.value(),
+            Some(kurbo::Rect::new(10.0, 20.0, 40.0, 60.0))
+        );
+        assert_eq!(m.anchor, Anchor::C);
+        assert_eq!(
+            ScaleModel::read(&doc, &[]).bounds,
+            Fold::Unset,
+            "nothing selected, nothing to show"
+        );
+    }
+
+    #[test]
+    fn commands_scale_remember_the_anchor_then_move() {
+        let (doc, id) = rect_doc();
+        let b = doc.bounds_of(&[id]).expect("the rectangle has bounds");
+        let out = commands(&[id], b, Anchor::Br, 2.0);
+        assert_eq!(out.len(), 3);
+        assert_eq!(out[0].0, "transform.scale");
+        assert_eq!(out[0].1["ids"], json!([id]));
+        assert_eq!(out[0].1["factor"], 2.0);
+        assert_eq!(out[0].1["cx"], b.x1, "the pivot is the anchor");
+        assert_eq!(out[0].1["cy"], b.y1);
+        assert_eq!(out[1], ("tool.scaleAnchor", json!({ "anchor": "br" })));
+        assert_eq!(out[2], ("tool.set", json!({ "tool": "move" })));
+    }
+
+    #[test]
+    fn a_factor_of_one_only_remembers_and_moves() {
+        let (doc, id) = rect_doc();
+        let b = doc.bounds_of(&[id]).expect("bounds");
+        let out = commands(&[id], b, Anchor::C, 1.0);
+        assert_eq!(
+            out.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            ["tool.scaleAnchor", "tool.set"],
+            "no scale, but Enter still ends the tool"
+        );
+    }
+
+    #[test]
+    fn the_factor_field_commits_or_cancels() {
+        let mut s = ScalePanelState::new();
+        assert_eq!(s.factor_key("2"), FactorKey::Ignored, "the field is closed");
+        s.begin_factor("1");
+        assert!(s.is_editing());
+        assert_eq!(
+            s.factor_key("2"),
+            FactorKey::Continue,
+            "selected, so replaced"
+        );
+        assert_eq!(s.factor_key("enter"), FactorKey::Commit("2".to_owned()));
+        assert!(!s.is_editing());
+        s.begin_factor("3");
+        assert_eq!(s.factor_key("escape"), FactorKey::Cancel);
+        assert!(!s.is_editing(), "cancelled fields close too");
+    }
+
+    #[test]
+    fn a_picked_anchor_wins_over_the_model() {
+        let model = ScaleModel {
+            bounds: Fold::default(),
+            anchor: Anchor::Tl,
+        };
+        let mut s = ScalePanelState::new();
+        assert_eq!(s.anchor(&model), Anchor::Tl, "no pick, the model's anchor");
+        s.picked = Some(Anchor::Br);
+        assert_eq!(
+            s.anchor(&model),
+            Anchor::Br,
+            "the pick is what the user sees"
+        );
     }
 }
