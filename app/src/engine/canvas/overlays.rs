@@ -441,3 +441,308 @@ pub(super) fn edge_handle(ov: &mut Overlays<'_>, a: GPoint<f32>, b: GPoint<f32>,
 }
 
 // ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use figcraft_doc::color::{Color, Paint};
+    use figcraft_doc::{LayoutGrid, TextData};
+    use figcraft_engine::Session;
+    use gpui::point;
+    use serde_json::json;
+
+    fn hex(s: &str) -> Color {
+        Color::from_hex(s).expect("a test colour is valid hex")
+    }
+
+    fn text(chars: &str, fills: Vec<Paint>) -> Node {
+        let mut n = Node::new(
+            NodeId(1),
+            NodeKind::Text(
+                TextData {
+                    characters: chars.into(),
+                    ..TextData::default()
+                }
+                .into(),
+            ),
+            "Text",
+            100.0,
+            20.0,
+        );
+        n.fills = fills;
+        n
+    }
+
+    // --- pieces ------------------------------------------------------------
+
+    #[test]
+    fn breaks_cut_a_stroke_into_pieces() {
+        let pts: Vec<GPoint<f32>> = (0..6).map(|i| point(i as f32, 0.0)).collect();
+        let pieces: Vec<&[GPoint<f32>]> = pieces(&pts, &[2, 4]).collect();
+        assert_eq!(pieces.len(), 3);
+        assert_eq!(pieces[0].len(), 2);
+        assert_eq!(pieces[1].len(), 2);
+        assert_eq!(pieces[2].len(), 2);
+        assert_eq!(pieces[2][1], point(5.0, 0.0));
+    }
+
+    #[test]
+    fn breaks_outside_the_stroke_and_repeats_are_ignored() {
+        let pts: Vec<GPoint<f32>> = (0..4).map(|i| point(i as f32, 0.0)).collect();
+        // 0 and 4 are not cuts (they would make an empty piece), and 2 repeats.
+        let pieces: Vec<&[GPoint<f32>]> = pieces(&pts, &[0, 2, 2, 4]).collect();
+        assert_eq!(pieces.len(), 2);
+        assert_eq!(pieces[0].len(), 2);
+        assert_eq!(pieces[1].len(), 2);
+    }
+
+    // --- grid frames -------------------------------------------------------
+
+    #[test]
+    fn nested_grids_come_parents_first_and_a_hidden_branch_is_skipped() {
+        let mut doc = Document::new("grid-frames");
+        let page = doc.first_page().expect("a new document has a page");
+        let frame = doc
+            .create(page, NodeKind::Frame, "Frame", 0.0, 0.0, 200.0, 200.0)
+            .expect("a frame can be created");
+        let nested = doc
+            .create(frame, NodeKind::Frame, "Nested", 10.0, 10.0, 50.0, 50.0)
+            .expect("a frame can be nested");
+        let hidden = doc
+            .create(frame, NodeKind::Frame, "Hidden", 10.0, 10.0, 20.0, 20.0)
+            .expect("a frame can be nested");
+        let section = doc
+            .create(
+                page,
+                NodeKind::Section {
+                    contents_hidden: false,
+                },
+                "Section",
+                0.0,
+                0.0,
+                100.0,
+                100.0,
+            )
+            .expect("a section can be created");
+        let inside_section = doc
+            .create(section, NodeKind::Frame, "Inside", 0.0, 0.0, 10.0, 10.0)
+            .expect("a frame can sit in a section");
+        for id in [frame, nested, hidden, inside_section] {
+            doc.node_mut(id)
+                .expect("the layer is there")
+                .grids
+                .push(LayoutGrid::default());
+        }
+        doc.node_mut(hidden).expect("the layer is there").visible = false;
+
+        let boards = super::super::boards(&doc, page);
+        let frames = grid_frames(&doc, &boards);
+        assert!(frames.contains(&frame));
+        assert!(frames.contains(&nested));
+        assert!(!frames.contains(&hidden), "a hidden branch is skipped");
+        assert!(
+            frames.contains(&inside_section),
+            "a section's children are boards of their own"
+        );
+        let parent = frames.iter().position(|f| *f == frame);
+        let child = frames.iter().position(|f| *f == nested);
+        assert!(parent < child, "a parent's grid draws before its child's");
+    }
+
+    // --- dimensions label --------------------------------------------------
+
+    fn id(v: serde_json::Value) -> NodeId {
+        figcraft_engine::params::id_of(&v["id"]).expect("a command returns an id")
+    }
+
+    #[test]
+    fn hug_and_fill_axes_name_their_mode() {
+        let mut s = Session::new();
+        let f = id(s
+            .execute(
+                "frame.create",
+                &json!({"x": 0, "y": 0, "width": 200, "height": 100}),
+            )
+            .expect("a frame can be created"));
+        s.execute(
+            "node.set",
+            &json!({"id": f, "props": {"layout": "horizontal", "sizingH": "hug", "sizingV": "hug"}}),
+        )
+        .expect("the frame can be an auto layout");
+        let a = id(s
+            .execute(
+                "shape.rectangle",
+                &json!({"parent": f, "x": 0, "y": 0, "width": 40, "height": 48}),
+            )
+            .expect("a rectangle can be created"));
+        let plain = id(s
+            .execute(
+                "shape.rectangle",
+                &json!({"x": 400, "y": 0, "width": 40, "height": 48}),
+            )
+            .expect("a rectangle can be created"));
+        let doc = s.doc().expect("the session has a document");
+        assert_eq!(dimensions_label(doc, &[f], 40.0, 48.0), "Hug × Hug");
+        s.execute("node.set", &json!({"id": a, "props": {"sizingH": "fill"}}))
+            .expect("a child can fill");
+        let doc = s.doc().expect("the session has a document");
+        assert_eq!(dimensions_label(doc, &[a], 40.0, 48.0), "Fill × 48");
+        assert_eq!(dimensions_label(doc, &[plain], 40.0, 48.0), "40 × 48");
+        assert_eq!(dimensions_label(doc, &[a, plain], 40.0, 48.0), "40 × 48");
+        // Taken out of the flow, the child keeps its numbers.
+        s.execute("node.set", &json!({"id": a, "props": {"absolute": true}}))
+            .expect("a child can be absolute");
+        let doc = s.doc().expect("the session has a document");
+        assert_eq!(dimensions_label(doc, &[a], 40.0, 48.0), "40 × 48");
+        // An auto layout frame on the page with a Fill kept from an earlier
+        // parent: the Fill no longer applies.
+        let mut stale = doc.clone();
+        stale
+            .node_mut(f)
+            .expect("the frame is there")
+            .child_layout
+            .sizing_h = Sizing::Fill;
+        assert_eq!(dimensions_label(&stale, &[f], 40.0, 48.0), "40 × Hug");
+    }
+
+    // --- caret colour ------------------------------------------------------
+
+    #[test]
+    fn red_text_has_a_red_caret() {
+        let n = text("Caret", vec![Paint::solid(hex("#FF0000"))]);
+        assert_eq!(caret_fill(&n, 2), Some(hex("#FF0000")));
+    }
+
+    #[test]
+    fn the_caret_follows_the_run_of_the_character_before_it() {
+        let mut n = text("ab cd", vec![Paint::solid(hex("#000000"))]);
+        if let Some(t) = n.kind.text_mut() {
+            let mut style = t.style.clone();
+            style.fills = Some(vec![Paint::solid(hex("#FF0000"))]);
+            t.runs.push(figcraft_doc::StyleRun {
+                start: 3,
+                end: 5,
+                style,
+            });
+        }
+        assert_eq!(
+            caret_fill(&n, 2),
+            Some(hex("#000000")),
+            "after a black character"
+        );
+        assert_eq!(
+            caret_fill(&n, 4),
+            Some(hex("#FF0000")),
+            "after a red character"
+        );
+        assert_eq!(
+            caret_fill(&n, 0),
+            Some(hex("#000000")),
+            "at the start: the first character's"
+        );
+    }
+
+    #[test]
+    fn the_caret_is_opaque_whatever_the_fill_opacity() {
+        let mut p = Paint::solid(hex("#336699"));
+        p.opacity = 0.2;
+        assert_eq!(caret_fill(&text("x", vec![p]), 1).map(|c| c.a), Some(1.0));
+    }
+
+    #[test]
+    fn gradient_or_missing_fills_have_no_fill_colour() {
+        use figcraft_doc::color::{Gradient, GradientKind, PaintKind};
+        let mut g = Paint::solid(hex("#FF0000"));
+        g.kind = PaintKind::Gradient(Gradient::default_for(GradientKind::Linear, hex("#FF0000")));
+        assert_eq!(caret_fill(&text("Caret", vec![g]), 2), None);
+        assert_eq!(caret_fill(&text("Caret", vec![]), 2), None);
+        let mut hidden = Paint::solid(hex("#FF0000"));
+        hidden.visible = false;
+        assert_eq!(caret_fill(&text("Caret", vec![hidden]), 2), None);
+    }
+
+    #[test]
+    fn without_a_solid_fill_the_caret_contrasts_with_the_page() {
+        let mut s = Session::new();
+        let r = s
+            .execute("text.create", &json!({"text": "Caret", "x": 0, "y": 0}))
+            .expect("a text can be created");
+        let id = id(r);
+        assert_eq!(
+            caret_fallback(s.doc().expect("a document"), id),
+            super::super::hsla(0x000000),
+            "the default light page"
+        );
+        s.execute("page.setBackground", &json!({"color": "#1E1E1E"}))
+            .expect("the page background can be set");
+        assert_eq!(
+            caret_fallback(s.doc().expect("a document"), id),
+            super::super::hsla(0xffffff),
+            "a dark page"
+        );
+    }
+
+    #[test]
+    fn without_a_solid_fill_the_caret_contrasts_with_the_frame_around_it() {
+        let mut s = Session::new();
+        let ex = |s: &mut Session, c: &str, p: serde_json::Value| {
+            s.execute(c, &p).expect("the command runs")
+        };
+        let f = ex(
+            &mut s,
+            "frame.create",
+            json!({"x": 0, "y": 0, "width": 300, "height": 200}),
+        );
+        let f = id(f);
+        ex(
+            &mut s,
+            "node.set",
+            json!({"id": f, "props": {"fill": "#222222"}}),
+        );
+        let r = ex(
+            &mut s,
+            "text.create",
+            json!({"text": "Caret", "x": 20, "y": 20, "parent": f}),
+        );
+        let id = id(r);
+        assert_eq!(
+            caret_fallback(s.doc().expect("a document"), id),
+            super::super::hsla(0xffffff),
+            "inside a dark frame on the light page"
+        );
+        ex(
+            &mut s,
+            "node.set",
+            json!({"id": f, "props": {"fill": "#F0F0F0"}}),
+        );
+        assert_eq!(
+            caret_fallback(s.doc().expect("a document"), id),
+            super::super::hsla(0x000000),
+            "inside a light frame"
+        );
+        // A dark frame drawn at 20% opacity shows the light page through it.
+        ex(
+            &mut s,
+            "node.set",
+            json!({"id": f, "props": {"fill": "#222222", "opacity": 0.2}}),
+        );
+        assert_eq!(
+            caret_fallback(s.doc().expect("a document"), id),
+            super::super::hsla(0x000000),
+            "a faint dark frame on the light page"
+        );
+        // The same through the colour's own alpha.
+        ex(
+            &mut s,
+            "node.set",
+            json!({"id": f, "props": {"fill": "#22222233", "opacity": 1.0}}),
+        );
+        assert_eq!(
+            caret_fallback(s.doc().expect("a document"), id),
+            super::super::hsla(0x000000),
+            "a dark fill at 20% alpha"
+        );
+    }
+}
