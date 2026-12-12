@@ -436,3 +436,158 @@ impl PresentPlayer {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, HashSet};
+
+    use figcraft_doc::proto::{Easing, Transition};
+    use figcraft_doc::NodeKind;
+    use figcraft_engine::Session;
+
+    use super::*;
+
+    /// A session's document with two sibling frames on its page.
+    fn two_frames() -> (Session, Arc<Document>, NodeId, NodeId) {
+        let session = Session::new();
+        let mut doc = Document::clone(&session.docs[session.active].doc);
+        let page = doc.first_page().unwrap();
+        let a = doc
+            .create(page, NodeKind::Frame, "A", 0.0, 0.0, 100.0, 100.0)
+            .unwrap();
+        let b = doc
+            .create(page, NodeKind::Frame, "B", 120.0, 0.0, 100.0, 100.0)
+            .unwrap();
+        (session, Arc::new(doc), a, b)
+    }
+
+    fn interaction(trigger: Trigger, actions: Vec<Action>) -> Interaction {
+        Interaction {
+            trigger,
+            actions,
+            transition: Transition::Instant,
+            duration_ms: 0,
+            easing: Easing::Linear,
+            delay_ms: 0,
+            bound: BTreeMap::new(),
+        }
+    }
+
+    fn navigate(dest: NodeId) -> Action {
+        Action::Navigate {
+            dest,
+            preserve_scroll: false,
+        }
+    }
+
+    #[test]
+    fn history_pushes_and_back_pops() {
+        let (_session, doc, a, b) = two_frames();
+        let mut player = PresentPlayer::new(&doc, a, 0.0);
+        assert_eq!(player.step(&navigate(b), 1.0), Step::Screen);
+        assert_eq!(player.current, b);
+        assert_eq!(player.history, [Visit { frame: a }]);
+        assert_eq!(player.step(&Action::Back, 2.0), Step::Screen);
+        assert_eq!(player.current, a);
+        assert!(player.history.is_empty());
+        assert_eq!(player.step(&Action::Back, 3.0), Step::None);
+        assert_eq!(player.current, a);
+    }
+
+    #[test]
+    fn restart_clears_the_run() {
+        let (_session, doc, a, b) = two_frames();
+        let mut player = PresentPlayer::new(&doc, a, 0.0);
+        player.step(&navigate(b), 1.0);
+        assert!(!player.history.is_empty());
+        player.restart(a, 2.0);
+        assert_eq!(player.start, a);
+        assert_eq!(player.current, a);
+        assert!(player.history.is_empty());
+        assert!(player.sections.is_empty());
+        assert!(player.delays_fired.is_empty());
+        assert_eq!(player.arrived, 2.0);
+    }
+
+    #[test]
+    fn after_delay_fires_once() {
+        let (_session, doc, a, _b) = two_frames();
+        let mut doc = Document::clone(&doc);
+        doc.node_mut(a).unwrap().interactions.push(interaction(
+            Trigger::AfterDelay { ms: 100 },
+            vec![Action::Back],
+        ));
+        let doc = Arc::new(doc);
+        let mut player = PresentPlayer::new(&doc, a, 0.0);
+        let Some(((layer, index), due)) = player.next_delay(0.0) else {
+            panic!("no delay")
+        };
+        assert_eq!((layer, index), (a, 0));
+        assert!((due - 0.1).abs() < 1e-9);
+        assert!(!player.fire_due(0.05));
+        assert!(player.fire_due(0.1));
+        assert!(!player.fire_due(1.0));
+        assert_eq!(player.next_delay(1.0), None);
+        assert_eq!(player.delays_fired, HashSet::from([(a, 0)]));
+    }
+
+    #[test]
+    fn a_section_returns_to_the_frame_it_showed_last() {
+        let session = Session::new();
+        let mut doc = Document::clone(&session.docs[session.active].doc);
+        let page = doc.first_page().unwrap();
+        let section = doc
+            .create(
+                page,
+                NodeKind::Section {
+                    contents_hidden: false,
+                },
+                "S",
+                0.0,
+                0.0,
+                300.0,
+                300.0,
+            )
+            .unwrap();
+        let a = doc
+            .create(section, NodeKind::Frame, "A", 0.0, 0.0, 100.0, 100.0)
+            .unwrap();
+        let b = doc
+            .create(section, NodeKind::Frame, "B", 120.0, 0.0, 100.0, 100.0)
+            .unwrap();
+        let c = doc
+            .create(page, NodeKind::Frame, "C", 400.0, 0.0, 100.0, 100.0)
+            .unwrap();
+        let doc = Arc::new(doc);
+        let mut player = PresentPlayer::new(&doc, c, 0.0);
+        player.step(&navigate(section), 1.0);
+        assert_eq!(player.current, a);
+        player.step(&navigate(b), 2.0);
+        assert_eq!(player.sections.get(&section), Some(&b));
+        player.step(&navigate(c), 3.0);
+        player.step(&navigate(section), 4.0);
+        assert_eq!(player.current, b);
+    }
+
+    #[test]
+    fn key_press_runs_and_its_transition_advances() {
+        let (_session, doc, a, b) = two_frames();
+        let mut doc = Document::clone(&doc);
+        let mut press = interaction(
+            Trigger::KeyPress {
+                key: "ArrowRight".into(),
+            },
+            vec![navigate(b)],
+        );
+        press.duration_ms = 200;
+        doc.node_mut(a).unwrap().interactions.push(press);
+        let doc = Arc::new(doc);
+        let mut player = PresentPlayer::new(&doc, a, 0.0);
+        assert_eq!(player.key("ArrowLeft", 1.0), Step::None);
+        assert_eq!(player.key("ArrowRight", 1.0), Step::Screen);
+        assert_eq!(player.current, b);
+        assert_eq!(player.anim.map(|anim| anim.from), Some(a));
+        assert_eq!(player.advance(1.1), None);
+        assert_eq!(player.advance(1.2), Some(a));
+        assert!(player.anim.is_none());
+    }
+}
