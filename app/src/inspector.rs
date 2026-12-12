@@ -4359,8 +4359,7 @@ fn ai_body() -> AnyElement {
 /// the focus and on whether a key binding claimed the key before any
 /// `on_key_down` ran. A unit test holds the `Window` that would do that work
 /// and never lets it, so it cannot see the defect.
-#[cfg(test)]
-mod draft;
+pub(crate) mod draft;
 mod field_tests;
 
 #[cfg(test)]
