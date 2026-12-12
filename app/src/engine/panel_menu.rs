@@ -746,3 +746,301 @@ fn submenu_row<T: MenuHost>(
     }
     row.into_any_element()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn items(menu: &Menu) -> Vec<&MenuItem> {
+        fn walk<'a>(entries: &'a [MenuEntry], out: &mut Vec<&'a MenuItem>) {
+            for entry in entries {
+                match entry {
+                    MenuEntry::Item(item) => out.push(item),
+                    MenuEntry::Submenu { items, .. } => walk(items, out),
+                    MenuEntry::Separator => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(menu.entries(), &mut out);
+        out
+    }
+
+    fn separators(menu: &Menu) -> usize {
+        fn walk(entries: &[MenuEntry], count: &mut usize) {
+            for entry in entries {
+                match entry {
+                    MenuEntry::Separator => *count += 1,
+                    MenuEntry::Submenu { items, .. } => walk(items, count),
+                    MenuEntry::Item(_) => {}
+                }
+            }
+        }
+        let mut count = 0;
+        walk(menu.entries(), &mut count);
+        count
+    }
+
+    #[test]
+    fn blend_menu_lists_every_mode_and_groups_it() {
+        let selection = MenuSelection {
+            count: 1,
+            pass_through: false,
+        };
+        let menu = blend_menu(&selection, |blend| {
+            MenuCommand::new("node.set", json!({"blend": blend.label()}))
+        });
+        let rows = items(&menu);
+        assert_eq!(rows.len(), BlendMode::ALL.len() - 1);
+        assert_eq!(rows[0].label, "Normal");
+        assert!(!rows.iter().any(|row| row.label == "Pass through"));
+        // The reference's group boundaries: after Normal, Color burn, Color dodge,
+        // Hard light and Exclusion.
+        assert_eq!(separators(&menu), 5);
+        let mut last: Option<BlendMode> = None;
+        for entry in menu.entries() {
+            match entry {
+                MenuEntry::Item(item) => last = item.preview,
+                MenuEntry::Separator => assert!(matches!(
+                    last,
+                    Some(
+                        BlendMode::Normal
+                            | BlendMode::ColorBurn
+                            | BlendMode::ColorDodge
+                            | BlendMode::HardLight
+                            | BlendMode::Exclusion
+                    )
+                )),
+                MenuEntry::Submenu { .. } => panic!("a blend menu has no submenus"),
+            }
+        }
+
+        // Layers blend through, and it comes first.
+        let layers = MenuSelection {
+            count: 1,
+            pass_through: true,
+        };
+        let menu = blend_menu(&layers, |blend| MenuCommand::bare(blend.label()));
+        let rows = items(&menu);
+        assert_eq!(rows.len(), BlendMode::ALL.len());
+        assert_eq!(rows[0].label, "Pass through");
+        assert_eq!(separators(&menu), 5);
+    }
+
+    #[test]
+    fn every_blend_row_previews_its_mode_and_runs_one_command() {
+        let selection = MenuSelection {
+            count: 3,
+            pass_through: true,
+        };
+        let menu = blend_menu(&selection, |blend| {
+            MenuCommand::new("node.set", json!({"blend": blend.label()}))
+        });
+        let expected: Vec<BlendMode> = BlendMode::ALL.into_iter().collect();
+        let rows = items(&menu);
+        assert_eq!(rows.len(), expected.len());
+        for (row, blend) in rows.iter().zip(expected) {
+            assert_eq!(row.preview, Some(blend));
+            assert_eq!(row.check, Check::None);
+            assert_eq!(row.command.id, "node.set");
+            assert_eq!(row.command.params["blend"], json!(blend.label()));
+        }
+    }
+
+    #[test]
+    fn a_blend_row_is_enabled_only_with_a_selection() {
+        let empty = MenuSelection::default();
+        assert!(empty.is_empty());
+        let menu = blend_menu(&empty, |blend| MenuCommand::bare(blend.label()));
+        assert!(items(&menu).iter().all(|row| !row.enabled));
+
+        let selection = MenuSelection {
+            count: 1,
+            pass_through: false,
+        };
+        let menu = blend_menu(&selection, |blend| MenuCommand::bare(blend.label()));
+        assert!(items(&menu).iter().all(|row| row.enabled));
+    }
+
+    #[test]
+    fn checks_keep_their_column() {
+        let menu = Menu::new()
+            .check(true, "On", "", MenuCommand::bare("a"))
+            .check(false, "Off", "", MenuCommand::bare("b"))
+            .item_beside_checks("Beside", "", MenuCommand::bare("c"))
+            .item("Free", MenuCommand::bare("d"));
+        let checks: Vec<Check> = items(&menu).iter().map(|row| row.check).collect();
+        assert_eq!(
+            checks,
+            [Check::Mark, Check::Blank, Check::Blank, Check::None]
+        );
+        assert!(checks[0].column() && checks[0].mark());
+        assert!(checks[1].column() && !checks[1].mark());
+        assert!(!checks[3].column());
+    }
+
+    #[test]
+    fn a_shortcut_is_shown_only_when_there_is_one() {
+        let menu = Menu::new()
+            .item_with_shortcut("Save", "⌘S", MenuCommand::bare("file.save"))
+            .item("Save as", MenuCommand::bare("file.saveAs"));
+        let rows = items(&menu);
+        assert_eq!(rows[0].shortcut.as_deref(), Some("⌘S"));
+        assert_eq!(rows[1].shortcut, None);
+    }
+
+    #[test]
+    fn every_row_carries_exactly_one_command() {
+        fn commands(entries: &[MenuEntry], out: &mut Vec<MenuCommand>) {
+            for entry in entries {
+                match entry {
+                    MenuEntry::Item(item) => out.push(item.command.clone()),
+                    MenuEntry::Submenu { items, .. } => commands(items, out),
+                    MenuEntry::Separator => {}
+                }
+            }
+        }
+        let menu = Menu::new()
+            .item("Rename", MenuCommand::bare("edit.rename"))
+            .check(true, "Locked", "⌘L", MenuCommand::bare("object.lock"))
+            .item_beside_checks("Duplicate", "", MenuCommand::bare("edit.duplicate"))
+            .separator()
+            .submenu(
+                "Blend",
+                Menu::new().item("Normal", MenuCommand::bare("node.set")),
+            );
+        let mut out = Vec::new();
+        commands(menu.entries(), &mut out);
+        let ids: Vec<&str> = out.iter().map(|command| command.id.as_ref()).collect();
+        assert_eq!(
+            ids,
+            ["edit.rename", "object.lock", "edit.duplicate", "node.set"]
+        );
+    }
+
+    #[test]
+    fn opening_replaces_the_menu_and_clears_the_hover() {
+        let anchor = Rect::new(10.0, 20.0, 100.0, 20.0);
+        let mut state = MenuState::new();
+        assert!(!state.is_open("blend"));
+        assert_eq!(state.anchor(), None);
+        // Hover before a menu is open does nothing.
+        state.hover(Some(1));
+        assert_eq!(state.hovered(), None);
+
+        state.open("blend", anchor);
+        assert!(state.is_open("blend"));
+        assert_eq!(state.anchor(), Some(anchor));
+        state.hover(Some(1));
+        assert_eq!(state.hovered(), Some(1));
+
+        // Opening another menu closes the first and drops its hover.
+        state.open("stroke", Rect::at(5.0, 6.0));
+        assert!(!state.is_open("blend"));
+        assert!(state.is_open("stroke"));
+        assert_eq!(state.anchor(), Some(Rect::at(5.0, 6.0)));
+        assert_eq!(state.hovered(), None);
+    }
+
+    #[test]
+    fn toggle_opens_and_closes_and_close_clears_everything() {
+        let anchor = Rect::new(0.0, 0.0, 20.0, 20.0);
+        let mut state = MenuState::new();
+        state.toggle("menu", anchor);
+        assert!(state.is_open("menu"));
+        state.toggle("menu", anchor);
+        assert!(!state.is_open("menu"));
+        state.toggle("menu", anchor);
+        state.hover(Some(2));
+        state.close();
+        assert!(!state.is_open("menu"));
+        assert_eq!(state.hovered(), None);
+        assert_eq!(state.open_menu(), None);
+    }
+
+    #[test]
+    fn placement_hangs_below_an_anchor_that_fits() {
+        let anchor = Rect::new(10.0, 10.0, 100.0, 20.0);
+        let menu = Size {
+            width: 120.0,
+            height: 80.0,
+        };
+        let viewport = Size {
+            width: 400.0,
+            height: 300.0,
+        };
+        let rect = place(anchor, menu, viewport);
+        assert_eq!(rect, Rect::new(10.0, 32.0, 120.0, 80.0));
+    }
+
+    #[test]
+    fn placement_flips_above_when_there_is_no_room_below() {
+        let anchor = Rect::new(10.0, 250.0, 100.0, 20.0);
+        let menu = Size {
+            width: 120.0,
+            height: 80.0,
+        };
+        let viewport = Size {
+            width: 400.0,
+            height: 300.0,
+        };
+        let rect = place(anchor, menu, viewport);
+        // Below would end at 352 in a 300 px window; above starts at 250 - 80 - 2.
+        assert_eq!(rect.y, 168.0);
+        assert!(rect.max_y() <= anchor.y);
+    }
+
+    #[test]
+    fn placement_keeps_the_menu_inside_the_window() {
+        let menu = Size {
+            width: 120.0,
+            height: 80.0,
+        };
+        let viewport = Size {
+            width: 400.0,
+            height: 300.0,
+        };
+        // Past the right edge.
+        let rect = place(Rect::new(380.0, 10.0, 10.0, 10.0), menu, viewport);
+        assert_eq!(rect.x, 400.0 - 120.0 - MENU_WINDOW_GAP);
+        // Past the left edge.
+        let rect = place(Rect::at(2.0, 10.0), menu, viewport);
+        assert_eq!(rect.x, MENU_WINDOW_GAP);
+        // Bigger than the window: the top-left gap wins.
+        let tiny = Size {
+            width: 100.0,
+            height: 100.0,
+        };
+        let big = Size {
+            width: 200.0,
+            height: 200.0,
+        };
+        let rect = place(Rect::at(10.0, 10.0), big, tiny);
+        assert_eq!((rect.x, rect.y), (MENU_WINDOW_GAP, MENU_WINDOW_GAP));
+    }
+
+    #[test]
+    fn a_menu_is_as_wide_as_its_widest_row() {
+        let short = Menu::new().item("A", MenuCommand::bare("a"));
+        assert!(short.size().width >= MENU_MIN_W);
+
+        // Long enough that the minimum width is not what decides it.
+        let label = "A label long enough to measure";
+        let long = Menu::new().item(label, MenuCommand::bare("a"));
+        assert!(long.size().width > short.size().width);
+
+        let shortcut = Menu::new().item_with_shortcut(label, "⌘⇧S", MenuCommand::bare("a"));
+        assert!(shortcut.size().width > long.size().width);
+
+        let checked = Menu::new().check(true, label, "", MenuCommand::bare("a"));
+        assert!(checked.size().width > long.size().width);
+
+        // A separator is shorter than a row, and a second row is taller than one.
+        let two_rows = Menu::new()
+            .item("A", MenuCommand::bare("a"))
+            .separator()
+            .item("B", MenuCommand::bare("b"));
+        assert!(two_rows.size().height > short.size().height + MENU_ROW_H);
+    }
+}
