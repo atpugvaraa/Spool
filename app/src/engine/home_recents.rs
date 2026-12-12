@@ -766,3 +766,173 @@ fn date_view(file: &Shown, key: SortKey, now: u64) -> impl IntoElement {
         .text_color(rgb(theme::TEXT_SECONDARY))
         .child(date_cell(file, key, now))
 }
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A row for `/p/<name>.spool`, modified at `modified`.
+    fn file(name: &str, modified: Option<u64>) -> Shown {
+        Shown::new(
+            &format!("/p/{name}.spool"),
+            Some(Stat {
+                exists: true,
+                modified,
+                created: None,
+            }),
+        )
+    }
+
+    fn names(files: &[Shown]) -> Vec<&str> {
+        files.iter().map(|f| f.name.as_str()).collect()
+    }
+
+    #[test]
+    fn the_relative_time_has_boundaries_and_singulars() {
+        let now = 1_000_000_000;
+        assert_eq!(ago(now, now), "just now");
+        assert_eq!(ago(now, now - 59), "just now", "59 seconds is still now");
+        assert_eq!(ago(now, now - 60), "1 minute ago", "singular at one");
+        assert_eq!(ago(now, now - 120), "2 minutes ago", "plural after");
+        assert_eq!(ago(now, now - 3600), "1 hour ago");
+        assert_eq!(ago(now, now - 86_400), "yesterday");
+        assert_eq!(ago(now, now - 172_800), "2 days ago");
+        assert_eq!(
+            ago(now, now - 604_800),
+            date(now - 604_800),
+            "a week in, the date replaces the distance"
+        );
+        assert_eq!(
+            ago(now, now + 500),
+            "just now",
+            "a clock that went backwards"
+        );
+        assert_eq!(edited(now, now), "Edited just now");
+    }
+
+    #[test]
+    fn dates_are_utc_and_exact_to_the_end_of_u64() {
+        assert_eq!(date(0), "Jan 1, 1970");
+        assert_eq!(date(86_400), "Jan 2, 1970");
+        assert_eq!(date(951_782_400), "Feb 29, 2000", "a leap day");
+        assert_eq!(
+            date(u64::MAX),
+            "Nov 9, 584554051223",
+            "the largest day count still converts exactly"
+        );
+    }
+
+    #[test]
+    fn dates_sort_newest_first_and_names_a_to_z() {
+        let files = vec![file("b", Some(1)), file("c", Some(3)), file("a", Some(2))];
+        assert_eq!(
+            names(&sorted(files.clone(), Sort::by(SortKey::Modified))),
+            ["c", "a", "b"],
+            "newest first by default"
+        );
+        assert_eq!(
+            names(&sorted(files.clone(), Sort::by(SortKey::Name))),
+            ["a", "b", "c"]
+        );
+        let mut flipped = Sort::by(SortKey::Name);
+        flipped.descending = true;
+        assert_eq!(names(&sorted(files, flipped)), ["c", "b", "a"]);
+        // A file whose date is unknown goes last either way round.
+        let mixed = vec![file("z", None), file("y", Some(1))];
+        for descending in [false, true] {
+            let sort = Sort {
+                key: SortKey::Modified,
+                descending,
+            };
+            assert_eq!(names(&sorted(mixed.clone(), sort)), ["y", "z"]);
+        }
+    }
+
+    #[test]
+    fn a_header_click_flips_only_its_own_column() {
+        let default = Sort::default();
+        assert_eq!(default, Sort::by(SortKey::Modified));
+        assert!(default.descending, "dates start newest first");
+        let flipped = default.clicked(SortKey::Modified);
+        assert_eq!(flipped.key, SortKey::Modified);
+        assert!(!flipped.descending, "the same column flips");
+        let switched = flipped.clicked(SortKey::Name);
+        assert_eq!(
+            switched,
+            Sort::by(SortKey::Name),
+            "another column starts usual"
+        );
+        assert!(!switched.descending, "names start A to Z");
+        assert_eq!(SortKey::parse("created"), Some(SortKey::Created));
+        assert_eq!(SortKey::parse("nope"), None);
+    }
+
+    #[test]
+    fn filtering_matches_the_path_and_leaves_out_open_files() {
+        let files = vec![
+            Shown::new("/a/one.spool", None),
+            Shown::new("/b/two.spool", None),
+        ];
+        let one = filter(files.clone(), "one", &[]);
+        assert_eq!(names(&one), ["one"]);
+        assert_eq!(
+            filter(files.clone(), "", &["/b/two.spool".to_owned()]).len(),
+            2,
+            "an empty query shows everything, open or not"
+        );
+        assert!(
+            filter(files, "two", &["/b/two.spool".to_owned()]).is_empty(),
+            "an open file is left out of a search"
+        );
+    }
+
+    #[test]
+    fn the_model_shows_at_most_twelve_until_searching() {
+        let files = (0..20)
+            .map(|i| Shown::new(&format!("/p/project{i}.spool"), None))
+            .collect();
+        let model = RecentsModel {
+            files,
+            ..RecentsModel::default()
+        };
+        assert_eq!(model.visible().len(), SHOWN);
+        assert!(!model.search_empty(), "no query is not an empty search");
+        let searching = RecentsModel {
+            query: "project".to_owned(),
+            ..model.clone()
+        };
+        assert_eq!(searching.visible().len(), 20, "a search looks at them all");
+        let nothing = RecentsModel {
+            query: "zzz".to_owned(),
+            ..model
+        };
+        assert!(nothing.search_empty(), "nothing matched");
+        assert!(nothing.visible().is_empty());
+    }
+
+    #[test]
+    fn a_row_knows_its_detail_and_its_name() {
+        let now = 1_000_000;
+        assert_eq!(
+            Shown::new("/p/thing.spool", None).name,
+            "thing",
+            "named without its extension"
+        );
+        let missing = Shown::new(
+            "/p/gone.spool",
+            Some(Stat {
+                exists: false,
+                modified: Some(now - 60),
+                created: None,
+            }),
+        );
+        assert_eq!(missing.detail(now), "File not found");
+        let edited = file("edited", Some(now - 60));
+        assert_eq!(edited.detail(now), "Edited 1 minute ago");
+        assert_eq!(file("unknown", None).detail(now), "", "nothing known yet");
+    }
+}
