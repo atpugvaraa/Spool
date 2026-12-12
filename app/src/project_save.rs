@@ -755,20 +755,31 @@ impl SavePlan {
         // it names is gone from the document — that is what removing one means.
         // Asking the structure first would report every delete as an unknown node.
         if let SourceEdit::Remove { file, .. } = edit {
-            let Ok(Some(index)) = files.index(file) else {
-                return;
+            // A removal the source cannot describe is REPORTED, not dropped:
+            // the node is already gone from the document, so returning
+            // silently loses the deletion with nothing said. The range is
+            // taken out of the borrow of `files` first, because reporting
+            // needs `self` mutably.
+            let planned = match files.index(file) {
+                Ok(Some(index)) => match index.find(node_id) {
+                    Some(binding) => Ok(binding.element_range.clone()),
+                    None => Err(format!("no element in {file} carries this node's identity")),
+                },
+                Ok(None) => Err(format!("{file} is not part of this project's source")),
+                Err(reason) => Err(reason),
             };
-            let Some(binding) = index.find(node_id) else {
-                return;
-            };
-            let range = binding.element_range.clone();
-            self.removes
-                .entry(file.clone())
-                .or_default()
-                .push(PlannedRemoval {
-                    range,
-                    node: node_id.clone(),
-                });
+            match planned {
+                Ok(range) => {
+                    self.removes
+                        .entry(file.clone())
+                        .or_default()
+                        .push(PlannedRemoval {
+                            range,
+                            node: node_id.clone(),
+                        });
+                }
+                Err(reason) => self.report(node_id, kind, reason),
+            }
             return;
         }
         let Some(node) = document.structure.nodes.iter().find(|n| &n.id == node_id) else {
