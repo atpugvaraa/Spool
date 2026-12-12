@@ -93,7 +93,6 @@ use crate::engine::panel_prototyping::{
 use crate::engine::panel_styles::{
     self as panel_styles, StylesAction, StylesHost, StylesModel, StylesPanelState,
 };
-use crate::engine::panel_vector as panel_vector;
 use crate::engine::panel_typography::{
     self as panel_typography, TypographyAction, TypographyHost, TypographyModel,
     TypographyPanelState,
@@ -101,6 +100,8 @@ use crate::engine::panel_typography::{
 use crate::engine::panel_variables::{
     self as panel_variables, VariablesAction, VariablesHost, VariablesModel, VariablesPanelState,
 };
+use crate::engine::panel_vector;
+use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::theme;
 
 /// The word for a property the selected objects disagree about.
@@ -525,15 +526,14 @@ impl NumberWords {
 ///
 /// A buffer, not a second copy of the property: the value becomes real only when
 /// Enter hands it to the engine as one semantic operation, exactly as a layer
-/// rename does. `select_all` is the whole of the convention and it is the
-/// convention every product in the corpus uses — the value the user sees
+/// rename does. The buffer and its selection are [`TextDraft`]'s grammar, the
+/// one convention every product in the corpus uses: the value the user sees
 /// arrives selected, so the first keystroke replaces it rather than appending
 /// to it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NumberEdit {
     pub focus: Focus,
-    buffer: String,
-    select_all: bool,
+    draft: TextDraft,
 }
 
 /// What a keystroke did to an open number field.
@@ -552,13 +552,12 @@ impl NumberEdit {
     pub fn editing(focus: Focus, current: String) -> Self {
         Self {
             focus,
-            buffer: current,
-            select_all: true,
+            draft: TextDraft::new(current, true),
         }
     }
 
     pub fn buffer(&self) -> &str {
-        &self.buffer
+        self.draft.text()
     }
 
     /// Apply one keystroke to the open field.
@@ -566,43 +565,16 @@ impl NumberEdit {
     /// The whole grammar in one pure function, because it is a grammar: Enter
     /// commits, Escape abandons without touching the document, the first
     /// printable key replaces the selected text, and a modifier combination is
-    /// an editor shortcut rather than a character.
+    /// an editor shortcut rather than a character. The field draws no caret, so
+    /// the keys that would move one are swallowed rather than applied.
     pub fn apply_key(&mut self, key: &str) -> EditEffect {
-        match key {
-            "enter" | "return" => {
-                let buffer = std::mem::take(&mut self.buffer);
-                self.select_all = false;
-                EditEffect::Commit(buffer)
-            }
-            "escape" => {
-                self.close();
+        match self.draft.handle_field_key(key) {
+            KeyOutcome::Commit => EditEffect::Commit(self.draft.take()),
+            KeyOutcome::Cancel => {
+                self.draft.cancel();
                 EditEffect::Abandon
             }
-            "backspace" => {
-                // With the text selected, Backspace deletes the selection — the
-                // same rule typing follows. Treating it as "delete one
-                // character" would leave the user staring at the rest of the old
-                // number after the key they expected to clear it.
-                if self.select_all {
-                    self.buffer.clear();
-                    self.select_all = false;
-                } else {
-                    self.buffer.pop();
-                }
-                EditEffect::Continue
-            }
-            // Arrows are a nudge, not a character. The caller reads the arrow
-            // itself so the step it uses is the one the editor's ladder chose.
-            "up" | "down" | "left" | "right" => EditEffect::Continue,
-            other if other.chars().count() == 1 => {
-                if self.select_all {
-                    self.buffer.clear();
-                    self.select_all = false;
-                }
-                self.buffer.push_str(other);
-                EditEffect::Continue
-            }
-            _ => EditEffect::Continue,
+            KeyOutcome::Consumed | KeyOutcome::Ignored => EditEffect::Continue,
         }
     }
 
@@ -612,20 +584,15 @@ impl NumberEdit {
     /// typing `-` or `1.` must not silently drop the digits the user entered,
     /// so a buffer that does not parse simply keeps the key.
     pub fn nudge(&mut self, delta: f32) -> bool {
-        let Ok(current) = self.buffer.trim().parse::<f32>() else {
+        let Ok(current) = self.draft.text().trim().parse::<f32>() else {
             return false;
         };
         // The buffer already holds what the user reads, so the step is added in
         // those units and no scale conversion happens here.
         let spec = self.focus.property.spec();
-        self.buffer = bare_number(spec.clamp_display(current + delta), spec);
-        self.select_all = false;
+        self.draft
+            .set_text(bare_number(spec.clamp_display(current + delta), spec));
         true
-    }
-
-    fn close(&mut self) {
-        self.buffer.clear();
-        self.select_all = false;
     }
 }
 
@@ -1389,37 +1356,21 @@ impl RenameSession {
     }
 
     /// Apply one keystroke to the open rename.
+    ///
+    /// The buffer and the selection are [`TextDraft`]'s grammar; Enter and
+    /// Escape keep the rename's own meaning.
     fn apply_key(&mut self, key: &str) -> RenameEffect {
-        match key {
-            "enter" | "return" => {
+        match TextDraft::edit(&mut self.buffer, &mut self.select_all, key) {
+            KeyOutcome::Commit => {
                 let name = self.buffer.clone();
                 self.close();
                 RenameEffect::Commit(name)
             }
-            "escape" => {
+            KeyOutcome::Cancel => {
                 self.close();
                 RenameEffect::Abandon
             }
-            "backspace" => {
-                if self.select_all {
-                    self.buffer.clear();
-                    self.select_all = false;
-                } else {
-                    self.buffer.pop();
-                }
-                RenameEffect::Continue
-            }
-            // A modifier combination is an editor shortcut, not a character. It
-            // is swallowed so it cannot leak into the name.
-            other if other.chars().count() == 1 => {
-                if self.select_all {
-                    self.buffer.clear();
-                    self.select_all = false;
-                }
-                self.buffer.push_str(other);
-                RenameEffect::Continue
-            }
-            _ => RenameEffect::Continue,
+            KeyOutcome::Consumed | KeyOutcome::Ignored => RenameEffect::Continue,
         }
     }
 
