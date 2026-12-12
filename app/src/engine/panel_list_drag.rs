@@ -700,11 +700,11 @@ mod tests {
     fn flags_follow_their_rows_when_one_moves() {
         let mut flags = BTreeMap::from([(0, "open"), (2, "draft")]);
         move_flags(&mut flags, 0, 2);
-        assert_eq!(flags, BTreeMap::from([(1, "open"), (2, "draft")]));
+        assert_eq!(flags, BTreeMap::from([(1, "draft"), (2, "open")]));
 
         // A move the other way puts them back.
         move_flags(&mut flags, 2, 0);
-        assert_eq!(flags, BTreeMap::from([(0, "draft"), (1, "open")]));
+        assert_eq!(flags, BTreeMap::from([(0, "open"), (2, "draft")]));
     }
 
     #[test]
