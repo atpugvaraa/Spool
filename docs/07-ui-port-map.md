@@ -59,7 +59,7 @@ Reference: `canvas.rs` + `canvas/*`.
 | reflow | `canvas/reflow.rs` | | ⬜ |
 | render / render worker | `canvas/render*.rs` | `canvas_render.rs` | 🔧 audit |
 | rulers | `canvas/rulers.rs` | `canvas.rs::paint_rulers` | ✅ |
-| selection spacing | `canvas/selection_spacing.rs` | `canvas/selection_spacing.rs` | 🟡 model + hit geometry + 6 tests `3910a6c`; drawing layer not yet written |
+| selection spacing | `canvas/selection_spacing.rs` | `canvas/selection_spacing.rs` | ✅ model `3910a6c`, layer `0b31e15`/`47bf0ea` (9 tests), mounted `d2c2d59`; gap drag not ported |
 | stamp wheel | `canvas/stamp_wheel.rs` | | ⬜ |
 | variant add | `canvas/variant_add.rs` | | ⬜ |
 | widget bar | `canvas/widget_bar.rs` | | ⬜ |
