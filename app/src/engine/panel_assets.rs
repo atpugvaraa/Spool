@@ -83,9 +83,9 @@
 //!
 //! A property of a *selection* is one of three things: a value every selected
 //! layer agrees on, agreement that nobody set it, or the absence of
-//! agreement. [`AssetValue`] is that fold, and the fold is per property: the
-//! image and the scale mode are two properties, and layers that disagree
-//! about the image may still agree about how it fills.
+//! agreement. [`Fold`] is that fold, and the fold is per property: the image
+//! and the scale mode are two properties, and layers that disagree about the
+//! image may still agree about how it fills.
 //!
 //! # Commands, not mutations
 //!
@@ -105,6 +105,7 @@ use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Div, SharedString};
 use serde_json::{json, Value};
 
 use crate::inspector::draft::{KeyOutcome, TextDraft};
+use crate::inspector::fold::Fold;
 use crate::theme;
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -158,90 +159,6 @@ pub const SOURCE_NOTE: &str =
     "Spool's source cannot carry an image yet: the CSS reader compiles background-color and \
      nothing else, and lamine.yaml has no image field. An image applied or placed here stays \
      in the editor's document.";
-
-// ═══════════════════════════════════════════════════════════════════════════
-// The three states
-// ═══════════════════════════════════════════════════════════════════════════
-
-/// One property's state across a selection.
-///
-/// Three states, never two: a value every selected layer agrees on, agreement
-/// that nobody set it, and the absence of agreement. The Inspector's other
-/// properties have the same three, and the same words, so "Mixed" means one
-/// thing in the panel.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum AssetValue<T> {
-    /// Every selected layer has this value, and they agree on it.
-    Set(T),
-    /// No selected layer has this value.
-    #[default]
-    Unset,
-    /// The selected layers disagree.
-    Mixed,
-}
-
-impl<T: PartialEq> AssetValue<T> {
-    /// Fold a selection's readings into the one state that is honest for all
-    /// of them.
-    ///
-    /// A reading of `None` means "this property is not set on that layer",
-    /// which is an answer rather than missing data — so the fold is over
-    /// `Option<T>` and never has to invent a default.
-    pub fn across(readings: impl IntoIterator<Item = Option<T>>) -> Self {
-        let mut readings = readings.into_iter();
-        // An empty selection has no reading at all. `Unset` is the honest
-        // answer: nothing is set, and nothing claims to be.
-        let Some(first) = readings.next() else {
-            return Self::Unset;
-        };
-        readings.fold(Self::from(first), |state, next| {
-            let next = Self::from(next);
-            match (state, next) {
-                // A disagreement can only ever widen. Once two layers differ,
-                // no later agreement can make the selection uniform again.
-                (Self::Mixed, _) | (_, Self::Mixed) => Self::Mixed,
-                (state, next) if state == next => state,
-                _ => Self::Mixed,
-            }
-        })
-    }
-
-    fn from(reading: Option<T>) -> Self {
-        match reading {
-            Some(value) => Self::Set(value),
-            None => Self::Unset,
-        }
-    }
-
-    /// The value, when the selection agrees on one.
-    pub fn value(&self) -> Option<&T> {
-        match self {
-            Self::Set(value) => Some(value),
-            _ => None,
-        }
-    }
-
-    /// Whether the selection disagrees about this property.
-    pub fn is_mixed(&self) -> bool {
-        matches!(self, Self::Mixed)
-    }
-
-    /// Whether no selected layer has this property set.
-    pub fn is_unset(&self) -> bool {
-        matches!(self, Self::Unset)
-    }
-
-    /// The word the panel shows for a state that is not a value.
-    ///
-    /// Empty for a value: the value says its own name.
-    pub fn word(&self) -> &'static str {
-        match self {
-            Self::Set(_) => "",
-            Self::Unset => NOT_SET,
-            Self::Mixed => MIXED,
-        }
-    }
-}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // The model
@@ -339,12 +256,12 @@ pub struct AssetsModel {
     /// The engine files them by content hash, so this is in hash order.
     pub images: Vec<AssetEntry>,
     /// The image the selection paints, across the selection.
-    pub fill: AssetValue<String>,
+    pub fill: Fold<String>,
     /// How that image fills its box, across the selection.
     ///
     /// A property of its own: layers that disagree about the image may still
     /// agree about the scale.
-    pub mode: AssetValue<ImageScaleMode>,
+    pub mode: Fold<ImageScaleMode>,
 }
 
 impl AssetsModel {
@@ -357,12 +274,12 @@ impl AssetsModel {
         let readings: Vec<Option<(String, ImageScaleMode)>> =
             nodes.iter().map(|node| image_fill(node)).collect();
         // The fold is per property: the image and the scale are two.
-        let fill = AssetValue::across(
+        let fill = Fold::from_iter(
             readings
                 .iter()
                 .map(|reading| reading.as_ref().map(|(hash, _)| hash.clone())),
         );
-        let mode = AssetValue::across(
+        let mode = Fold::from_iter(
             readings
                 .iter()
                 .map(|reading| reading.as_ref().map(|(_, mode)| *mode)),
@@ -416,7 +333,7 @@ impl AssetsModel {
     /// The mode the selection already uses, when it agrees on one, and the
     /// engine's own default otherwise.
     pub fn default_mode(&self) -> ImageScaleMode {
-        self.mode.value().copied().unwrap_or_default()
+        self.mode.value().unwrap_or_default()
     }
 }
 
@@ -753,7 +670,7 @@ pub fn assets_section<T: AssetsHost>(
 /// The row that says which image the selection paints.
 fn fill_row<T: AssetsHost>(model: &AssetsModel, cx: &mut Context<T>) -> AnyElement {
     let (shown, has_image) = match &model.fill {
-        AssetValue::Set(hash) => {
+        Fold::One(hash) => {
             let short = model
                 .images
                 .iter()
@@ -762,8 +679,7 @@ fn fill_row<T: AssetsHost>(model: &AssetsModel, cx: &mut Context<T>) -> AnyEleme
                 .unwrap_or_else(|| hash.chars().take(8).collect());
             (short, true)
         }
-        AssetValue::Unset => (NOT_SET.to_owned(), false),
-        AssetValue::Mixed => (MIXED.to_owned(), false),
+        state => (state.word().unwrap_or("").to_owned(), false),
     };
     let value_selector = format!("assets-fill-value-{shown}");
     let mut row = div()
@@ -818,9 +734,8 @@ fn fill_row<T: AssetsHost>(model: &AssetsModel, cx: &mut Context<T>) -> AnyEleme
 /// The row that says how the image fills, and the way to choose.
 fn scale_row<T: AssetsHost>(model: &AssetsModel, cx: &mut Context<T>) -> AnyElement {
     let shown = match &model.mode {
-        AssetValue::Set(mode) => mode_label(*mode).to_owned(),
-        AssetValue::Unset => NOT_SET.to_owned(),
-        AssetValue::Mixed => MIXED.to_owned(),
+        Fold::One(mode) => mode_label(*mode).to_owned(),
+        state => state.word().unwrap_or("").to_owned(),
     };
     let value_selector = format!("assets-scale-value-{shown}");
     let mut column = div().flex().flex_col().gap_1();
@@ -849,14 +764,14 @@ fn scale_row<T: AssetsHost>(model: &AssetsModel, cx: &mut Context<T>) -> AnyElem
     // The scale is part of the fill, and a fill names one image: it can only
     // be chosen when every selected layer paints the same one.
     let image = match &model.fill {
-        AssetValue::Set(hash) => Some(hash.clone()),
+        Fold::One(hash) => Some(hash.clone()),
         _ => None,
     };
     let mut modes = div().flex().items_center().gap_1();
     let has_image = image.is_some();
     if let Some(image) = image {
         for mode in MODES {
-            let current = model.mode.value() == Some(&mode);
+            let current = model.mode.value() == Some(mode);
             let ids = model.ids.clone();
             let name = image.clone();
             let chip = div()
@@ -1239,12 +1154,12 @@ mod tests {
         let model = AssetsModel::read(&doc, &[id]);
         assert_eq!(
             model.fill,
-            AssetValue::Set(HASH.to_owned()),
+            Fold::One(HASH.to_owned()),
             "the layer paints that image"
         );
         assert_eq!(
             model.mode,
-            AssetValue::Set(ImageScaleMode::Fit),
+            Fold::One(ImageScaleMode::Fit),
             "and fills its box that way"
         );
     }
@@ -1253,9 +1168,9 @@ mod tests {
     fn a_layer_with_no_image_is_not_set() {
         let (doc, id) = document_with();
         let model = AssetsModel::read(&doc, &[id]);
-        assert_eq!(model.fill, AssetValue::Unset);
-        assert_eq!(model.mode, AssetValue::Unset);
-        assert_eq!(model.fill.word(), NOT_SET);
+        assert_eq!(model.fill, Fold::Unset);
+        assert_eq!(model.mode, Fold::Unset);
+        assert_eq!(model.fill.word(), Some(NOT_SET));
     }
 
     #[test]
@@ -1275,17 +1190,17 @@ mod tests {
         paint_with(&mut doc, first, HASH, ImageScaleMode::Fit);
 
         let model = AssetsModel::read(&doc, &[first, second]);
-        assert_eq!(model.fill, AssetValue::Mixed);
-        assert_eq!(model.mode, AssetValue::Mixed);
-        assert_eq!(model.fill.word(), MIXED);
+        assert_eq!(model.fill, Fold::Mixed);
+        assert_eq!(model.mode, Fold::Mixed);
+        assert_eq!(model.fill.word(), Some(MIXED));
 
         // The same image on both, with different scales: the image agrees and
         // the scale does not. The fold is per property.
         paint_with(&mut doc, second, HASH, ImageScaleMode::Crop);
         let model = AssetsModel::read(&doc, &[first, second]);
-        assert_eq!(model.fill, AssetValue::Set(HASH.to_owned()));
-        assert_eq!(model.mode, AssetValue::Mixed);
-        assert_eq!(model.mode.word(), MIXED);
+        assert_eq!(model.fill, Fold::One(HASH.to_owned()));
+        assert_eq!(model.mode, Fold::Mixed);
+        assert_eq!(model.mode.word(), Some(MIXED));
     }
 
     #[test]
