@@ -2901,7 +2901,10 @@ impl LayersPanel {
                     .absolute()
                     .left(px(0.0))
                     .right(px(0.0))
-                    .top(px(poffset - pband.start as f32 * ROW))
+                    // Row k sits k rows below the top of the content, less the
+                    // scroll. Without the `k` term every page row was drawn at
+                    // the same y, so only the last one was visible.
+                    .top(px(poffset + (k as f32 - pband.start as f32) * ROW))
                     .h(px(ROW))
                     .flex()
                     .items_center()
