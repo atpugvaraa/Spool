@@ -859,3 +859,348 @@ fn colour_of(value: &Value) -> Option<u32> {
 // Tests
 // ═══════════════════════════════════════════════════════════════════════════
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use gpui::{Entity, Render, VisualTestContext, point, size};
+
+    // ── The engine's own fixtures ────────────────────────────────────────────
+
+    fn ex(session: &mut Session, command: &str, params: Value) -> Value {
+        session
+            .execute(command, &params)
+            .unwrap_or_else(|e| panic!("{command} {params}: {e}"))
+    }
+
+    fn rect(session: &mut Session, props: Value) -> NodeId {
+        NodeId(
+            ex(
+                session,
+                "shape.rectangle",
+                json!({"x": 0, "y": 0, "width": 10, "height": 10, "props": props}),
+            )["id"]
+                .as_u64()
+                .expect("an id"),
+        )
+    }
+
+    fn collection(session: &mut Session) {
+        let _ = ex(session, "variable.createCollection", json!({"name": "T"}));
+    }
+
+    fn row_of(node: u64, property: &str, matches: Value) -> Row {
+        Row::of(&json!({
+            "node": node,
+            "name": "Box",
+            "property": property,
+            "value": "#FF0000",
+            "matches": matches,
+        }))
+        .expect("a row")
+    }
+
+    // ── The model ────────────────────────────────────────────────────────────
+
+    #[test]
+    fn a_row_reads_a_suggestion_and_defaults_to_the_nearest_match() {
+        let value = json!({
+            "node": 7,
+            "name": "Box",
+            "property": "fills/0/color",
+            "value": "#FF0000",
+            "matches": [
+                {"type": "variable", "id": "VariableID:1", "name": "red"},
+                {"type": "variable", "id": "VariableID:2", "name": "near red", "exact": false, "value": "#FC0000"},
+            ],
+        });
+        let mut row = Row::of(&value).expect("a row");
+        assert_eq!(row.node, NodeId(7));
+        assert_eq!(row.name, "Box");
+        assert_eq!(row.property, "fills/0/color");
+        assert_eq!(row.value, json!("#FF0000"));
+        assert_eq!(row.matches.len(), 2);
+        assert_eq!(row.picked, 0, "the nearest match is picked first");
+        assert_eq!(row.picked_match().expect("a match")["name"], json!("red"));
+        row.picked = 1;
+        assert_eq!(
+            row.picked_match().expect("a match")["name"],
+            json!("near red")
+        );
+        assert!(
+            Row::of(&json!({"node": 1, "matches": []})).is_none(),
+            "a suggestion without matches is not a row"
+        );
+    }
+
+    #[test]
+    fn a_picked_match_is_kept_by_its_library_not_only_its_id() {
+        let m = |library: &str| json!({"type": "variable", "id": "VariableID:1", "name": "red", "library": library});
+        let row = |picked| Row {
+            node: NodeId(7),
+            name: "Box".into(),
+            property: "fills/0/color".into(),
+            value: json!("#FF0000"),
+            matches: vec![m("a"), m("b")],
+            picked,
+        };
+        let before = [row(1)];
+        let mut after = [row(0)];
+        keep_picks(&before, &mut after);
+        assert_eq!(
+            after[0].picked, 1,
+            "library b's variable stays picked, not a's of the same id"
+        );
+    }
+
+    // ── The commands ────────────────────────────────────────────────────────
+
+    #[test]
+    fn a_variable_step_binds_the_picked_match_to_the_property() {
+        let row = row_of(
+            7,
+            "cornerRadius",
+            json!([{"type": "variable", "id": "VariableID:1", "name": "space"}]),
+        );
+        let step = row.step();
+        assert_eq!(step["command"], json!("variable.bind"));
+        assert_eq!(step["params"]["ids"], json!([7]));
+        assert_eq!(step["params"]["field"], json!("cornerRadius"));
+        assert_eq!(step["params"]["variable"], json!("VariableID:1"));
+        assert!(
+            step["params"].get("library").is_none(),
+            "a file's variable names no library"
+        );
+    }
+
+    #[test]
+    fn a_style_step_targets_the_list_the_colour_is_in() {
+        let style = || json!({"type": "style", "id": "StyleID:1", "name": "Brand"});
+        let fill = row_of(7, "fills/0/color", json!([style()]));
+        assert_eq!(fill.step()["command"], json!("style.apply"));
+        assert_eq!(fill.step()["params"]["target"], json!("fill"));
+        let stroke = row_of(7, "strokes/0/color", json!([style()]));
+        assert_eq!(stroke.step()["params"]["target"], json!("stroke"));
+        let text = row_of(7, "textStyle", json!([style()]));
+        assert_eq!(text.step()["command"], json!("style.apply"));
+        assert!(
+            text.step()["params"].get("target").is_none(),
+            "a text style needs no target"
+        );
+    }
+
+    #[test]
+    fn a_library_match_names_its_library_in_the_step() {
+        let row = row_of(
+            7,
+            "cornerRadius",
+            json!([{"type": "variable", "id": "VariableID:1", "name": "space", "library": "lib-1"}]),
+        );
+        let step = row.step();
+        assert_eq!(step["command"], json!("library.bindVariable"));
+        assert_eq!(step["params"]["library"], json!("lib-1"));
+    }
+
+    #[test]
+    fn apply_to_all_leaves_the_text_style_that_would_drop_a_bound_variable() {
+        let style = || json!([{"type": "style", "id": "StyleID:1", "name": "Body"}]);
+        let size = || json!([{"type": "variable", "id": "VariableID:1", "name": "size"}]);
+        let text_style = row_of(7, "textStyle", style());
+        let font_size = row_of(7, "fontSize", size());
+        let other_style = row_of(8, "textStyle", style());
+        assert!(
+            left_by_apply_all(&[text_style.clone(), font_size.clone()], &text_style),
+            "the style would drop the font size's binding"
+        );
+        assert!(
+            !left_by_apply_all(&[text_style.clone()], &text_style),
+            "no variable row for the style to drop"
+        );
+        assert!(
+            !left_by_apply_all(&[other_style.clone(), font_size], &other_style),
+            "another layer's font size does not count"
+        );
+    }
+
+    // ── The list ────────────────────────────────────────────────────────────
+
+    #[test]
+    fn the_list_follows_the_engine_and_a_bound_layer_leaves_it() {
+        let mut session = Session::new();
+        collection(&mut session);
+        let _ = ex(
+            &mut session,
+            "variable.create",
+            json!({"collection": "T", "name": "space", "type": "number", "value": 16}),
+        );
+        let a = rect(&mut session, json!({"cornerRadius": 16}));
+        let mut shown = Shown::open();
+        assert_eq!(list_when_changed(&mut session, &mut shown), Listing::Listed);
+        assert_eq!(shown.rows.len(), 1, "a radius the variable can stand for");
+        assert_eq!(shown.rows[0].node, a);
+        assert_eq!(shown.rows[0].property, "cornerRadius");
+
+        // Bind the row the way the dialog's Apply does; the list follows the file.
+        let step = shown.rows[0].step();
+        let _ = ex(&mut session, "variable.bind", step["params"].clone());
+        assert_eq!(list_when_changed(&mut session, &mut shown), Listing::Listed);
+        assert!(shown.rows.is_empty(), "a bound layer leaves the list");
+
+        session.undo().expect("an undo step");
+        assert_eq!(list_when_changed(&mut session, &mut shown), Listing::Listed);
+        assert_eq!(shown.rows.len(), 1, "listed again after undo");
+    }
+
+    #[test]
+    fn a_drag_waits_for_the_list_and_a_cancelled_edit_lets_it_apply_again() {
+        let mut session = Session::new();
+        collection(&mut session);
+        let _ = ex(
+            &mut session,
+            "variable.create",
+            json!({"collection": "T", "name": "space", "type": "number", "value": 16}),
+        );
+        let a = rect(&mut session, json!({"cornerRadius": 16}));
+        let mut shown = Shown::open();
+        assert_eq!(list_when_changed(&mut session, &mut shown), Listing::Listed);
+        assert_eq!(shown.rows.len(), 1);
+
+        session.begin_interaction("Edit").expect("an interaction");
+        let _ = ex(
+            &mut session,
+            "node.set",
+            json!({"id": a, "props": {"name": "Moved"}}),
+        );
+        assert_eq!(
+            list_when_changed(&mut session, &mut shown),
+            Listing::Waiting
+        );
+        assert!(shown.stale, "the list waits for the edit");
+
+        session.cancel_interaction().expect("a cancel");
+        assert_eq!(list_when_changed(&mut session, &mut shown), Listing::Listed);
+        assert!(
+            !shown.stale,
+            "back at the listed version, the rows hold again"
+        );
+        assert_eq!(shown.rows.len(), 1);
+    }
+
+    // ── The dialog, in a real window ────────────────────────────────────────
+
+    /// A surface for the dialog to live on: it draws it and remembers what it
+    /// was asked to do.
+    struct Host {
+        state: CheckDesignsHandle,
+        session: Rc<RefCell<Session>>,
+        closed: Rc<RefCell<bool>>,
+        toasts: Rc<RefCell<Vec<String>>>,
+        revealed: Rc<RefCell<Vec<NodeId>>>,
+    }
+
+    impl CheckDesignsHost for Host {
+        fn close_check_designs(&mut self, cx: &mut Context<Self>) {
+            *self.closed.borrow_mut() = true;
+            cx.notify();
+        }
+
+        fn toast_check_designs(&mut self, message: &str, cx: &mut Context<Self>) {
+            self.toasts.borrow_mut().push(message.to_owned());
+            cx.notify();
+        }
+
+        fn reveal_layer(&mut self, layer: NodeId, cx: &mut Context<Self>) {
+            self.revealed.borrow_mut().push(layer);
+            cx.notify();
+        }
+    }
+
+    impl Render for Host {
+        fn render(
+            &mut self,
+            _window: &mut gpui::Window,
+            cx: &mut Context<Self>,
+        ) -> impl IntoElement {
+            check_designs_dialog(&self.state, &self.session, cx)
+        }
+    }
+
+    /// Open a window with the dialog in it.
+    fn open(
+        cx: &mut gpui::TestAppContext,
+        session: Rc<RefCell<Session>>,
+    ) -> (Entity<Host>, &mut VisualTestContext) {
+        let state: CheckDesignsHandle = Rc::new(RefCell::new(Shown::open()));
+        cx.add_window_view(|_, _| Host {
+            state,
+            session,
+            closed: Rc::new(RefCell::new(false)),
+            toasts: Rc::new(RefCell::new(Vec::new())),
+            revealed: Rc::new(RefCell::new(Vec::new())),
+        })
+    }
+
+    /// Draw the dialog in the window and settle.
+    fn draw(root: &Entity<Host>, window: &mut VisualTestContext) {
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(900.0), px(800.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+    }
+
+    /// The bounds of an element the dialog draws.
+    fn bounds(
+        window: &mut VisualTestContext,
+        selector: &'static str,
+    ) -> gpui::Bounds<gpui::Pixels> {
+        window
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("the dialog draws {selector}"))
+    }
+
+    #[gpui::test]
+    fn the_dialog_draws_a_row_and_applies_it(cx: &mut gpui::TestAppContext) {
+        let mut session = Session::new();
+        collection(&mut session);
+        let _ = ex(
+            &mut session,
+            "variable.create",
+            json!({"collection": "T", "name": "space", "type": "number", "value": 16}),
+        );
+        let a = rect(&mut session, json!({"cornerRadius": 16}));
+        let session = Rc::new(RefCell::new(session));
+        let probe = Rc::clone(&session);
+        let (root, window) = open(cx, session);
+        draw(&root, window);
+        let _ = bounds(window, "check-designs");
+        let _ = bounds(window, "check-designs-row-0");
+        let apply = bounds(window, "check-designs-apply-0");
+        window.simulate_click(apply.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let bound = probe
+            .borrow()
+            .doc()
+            .expect("the document")
+            .node(a)
+            .expect("the layer")
+            .bound
+            .contains_key("cornerRadius");
+        assert!(bound, "Apply bound the radius to the variable");
+    }
+
+    #[gpui::test]
+    fn an_empty_list_says_nothing_was_found(cx: &mut gpui::TestAppContext) {
+        let mut session = Session::new();
+        let _ = rect(&mut session, json!({"cornerRadius": 16}));
+        let session = Rc::new(RefCell::new(session));
+        let (root, window) = open(cx, session);
+        draw(&root, window);
+        let _ = bounds(window, "check-designs-empty");
+        assert!(
+            window.debug_bounds("check-designs-row-0").is_none(),
+            "nothing to list"
+        );
+    }
+}
