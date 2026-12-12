@@ -40,10 +40,13 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use figcraft_engine::Session;
 use figcraft_engine::fonts::{self, Download, FontMatch, Missing, UsedFont};
-use gpui::{Context, FocusHandle};
+use figcraft_engine::Session;
+use gpui::prelude::*;
+use gpui::{div, px, rgb, AnyElement, Context, Div, FocusHandle, SharedString, Stateful};
 use serde_json::{json, Value};
+
+use crate::theme;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // The words
@@ -292,10 +295,7 @@ pub fn replace_font(
 
 /// Download missing family `family` from the font store (`font.download`, on a
 /// thread of its own).
-pub fn download_font(
-    session: &mut Session,
-    family: &str,
-) -> std::result::Result<Value, String> {
+pub fn download_font(session: &mut Session, family: &str) -> std::result::Result<Value, String> {
     session
         .execute("font.download", &download_params(family))
         .map_err(|error| error.to_string())
@@ -330,6 +330,11 @@ pub struct MissingFontsState {
     /// Families picked from Replace before, newest first: the menu lists them
     /// first. Not persisted across runs.
     pub recent: Vec<String>,
+    /// The installed family picked in the open Replace menu, before Replace.
+    pub picked: Option<String>,
+    /// Families dismissed with Ignore: not listed again until the dialog
+    /// reopens.
+    pub ignored: Vec<String>,
     /// The keyboard focus of the Replace menu's search field, made once.
     search_focus: Option<FocusHandle>,
 }
@@ -358,6 +363,8 @@ impl MissingFontsState {
         self.consent = None;
         self.replacing = None;
         self.search.clear();
+        self.picked = None;
+        self.ignored.clear();
     }
 
     /// Whether the dialog is open.
@@ -400,4 +407,618 @@ pub trait MissingFontsHost: Sized + 'static {
     fn close_missing_fonts(&mut self, cx: &mut Context<Self>);
     /// Show a short message over the canvas.
     fn toast_missing_fonts(&mut self, message: &str, cx: &mut Context<Self>);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// The dialog
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// The installed families the Replace menu offers for `search`.
+///
+/// figcraft's rule: the menu offers installed fonts only, and families picked
+/// before come first. A family that is missing in this document is never
+/// offered, however the two spell it.
+pub fn replacement_candidates(
+    installed: &[String],
+    missing: &[Missing],
+    recent: &[String],
+    search: &str,
+) -> Vec<String> {
+    let search = search.trim().to_lowercase();
+    let usable = |family: &str| {
+        family.to_lowercase().contains(&search)
+            && !missing
+                .iter()
+                .any(|m| m.family.eq_ignore_ascii_case(family))
+    };
+    let mut out: Vec<String> = Vec::new();
+    for family in recent {
+        if let Some(name) = installed.iter().find(|i| i.eq_ignore_ascii_case(family)) {
+            if usable(name) && !out.iter().any(|o| o.eq_ignore_ascii_case(name)) {
+                out.push(name.clone());
+            }
+        }
+    }
+    for family in installed {
+        if usable(family) && !out.iter().any(|o| o.eq_ignore_ascii_case(family)) {
+            out.push(family.clone());
+        }
+    }
+    out
+}
+
+/// One line of small text.
+fn line(text: impl Into<String>, color: u32) -> Div {
+    div().text_xs().text_color(rgb(color)).child(text.into())
+}
+
+/// One small text button: quiet until hovered.
+fn button<T: MissingFontsHost>(
+    id: SharedString,
+    label: &str,
+    on_click: impl Fn(&mut T, &mut Context<T>) + 'static,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let debug = id.clone();
+    div()
+        .id(id)
+        .debug_selector(move || debug.to_string())
+        .h(px(22.0))
+        .px(px(8.0))
+        .rounded_md()
+        .flex()
+        .items_center()
+        .text_xs()
+        .text_color(rgb(theme::TEXT))
+        .bg(rgb(theme::SURFACE_RAISED))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .child(label.to_owned())
+        .on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)))
+}
+
+/// The Replace menu's search field: what is typed, or its hint, and the keys
+/// it takes.
+fn search_field<T: MissingFontsHost>(
+    focus: Option<&FocusHandle>,
+    text: &str,
+    on_key: impl Fn(&mut T, &str, Option<&str>, &mut Context<T>) + 'static,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let empty = text.is_empty();
+    let mut field = div()
+        .id("missing-fonts-search")
+        .debug_selector(|| "missing-fonts-search".to_owned())
+        .flex()
+        .items_center()
+        .h(px(24.0))
+        .px(px(8.0))
+        .rounded_md()
+        .bg(rgb(theme::WINDOW))
+        .border_1()
+        .border_color(rgb(theme::BORDER_SOFT))
+        .text_xs()
+        .text_color(rgb(if empty {
+            theme::TEXT_MUTED
+        } else {
+            theme::TEXT
+        }))
+        .cursor_text()
+        .child(if empty {
+            "Search installed fonts".to_owned()
+        } else {
+            text.to_owned()
+        });
+    if let Some(focus) = focus {
+        field = field.track_focus(focus);
+        field = field.on_key_down(cx.listener(
+            move |host, event: &gpui::KeyDownEvent, _window, cx| {
+                let key = event.keystroke.key.as_str();
+                let typed =
+                    if event.keystroke.modifiers.control || event.keystroke.modifiers.platform {
+                        None
+                    } else {
+                        // The character the key produced, when the platform says
+                        // which one it was; a one-character key name is itself.
+                        event.keystroke.key_char.clone().or_else(|| {
+                            if key.chars().count() == 1 {
+                                Some(key.to_owned())
+                            } else {
+                                None
+                            }
+                        })
+                    };
+                on_key(host, key, typed.as_deref(), cx);
+            },
+        ));
+    }
+    field
+}
+
+/// List the document again after a command changed it.
+fn refresh_model(state: &MissingFontsHandle, session: &Rc<RefCell<Session>>) {
+    let mut state = state.borrow_mut();
+    let session = session.borrow();
+    let _ = state.model.refresh(&session);
+}
+
+/// A Download (or Try again) click: start the download, or ask to turn
+/// downloading on first.
+fn run_download<T: MissingFontsHost>(
+    host: &mut T,
+    state: &MissingFontsHandle,
+    session: &Rc<RefCell<Session>>,
+    family: &str,
+    cx: &mut Context<T>,
+) {
+    let decision = {
+        let mut state = state.borrow_mut();
+        decide_download(&mut state, family)
+    };
+    if decision == DownloadDecision::Ask {
+        cx.notify();
+        return;
+    }
+    match download_font(&mut session.borrow_mut(), family) {
+        Ok(_) => host.toast_missing_fonts(&format!("Downloading {family}…"), cx),
+        Err(error) => host.toast_missing_fonts(&error, cx),
+    }
+    refresh_model(state, session);
+    cx.notify();
+}
+
+/// The answer to the consent prompt: Allow turns downloading on and starts it,
+/// Not now leaves it off.
+fn answer<T: MissingFontsHost>(
+    host: &mut T,
+    state: &MissingFontsHandle,
+    session: &Rc<RefCell<Session>>,
+    family: &str,
+    consent: Consent,
+    cx: &mut Context<T>,
+) {
+    state.borrow_mut().consent = None;
+    match answer_consent(&mut session.borrow_mut(), family, consent) {
+        Ok(_) if consent == Consent::Allow => {
+            refresh_model(state, session);
+            host.toast_missing_fonts(&format!("Downloading {family}…"), cx);
+        }
+        Ok(_) => {}
+        Err(error) => host.toast_missing_fonts(&error, cx),
+    }
+    cx.notify();
+}
+
+/// Replace `from` with `to`, close the menu, and list the document again.
+fn run_replace<T: MissingFontsHost>(
+    host: &mut T,
+    state: &MissingFontsHandle,
+    session: &Rc<RefCell<Session>>,
+    from: &str,
+    to: &str,
+    cx: &mut Context<T>,
+) {
+    match replace_font(&mut session.borrow_mut(), from, to) {
+        Ok(_) => {
+            {
+                let mut state = state.borrow_mut();
+                state.remember(to);
+                state.replacing = None;
+                state.picked = None;
+                state.search.clear();
+            }
+            refresh_model(state, session);
+            host.toast_missing_fonts(&format!("Replaced {from} with {to}"), cx);
+        }
+        Err(error) => host.toast_missing_fonts(&error, cx),
+    }
+    cx.notify();
+}
+
+/// Dismiss `family` for this dialog session: close its menu and stop listing
+/// it.
+fn ignore_family(state: &MissingFontsHandle, family: &str) {
+    let mut state = state.borrow_mut();
+    state.replacing = None;
+    state.picked = None;
+    state.search.clear();
+    if !state.ignored.iter().any(|f| f.eq_ignore_ascii_case(family)) {
+        state.ignored.push(family.to_owned());
+    }
+}
+
+/// The Missing fonts dialog: each family the document names that is not
+/// installed, with the text layers using it, what its text draws in meanwhile,
+/// where it downloads from, a Download or Try again button, and a Replace menu
+/// of installed families; then the fonts installed in another version than the
+/// file recorded.
+///
+/// figcraft's Missing fonts window: a family lists the layers that use it,
+/// Replace takes it off the list in one undo step, the Replace menu offers
+/// installed fonts only, and a family the font store has asks before any
+/// download.
+pub fn missing_fonts_dialog<T: MissingFontsHost>(
+    state: &MissingFontsHandle,
+    session: &Rc<RefCell<Session>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    // Follow the document in front: another file, an edit, an undo or a font
+    // loaded lists it again; no document at all closes the dialog.
+    let alive = {
+        let mut state = state.borrow_mut();
+        let session = session.borrow();
+        state.model.refresh(&session)
+    };
+    if !alive {
+        state.borrow_mut().close();
+        return div().into_any_element();
+    }
+    let focus = search_focus(state, cx);
+    let (families, other_versions, indexing, consent, replacing, search, picked, recent, ignored) = {
+        let state = state.borrow();
+        (
+            state.model.families.clone(),
+            state.model.other_versions.clone(),
+            state.model.indexing,
+            state.consent.clone(),
+            state.replacing.clone(),
+            state.search.clone(),
+            state.picked.clone(),
+            state.recent.clone(),
+            state.ignored.clone(),
+        )
+    };
+    let visible: Vec<Missing> = families
+        .iter()
+        .filter(|m| !ignored.iter().any(|f| f.eq_ignore_ascii_case(&m.family)))
+        .cloned()
+        .collect();
+
+    let mut card = div()
+        .id("missing-fonts-dialog")
+        .debug_selector(|| "missing-fonts-dialog".to_owned())
+        .absolute()
+        .left(px(260.0))
+        .top(px(120.0))
+        .w(px(320.0))
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p(px(10.0))
+        .rounded_md()
+        .bg(rgb(theme::WINDOW))
+        .border_1()
+        .border_color(rgb(theme::BORDER));
+    card = card.child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(theme::TEXT))
+                    .child("Missing fonts"),
+            )
+            .child(
+                div()
+                    .id("missing-fonts-close")
+                    .debug_selector(|| "missing-fonts-close".to_owned())
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT_MUTED))
+                    .cursor_pointer()
+                    .hover(|style| style.text_color(rgb(theme::TEXT)))
+                    .child("×")
+                    .on_click(cx.listener(|host, _, _, cx| host.close_missing_fonts(cx))),
+            ),
+    );
+    if indexing {
+        card = card.child(line("Looking for installed fonts…", theme::TEXT_SECONDARY));
+    }
+    if let Some(family) = consent {
+        let allow = family.clone();
+        let not_now = family.clone();
+        let allow_state = Rc::clone(state);
+        let allow_session = Rc::clone(session);
+        let not_now_state = Rc::clone(state);
+        let not_now_session = Rc::clone(session);
+        card = card.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p(px(6.0))
+                .rounded_md()
+                .bg(rgb(theme::SURFACE_RAISED))
+                .child(line(format!("Download {family}?"), theme::TEXT))
+                .child(line(
+                    "Downloading fonts is off. Allow Spool to download fonts from the font store?",
+                    theme::TEXT_SECONDARY,
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(button(
+                            "missing-fonts-allow".into(),
+                            "Allow",
+                            move |host: &mut T, cx: &mut Context<T>| {
+                                answer(
+                                    host,
+                                    &allow_state,
+                                    &allow_session,
+                                    &allow,
+                                    Consent::Allow,
+                                    cx,
+                                )
+                            },
+                            cx,
+                        ))
+                        .child(button(
+                            "missing-fonts-not-now".into(),
+                            "Not now",
+                            move |host: &mut T, cx: &mut Context<T>| {
+                                answer(
+                                    host,
+                                    &not_now_state,
+                                    &not_now_session,
+                                    &not_now,
+                                    Consent::NotNow,
+                                    cx,
+                                )
+                            },
+                            cx,
+                        )),
+                ),
+        );
+    }
+    for (k, missing) in visible.iter().enumerate() {
+        let family = missing.family.clone();
+        let is_replacing = replacing
+            .as_deref()
+            .is_some_and(|f| f.eq_ignore_ascii_case(&family));
+        let mut row = div()
+            .id(SharedString::from(format!("missing-fonts-family-{k}")))
+            .debug_selector(move || format!("missing-fonts-family-{k}"))
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .p(px(6.0))
+            .rounded_md()
+            .bg(rgb(theme::SURFACE_RAISED))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(line(family.clone(), theme::TEXT))
+                    .child(line(layers_label(missing.layers), theme::TEXT_MUTED)),
+            );
+        if !missing.shown_in.is_empty() {
+            row = row.child(line(
+                shown_in_label(&missing.shown_in),
+                theme::TEXT_SECONDARY,
+            ));
+        }
+        if let Some(source) = &missing.source {
+            row = row.child(line(format!("Available from {source}"), theme::TEXT_MUTED));
+        }
+        match download_of(&family) {
+            Some(Download::Running { done, total }) => {
+                row = row.child(line(download_progress(done, total), theme::TEXT_SECONDARY));
+            }
+            Some(Download::Installed) => {
+                row = row.child(line("Installed", theme::TEXT_SECONDARY));
+            }
+            Some(Download::Failed(why)) => {
+                row = row.child(line(format!("Download failed: {why}"), theme::TEXT));
+                let state = Rc::clone(state);
+                let session = Rc::clone(session);
+                let family = family.clone();
+                row = row.child(button(
+                    SharedString::from(format!("missing-fonts-retry-{k}")),
+                    "Try again",
+                    move |host: &mut T, cx: &mut Context<T>| {
+                        run_download(host, &state, &session, &family, cx)
+                    },
+                    cx,
+                ));
+            }
+            None => {
+                if missing.source.is_some() {
+                    let state = Rc::clone(state);
+                    let session = Rc::clone(session);
+                    let family = family.clone();
+                    row = row.child(button(
+                        SharedString::from(format!("missing-fonts-download-{k}")),
+                        "Download",
+                        move |host: &mut T, cx: &mut Context<T>| {
+                            run_download(host, &state, &session, &family, cx)
+                        },
+                        cx,
+                    ));
+                }
+            }
+        }
+        let toggle_state = Rc::clone(state);
+        let toggle_family = family.clone();
+        row = row.child(button(
+            SharedString::from(format!("missing-fonts-replace-{k}")),
+            if is_replacing { "Close" } else { "Replace…" },
+            move |_host: &mut T, cx: &mut Context<T>| {
+                let mut state = toggle_state.borrow_mut();
+                if state
+                    .replacing
+                    .as_deref()
+                    .is_some_and(|f| f.eq_ignore_ascii_case(&toggle_family))
+                {
+                    state.replacing = None;
+                } else {
+                    state.replacing = Some(toggle_family.clone());
+                    state.search.clear();
+                    state.picked = None;
+                }
+                cx.notify();
+            },
+            cx,
+        ));
+        if is_replacing {
+            let installed = figcraft_text::family_names();
+            let candidates = replacement_candidates(&installed, &visible, &recent, &search);
+            let search_key = {
+                let state = Rc::clone(state);
+                let session = Rc::clone(session);
+                move |host: &mut T, key: &str, typed: Option<&str>, cx: &mut Context<T>| match key {
+                    "escape" => {
+                        let mut state = state.borrow_mut();
+                        state.replacing = None;
+                        state.picked = None;
+                        state.search.clear();
+                        cx.notify();
+                    }
+                    "enter" => {
+                        let (from, to) = {
+                            let state = state.borrow();
+                            (state.replacing.clone(), state.picked.clone())
+                        };
+                        if let (Some(from), Some(to)) = (from, to) {
+                            run_replace(host, &state, &session, &from, &to, cx);
+                        }
+                    }
+                    "backspace" => {
+                        state.borrow_mut().search.pop();
+                        cx.notify();
+                    }
+                    _ => {
+                        if let Some(typed) = typed.filter(|t| t.chars().count() == 1) {
+                            state.borrow_mut().search.push_str(typed);
+                            cx.notify();
+                        }
+                    }
+                }
+            };
+            row = row.child(search_field(focus.as_ref(), &search, search_key, cx));
+            let mut menu = div()
+                .id(SharedString::from(format!("missing-fonts-menu-{k}")))
+                .debug_selector(move || format!("missing-fonts-menu-{k}"))
+                .flex()
+                .flex_col()
+                .gap(px(1.0))
+                .max_h(px(140.0))
+                .overflow_y_scroll()
+                .p(px(4.0))
+                .rounded_md()
+                .bg(rgb(theme::WINDOW))
+                .border_1()
+                .border_color(rgb(theme::BORDER_SOFT));
+            for (j, candidate) in candidates.iter().enumerate() {
+                let chosen = picked
+                    .as_deref()
+                    .is_some_and(|p| p.eq_ignore_ascii_case(candidate));
+                let pick_state = Rc::clone(state);
+                let pick_family = candidate.clone();
+                let label = if chosen {
+                    format!("✓ {candidate}")
+                } else {
+                    candidate.clone()
+                };
+                menu = menu.child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "missing-fonts-candidate-{k}-{j}"
+                        )))
+                        .debug_selector(move || format!("missing-fonts-candidate-{k}-{j}"))
+                        .px(px(6.0))
+                        .py(px(3.0))
+                        .rounded_sm()
+                        .text_xs()
+                        .text_color(rgb(if chosen {
+                            theme::TEXT
+                        } else {
+                            theme::TEXT_SECONDARY
+                        }))
+                        .when(chosen, |row| row.bg(rgb(theme::ACCENT_WASH)))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                        .child(label)
+                        .on_click(cx.listener(move |_host, _, _, cx| {
+                            pick_state.borrow_mut().picked = Some(pick_family.clone());
+                            cx.notify();
+                        })),
+                );
+            }
+            row = row.child(menu);
+            let mut footer = div().flex().items_center().gap_1();
+            if let Some(to) = picked.clone() {
+                let apply_state = Rc::clone(state);
+                let apply_session = Rc::clone(session);
+                let from = family.clone();
+                footer = footer.child(button(
+                    SharedString::from(format!("missing-fonts-apply-{k}")),
+                    "Replace",
+                    move |host: &mut T, cx: &mut Context<T>| {
+                        run_replace(host, &apply_state, &apply_session, &from, &to, cx)
+                    },
+                    cx,
+                ));
+            }
+            let ignore_state = Rc::clone(state);
+            let ignore_name = family.clone();
+            footer = footer.child(button(
+                SharedString::from(format!("missing-fonts-ignore-{k}")),
+                "Ignore",
+                move |_host: &mut T, cx: &mut Context<T>| {
+                    ignore_family(&ignore_state, &ignore_name);
+                    cx.notify();
+                },
+                cx,
+            ));
+            row = row.child(footer);
+        }
+        card = card.child(row);
+    }
+    if !other_versions.is_empty() {
+        card = card.child(line(
+            "Installed, but another version than the file recorded",
+            theme::TEXT_SECONDARY,
+        ));
+        for (k, used) in other_versions.iter().enumerate() {
+            card = card.child(
+                div()
+                    .id(SharedString::from(format!("missing-fonts-other-{k}")))
+                    .debug_selector(move || format!("missing-fonts-other-{k}"))
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.0))
+                    .p(px(4.0))
+                    .rounded_sm()
+                    .bg(rgb(theme::SURFACE_RAISED))
+                    .child(line(
+                        format!("{} {}", used.recorded.family, used.recorded.style),
+                        theme::TEXT,
+                    ))
+                    .child(line(other_version_line(used), theme::TEXT_SECONDARY)),
+            );
+        }
+    }
+    if visible.is_empty() && other_versions.is_empty() && !indexing {
+        card = card.child(
+            div()
+                .id("missing-fonts-empty")
+                .debug_selector(|| "missing-fonts-empty".to_owned())
+                .py(px(8.0))
+                .text_xs()
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child("No missing fonts."),
+        );
+    }
+    card = card.child(button(
+        "missing-fonts-done".into(),
+        "Done",
+        |host: &mut T, cx: &mut Context<T>| host.close_missing_fonts(cx),
+        cx,
+    ));
+    card.into_any_element()
 }
