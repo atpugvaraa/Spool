@@ -20,10 +20,15 @@
 //! same rule; Spool's prototype editor is `panel_proto_editor`, and its autopan belongs to that
 //! layer. The marker's ink hold (`frame_for_ink_hold`) is a different timer.
 
-use figcraft_engine::{Session, ViewState};
-use gpui::Point as GPoint;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Instant;
 
-use super::{CanvasState, Viewport};
+use figcraft_engine::tools::PointerKind;
+use figcraft_engine::{Session, ViewState};
+use gpui::{Context, Point as GPoint, Window};
+
+use super::{CanvasState, EngineCanvas, Mods, Viewport};
 
 // ---------------------------------------------------------------------------
 // The model
@@ -99,4 +104,156 @@ pub fn wanted(session: &Session, drag: Drag) -> bool {
         return false;
     }
     session.tool.autopans(ds.view.zoom)
+}
+
+// ---------------------------------------------------------------------------
+// The layer
+// ---------------------------------------------------------------------------
+
+/// What one autopan frame did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Step {
+    /// The view moved.
+    pub panned: bool,
+    /// The pointer is still in the zone: another frame must follow.
+    pub again: bool,
+}
+
+/// What the autopan layer remembers between frames.
+#[derive(Debug, Default)]
+pub struct Autopan {
+    /// The pointer's last screen position: a still pointer keeps panning.
+    pointer: Option<GPoint<f32>>,
+    /// When the last frame ran, for the frame's length.
+    last: Option<Instant>,
+    /// A next frame is asked for already, so a second is not: GPUI does not coalesce them the
+    /// way egui's `request_repaint` does.
+    pending: bool,
+}
+
+impl Autopan {
+    /// A layer that has seen nothing yet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The pointer moved to `at`: remember it, because the frames that follow pan with it while
+    /// it stays still.
+    pub fn pointer(&mut self, at: GPoint<f32>) {
+        self.pointer = Some(at);
+    }
+
+    /// One frame of `dt` seconds: pan the view when the drag allows it and the pointer is in
+    /// the zone.
+    ///
+    /// The view is the engine's camera, so the move is written where the canvas writes every
+    /// pan (its `pan_to`), and the revision says the frame changed.
+    pub fn step(
+        &mut self,
+        session: &Rc<RefCell<Session>>,
+        viewport: Viewport,
+        drag: Drag,
+        dt: f64,
+    ) -> Step {
+        let Some(at) = self.pointer else {
+            return Step::default();
+        };
+        if !wanted(&session.borrow(), drag) {
+            return Step::default();
+        }
+        let (vx, vy) = velocity(at, viewport);
+        if vx == 0.0 && vy == 0.0 {
+            return Step::default();
+        }
+        let mut session = session.borrow_mut();
+        let Ok(ds) = session.ds_mut() else {
+            return Step::default();
+        };
+        let (dx, dy) = pan_delta(&ds.view, at, viewport, dt);
+        if dx == 0.0 && dy == 0.0 {
+            // In the zone but no time passed (the frame that starts a drag): the next one pans.
+            return Step {
+                panned: false,
+                again: true,
+            };
+        }
+        ds.view.cx += dx;
+        ds.view.cy += dy;
+        ds.revision += 1;
+        Step {
+            panned: true,
+            again: true,
+        }
+    }
+
+    /// One frame with its length taken from the clock: [`Self::step`] with the time since the
+    /// last frame, capped at [`MAX_DT`].
+    pub fn frame(
+        &mut self,
+        session: &Rc<RefCell<Session>>,
+        viewport: Viewport,
+        drag: Drag,
+    ) -> Step {
+        self.frame_at(session, viewport, drag, Instant::now())
+    }
+
+    /// [`Self::frame`] at a given time, so a test can hand it one.
+    fn frame_at(
+        &mut self,
+        session: &Rc<RefCell<Session>>,
+        viewport: Viewport,
+        drag: Drag,
+        now: Instant,
+    ) -> Step {
+        let dt = self.last.map_or(0.0, |last| {
+            now.saturating_duration_since(last)
+                .as_secs_f64()
+                .min(MAX_DT)
+        });
+        self.last = Some(now);
+        let step = self.step(session, viewport, drag, dt);
+        if !step.again {
+            // Nothing more pans: the next drag starts from a fresh clock, not from this gap.
+            self.last = None;
+        }
+        step
+    }
+}
+
+/// One autopan frame for the canvas: pan the view, feed the pointer back to the tools so the
+/// dragged layer, box, shape or connection follows the document point now under it, and ask
+/// for the next frame while the pointer stays in the zone.
+///
+/// The canvas calls this from `EngineCanvas::on_mouse_move` after recording the pointer; it
+/// keeps itself running with `on_next_frame`, so a still pointer pans too.
+pub fn tick(
+    state: &Rc<RefCell<Autopan>>,
+    canvas: &mut EngineCanvas,
+    window: &mut Window,
+    cx: &mut Context<EngineCanvas>,
+) -> Step {
+    let drag = Drag::of(&canvas.state);
+    let step = state
+        .borrow_mut()
+        .frame(&canvas.session, canvas.viewport, drag);
+    if step.panned {
+        if let Some(at) = state.borrow().pointer {
+            canvas.forward(PointerKind::Move, at, Mods::of(&window.modifiers()), None);
+        }
+        cx.notify();
+    }
+    let schedule = {
+        let mut autopan = state.borrow_mut();
+        let schedule = step.again && !autopan.pending;
+        autopan.pending |= schedule;
+        schedule
+    };
+    if schedule {
+        let state = Rc::clone(state);
+        cx.on_next_frame(window, move |canvas, window, cx| {
+            state.borrow_mut().pending = false;
+            tick(&state, canvas, window, cx);
+        });
+    }
+    step
 }
