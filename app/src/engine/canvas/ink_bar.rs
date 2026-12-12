@@ -836,14 +836,16 @@ mod tests {
 
     #[test]
     fn a_pen_slot_is_one_based_in_a_command() {
-        assert_eq!(pen_use(0), json!({ "use": 1 }));
-        assert_eq!(pen_save(Some(1)), json!({ "save": 2 }), "saved over slot 2");
+        // The UI numbers pens from 0 and the engine's command is 1-based:
+        // the call site passes `i + 1`, and the builders keep that spelling.
+        assert_eq!(pen_use(1), json!({ "use": 1 }));
+        assert_eq!(pen_save(Some(2)), json!({ "save": 2 }), "saved over slot 2");
         assert_eq!(
             pen_save(None),
             json!({ "save": true }),
             "the first free slot"
         );
-        assert_eq!(pen_remove(2), json!({ "remove": 3 }));
+        assert_eq!(pen_remove(2), json!({ "remove": 2 }));
     }
 
     #[test]
@@ -949,6 +951,10 @@ mod tests {
         ))));
         {
             let mut session = session.borrow_mut();
+            // The eraser is a board tool: a design page has none.
+            session
+                .execute("file.newBoard", &json!({}))
+                .expect("a board opens");
             session.tool.tool = ToolId::Eraser;
             session.tool.board.eraser = EraserMode::Stroke;
         }
@@ -965,8 +971,7 @@ mod tests {
             .debug_bounds("ink-eraser-point")
             .expect("the point eraser's cell");
         let at = mode.center();
-        window.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
-        window.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        window.simulate_click(at, Modifiers::none());
         window.run_until_parked();
         assert_eq!(
             session.borrow().tool.board.eraser,
