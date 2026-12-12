@@ -62,6 +62,7 @@ pub mod dialog_missing_fonts;
 pub mod dialogs;
 pub mod home;
 pub mod i18n;
+pub mod icons;
 pub mod home_projects;
 pub mod home_recents;
 pub mod layers;
