@@ -347,3 +347,676 @@ pub fn step(
     reflow.build(&ds.doc, now);
     reflow.gliding(now)
 }
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use figcraft_engine::Session;
+    use serde_json::json;
+
+    use super::*;
+
+    /// The layer a command's result names.
+    fn id(v: serde_json::Value) -> NodeId {
+        figcraft_engine::params::id_of(&v["id"]).unwrap()
+    }
+
+    /// A row of three 50x30 children, 10 apart.
+    fn row(s: &mut Session) -> (NodeId, Vec<NodeId>) {
+        let f = id(s
+            .execute(
+                "frame.create",
+                &json!({"x": 0, "y": 0, "width": 300, "height": 100}),
+            )
+            .unwrap());
+        let kids: Vec<NodeId> = (0..3)
+            .map(|i| {
+                id(s.execute(
+                    "shape.rectangle",
+                    &json!({"x": i * 60, "y": 0, "width": 50, "height": 30, "parent": f}),
+                )
+                .unwrap())
+            })
+            .collect();
+        s.execute("layout.add", &json!({"ids": [f]})).unwrap();
+        s.execute(
+            "node.set",
+            &json!({"id": f, "props": {"layoutMode": "horizontal", "gap": 10, "padding": 0}}),
+        )
+        .unwrap();
+        (f, kids)
+    }
+
+    fn x(doc: &Document, id: NodeId) -> f64 {
+        doc.world_bounds(id).unwrap().x0
+    }
+
+    /// The row with its first child moved one slot along (the layout places it
+    /// after the second).
+    fn reordered(s: &mut Session, kids: &[NodeId]) -> Arc<Document> {
+        s.execute("arrange.forward", &json!({"ids": [kids[0]]}))
+            .unwrap();
+        Arc::new(s.doc().unwrap().clone())
+    }
+
+    /// Where a layer is on the page (its box's top left).
+    fn at(doc: &Document, id: NodeId) -> (f64, f64) {
+        let b = doc.world_bounds(id).unwrap();
+        (b.x0, b.y0)
+    }
+
+    fn near(a: (f64, f64), b: (f64, f64)) -> bool {
+        (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6
+    }
+
+    // --- the model ----------------------------------------------------------
+
+    #[test]
+    fn siblings_glide_from_their_old_slot_and_settle_on_the_layout() {
+        let mut s = Session::new();
+        let (f, kids) = row(&mut s);
+        let before = Arc::new(s.doc().unwrap().clone());
+        let after = reordered(&mut s, &kids);
+        assert_eq!(
+            x(&after, kids[1]),
+            0.0,
+            "the layout moved the second child into the first slot"
+        );
+        let t0 = Instant::now();
+        let mut r = Reflow::default();
+        let of = (1, NodeId(0));
+        r.track(of, &before, None, &[f], &[kids[0]], t0, Motion::Animate);
+        r.build(&before, t0);
+        assert!(r.shown(&before).is_none(), "nothing moved yet");
+        r.track(of, &after, None, &[f], &[kids[0]], t0, Motion::Animate);
+        r.build(&after, t0);
+        let start = r.shown(&after).expect("a glide starts");
+        assert_eq!(x(&start, kids[1]), 60.0, "it shows where it was");
+        assert_eq!(
+            x(&start, kids[0]),
+            x(&after, kids[0]),
+            "the dragged layer is the layout's"
+        );
+        assert_eq!(
+            x(&start, kids[2]),
+            x(&after, kids[2]),
+            "a child that kept its slot stays"
+        );
+        let mid = t0 + Duration::from_secs_f64(GLIDE_SECS / 2.0);
+        r.track(of, &after, None, &[f], &[kids[0]], mid, Motion::Animate);
+        r.build(&after, mid);
+        let half = x(&r.shown(&after).unwrap(), kids[1]);
+        assert!(half > 0.0 && half < 30.0, "eased out, past halfway: {half}");
+        assert!(r.gliding(mid));
+        let end = t0 + Duration::from_secs_f64(GLIDE_SECS);
+        r.track(of, &after, None, &[f], &[kids[0]], end, Motion::Animate);
+        r.build(&after, end);
+        assert!(!r.gliding(end), "the glide settles");
+        assert!(
+            r.shown(&after).is_none(),
+            "the canvas draws the live document again"
+        );
+    }
+
+    #[test]
+    fn a_glide_turned_mid_way_starts_from_where_it_shows() {
+        let mut s = Session::new();
+        let (f, kids) = row(&mut s);
+        let a = Arc::new(s.doc().unwrap().clone());
+        let b = reordered(&mut s, &kids);
+        let t0 = Instant::now();
+        let mut r = Reflow::default();
+        let of = (1, NodeId(0));
+        r.track(of, &a, None, &[f], &[kids[0]], t0, Motion::Animate);
+        r.track(of, &b, None, &[f], &[kids[0]], t0, Motion::Animate);
+        let mid = t0 + Duration::from_secs_f64(GLIDE_SECS / 2.0);
+        r.build(&b, mid);
+        let showing = x(&r.shown(&b).unwrap(), kids[1]);
+        // Back the other way: no jump, it turns from where it shows.
+        r.track(of, &a, None, &[f], &[kids[0]], mid, Motion::Animate);
+        r.build(&a, mid);
+        assert!((x(&r.shown(&a).unwrap(), kids[1]) - showing).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_start_document_stands_in_for_a_first_sight_and_reduced_motion_snaps() {
+        let mut s = Session::new();
+        let (f, kids) = row(&mut s);
+        let a = Arc::new(s.doc().unwrap().clone());
+        let b = reordered(&mut s, &kids);
+        let t0 = Instant::now();
+        let of = (1, NodeId(0));
+        let mut r = Reflow::default();
+        r.track(
+            of,
+            &b,
+            Some(a.as_ref()),
+            &[f],
+            &[kids[0]],
+            t0,
+            Motion::Animate,
+        );
+        r.build(&b, t0);
+        assert_eq!(
+            x(&r.shown(&b).unwrap(), kids[1]),
+            60.0,
+            "from where the drag found it"
+        );
+        let mut r = Reflow::default();
+        r.track(of, &a, None, &[f], &[kids[0]], t0, Motion::Snap);
+        r.track(of, &b, Some(a.as_ref()), &[f], &[kids[0]], t0, Motion::Snap);
+        r.build(&b, t0);
+        assert!(
+            r.shown(&b).is_none() && !r.gliding(t0),
+            "reduced motion: no glide"
+        );
+    }
+
+    #[test]
+    fn a_cancelled_drag_glides_back_from_where_the_layers_show() {
+        let mut s = Session::new();
+        let (f, kids) = row(&mut s);
+        let a = Arc::new(s.doc().unwrap().clone());
+        let b = reordered(&mut s, &kids);
+        let t0 = Instant::now();
+        let of = (1, NodeId(0));
+        let mut r = Reflow::default();
+        r.track(of, &a, None, &[f], &[kids[0]], t0, Motion::Animate);
+        r.track(of, &b, None, &[f], &[kids[0]], t0, Motion::Animate);
+        let mid = t0 + Duration::from_secs_f64(GLIDE_SECS / 2.0);
+        r.build(&b, mid);
+        let showing = x(&r.shown(&b).unwrap(), kids[1]);
+        // Escape: the document the drag started from again, no drag and nothing skipped.
+        r.track(of, &a, None, &[], &[], mid, Motion::Animate);
+        r.build(&a, mid);
+        let back = r.shown(&a).expect("it glides back");
+        assert!(
+            (x(&back, kids[1]) - showing).abs() < 1e-9,
+            "no jump: {} vs {showing}",
+            x(&back, kids[1])
+        );
+        assert_eq!(
+            x(&back, kids[0]),
+            x(&a, kids[0]),
+            "the dragged layer is where the document has it"
+        );
+        let end = mid + Duration::from_secs_f64(GLIDE_SECS);
+        r.track(of, &a, None, &[], &[], end, Motion::Animate);
+        r.build(&a, end);
+        assert!(
+            !r.gliding(end) && r.shown(&a).is_none(),
+            "it settles on the restored layout"
+        );
+        assert_eq!(x(&a, kids[1]), 60.0);
+    }
+
+    #[test]
+    fn leaving_a_frame_the_drag_passed_through_glides_its_children_back() {
+        let mut s = Session::new();
+        let (f, kids) = row(&mut s);
+        let a = Arc::new(s.doc().unwrap().clone());
+        let b = reordered(&mut s, &kids);
+        let t0 = Instant::now();
+        let of = (1, NodeId(0));
+        let mut r = Reflow::default();
+        r.track(of, &a, None, &[f], &[kids[0]], t0, Motion::Animate);
+        r.track(of, &b, None, &[f], &[kids[0]], t0, Motion::Animate);
+        // Left mid-way: the frame is followed no more and its children go back.
+        let mid = t0 + Duration::from_secs_f64(GLIDE_SECS / 2.0);
+        r.build(&b, mid);
+        let showing = x(&r.shown(&b).unwrap(), kids[1]);
+        let mut early = Reflow::default();
+        early.track(of, &a, None, &[f], &[kids[0]], t0, Motion::Animate);
+        early.track(of, &b, None, &[f], &[kids[0]], t0, Motion::Animate);
+        early.track(of, &a, None, &[], &[kids[0]], mid, Motion::Animate);
+        early.build(&a, mid);
+        assert!(
+            (x(&early.shown(&a).unwrap(), kids[1]) - showing).abs() < 1e-9,
+            "no jump mid-way"
+        );
+        // Left once its glide had ended: it glides back from its slot instead of snapping.
+        let end = t0 + Duration::from_secs_f64(GLIDE_SECS);
+        r.track(of, &b, None, &[f], &[kids[0]], end, Motion::Animate);
+        r.track(of, &a, None, &[], &[kids[0]], end, Motion::Animate);
+        r.build(&a, end);
+        assert_eq!(
+            x(&r.shown(&a).expect("it glides back"), kids[1]),
+            0.0,
+            "from where it showed"
+        );
+        let later = end + Duration::from_secs_f64(GLIDE_SECS);
+        r.track(of, &a, None, &[], &[kids[0]], later, Motion::Animate);
+        r.build(&a, later);
+        assert!(
+            !r.gliding(later) && r.shown(&a).is_none(),
+            "it settles on the layout"
+        );
+    }
+
+    #[test]
+    fn an_edit_after_the_drag_has_settled_glides_nothing() {
+        let mut s = Session::new();
+        let (f, kids) = row(&mut s);
+        let a = Arc::new(s.doc().unwrap().clone());
+        let b = reordered(&mut s, &kids);
+        let t0 = Instant::now();
+        let of = (1, NodeId(0));
+        let mut r = Reflow::default();
+        r.track(of, &a, None, &[f], &[kids[0]], t0, Motion::Animate);
+        r.track(of, &b, None, &[f], &[kids[0]], t0, Motion::Animate);
+        // The drop: no drag any more, and the glide has ended.
+        let end = t0 + Duration::from_secs_f64(GLIDE_SECS);
+        r.track(of, &b, None, &[], &[kids[0]], end, Motion::Animate);
+        let later = end + Duration::from_secs_f64(GLIDE_SECS);
+        r.track(of, &b, None, &[], &[kids[0]], later, Motion::Animate);
+        assert!(
+            r.at.is_empty() && r.glides.is_empty(),
+            "nothing is followed after the drag"
+        );
+        // Moving the frame from the Design panel moves its children: no glide.
+        s.execute("transform.move", &json!({"ids": [f], "dx": 100, "dy": 40}))
+            .unwrap();
+        let moved = Arc::new(s.doc().unwrap().clone());
+        assert_eq!(
+            x(&moved, kids[1]),
+            100.0,
+            "the children moved with the frame"
+        );
+        r.track(of, &moved, None, &[], &[], later, Motion::Animate);
+        r.build(&moved, later);
+        assert!(
+            !r.gliding(later) && r.shown(&moved).is_none(),
+            "an unrelated edit animates nothing"
+        );
+    }
+
+    #[test]
+    fn three_gliding_levels_each_show_where_they_were_and_settle_on_the_layout() {
+        let mut s = Session::new();
+        // Outer (vertical) holds middle (vertical), which holds a row: a drag through them leaves a
+        // layer at the top of outer and of middle and takes the row's first child.
+        let frame = |s: &mut Session, parent: Option<NodeId>, w: f64| {
+            let mut p = json!({"x": 0, "y": 0, "width": w, "height": 30});
+            if let Some(parent) = parent {
+                p["parent"] = json!(parent);
+            }
+            id(s.execute("frame.create", &p).unwrap())
+        };
+        let outer = frame(&mut s, None, 300.0);
+        let middle = frame(&mut s, Some(outer), 250.0);
+        let row = frame(&mut s, Some(middle), 200.0);
+        let kids: Vec<NodeId> = (0..3)
+            .map(|i| {
+                id(s.execute(
+                    "shape.rectangle",
+                    &json!({"x": i * 60, "y": 0, "width": 50, "height": 30, "parent": row}),
+                )
+                .unwrap())
+            })
+            .collect();
+        for (f, mode) in [
+            (row, "horizontal"),
+            (middle, "vertical"),
+            (outer, "vertical"),
+        ] {
+            s.execute("layout.add", &json!({"ids": [f]})).unwrap();
+            s.execute(
+                "node.set",
+                &json!({"id": f, "props": {"layoutMode": mode, "gap": 10, "padding": 0}}),
+            )
+            .unwrap();
+        }
+        let a = Arc::new(s.doc().unwrap().clone());
+        s.execute("edit.delete", &json!({"ids": [kids[0]]}))
+            .unwrap();
+        for parent in [outer, middle] {
+            s.execute(
+                "shape.rectangle",
+                &json!({"x": 0, "y": 0, "width": 50, "height": 30, "parent": parent, "index": 0}),
+            )
+            .unwrap();
+        }
+        let b = Arc::new(s.doc().unwrap().clone());
+        let levels = [middle, row, kids[1]];
+        for l in levels {
+            assert!(
+                !near(at(&a, l), at(&b, l)),
+                "every level moved: {:?} → {:?}",
+                at(&a, l),
+                at(&b, l)
+            );
+        }
+        assert!(
+            at(&b, kids[1]).0 < at(&a, kids[1]).0,
+            "the child moved along the row too"
+        );
+        let t0 = Instant::now();
+        let of = (1, NodeId(0));
+        let mut r = Reflow::default();
+        let frames = [outer, middle, row];
+        r.track(of, &a, None, &frames, &[], t0, Motion::Animate);
+        r.track(of, &b, None, &frames, &[], t0, Motion::Animate);
+        r.build(&b, t0);
+        let start = r.shown(&b).expect("they glide");
+        for l in levels.into_iter().chain([kids[2]]) {
+            assert!(
+                near(at(&start, l), at(&a, l)),
+                "it shows where it was: {:?} vs {:?}",
+                at(&start, l),
+                at(&a, l)
+            );
+        }
+        let mid = t0 + Duration::from_secs_f64(GLIDE_SECS / 2.0);
+        r.build(&b, mid);
+        let half = r.shown(&b).unwrap();
+        let k = ease_out(0.5);
+        for l in levels {
+            let (was, now) = (at(&a, l), at(&b, l));
+            let want = (was.0 + (now.0 - was.0) * k, was.1 + (now.1 - was.1) * k);
+            assert!(
+                near(at(&half, l), want),
+                "on its own way: {:?} vs {want:?}",
+                at(&half, l)
+            );
+        }
+        let end = t0 + Duration::from_secs_f64(GLIDE_SECS);
+        r.track(of, &b, None, &frames, &[], end, Motion::Animate);
+        r.build(&b, end);
+        assert!(
+            r.shown(&b).is_none() && !r.gliding(end),
+            "they settle on the layout"
+        );
+    }
+
+    #[test]
+    fn a_child_of_a_gliding_inner_frame_glides_from_where_it_showed_not_twice_as_far() {
+        let mut s = Session::new();
+        // A vertical outer frame holding a row: the row's first child is dragged out above it.
+        let outer = id(s
+            .execute(
+                "frame.create",
+                &json!({"x": 0, "y": 0, "width": 300, "height": 200}),
+            )
+            .unwrap());
+        let inner = id(s
+            .execute(
+                "frame.create",
+                &json!({"x": 0, "y": 0, "width": 200, "height": 30, "parent": outer}),
+            )
+            .unwrap());
+        let kids: Vec<NodeId> = (0..3)
+            .map(|i| {
+                id(s.execute(
+                    "shape.rectangle",
+                    &json!({"x": i * 60, "y": 0, "width": 50, "height": 30, "parent": inner}),
+                )
+                .unwrap())
+            })
+            .collect();
+        s.execute("layout.add", &json!({"ids": [inner]})).unwrap();
+        s.execute(
+            "node.set",
+            &json!({"id": inner, "props": {"layoutMode": "horizontal", "gap": 10, "padding": 0}}),
+        )
+        .unwrap();
+        s.execute("layout.add", &json!({"ids": [outer]})).unwrap();
+        s.execute(
+            "node.set",
+            &json!({"id": outer, "props": {"layoutMode": "vertical", "gap": 10, "padding": 0}}),
+        )
+        .unwrap();
+        let a = Arc::new(s.doc().unwrap().clone());
+        // The drag's preview: the first child leaves the row for the top of the outer frame, so the
+        // row moves down and its second child moves left inside it.
+        s.execute("edit.delete", &json!({"ids": [kids[0]]}))
+            .unwrap();
+        let dragged = id(s
+            .execute(
+                "shape.rectangle",
+                &json!({"x": 0, "y": 0, "width": 50, "height": 30, "parent": outer, "index": 0}),
+            )
+            .unwrap());
+        let b = Arc::new(s.doc().unwrap().clone());
+        let (was, now) = (at(&a, kids[1]), at(&b, kids[1]));
+        assert!(
+            now.0 < was.0 && now.1 > was.1,
+            "the child moved along the row and down with it: {was:?} → {now:?}"
+        );
+        assert!(at(&b, inner).1 > at(&a, inner).1, "the row moved down");
+        let t0 = Instant::now();
+        let of = (1, NodeId(0));
+        let mut r = Reflow::default();
+        r.track(
+            of,
+            &a,
+            None,
+            &[outer, inner],
+            &[dragged],
+            t0,
+            Motion::Animate,
+        );
+        r.track(
+            of,
+            &b,
+            None,
+            &[outer, inner],
+            &[dragged],
+            t0,
+            Motion::Animate,
+        );
+        r.build(&b, t0);
+        let start = r.shown(&b).expect("both glide");
+        assert!(
+            near(at(&start, inner), at(&a, inner)),
+            "the row shows where it was"
+        );
+        assert!(
+            near(at(&start, kids[1]), was),
+            "the child shows where it was: {:?} vs {was:?}",
+            at(&start, kids[1])
+        );
+        assert!(
+            near(at(&start, kids[2]), at(&a, kids[2])),
+            "and so does the last child"
+        );
+        let mid = t0 + Duration::from_secs_f64(GLIDE_SECS / 2.0);
+        r.build(&b, mid);
+        let half = at(&r.shown(&b).unwrap(), kids[1]);
+        let between = |v: f64, p: f64, q: f64| v > p.min(q) && v < p.max(q);
+        assert!(
+            between(half.0, was.0, now.0) && between(half.1, was.1, now.1),
+            "on its way, not past it: {half:?}"
+        );
+        let end = t0 + Duration::from_secs_f64(GLIDE_SECS);
+        r.track(
+            of,
+            &b,
+            None,
+            &[outer, inner],
+            &[dragged],
+            end,
+            Motion::Animate,
+        );
+        r.build(&b, end);
+        assert!(r.shown(&b).is_none(), "it settles on the layout");
+    }
+
+    #[test]
+    fn another_page_or_a_removed_layer_ends_the_glide() {
+        let mut s = Session::new();
+        let (f, kids) = row(&mut s);
+        let a = Arc::new(s.doc().unwrap().clone());
+        let b = reordered(&mut s, &kids);
+        let t0 = Instant::now();
+        let mut r = Reflow::default();
+        r.track(
+            (1, NodeId(0)),
+            &a,
+            None,
+            &[f],
+            &[kids[0]],
+            t0,
+            Motion::Animate,
+        );
+        r.track(
+            (1, NodeId(0)),
+            &b,
+            None,
+            &[f],
+            &[kids[0]],
+            t0,
+            Motion::Animate,
+        );
+        assert!(r.gliding(t0));
+        r.track((2, NodeId(0)), &b, None, &[], &[], t0, Motion::Animate);
+        assert!(!r.gliding(t0), "another file starts over");
+        let mut gone = (*b).clone();
+        gone.remove(kids[1]).unwrap();
+        let mut r = Reflow::default();
+        r.track(
+            (1, NodeId(0)),
+            &a,
+            None,
+            &[f],
+            &[kids[0]],
+            t0,
+            Motion::Animate,
+        );
+        r.track(
+            (1, NodeId(0)),
+            &b,
+            None,
+            &[f],
+            &[kids[0]],
+            t0,
+            Motion::Animate,
+        );
+        r.track(
+            (1, NodeId(0)),
+            &gone,
+            None,
+            &[f],
+            &[kids[0]],
+            t0,
+            Motion::Animate,
+        );
+        let gone = Arc::new(gone);
+        r.build(&gone, t0);
+        assert!(
+            r.shown(&gone).is_none(),
+            "nothing glides a layer that is no more"
+        );
+    }
+
+    // --- the integration ----------------------------------------------------
+
+    #[test]
+    fn a_move_follows_the_frame_that_places_the_dragged_layer() {
+        let mut s = Session::new();
+        let (f, kids) = row(&mut s);
+        s.execute("select.set", &json!({"ids": [kids[0]]})).unwrap();
+        assert!(
+            moved_frames(s.ds().unwrap()).is_empty(),
+            "no gesture, no frame to follow"
+        );
+        s.begin_interaction("Move").unwrap();
+        assert_eq!(
+            moved_frames(s.ds().unwrap()),
+            vec![f],
+            "the row a move rearranges"
+        );
+        s.cancel_interaction().unwrap();
+        assert!(
+            moved_frames(s.ds().unwrap()).is_empty(),
+            "a cancelled move follows nothing"
+        );
+        s.begin_interaction("Resize").unwrap();
+        assert!(
+            moved_frames(s.ds().unwrap()).is_empty(),
+            "only a move or a duplicate rearranges a layout"
+        );
+        s.cancel_interaction().unwrap();
+    }
+
+    #[test]
+    fn a_move_of_a_layer_outside_a_layout_follows_nothing() {
+        let mut s = Session::new();
+        let free = id(s
+            .execute(
+                "shape.rectangle",
+                &json!({"x": 0, "y": 0, "width": 50, "height": 30}),
+            )
+            .unwrap());
+        s.execute("select.set", &json!({"ids": [free]})).unwrap();
+        s.begin_interaction("Move").unwrap();
+        assert!(
+            moved_frames(s.ds().unwrap()).is_empty(),
+            "nothing places a free layer"
+        );
+    }
+
+    #[test]
+    fn step_glides_a_previewed_reorder_and_settles_on_the_document() {
+        let mut s = Session::new();
+        let (_, kids) = row(&mut s);
+        s.execute("select.set", &json!({"ids": [kids[0]]})).unwrap();
+        s.begin_interaction("Move").unwrap();
+        // The preview the drag makes: the first child goes after the second.
+        s.execute("arrange.forward", &json!({"ids": [kids[0]]}))
+            .unwrap();
+        let session = Rc::new(RefCell::new(s));
+        let t0 = Instant::now();
+        let mut r = Reflow::default();
+        assert!(
+            step(&mut r, &session, t0, Motion::Animate),
+            "the sibling glides"
+        );
+        let after = session.borrow().ds().unwrap().doc.clone();
+        assert_eq!(
+            x(&after, kids[1]),
+            0.0,
+            "the layout moved the second child into the first slot"
+        );
+        let shown = r.shown(&after).expect("the glided document is drawn");
+        assert_eq!(x(&shown, kids[1]), 60.0, "it shows where it was");
+        assert_eq!(
+            x(&shown, kids[0]),
+            x(&after, kids[0]),
+            "the dragged layer is the layout's"
+        );
+        let end = t0 + Duration::from_secs_f64(GLIDE_SECS);
+        assert!(
+            !step(&mut r, &session, end, Motion::Animate),
+            "the glide settles"
+        );
+        assert!(
+            r.shown(&after).is_none(),
+            "the canvas draws the live document again"
+        );
+    }
+
+    #[test]
+    fn reduced_motion_snaps_through_step() {
+        let mut s = Session::new();
+        let (_, kids) = row(&mut s);
+        s.execute("select.set", &json!({"ids": [kids[0]]})).unwrap();
+        s.begin_interaction("Move").unwrap();
+        s.execute("arrange.forward", &json!({"ids": [kids[0]]}))
+            .unwrap();
+        let session = Rc::new(RefCell::new(s));
+        let now = Instant::now();
+        let mut r = Reflow::default();
+        assert!(
+            !step(&mut r, &session, now, Motion::Snap),
+            "reduced motion: nothing glides"
+        );
+        assert!(!r.gliding(now));
+        let after = session.borrow().ds().unwrap().doc.clone();
+        assert!(r.shown(&after).is_none());
+    }
+}
