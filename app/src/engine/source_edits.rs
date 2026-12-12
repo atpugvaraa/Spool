@@ -1231,7 +1231,7 @@ impl Comparison<'_> {
         };
         self.styles(&key, live_node, base_node);
         self.text(&key, live_node, base_node);
-        self.geometry(&key, record, live_node, base_node);
+        self.geometry(&key, live_node, base_node);
         self.layout(&key, record, live_node, base_node);
     }
 
@@ -1341,25 +1341,20 @@ impl Comparison<'_> {
     /// A size or a position the *layout* owns is not compared at all: the
     /// layout computes it, the source never said it, and writing a computed
     /// value into the source would pin a box the author never sized.
-    fn geometry(
-        &mut self,
-        key: &SourceNodeId,
-        record: &NodeRecord,
-        live_node: &Node,
-        base_node: &Node,
-    ) {
-        let id = NodeId(record.id);
+    fn geometry(&mut self, key: &SourceNodeId, live_node: &Node, base_node: &Node) {
         let mut width = None;
         let mut height = None;
         if !size_is_layout_owned(self.live, live_node) {
-            if self.source_owns(id, "width")
-                && (live_node.width - base_node.width).abs() > LENGTH_EPSILON
-            {
+            // Not gated on `source_owns`. A size the source never stated has no
+            // authored owner, and a write to it becomes a local declaration
+            // rather than a change to a shared rule -- which is exactly what
+            // `source_owns` says a write should do. Gating on it dropped the
+            // resize entirely: the box was drawn, the save said nothing, and
+            // the next open had the old size.
+            if (live_node.width - base_node.width).abs() > LENGTH_EPSILON {
                 width = Some(live_node.width as f32);
             }
-            if self.source_owns(id, "height")
-                && (live_node.height - base_node.height).abs() > LENGTH_EPSILON
-            {
+            if (live_node.height - base_node.height).abs() > LENGTH_EPSILON {
                 height = Some(live_node.height as f32);
             }
         }
@@ -1420,20 +1415,6 @@ impl Comparison<'_> {
                 dy: dy as f32,
             }
         }
-    }
-
-    /// Whether the source owns a property for this node.
-    ///
-    /// The reader reports every property it could not determine, so a property
-    /// it did not report is one the source stated. A property the source did
-    /// not state has no authored owner, and a write to it becomes a local
-    /// declaration rather than a change to a rule somebody else shares.
-    fn source_owns(&self, id: NodeId, property: &str) -> bool {
-        self.read.is_some_and(|read| {
-            !read
-                .unresolved_for(id)
-                .any(|unresolved| unresolved.property == property)
-        })
     }
 
     /// Whether the source authored `property` for a node that is **not** a flex
@@ -2979,6 +2960,31 @@ color_profile: srgb
                 ("padding".to_owned(), "1px 2px 3px 4px".to_owned()),
             ],
             "one edit per property the layout owns"
+        );
+    }
+
+    #[test]
+    fn a_resize_of_a_layer_the_source_never_sized_is_written_back() {
+        // The note has no authored width or height, so the reader reports both
+        // as unresolved. A resize in the editor is still a resize: dropping it
+        // means the box the user drew is gone on the next open, with nothing
+        // said about it.
+        let root = scratch("cascade");
+        let project = read_project(&root).expect("the project reads");
+        let id = engine_id(&project, "spool-frame-note");
+        let (live, recompiled) = save_and_recompile(
+            &root,
+            "node.set",
+            serde_json::json!({ "ids": [id], "props": { "width": 120.0, "height": 40.0 } }),
+        );
+        let live_node = live.node(id).expect("the note is in the live document");
+        let back = recompiled
+            .node(id)
+            .expect("the note is in the recompiled document");
+        assert_eq!(
+            (back.width, back.height),
+            (live_node.width, live_node.height),
+            "the size the editor shows is the size the source gives back"
         );
     }
 }
