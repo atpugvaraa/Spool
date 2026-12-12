@@ -33,7 +33,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use figcraft_doc::{LetterSpacing, LineHeight};
-use gpui::{AnyElement, Context, Div, IntoElement, SharedString, div, prelude::*, px, rgb};
+use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Div, IntoElement, SharedString};
 use serde_json::Value as JsonValue;
 
 use crate::inspector::draft::{KeyOutcome, TextDraft};
@@ -41,8 +41,8 @@ use crate::inspector::fold::Fold;
 use crate::theme;
 
 use super::panel_typography::{
-    SpacingUnit, TypographyAction, TypographyDraft, TypographyEdit, TypographyField,
-    TypographyHost, TypographyModel, TypographyPanelState, TypographyTarget, typography_command,
+    typography_command, SpacingUnit, TypographyAction, TypographyDraft, TypographyEdit,
+    TypographyField, TypographyHost, TypographyModel, TypographyPanelState, TypographyTarget,
 };
 use super::typography_fields::{Field, FieldId, FieldSpec, FieldUnit};
 
@@ -413,7 +413,7 @@ fn stepper<T: TypographyHost>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::panel_typography::{AUTO, MIXED, NOT_SET, TextRange};
+    use crate::engine::panel_typography::{TextRange, AUTO, MIXED, NOT_SET};
     use crate::engine::typography_fields::FieldReading;
     use figcraft_doc::NodeId;
     use serde_json::json;
