@@ -42,11 +42,17 @@
 //! Axis values snap to whole numbers on wide axes (weight, width…) and tenths
 //! on narrow ones, exactly as the reference's `round_axis` does.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use figcraft_text::{Axis, Face};
+use gpui::prelude::*;
+use gpui::{div, px, relative, rgb, Bounds, Context, Div, MouseButton, Pixels, SharedString};
 use serde_json::{Map, Value as JsonValue};
 
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
+use crate::theme;
 
 use super::panel_typography::{
     typography_command, TypographyEdit, TypographyModel, TypographyTarget, MIXED, NOT_SET,
@@ -390,3 +396,237 @@ impl AxesState {
     }
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// The drawing
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// How tall the slider's clickable row is.
+pub const TRACK_ROW: f32 = 16.0;
+
+/// How thick the slider's track is.
+pub const TRACK_HEIGHT: f32 = 4.0;
+
+/// The diameter of the slider's knob.
+pub const KNOB: f32 = 10.0;
+
+/// How wide the value box is.
+pub const VALUE_WIDTH: f32 = 52.0;
+
+/// The variable-font axes of the Typography section.
+///
+/// The family's name, then one row per visible axis, then the reset row when
+/// the styles record an override. `action` runs with the change a click on a
+/// track, a committed value or the reset row asks for; the surface that hosts
+/// the panel decides how to run it.
+pub fn axes<T: 'static>(
+    model: &AxesModel,
+    state: &Rc<RefCell<AxesState>>,
+    action: impl Fn(AxisChange, &mut T, &mut Context<T>) + 'static,
+    cx: &mut Context<T>,
+) -> Div {
+    let mut column = div().flex().flex_col().gap_2();
+    if model.is_empty() {
+        return column;
+    }
+    let action: Rc<dyn Fn(AxisChange, &mut T, &mut Context<T>)> = Rc::new(action);
+    column = column.child(
+        div()
+            .text_xs()
+            .text_color(rgb(theme::TEXT_SECONDARY))
+            .child(model.family.clone()),
+    );
+    for row in &model.axes {
+        column = column.child(axis_row(row, state, Rc::clone(&action), cx));
+    }
+    if model.has_variations {
+        let action = Rc::clone(&action);
+        column = column.child(
+            div()
+                .id("ty-axis-reset")
+                .debug_selector(|| "ty-axis-reset".to_owned())
+                .text_xs()
+                .text_color(rgb(theme::ACCENT))
+                .cursor_pointer()
+                .hover(|style| style.text_color(rgb(theme::TEXT)))
+                .child("Reset to style")
+                .on_click(cx.listener(move |host, _: &gpui::ClickEvent, _window, cx| {
+                    action(AxisChange::Reset, host, cx);
+                })),
+        );
+    }
+    column
+}
+
+/// One axis row: its name, a click-to-set track and its value box.
+fn axis_row<T: 'static>(
+    row: &AxisRow,
+    state: &Rc<RefCell<AxesState>>,
+    action: Rc<dyn Fn(AxisChange, &mut T, &mut Context<T>)>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let draft_text = {
+        let state = state.borrow();
+        state
+            .draft
+            .as_ref()
+            .filter(|draft| draft.tag == row.tag)
+            .map(|draft| draft.text.clone())
+    };
+    let active = draft_text.is_some();
+    let shown = draft_text.unwrap_or_else(|| row.text());
+    div()
+        .id(SharedString::from(format!("ty-axis-{}", row.tag)))
+        .debug_selector({
+            let tag = row.tag.clone();
+            move || format!("ty-axis-{tag}")
+        })
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .h(px(24.0))
+        .child(
+            div()
+                .w(px(74.0))
+                .text_xs()
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child(row.name.clone()),
+        )
+        .child(track(row, Rc::clone(&action), cx))
+        .child(value_box(row, active, &shown, state, cx))
+}
+
+/// The slider track: a bar with the value filled, a knob and a tick at the
+/// font's default. A click sets the axis to the value under the pointer.
+fn track<T: 'static>(
+    row: &AxisRow,
+    action: Rc<dyn Fn(AxisChange, &mut T, &mut Context<T>)>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let fraction = row.track_fraction();
+    let default = row.fraction_of(row.default);
+    let bounds: Rc<RefCell<Option<Bounds<Pixels>>>> = Rc::new(RefCell::new(None));
+    let painted = Rc::clone(&bounds);
+    let row = row.clone();
+    let tag = row.tag.clone();
+    div()
+        .on_children_prepainted(move |children, _window, _cx| {
+            if let Some(bounds) = children.first() {
+                *painted.borrow_mut() = Some(*bounds);
+            }
+        })
+        .id(SharedString::from(format!("ty-axis-track-{tag}")))
+        .debug_selector(move || format!("ty-axis-track-{tag}"))
+        .flex_1()
+        .h(px(TRACK_ROW))
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .h(px(TRACK_HEIGHT))
+                .rounded_full()
+                .bg(rgb(theme::BORDER))
+                .child(
+                    // The tick at the font's default, under the fill so the
+                    // value wins when they meet.
+                    div()
+                        .absolute()
+                        .top(px(-2.0))
+                        .bottom(px(-2.0))
+                        .left(relative(default as f32))
+                        .w(px(1.0))
+                        .bg(rgb(theme::TEXT_MUTED)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .bottom_0()
+                        .w(relative(fraction as f32))
+                        .rounded_full()
+                        .bg(rgb(theme::ACCENT))
+                        .child(
+                            div()
+                                .absolute()
+                                .right(px(-KNOB / 2.0))
+                                .top(px((TRACK_HEIGHT - KNOB) / 2.0))
+                                .size(px(KNOB))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(rgb(theme::WINDOW))
+                                .bg(rgb(theme::TEXT)),
+                        ),
+                ),
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |host, event: &gpui::MouseDownEvent, _window, cx| {
+                let Some(bounds) = *bounds.borrow() else {
+                    return;
+                };
+                if bounds.size.width <= px(0.0) {
+                    return;
+                }
+                let fraction =
+                    ((event.position.x - bounds.origin.x) / bounds.size.width).clamp(0.0, 1.0);
+                action(
+                    AxisChange::Set {
+                        tag: row.tag.clone(),
+                        value: row.value_at(f64::from(fraction)),
+                    },
+                    host,
+                    cx,
+                );
+            }),
+        )
+}
+
+/// The value box: the number, or the word for a disagreement, and the buffer
+/// while it is being typed into.
+fn value_box<T: 'static>(
+    row: &AxisRow,
+    active: bool,
+    shown: &str,
+    state: &Rc<RefCell<AxesState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let row = row.clone();
+    let state = Rc::clone(state);
+    div()
+        .id(SharedString::from(format!("ty-axis-field-{}", row.tag)))
+        .debug_selector({
+            let tag = row.tag.clone();
+            move || format!("ty-axis-field-{tag}")
+        })
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(VALUE_WIDTH))
+        .h(px(20.0))
+        .rounded_md()
+        .border_1()
+        .border_color(rgb(if active { theme::ACCENT } else { theme::BORDER }))
+        .bg(rgb(if active {
+            theme::ACCENT_WASH
+        } else {
+            theme::SURFACE
+        }))
+        .text_size(px(11.0))
+        .text_color(rgb(theme::TEXT))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .child(SharedString::from(shown.to_owned()))
+        .on_click(
+            cx.listener(move |_host, _: &gpui::ClickEvent, _window, cx| {
+                state.borrow_mut().open(&row);
+                cx.notify();
+            }),
+        )
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Tests
