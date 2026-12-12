@@ -109,6 +109,9 @@ use crate::engine::panel_variables::{
     self as panel_variables, VariablesAction, VariablesHost, VariablesModel, VariablesPanelState,
 };
 use crate::engine::panel_vector;
+use crate::engine::panel_versions::{
+    self as panel_versions, VersionCommand, VersionsHost, VersionsModel, VersionsPanelState,
+};
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
@@ -159,7 +162,7 @@ const NO_STROKE: &str = "No stroke to be wide";
 ///
 /// Fixed rather than growable, so a section's slot can be baked into the click
 /// closure that toggles it.
-pub const SECTION_COUNT: usize = 13;
+pub const SECTION_COUNT: usize = 14;
 
 /// A collapsible section, addressed by a slot.
 ///
@@ -184,6 +187,7 @@ impl SectionSlot {
     pub const A11Y: Self = Self(9);
     pub const SCALE: Self = Self(10);
     pub const SELECTION_COLORS: Self = Self(12);
+    pub const VERSIONS: Self = Self(13);
     /// The Arrange section: alignment, order, distribution and booleans.
     pub const ARRANGE: Self = Self(11);
 
@@ -1382,6 +1386,8 @@ pub struct Inspector {
     scale_state: Rc<RefCell<ScalePanelState>>,
     /// The Selection colors section's state: which row is being typed into.
     selection_colors_state: SelectionColorsStateHandle,
+    /// The Versions section's state: the open form, menus and delete confirm.
+    versions_state: Rc<RefCell<VersionsPanelState>>,
     /// The styles section's state: which slot's browser is open, what is being
     /// typed into it, and which folders are folded away.
     styles_state: Rc<RefCell<StylesPanelState>>,
@@ -1450,6 +1456,7 @@ impl Inspector {
             export_state: Rc::new(RefCell::new(ExportPanelState::default())),
             scale_state: Rc::new(RefCell::new(ScalePanelState::default())),
             selection_colors_state: Rc::new(RefCell::new(SelectionColorsState::new())),
+            versions_state: Rc::new(RefCell::new(VersionsPanelState::default())),
             styles_state: Rc::new(RefCell::new(StylesPanelState::default())),
             variables_state: Rc::new(RefCell::new(VariablesPanelState::default())),
             prototyping_state: Rc::new(RefCell::new(ProtoPanelState::new())),
@@ -1730,6 +1737,28 @@ impl Inspector {
         // element listener; the Inspector only has to keep them from reaching
         // the global table while it is open.
         if self.scale_state.borrow().is_editing() {
+            return true;
+        }
+        // The Versions panel owns its forms and menus, so the Inspector routes
+        // the key to it and runs the command it asks for.
+        if self.versions_state.borrow().is_busy() {
+            let action = self.versions_state.borrow_mut().handle_key(key);
+            if let Some(action) = action {
+                let rows: Vec<panel_versions::VersionRow> = self
+                    .engine
+                    .clone()
+                    .map(|engine| {
+                        engine.read(cx).with_session(|session| {
+                            VersionsModel::read(session).listed().cloned().collect()
+                        })
+                    })
+                    .unwrap_or_default();
+                let command = self.versions_state.borrow_mut().apply(action, &rows);
+                if let Some(command) = command {
+                    self.run_version_command(command, cx);
+                }
+            }
+            cx.notify();
             return true;
         }
         // The Selection colors field owns its buffer, so the Inspector routes
@@ -2127,6 +2156,16 @@ impl Inspector {
         let body = panel_selection_colors::section(&model, &self.selection_colors_state, cx);
         self.inspector_section("Selection colors", SectionSlot::SELECTION_COLORS, body, cx)
             .into_any_element()
+    }
+
+    /// The Versions section: the document's saved versions and branches.
+    fn versions_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(engine) = self.engine.clone() else {
+            return div().into_any_element();
+        };
+        let model = engine.read(cx).with_session(VersionsModel::read);
+        let state = self.versions_state.clone();
+        panel_versions::versions_section(&model, &state, cx).into_any_element()
     }
 
     /// The components section: what the selected layer is, in the components
@@ -2735,6 +2774,13 @@ impl SelectionColorsHost for Inspector {
     }
 }
 
+impl VersionsHost for Inspector {
+    /// Run a version change through the engine.
+    fn run_version_command(&mut self, command: VersionCommand, cx: &mut Context<Self>) {
+        self.run(&command.id, command.params, cx);
+    }
+}
+
 impl ComponentsHost for Inspector {
     /// Run a component change through the engine.
     fn run_component_action(&mut self, action: ComponentAction, cx: &mut Context<Self>) {
@@ -2970,6 +3016,12 @@ impl Inspector {
                     ))
                     .child(self.scale_inspector_section(cx))
                     .child(self.selection_colors_section(cx))
+                    .child(self.inspector_section(
+                        "Versions",
+                        SectionSlot::VERSIONS,
+                        self.versions_section(cx),
+                        cx,
+                    ))
                     .child(self.components_section(cx))
                     .child(self.comments_section(cx))
                     .into_any_element()
@@ -3029,6 +3081,12 @@ impl Inspector {
                 ));
                 sections = sections.child(self.scale_inspector_section(cx));
                 sections = sections.child(self.selection_colors_section(cx));
+                sections = sections.child(self.inspector_section(
+                    "Versions",
+                    SectionSlot::VERSIONS,
+                    self.versions_section(cx),
+                    cx,
+                ));
                 sections.into_any_element()
             }
         }
@@ -4495,6 +4553,7 @@ mod tests {
             SectionSlot::SCALE,
             SectionSlot::ARRANGE,
             SectionSlot::SELECTION_COLORS,
+            SectionSlot::VERSIONS,
         ];
         assert_eq!(slots.len(), SECTION_COUNT, "every slot is accounted for");
         for (index, slot) in slots.iter().enumerate() {
