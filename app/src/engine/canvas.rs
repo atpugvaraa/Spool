@@ -1563,7 +1563,7 @@ pub struct CanvasState {
     /// take a click to come back.
     pub drawn: u64,
     /// The labels the last paint drew, fed back to the engine so a press on one hits its frame.
-    pub labels: Vec<(NodeId, [Point; 4])>,
+
     /// The last error the engine reported, for a diagnostics line.
     pub fault: Option<String>,
     /// How many times the canvas has painted, so the diagnostics can be
@@ -1587,7 +1587,7 @@ impl Default for CanvasState {
             composition: None,
             awaiting: 0,
             drawn: 0,
-            labels: Vec::new(),
+
             fault: None,
             paints: 0,
         }
@@ -1636,6 +1636,8 @@ pub struct EngineCanvas {
     measure_state: Rc<RefCell<measure::MeasureState>>,
     /// What the selection-spacing layer remembers between frames.
     spacing_state: Rc<RefCell<selection_spacing::SpacingState>>,
+    /// What the frame-labels layer remembers between frames.
+    frame_state: Rc<RefCell<frame_labels::FrameLabelsState>>,
     /// What the prototype editor overlay remembers between frames.
     proto_state: Rc<RefCell<crate::engine::panel_proto_editor::ProtoEditorState>>,
     /// What the cursor layer remembers between frames: where the canvas is, and what the
@@ -1678,6 +1680,7 @@ impl EngineCanvas {
             handle_state: Rc::new(RefCell::new(handles::HandleState::default())),
             measure_state: Rc::new(RefCell::new(measure::MeasureState::default())),
             spacing_state: Rc::new(RefCell::new(selection_spacing::SpacingState::default())),
+            frame_state: Rc::new(RefCell::new(frame_labels::FrameLabelsState::default())),
             proto_state: Rc::new(RefCell::new(
                 crate::engine::panel_proto_editor::ProtoEditorState::default(),
             )),
@@ -2771,9 +2774,6 @@ impl EngineCanvas {
         snapshot.composition =
             Composition::build(&self.session.borrow(), self.state.composition.as_ref());
         self.state.composition = snapshot.composition.clone();
-        // Frame labels are hit-tested by the engine, so what was drawn last frame is what it uses.
-        let labels = std::mem::take(&mut self.state.labels);
-        self.session.borrow_mut().tool.labels = labels;
         Some(snapshot)
     }
 
@@ -2824,11 +2824,6 @@ impl EngineCanvas {
             }
             if view.layout_grids && !n.grids.is_empty() && figcraft_layout::grids_shown(doc, c) {
                 self.paint_layout_grids(ov, doc, c);
-            }
-            let labelled = s.focus.is_none()
-                && (n.kind.is_frame_like() || matches!(n.kind, NodeKind::Section { .. }));
-            if labelled {
-                self.paint_frame_label(ov, doc, c, s);
             }
         }
 
@@ -3511,52 +3506,6 @@ impl EngineCanvas {
         }
     }
 
-    /// A top-level frame's name, above its top-left corner, recorded so the engine hit-tests it.
-    fn paint_frame_label(
-        &mut self,
-        ov: &mut Overlays<'_>,
-        doc: &Document,
-        id: NodeId,
-        s: &Snapshot,
-    ) {
-        let Some(n) = doc.node(id) else { return };
-        let name = if n.name.is_empty() {
-            n.kind.label().to_owned()
-        } else {
-            n.name.clone()
-        };
-        let Some(q) = node_quad(doc, id) else { return };
-        let height = (LABEL_PT * LABEL_LINE + 4.0) as f64;
-        let at = page_to_screen(&s.view, ov.viewport, q[0].x, q[0].y);
-        let (w, _) = ov.pill(
-            &name,
-            point(at.x, at.y - height as f32),
-            self.palette.accent,
-            self.palette.white,
-        );
-        // The label's quad on the page, turned with its frame: the engine treats a press or a hover
-        // on it as one on the frame, which is the whole point of drawing it above the box.
-        let world = doc.world_transform(id);
-        let width = f64::from(w as i32);
-        let quad = [
-            world * Point::new(0.0, -height),
-            world * Point::new(width, -height),
-            world * Point::new(width, 0.0),
-            world * Point::new(0.0, 0.0),
-        ];
-        self.state.labels.push((id, quad));
-        // The Dev Mode status badge, beside the frame's name.
-        crate::engine::panel_devmode::paint_dev_status_badge(
-            &mut *ov.window,
-            &mut *ov.app,
-            n,
-            GPoint {
-                x: at.x + w + 6.0,
-                y: at.y - height as f32 + LABEL_PT * LABEL_LINE / 2.0,
-            },
-        );
-    }
-
     /// Text editing: the box, the selection, the composition underline and the caret.
     ///
     /// Returns whether a caret was drawn, so the caller can ask for a frame to blink in.
@@ -3979,6 +3928,15 @@ impl Render for EngineCanvas {
                     self.spacing_state.clone(),
                 )
                 .active(!self.prototype_mode && !self.dev_mode)
+                .element(),
+            )
+            // The frame labels: a frame's name above it, and the areas the
+            // engine hit-tests them by. It publishes them itself.
+            .child(
+                frame_labels::FrameLabelsLayer::with_state(
+                    self.session.clone(),
+                    self.frame_state.clone(),
+                )
                 .element(),
             )
             // The prototype editor: the wires, their handles and gestures,
