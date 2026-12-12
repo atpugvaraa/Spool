@@ -4177,6 +4177,9 @@ impl EntityInputHandler for EngineCanvas {
 }
 
 pub mod autopan;
+pub mod board_connect;
+pub mod board_facilitate;
+pub mod board_fit;
 pub mod builder;
 pub mod background;
 pub mod board_bar;

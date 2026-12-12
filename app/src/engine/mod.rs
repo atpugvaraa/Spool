@@ -50,6 +50,14 @@
 //! shortcut. Both are handled, and both are pinned by tests over the whole table.
 
 pub mod canvas;
+pub mod clock;
+pub mod dialog_branch;
+pub mod dialog_import_report;
+pub mod dialog_menu_input;
+pub mod dialog_sampled_color;
+pub mod dialog_updates;
+pub mod dialog_variables;
+pub mod dialog_version_compare;
 pub mod inspector_model;
 pub mod keymap;
 pub mod dialog_batch_rename;
@@ -64,6 +72,14 @@ pub mod home;
 pub mod i18n;
 pub mod bidi;
 pub mod cjk;
+pub mod panel_proto_media;
+pub mod panel_section;
+pub mod present_detail;
+pub mod present_draw;
+pub mod present_input;
+pub mod present_media;
+pub mod present_navigate;
+pub mod present_scroll;
 pub mod ui_scale;
 pub mod icons;
 pub mod home_projects;
@@ -122,3 +138,4 @@ pub mod widget_board_picker;
 pub mod widget_field_math;
 pub mod widget_font_preview;
 pub mod widget_field_wheel;
+pub mod widget_video_fill;
