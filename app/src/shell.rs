@@ -176,10 +176,15 @@ impl NewProjectPrompt {
 
     /// Apply one keystroke.
     ///
+    /// `key` is the key's name, and `typed` is the character the platform
+    /// produced for it, when it produced one: for a shifted key `key` is the
+    /// unshifted name (`;` for `:`, `a` for `A`) and `typed` is what the user
+    /// actually typed.
+    ///
     /// A modifier combination is an editor shortcut rather than a character, and
     /// is swallowed rather than typed, exactly as the Inspector's rename does —
     /// otherwise `⌘S` would type an `s` into the path.
-    fn apply_key(&mut self, key: &str) -> PromptEffect {
+    fn apply_key(&mut self, key: &str, typed: Option<&str>) -> PromptEffect {
         match key {
             "enter" | "return" => {
                 let path = self.buffer.trim().to_owned();
@@ -205,15 +210,33 @@ impl NewProjectPrompt {
                 }
                 PromptEffect::Continue
             }
-            other if other.chars().count() == 1 => {
+            _ => {
+                // A CHARACTER KEY TYPES THE CHARACTER, NOT THE KEY NAME.
+                //
+                // `key` is the unshifted name of the key that was pressed, so a
+                // path typed from key names alone cannot contain `:`, an
+                // upper-case letter, or on Windows the `:` of a `C:\...` drive
+                // path. `typed` is the character the platform says the user
+                // produced, so that is what the buffer gets.
+                //
+                // Only a character key has one worth typing: `tab`, the arrows
+                // and `f1` are named keys that report control characters on
+                // some platforms, and those are swallowed rather than pasted
+                // into a path.
+                let text = if key.chars().count() == 1 {
+                    typed
+                        .filter(|typed| typed.chars().count() == 1)
+                        .unwrap_or(key)
+                } else {
+                    return PromptEffect::Continue;
+                };
                 if self.select_all {
                     self.buffer.clear();
                     self.select_all = false;
                 }
-                self.buffer.push_str(other);
+                self.buffer.push_str(text);
                 PromptEffect::Continue
             }
-            _ => PromptEffect::Continue,
         }
     }
 }
@@ -244,6 +267,44 @@ fn shellexpand_home(path: &str) -> String {
         Ok(home) => format!("{home}{rest}"),
         Err(_) => path.to_owned(),
     }
+}
+
+/// Whether the engine's own keyboard handling covers every chord `command`
+/// arrives on.
+///
+/// While the engine canvas has the focus it is the authority for every chord
+/// its keymap binds, and the shell must not answer the same chord a second
+/// time. But a command with a chord the engine does not bind is not answered by
+/// the engine at all, and gating it here makes it dead -- and the canvas holds
+/// the focus in the normal case, after any click on it, so that is not an edge
+/// case.
+///
+/// Checked chord by chord against `figcraft_engine::keymap::KEYS`, the table
+/// [`crate::engine::keymap::bindings`] installs:
+///
+/// * `Save` -- the engine's `file.save` writes the engine's own document
+///   format, and its chord is deliberately not installed (see
+///   [`crate::engine::keymap`]), so the shell is its only owner.
+/// * `Traverse` -- `⌘↑` / `⌘↓` are ascend and descend. The engine binds the
+///   other rungs of the same ladder (`Enter`, `⇧Enter`, `Tab`, `⇧Tab`) but not
+///   these two.
+/// * `Nudge` -- the arrow keys. No arrow is in the engine's keymap; its canvas
+///   consumes them itself only in the modes that own them (a selected guide,
+///   vector edit, the placement crosshair) and propagates them everywhere else.
+/// * `Redo` -- `⌘Y`, the second redo spelling [`commands::resolve`] accepts.
+///   The engine binds only `⇧⌘Z`.
+///
+/// Every other command's chord is bound, and a bound chord is dispatched to
+/// the engine before this handler runs, so letting these through cannot make
+/// one chord run twice.
+fn engine_covers(command: commands::Command) -> bool {
+    !matches!(
+        command,
+        commands::Command::Save
+            | commands::Command::Redo
+            | commands::Command::Traverse(_)
+            | commands::Command::Nudge { .. }
+    )
 }
 
 /// The editor shell.
@@ -527,11 +588,11 @@ impl AppShell {
     }
 
     /// Apply one key to an open New Project prompt.
-    fn handle_new_project_key(&mut self, key: &str, cx: &mut Context<Self>) {
+    fn handle_new_project_key(&mut self, key: &str, typed: Option<&str>, cx: &mut Context<Self>) {
         let Some(prompt) = self.new_project.as_mut() else {
             return;
         };
-        match prompt.apply_key(key) {
+        match prompt.apply_key(key, typed) {
             PromptEffect::Continue => {}
             PromptEffect::Abandon => self.new_project = None,
             PromptEffect::Commit(path) => {
@@ -619,6 +680,7 @@ impl AppShell {
     fn handle_key(
         &mut self,
         key: &str,
+        typed: Option<&str>,
         modifiers: Modifiers,
         window: &Window,
         cx: &mut Context<Self>,
@@ -627,7 +689,7 @@ impl AppShell {
         // accepting a path right now, so letting the Inspector or an editor
         // shortcut answer first would type into the wrong place.
         if self.new_project.is_some() {
-            self.handle_new_project_key(key, cx);
+            self.handle_new_project_key(key, typed, cx);
             return;
         }
         if self
@@ -654,15 +716,11 @@ impl AppShell {
         // command table must not answer the same chord as well, or one Cmd+Z
         // would undo twice -- once in each runtime.
         //
-        // THE SAVE IS THE EXCEPTION. Spool's save writes the engine's document
-        // back to the authored source, and the engine has no path there: its
-        // own `file.save` writes the engine's document format, which is a
-        // different file, and its binding is deliberately not installed (see
-        // `engine::keymap`). So the shell answers the save chord itself,
-        // whether or not the canvas holds the focus.
-        if self.engine_canvas.read(cx).has_focus(window)
-            && !matches!(command, commands::Command::Save)
-        {
+        // The commands the engine cannot answer are the exception, and
+        // [`engine_covers`] is the list with the reason for each: gating them
+        // made them dead whenever the canvas had the focus, which is the
+        // normal case.
+        if self.engine_canvas.read(cx).has_focus(window) && engine_covers(command) {
             return;
         }
         self.run_command(command, cx);
@@ -1771,6 +1829,10 @@ impl Render for AppShell {
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 this.handle_key(
                     event.keystroke.key.as_str(),
+                    // What the platform actually typed, when it is a character:
+                    // `key` is the unshifted name (`;` for `:`) and shifted
+                    // symbols and capitals live here.
+                    event.keystroke.key_char.as_deref(),
                     event.keystroke.modifiers,
                     window,
                     cx,
