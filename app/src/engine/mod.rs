@@ -58,6 +58,7 @@ pub mod dialog_credits;
 pub mod dialog_export;
 pub mod dialog_find;
 pub mod dialog_missing_fonts;
+pub mod dialogs;
 pub mod home;
 pub mod home_projects;
 pub mod home_recents;
