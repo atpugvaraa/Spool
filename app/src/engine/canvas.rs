@@ -4155,8 +4155,14 @@ impl EntityInputHandler for EngineCanvas {
 
 pub mod autopan;
 pub mod background;
+pub mod board_bar;
+pub mod crop_bar;
 pub mod cursors;
 pub mod drag_sprite;
+pub mod ink_bar;
+pub mod mind_handles;
+pub mod reflow;
+pub mod widget_bar;
 pub mod frame_labels;
 pub mod guides;
 pub mod handles;
