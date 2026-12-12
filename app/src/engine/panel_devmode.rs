@@ -89,6 +89,7 @@ use gpui::{
 use serde_json::{json, Value};
 
 use crate::engine::canvas::{Palette, Viewport};
+use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::theme;
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1136,38 +1137,23 @@ impl DevPanelState {
 
     /// Handle one keystroke.
     ///
-    /// Returns the change the key asks for, if it asks for one. Escape is not
-    /// claimed: it belongs to the editor's ladder.
+    /// Returns the change the key asks for, if it asks for one. The buffer and
+    /// the selection are [`TextDraft`]'s grammar; Enter and Escape keep the
+    /// panel's own meaning. Escape is not claimed: it belongs to the editor's
+    /// ladder.
     pub fn handle_key(&mut self, key: &str) -> Option<DevAction> {
         let draft = self.draft.as_mut()?;
-        match key {
-            "enter" | "return" => {
+        let outcome = TextDraft::edit(&mut draft.text, &mut draft.select_all, key);
+        match outcome {
+            // Enter: what was typed is the change, when it means one.
+            KeyOutcome::Commit => {
                 let draft = self.draft.take()?;
                 self.commit_draft(draft)
             }
-            "backspace" => {
-                // With the text selected, Backspace deletes the selection.
-                if draft.select_all {
-                    draft.text.clear();
-                    draft.select_all = false;
-                } else {
-                    draft.text.pop();
-                }
-                None
-            }
-            // Arrows are not characters. The panel has no nudge to make, so
-            // the key is swallowed rather than typed into the field.
-            "up" | "down" | "left" | "right" => None,
-            other if other.chars().count() == 1 => {
-                if draft.select_all {
-                    draft.text.clear();
-                    draft.select_all = false;
-                }
-                draft.text.push_str(other);
-                None
-            }
-            // A modifier combination is an editor shortcut, not a character.
-            _ => None,
+            // Escape is the ladder's, and the keys the buffer did not take are
+            // nobody's here: either way the draft stays open and the panel asks
+            // the engine for nothing.
+            KeyOutcome::Cancel | KeyOutcome::Consumed | KeyOutcome::Ignored => None,
         }
     }
 
