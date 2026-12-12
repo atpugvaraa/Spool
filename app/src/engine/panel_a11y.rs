@@ -101,6 +101,7 @@ use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Point, SharedString};
 use serde_json::{json, Value};
 
 use crate::inspector::draft::{KeyOutcome, TextDraft};
+use crate::inspector::fold::Fold;
 use crate::theme;
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -160,93 +161,6 @@ Spool's source has no separate accessibility label: it has no spelling for one y
 this section does not offer one.";
 
 // ═══════════════════════════════════════════════════════════════════════════
-// The three states
-// ═══════════════════════════════════════════════════════════════════════════
-
-/// One property's state across a selection.
-///
-/// Three states, never two: a value every selected layer agrees on, agreement
-/// that nobody set it, and the absence of agreement. The Inspector's own
-/// properties have the same three, and the same words, so "Mixed" means one
-/// thing in the panel.
-///
-/// Named `A11yValue` and not `A11yState` because it holds the value when
-/// there is one, and the state when there is not.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub enum A11yValue<T> {
-    /// Every selected layer has this value, and they agree on it.
-    Set(T),
-    /// No selected layer has this value.
-    #[default]
-    Unset,
-    /// The selected layers disagree.
-    Mixed,
-}
-
-impl<T: PartialEq> A11yValue<T> {
-    /// Fold a selection's readings into the one state that is honest for all of
-    /// them.
-    ///
-    /// `None` for a layer means "this property is not set on that layer",
-    /// which is an answer rather than missing data — so the fold is over
-    /// `Option<T>` and never has to invent a default.
-    pub fn across(readings: impl IntoIterator<Item = Option<T>>) -> Self {
-        let mut readings = readings.into_iter();
-        // An empty selection has no reading at all. `Unset` is the honest
-        // answer: nothing is set, and nothing claims to be.
-        let Some(first) = readings.next() else {
-            return Self::Unset;
-        };
-        readings.fold(Self::from(first), |state, next| {
-            let next = Self::from(next);
-            match (state, next) {
-                // A disagreement can only ever widen. Once two layers differ,
-                // no later agreement can make the selection uniform again.
-                (Self::Mixed, _) | (_, Self::Mixed) => Self::Mixed,
-                (state, next) if state == next => state,
-                _ => Self::Mixed,
-            }
-        })
-    }
-
-    fn from(reading: Option<T>) -> Self {
-        match reading {
-            Some(value) => Self::Set(value),
-            None => Self::Unset,
-        }
-    }
-
-    /// The value, when the selection agrees on one.
-    pub fn value(&self) -> Option<&T> {
-        match self {
-            Self::Set(value) => Some(value),
-            _ => None,
-        }
-    }
-
-    /// Whether the selection disagrees about this property.
-    pub fn is_mixed(&self) -> bool {
-        matches!(self, Self::Mixed)
-    }
-
-    /// Whether no selected layer has this property set.
-    pub fn is_unset(&self) -> bool {
-        matches!(self, Self::Unset)
-    }
-
-    /// The word the panel shows for a state that is not a value.
-    ///
-    /// Empty for a value: the value says its own name.
-    pub fn word(&self) -> &'static str {
-        match self {
-            Self::Set(_) => "",
-            Self::Unset => NOT_SET,
-            Self::Mixed => MIXED,
-        }
-    }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
 // The model
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -288,16 +202,16 @@ pub struct A11yModel {
     /// The layers the model was read for.
     pub ids: Vec<NodeId>,
     /// The layer's own name. Unset when the layer has none.
-    pub name: A11yValue<String>,
+    pub name: Fold<String>,
     /// What a screen reader reads: the name, or the kind when the name is
     /// empty.
-    pub reads_as: A11yValue<String>,
+    pub reads_as: Fold<String>,
     /// The role the layers are exposed with.
-    pub role: A11yValue<String>,
+    pub role: Fold<String>,
     /// What a screen reader says besides the name.
-    pub description: A11yValue<String>,
+    pub description: Fold<String>,
     /// How deep the layers sit in the layer tree.
-    pub level: A11yValue<usize>,
+    pub level: Fold<usize>,
     /// One entry per selected layer, in the order the selection holds them.
     pub items: Vec<A11yItem>,
 }
@@ -313,15 +227,15 @@ impl A11yModel {
 
         Self {
             ids: items.iter().map(|item| item.id).collect(),
-            name: A11yValue::across(
+            name: Fold::from_iter(
                 items
                     .iter()
                     .map(|item| Some(item.name.clone()).filter(|name| !name.is_empty())),
             ),
-            reads_as: A11yValue::across(items.iter().map(|item| Some(item.reads_as()))),
-            role: A11yValue::across(items.iter().map(|item| Some(item.role.clone()))),
-            description: A11yValue::across(items.iter().map(|item| Some(item.description.clone()))),
-            level: A11yValue::across(items.iter().map(|item| Some(item.level))),
+            reads_as: Fold::from_iter(items.iter().map(|item| Some(item.reads_as()))),
+            role: Fold::from_iter(items.iter().map(|item| Some(item.role.clone()))),
+            description: Fold::from_iter(items.iter().map(|item| Some(item.description.clone()))),
+            level: Fold::from_iter(items.iter().map(|item| Some(item.level))),
             items,
         }
     }
@@ -652,12 +566,12 @@ fn name_row<T: A11yHost>(
 }
 
 /// A row whose value is text: one of the folded properties.
-fn value_row(label: &str, value: &A11yValue<String>, selector: &str) -> AnyElement {
+fn value_row(label: &str, value: &Fold<String>, selector: &str) -> AnyElement {
     let shown = match value {
-        A11yValue::Set(set) => set.clone(),
-        _ => value.word().to_owned(),
+        Fold::One(set) => set.clone(),
+        _ => value.word().unwrap_or("").to_owned(),
     };
-    let muted = !matches!(value, A11yValue::Set(_));
+    let muted = !matches!(value, Fold::One(_));
     row(
         label,
         div()
@@ -677,10 +591,10 @@ fn value_row(label: &str, value: &A11yValue<String>, selector: &str) -> AnyEleme
 /// The level row: how deep the layers sit in the layer tree.
 fn level_row(model: &A11yModel) -> AnyElement {
     let shown = match &model.level {
-        A11yValue::Set(level) => level.to_string(),
-        _ => model.level.word().to_owned(),
+        Fold::One(level) => level.to_string(),
+        _ => model.level.word().unwrap_or("").to_owned(),
     };
-    let muted = !matches!(model.level, A11yValue::Set(_));
+    let muted = !matches!(model.level, Fold::One(_));
     row(
         "Level",
         div()
@@ -959,14 +873,14 @@ mod tests {
 
     #[test]
     fn a_property_nobody_set_is_not_set_and_a_disagreement_is_mixed() {
-        assert_eq!(A11yValue::<String>::across([]).word(), NOT_SET);
+        assert_eq!(Fold::<String>::from_iter([]).word(), Some(NOT_SET));
         assert_eq!(
-            A11yValue::across([Some("a".to_owned()), Some("b".to_owned())]).word(),
-            MIXED
+            Fold::from_iter([Some("a".to_owned()), Some("b".to_owned())]).word(),
+            Some(MIXED)
         );
         assert_eq!(
-            A11yValue::across([Some("a".to_owned()), Some("a".to_owned())]).value(),
-            Some(&"a".to_owned())
+            Fold::from_iter([Some("a".to_owned()), Some("a".to_owned())]).value(),
+            Some("a".to_owned())
         );
     }
 
@@ -974,7 +888,7 @@ mod tests {
     fn a_disagreement_can_only_widen() {
         // The first two agree, the third does not: the fold is Mixed and
         // stays Mixed even when a later layer agrees with the first again.
-        let state = A11yValue::across([
+        let state = Fold::from_iter([
             Some("a".to_owned()),
             Some("a".to_owned()),
             Some("b".to_owned()),
@@ -1007,12 +921,12 @@ mod tests {
         let model = A11yModel::read(&doc, &[id]);
         assert_eq!(
             model.name.value(),
-            Some(&"Card".to_owned()),
+            Some("Card".to_owned()),
             "the name is the layer's own"
         );
         assert_eq!(
             model.reads_as.value(),
-            Some(&"Card".to_owned()),
+            Some("Card".to_owned()),
             "and it is what a screen reader reads"
         );
     }
@@ -1024,11 +938,15 @@ mod tests {
         let (mut doc, id) = document_with();
         doc.get_mut(id).expect("the layer").name = String::new();
         let model = A11yModel::read(&doc, &[id]);
-        assert_eq!(model.name.value(), None, "the layer has no name of its own");
-        assert_eq!(model.name.word(), NOT_SET);
+        assert_eq!(
+            model.name.clone().value(),
+            None,
+            "the layer has no name of its own"
+        );
+        assert_eq!(model.name.word(), Some(NOT_SET));
         assert_eq!(
             model.reads_as.value(),
-            Some(&"Rectangle".to_owned()),
+            Some("Rectangle".to_owned()),
             "but a screen reader still reads what it is"
         );
     }
@@ -1071,7 +989,7 @@ mod tests {
         assert!(model.description.is_mixed(), "and different kinds");
         assert_eq!(
             model.role.value(),
-            Some(&ROLE_TREE_ITEM.to_owned()),
+            Some(ROLE_TREE_ITEM.to_owned()),
             "but both are tree items, so the role is not a disagreement"
         );
     }
@@ -1081,8 +999,8 @@ mod tests {
         let (doc, _) = document_with();
         let model = A11yModel::read(&doc, &[]);
         assert!(model.is_empty());
-        assert_eq!(model.name.word(), NOT_SET);
-        assert_eq!(model.reads_as.word(), NOT_SET);
+        assert_eq!(model.name.word(), Some(NOT_SET));
+        assert_eq!(model.reads_as.word(), Some(NOT_SET));
     }
 
     #[test]
