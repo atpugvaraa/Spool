@@ -46,6 +46,7 @@ use gpui::{
 use serde_json::Value as JsonValue;
 
 use crate::engine::canvas::EngineCanvas;
+use crate::inspector::fold::Fold;
 use crate::theme;
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -156,80 +157,6 @@ impl EffectType {
     /// The type the engine names `name`, if it is one of the seven.
     pub fn of_type_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.type_name() == name)
-    }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// The three states of a property
-// ═══════════════════════════════════════════════════════════════════════════
-
-/// One property of an effect, across a selection.
-///
-/// Three states, never two: a value every selected layer agrees on, no value
-/// at all, and a disagreement. The Inspector's own properties have the same
-/// three, and the same words, so "Mixed" means one thing in the panel.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum EffectValue<T> {
-    /// Every selected layer agrees on this value.
-    Set(T),
-    /// No selected layer has this property set.
-    #[default]
-    Unset,
-    /// The selected layers disagree.
-    Mixed,
-}
-
-impl<T: PartialEq> EffectValue<T> {
-    /// Fold a selection's readings into the one state that is honest for all
-    /// of them.
-    ///
-    /// `None` for a layer means "this property is not set on that layer",
-    /// which is an answer rather than missing data — so the fold is over
-    /// `Option<T>` and never has to invent a default.
-    pub fn across(readings: impl IntoIterator<Item = Option<T>>) -> Self {
-        let mut readings = readings.into_iter();
-        // An empty selection has no reading at all. `Unset` is the honest
-        // answer: nothing is set, and nothing claims to be.
-        let Some(first) = readings.next() else {
-            return Self::Unset;
-        };
-        readings.fold(Self::from(first), |state, next| {
-            let next = Self::from(next);
-            match (state, next) {
-                // A disagreement can only ever widen. Once two layers differ,
-                // no later agreement can make the selection uniform again.
-                (Self::Mixed, _) | (_, Self::Mixed) => Self::Mixed,
-                (state, next) if state == next => state,
-                _ => Self::Mixed,
-            }
-        })
-    }
-
-    fn from(reading: Option<T>) -> Self {
-        match reading {
-            Some(value) => Self::Set(value),
-            None => Self::Unset,
-        }
-    }
-
-    /// Whether the selection disagrees about this property.
-    pub fn is_mixed(&self) -> bool {
-        matches!(self, Self::Mixed)
-    }
-
-    /// Whether no selected layer has this property set.
-    pub fn is_unset(&self) -> bool {
-        matches!(self, Self::Unset)
-    }
-}
-
-impl<T: Copy> EffectValue<T> {
-    /// The value, when the selection agrees on one.
-    pub fn set(&self) -> Option<T> {
-        match self {
-            Self::Set(value) => Some(*value),
-            _ => None,
-        }
     }
 }
 
@@ -698,11 +625,11 @@ impl EffectProperty {
     ///
     /// The three states are shown honestly: the value, "Mixed" for a
     /// disagreement and "Not set" for a property nobody has.
-    pub fn display(self, value: &EffectValue<PropertyValue>) -> String {
+    pub fn display(self, value: &Fold<PropertyValue>) -> String {
         match value {
-            EffectValue::Set(value) => self.display_value(value),
-            EffectValue::Unset => NOT_SET.to_owned(),
-            EffectValue::Mixed => MIXED.to_owned(),
+            Fold::One(value) => self.display_value(value),
+            Fold::Unset => NOT_SET.to_owned(),
+            Fold::Mixed => MIXED.to_owned(),
         }
     }
 
@@ -730,10 +657,10 @@ impl EffectProperty {
     /// buffer that carried `%` would not parse, so the arrows would stop
     /// working the moment a value was typed. A value nobody agrees on opens
     /// empty, because "Mixed" is not a number.
-    pub fn seed(self, value: &EffectValue<PropertyValue>) -> String {
+    pub fn seed(self, value: &Fold<PropertyValue>) -> String {
         match value {
-            EffectValue::Set(PropertyValue::Length(v)) => fmt_num(*v),
-            EffectValue::Set(PropertyValue::Proportion(v)) => fmt_num(v * 100.0),
+            Fold::One(PropertyValue::Length(v)) => fmt_num(*v),
+            Fold::One(PropertyValue::Proportion(v)) => fmt_num(v * 100.0),
             _ => String::new(),
         }
     }
@@ -851,7 +778,7 @@ pub enum EffectRowKind {
 /// One effect's properties, each with its own reading across the selection.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EffectFields {
-    readings: Vec<(EffectProperty, EffectValue<PropertyValue>)>,
+    readings: Vec<(EffectProperty, Fold<PropertyValue>)>,
 }
 
 impl EffectFields {
@@ -859,16 +786,16 @@ impl EffectFields {
     ///
     /// "Not set" for a property the effect does not have: a blur has no
     /// spread, and a property nobody set is a state, not a missing answer.
-    pub fn get(&self, property: EffectProperty) -> EffectValue<PropertyValue> {
+    pub fn get(&self, property: EffectProperty) -> Fold<PropertyValue> {
         self.readings
             .iter()
             .find(|(read, _)| *read == property)
             .map(|(_, value)| *value)
-            .unwrap_or(EffectValue::Unset)
+            .unwrap_or(Fold::Unset)
     }
 
     /// Every property, with its reading.
-    pub fn readings(&self) -> &[(EffectProperty, EffectValue<PropertyValue>)] {
+    pub fn readings(&self) -> &[(EffectProperty, Fold<PropertyValue>)] {
         &self.readings
     }
 }
@@ -887,7 +814,7 @@ pub struct EffectRow {
     ///
     /// An effect that is present but off is a real state, and not the same as
     /// an effect that is not there at all.
-    pub visible: EffectValue<bool>,
+    pub visible: Fold<bool>,
     /// The effect's own properties, each with its own reading.
     pub fields: EffectFields,
     /// The effect a change would be made on: the first selected layer's
@@ -927,10 +854,10 @@ impl EffectsModel {
             let at: Vec<Option<&Effect>> = effects.iter().map(|list| list.get(index)).collect();
             let kind = row_kind(&at);
             let visible =
-                EffectValue::across(at.iter().map(|effect| effect.map(|effect| effect.visible)));
+                Fold::from_iter(at.iter().map(|effect| effect.map(|effect| effect.visible)));
             let mut fields = EffectFields::default();
             for property in EffectProperty::ALL {
-                let reading = EffectValue::across(
+                let reading = Fold::from_iter(
                     at.iter()
                         .map(|effect| effect.and_then(|effect| property.read(effect))),
                 );
@@ -1589,11 +1516,11 @@ impl EffectsPanel {
     fn visible_button(&mut self, row: &EffectRow, cx: &mut Context<Self>) -> AnyElement {
         let index = row.index;
         let visible = match row.visible {
-            EffectValue::Set(true) => "On",
-            EffectValue::Set(false) => "Off",
+            Fold::One(true) => "On",
+            Fold::One(false) => "Off",
             _ => MIXED,
         };
-        let on = matches!(row.visible, EffectValue::Set(true));
+        let on = matches!(row.visible, Fold::One(true));
         div()
             .id(SharedString::from(format!("effect-{index}-visible")))
             .debug_selector(|| format!("effect-{index}-visible"))
@@ -1700,7 +1627,7 @@ impl EffectsPanel {
         let mut body = div().flex().flex_col().gap_2();
         body = body.child(self.blur_kind_dropdown(row, cx));
         let progressive = matches!(
-            row.fields.get(EffectProperty::BlurKind).set(),
+            row.fields.get(EffectProperty::BlurKind).value(),
             Some(PropertyValue::Choice(label)) if label == "Progressive"
         );
         if progressive {
@@ -1725,7 +1652,7 @@ impl EffectsPanel {
         let mode = row
             .fields
             .get(EffectProperty::NoiseKind)
-            .set()
+            .value()
             .and_then(|value| value.choice())
             .unwrap_or("Mono");
         match mode {
@@ -1841,7 +1768,7 @@ impl EffectsPanel {
     ) -> AnyElement {
         let index = row.index;
         let value = row.fields.get(property);
-        let on = matches!(value.set(), Some(PropertyValue::Flag(true)));
+        let on = matches!(value.value(), Some(PropertyValue::Flag(true)));
         let mixed = value.is_mixed();
         let selector = format!("effect-{index}-{}", property.slug());
         let mark = div()
@@ -1888,7 +1815,7 @@ impl EffectsPanel {
     ) -> AnyElement {
         let index = row.index;
         let value = row.fields.get(property);
-        let color = value.set().and_then(|value| value.color());
+        let color = value.value().and_then(|value| value.color());
         let swatch = match color {
             Some(color) => {
                 let [r, g, b, _] = color.to_rgba8();
@@ -1991,7 +1918,7 @@ impl EffectsPanel {
         let label = row
             .fields
             .get(EffectProperty::BlurKind)
-            .set()
+            .value()
             .and_then(|value| value.choice())
             .unwrap_or("Uniform")
             .to_owned();
@@ -2015,7 +1942,7 @@ impl EffectsPanel {
         let label = row
             .fields
             .get(EffectProperty::NoiseKind)
-            .set()
+            .value()
             .and_then(|value| value.choice())
             .unwrap_or("Mono")
             .to_owned();
@@ -2246,35 +2173,32 @@ mod tests {
         assert_eq!(row.kind, EffectRowKind::Same(EffectType::DropShadow));
         assert_eq!(
             row.visible,
-            EffectValue::Set(true),
+            Fold::One(true),
             "the engine's effect is visible"
         );
         assert_eq!(
             row.fields.get(EffectProperty::ShadowRadius),
-            EffectValue::Set(PropertyValue::Length(12.0))
+            Fold::One(PropertyValue::Length(12.0))
         );
         assert_eq!(
             row.fields.get(EffectProperty::ShadowSpread),
-            EffectValue::Set(PropertyValue::Length(2.0))
+            Fold::One(PropertyValue::Length(2.0))
         );
         assert_eq!(
             row.fields.get(EffectProperty::ShadowOffsetX),
-            EffectValue::Set(PropertyValue::Length(3.0))
+            Fold::One(PropertyValue::Length(3.0))
         );
         assert_eq!(
             row.fields.get(EffectProperty::ShadowOffsetY),
-            EffectValue::Set(PropertyValue::Length(4.0))
+            Fold::One(PropertyValue::Length(4.0))
         );
         assert_eq!(
             row.fields.get(EffectProperty::ShadowShowBehind),
-            EffectValue::Set(PropertyValue::Flag(false))
+            Fold::One(PropertyValue::Flag(false))
         );
         // A blur has no radius in the shadow's sense: a property nobody set is
         // a state.
-        assert_eq!(
-            row.fields.get(EffectProperty::BlurRadius),
-            EffectValue::Unset
-        );
+        assert_eq!(row.fields.get(EffectProperty::BlurRadius), Fold::Unset);
     }
 
     #[test]
@@ -2285,7 +2209,7 @@ mod tests {
         let (doc, id) = document_with(vec![effect]);
         let model = EffectsModel::read(&doc, &[id]);
         assert_eq!(model.rows.len(), 1);
-        assert_eq!(model.rows[0].visible, EffectValue::Set(false));
+        assert_eq!(model.rows[0].visible, Fold::One(false));
 
         // No effect at all: no row.
         let (doc, id) = document_with(Vec::new());
@@ -2327,21 +2251,21 @@ mod tests {
         assert_eq!(row.kind, EffectRowKind::Same(EffectType::DropShadow));
         assert_eq!(
             row.fields.get(EffectProperty::ShadowRadius),
-            EffectValue::Mixed,
+            Fold::Mixed,
             "the radius is the property the layers disagree about"
         );
         // The properties they agree on still have their values.
         assert_eq!(
             row.fields.get(EffectProperty::ShadowSpread),
-            EffectValue::Set(PropertyValue::Length(2.0)),
+            Fold::One(PropertyValue::Length(2.0)),
             "the spread is the same on both layers, so it is not mixed"
         );
         assert_eq!(
             row.fields.get(EffectProperty::ShadowOffsetX),
-            EffectValue::Set(PropertyValue::Length(3.0)),
+            Fold::One(PropertyValue::Length(3.0)),
             "the offset is the same on both layers, so it is not mixed"
         );
-        assert_eq!(row.visible, EffectValue::Set(true));
+        assert_eq!(row.visible, Fold::One(true));
         // And the words the panel shows for them.
         assert_eq!(
             EffectProperty::ShadowRadius.display(&row.fields.get(EffectProperty::ShadowRadius)),
@@ -2372,12 +2296,12 @@ mod tests {
         assert_eq!(row.kind, EffectRowKind::Mixed);
         assert_eq!(
             row.fields.get(EffectProperty::ShadowRadius),
-            EffectValue::Mixed,
+            Fold::Mixed,
             "one layer has a radius and the other has no effect at all"
         );
         assert_eq!(
             row.visible,
-            EffectValue::Mixed,
+            Fold::Mixed,
             "one layer's effect is on and the other has none"
         );
     }
@@ -2483,7 +2407,7 @@ mod tests {
         assert_eq!(model.rows.len(), 1);
         assert_eq!(
             model.rows[0].fields.get(EffectProperty::ShadowRadius),
-            EffectValue::Set(PropertyValue::Length(12.0)),
+            Fold::One(PropertyValue::Length(12.0)),
             "the engine's own JSON round-trips through the model"
         );
     }
