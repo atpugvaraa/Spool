@@ -19,7 +19,7 @@
 //! | `ui-egui/src/canvas.rs::send` | [`EngineCanvas::forward`] — one `Session::pointer` call |
 //! | `ui-egui/src/canvas.rs::TextOnScreen` | [`TextOnScreen`] |
 //! | `ui-egui/src/canvas.rs::hatch` | [`hatch_lines`] — 45° scanline hatching |
-//! | `ui-egui/src/cursors.rs` | [`cursor_style`] and [`draw_cursor_glyph`] |
+//! | `ui-egui/src/cursors.rs` | [`cursor_style`], and [`cursors`] for the glyphs and the layer |
 //! | `ui-egui/src/render_worker.rs` | [`crate::canvas_render::CanvasRenderer`] (already written) |
 //!
 //! No egui call survives. `Painter` is replaced by [`Overlays`], a small struct that turns page
@@ -746,7 +746,7 @@ pub fn resize_cursor(degrees: f64) -> CursorStyle {
 ///
 /// GPUI has no drawn cursors, so the ones figcraft draws — the rotate arc, the pen's states, the
 /// ink tip, the vector handle arrow, the eyedropper and the comment pin — come back as `None` and
-/// [`draw_cursor_glyph`] paints them instead. Every cursor figcraft draws as a glyph is one where
+/// [`cursors`] paints them instead. Every cursor figcraft draws as a glyph is one where
 /// the system's arrow would say nothing: a rotate cursor turned to its corner, or what a pen click
 /// does here.
 pub fn cursor_style(cursor: Cursor) -> Option<CursorStyle> {
@@ -1624,7 +1624,7 @@ pub struct EngineCanvas {
     keyboard_claimed: bool,
     state: CanvasState,
     palette: Palette,
-    /// The hitbox the last prepaint inserted: the cursor style needs it by reference.
+    /// The hitbox the last prepaint inserted: a gesture captures the pointer on it.
     hitbox: Rc<RefCell<Option<Hitbox>>>,
     /// Where the canvas element is, from the last prepaint.
     viewport: Viewport,
@@ -1636,6 +1636,9 @@ pub struct EngineCanvas {
     measure_state: Rc<RefCell<measure::MeasureState>>,
     /// What the prototype editor overlay remembers between frames.
     proto_state: Rc<RefCell<crate::engine::panel_proto_editor::ProtoEditorState>>,
+    /// What the cursor layer remembers between frames: where the canvas is, and what the
+    /// pointer is doing.
+    cursor_state: Rc<RefCell<cursors::CursorState>>,
     /// When the entity was made, for the caret's blink.
     born: Instant,
 }
@@ -1675,6 +1678,7 @@ impl EngineCanvas {
             proto_state: Rc::new(RefCell::new(
                 crate::engine::panel_proto_editor::ProtoEditorState::default(),
             )),
+            cursor_state: Rc::new(RefCell::new(cursors::CursorState::default())),
             born: Instant::now(),
         }
     }
@@ -2686,7 +2690,17 @@ impl EngineCanvas {
 
         if let Some(s) = snapshot.as_ref() {
             self.paint_overlays(&mut ov, s);
-            self.paint_cursor(&mut ov, s, hitbox.as_ref());
+        }
+
+        // The cursor layer paints after this, at the top of the stack: hand it the gesture the
+        // pointer is in, so it shows the hand while panning and the closed one while a button is
+        // down. The layer's own paint reads these, and the tool's cursor from the session.
+        {
+            let mut cursor = self.cursor_state.borrow_mut();
+            cursor.panning =
+                self.state.middle_pan.is_some() || (self.state.space_pan && self.state.dragging);
+            cursor.button_down = self.state.dragging;
+            cursor.zoom_tool = self.state.zoom_tool;
         }
 
         // Ask for another frame while a render is in flight, so a frame finished between two
@@ -3691,28 +3705,6 @@ impl EngineCanvas {
         );
     }
 
-    /// The pointer cursor: the tool's, unless something on the canvas has its own.
-    fn paint_cursor(&mut self, ov: &mut Overlays<'_>, s: &Snapshot, hitbox: Option<&Hitbox>) {
-        let panning =
-            self.state.middle_pan.is_some() || (self.state.space_pan && self.state.dragging);
-        let style = on_canvas(
-            panning,
-            self.state.dragging,
-            self.state.zoom_tool,
-            s.overlay.cursor,
-        );
-        let drawn = style.is_none();
-        if let Some(hitbox) = hitbox {
-            ov.window
-                .set_cursor_style(style.unwrap_or(CursorStyle::Arrow), hitbox);
-        }
-        if drawn {
-            if let Some(at) = self.pointer_on_canvas() {
-                draw_cursor_glyph(ov, at, s.overlay.cursor);
-            }
-        }
-    }
-
     fn pointer_on_canvas(&self) -> Option<GPoint<f32>> {
         let p = self.state.last_pointer?;
         let at = page_to_screen(&self.view(), self.viewport, p.x, p.y);
@@ -3768,143 +3760,6 @@ fn page_background(doc: &Document, page: NodeId) -> Option<Hsla> {
     match doc.node(page).map(|n| &n.kind) {
         Some(NodeKind::Page { background, .. }) => Some(engine_color(*background)),
         _ => None,
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Cursor glyphs
-// ---------------------------------------------------------------------------
-
-/// The glyphs GPUI has no cursor for: the rotate arc, the pen's states, the ink tip, the vector
-/// handle arrow, the eyedropper and the comment pin. Drawn from lines, as figcraft draws them.
-///
-/// Dark lines over a light edge, so the glyph reads on any artwork.
-fn draw_cursor_glyph(ov: &mut Overlays<'_>, at: GPoint<f32>, cursor: Cursor) {
-    let ink = Hsla::from(rgba(0x1e1e1eff));
-    let edge = Hsla::from(rgba(0xffffffff));
-    // The glyph is drawn in plain logical points and handed to the painter as such; the painter
-    // is the only thing that knows about device pixels.
-    let stroke = |ov: &mut Overlays<'_>, pts: Vec<GPoint<f32>>| {
-        ov.stroke_poly(&pts, 3.5, edge, false);
-        ov.stroke_poly(&pts, 1.5, ink, false);
-    };
-    match cursor {
-        Cursor::Rotate(degrees) => {
-            // An arc bulging away from the box, through the pointer, with an arrowhead at each end.
-            let d = if degrees.is_finite() {
-                degrees.to_radians() as f32
-            } else {
-                0.0
-            };
-            let (r, half) = (11.0_f32, 0.8_f32);
-            let c = (at.x - d.cos() * r, at.y - d.sin() * r);
-            let arc: Vec<GPoint<f32>> = (0..=12)
-                .map(|i| {
-                    let a = d - half + (2.0 * half) * i as f32 / 12.0;
-                    point(c.0 + a.cos() * r, c.1 + a.sin() * r)
-                })
-                .collect();
-            stroke(ov, arc);
-            for (end, sign) in [(d - half, -1.0_f32), (d + half, 1.0_f32)] {
-                let tip = (c.0 + end.cos() * r, c.1 + end.sin() * r);
-                // Along the arc at its end, pointing onwards.
-                let t = (-end.sin() * sign, end.cos() * sign);
-                let n = (end.cos(), end.sin());
-                stroke(
-                    ov,
-                    vec![
-                        point(tip.0 - t.0 * 4.5 + n.0 * 3.5, tip.1 - t.1 * 4.5 + n.1 * 3.5),
-                        point(tip.0 + t.0, tip.1 + t.1),
-                        point(tip.0 - t.0 * 4.5 - n.0 * 3.5, tip.1 - t.1 * 4.5 - n.1 * 3.5),
-                    ],
-                );
-            }
-        }
-        Cursor::Pen(state) => {
-            // A cross open at the centre (the point it lands on stays visible), and what a click
-            // does at its lower right.
-            for (a, b) in [
-                ((-8.0, 0.0), (-2.5, 0.0)),
-                ((2.5, 0.0), (8.0, 0.0)),
-                ((0.0, -8.0), (0.0, -2.5)),
-                ((0.0, 2.5), (0.0, 8.0)),
-            ] {
-                stroke(
-                    ov,
-                    vec![point(at.x + a.0, at.y + a.1), point(at.x + b.0, at.y + b.1)],
-                );
-            }
-            let b = (at.x + 10.0, at.y + 10.0);
-            match state {
-                PenCursor::New => {}
-                PenCursor::Close => {
-                    let mut ring: Vec<GPoint<f32>> = (0..=12)
-                        .map(|i| {
-                            let a = std::f32::consts::TAU * i as f32 / 12.0;
-                            point(b.0 + a.cos() * 3.0, b.1 + a.sin() * 3.0)
-                        })
-                        .collect();
-                    ring.push(point(b.0 + 3.0, b.1));
-                    stroke(ov, ring);
-                }
-                PenCursor::Add => {
-                    stroke(ov, vec![point(b.0 - 3.5, b.1), point(b.0 + 3.5, b.1)]);
-                    stroke(ov, vec![point(b.0, b.1 - 3.5), point(b.0, b.1 + 3.5)]);
-                }
-                PenCursor::Bend => {
-                    let bend: Vec<GPoint<f32>> = (0..=12)
-                        .map(|i| {
-                            let a = -std::f32::consts::FRAC_PI_2
-                                + std::f32::consts::FRAC_PI_2 * i as f32 / 12.0;
-                            point(b.0 - 3.5 + a.cos() * 7.0, b.1 + 3.5 + a.sin() * 7.0)
-                        })
-                        .collect();
-                    stroke(ov, bend);
-                }
-                PenCursor::Delete => {
-                    stroke(ov, vec![point(b.0 - 3.5, b.1), point(b.0 + 3.5, b.1)]);
-                }
-            }
-        }
-        Cursor::Ink => {
-            // The tip ink is drawn with: a round dot. Spool has no brush UI, so it is the
-            // canvas's ink at a fixed size rather than the engine's brush width.
-            ov.dot(at, 3.0, ink, Some(edge));
-        }
-        Cursor::Handle { one } => {
-            // A triangle with its tip on the pointer, leaning left; filled, or outlined when
-            // the handle moves alone (Alt).
-            let arrow = [at, point(at.x, at.y + 13.5), point(at.x + 9.5, at.y + 9.5)];
-            ov.fill_poly(&arrow, if one { edge } else { ink });
-            let mut outline = arrow.to_vec();
-            outline.push(at);
-            ov.stroke_poly(&outline, 1.0, ink, false);
-        }
-        Cursor::Eyedropper => {
-            let c = (at.x - 2.5, at.y - 13.5);
-            ov.fill_radii(
-                Bounds::new(point(px(c.0 - 2.5), px(c.1 + 6.0)), size(px(10.0), px(9.0))),
-                2.0,
-                ink,
-            );
-            stroke(ov, vec![point(c.0 + 1.0, c.1 + 6.0), point(c.0 + 7.0, c.1)]);
-        }
-        Cursor::Comment => {
-            let c = (at.x - 5.0, at.y - 13.5);
-            ov.fill_poly(
-                &[
-                    point(c.0, c.1),
-                    point(c.0 + 10.0, c.1),
-                    point(c.0 + 10.0, c.1 + 8.0),
-                    point(c.0 + 5.0, c.1 + 8.0),
-                    point(c.0 + 3.0, c.1 + 11.0),
-                    point(c.0 + 3.0, c.1 + 8.0),
-                    point(c.0, c.1 + 8.0),
-                ],
-                ink,
-            );
-        }
-        _ => {}
     }
 }
 
@@ -4110,11 +3965,8 @@ impl Render for EngineCanvas {
             // The measurement overlay: distances while a drag measures, with
             // labels kept clear of one another. Read-only.
             .child(
-                measure::MeasureLayer::with_state(
-                    self.session.clone(),
-                    self.measure_state.clone(),
-                )
-                .element(),
+                measure::MeasureLayer::with_state(self.session.clone(), self.measure_state.clone())
+                    .element(),
             )
             // The prototype editor: the wires, their handles and gestures,
             // only while the Prototype tab is open.
@@ -4126,6 +3978,12 @@ impl Render for EngineCanvas {
                 )
                 .active(self.prototype_mode)
                 .element(),
+            )
+            // The cursor: the pointer's glyph, and the system cursor it asks
+            // for. Last, so it sits over every other layer.
+            .child(
+                cursors::CursorsLayer::new(self.session.clone(), self.cursor_state.clone())
+                    .element(),
             )
     }
 }
