@@ -938,3 +938,502 @@ fn hint(text: &str) -> Div {
 fn column() -> Div {
     div().flex().flex_col()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{point, size, Entity, IntoElement, Render, TestAppContext, VisualTestContext};
+    use serde_json::json;
+
+    // ── The model ───────────────────────────────────────────────────────────
+
+    /// The Mondays of `n` weeks, starting at `first`, a week apart.
+    fn mondays(first: u64, n: usize) -> Vec<u64> {
+        (0..n as u64).map(|i| first + i * 7 * 86_400).collect()
+    }
+
+    /// An answer whose component list has `n` rows, all alike.
+    fn many_components(n: usize) -> Value {
+        let rows: Vec<Value> = (0..n)
+            .map(|i| {
+                json!({
+                    "name": format!("Component {i}"),
+                    "insertions": 1,
+                    "instances": 1,
+                    "files": 1
+                })
+            })
+            .collect();
+        json!({ "days": 30, "components": rows })
+    }
+
+    #[test]
+    fn series_lays_a_rows_weeks_over_the_periods() {
+        let period = json!([100, 200, 300]);
+        let row = json!({
+            "weeks": [
+                { "week": 300, "insertions": 4 },
+                { "week": 100, "insertions": 2, "detachments": 1 },
+                { "week": 200 },
+            ]
+        });
+        assert_eq!(
+            series(&period, &row),
+            vec![
+                Week {
+                    start: 100,
+                    inserted: 2,
+                    detached: 1,
+                },
+                Week {
+                    start: 200,
+                    inserted: 0,
+                    detached: 0,
+                },
+                Week {
+                    start: 300,
+                    inserted: 4,
+                    detached: 0,
+                },
+            ],
+            "one week per period week, in the period's order, a week without counts at 0"
+        );
+    }
+
+    #[test]
+    fn series_sums_a_weeks_entries_and_drops_weeks_the_period_does_not_have() {
+        let row = json!({
+            "weeks": [
+                { "week": 100, "insertions": 1, "detachments": 1 },
+                { "week": 400, "insertions": 9 },
+                { "week": 100, "insertions": 2 },
+            ]
+        });
+        assert_eq!(
+            series(&json!([100]), &row),
+            vec![Week {
+                start: 100,
+                inserted: 3,
+                detached: 1,
+            }],
+            "the period decides the weeks, and a week's entries add up"
+        );
+    }
+
+    #[test]
+    fn series_without_a_period_charts_the_rows_own_weeks() {
+        let row = json!({
+            "weeks": [{ "week": 400, "insertions": 9, "detachments": 2 }]
+        });
+        let expected = vec![Week {
+            start: 400,
+            inserted: 9,
+            detached: 2,
+        }];
+        assert_eq!(
+            series(&json!({}), &row),
+            expected,
+            "an answer without the period's weeks charts the row's own"
+        );
+        assert_eq!(
+            series(&json!([]), &row),
+            expected,
+            "and an empty period is no period at all"
+        );
+    }
+
+    #[test]
+    fn series_drops_a_week_without_a_week_number() {
+        let row = json!({
+            "weeks": [{ "insertions": 3 }, { "week": 100, "insertions": 1 }]
+        });
+        assert_eq!(
+            series(&json!([100]), &row),
+            vec![Week {
+                start: 100,
+                inserted: 1,
+                detached: 0,
+            }],
+            "a week entry with no Monday cannot be placed"
+        );
+    }
+
+    #[test]
+    fn week_label_names_the_week_and_its_counts() {
+        assert_eq!(
+            week_label(&Week {
+                start: 1_699_833_600,
+                inserted: 3,
+                detached: 2,
+            }),
+            "Week of 2023-11-13: 3 inserted · 2 detached",
+            "the Monday's date and both counts"
+        );
+        assert_eq!(
+            week_label(&Week {
+                start: 0,
+                inserted: 1,
+                detached: 0,
+            }),
+            "Week of 1970-01-01: 1 inserted · 0 detached",
+            "the epoch is the epoch"
+        );
+    }
+
+    #[test]
+    fn a_component_row_reads_its_name_count_share_order_and_detail() {
+        let answer = json!({
+            "days": 30,
+            "actionsKnown": true,
+            "detachesKnown": true,
+            "periodWeeks": [100, 200],
+            "components": [
+                {
+                    "name": "Button",
+                    "insertions": 6,
+                    "detachments": 1,
+                    "instances": 4,
+                    "files": 2,
+                    "detached": 1,
+                    "weeks": [{ "week": 100, "insertions": 6, "detachments": 1 }]
+                },
+                {
+                    "name": "Card",
+                    "insertions": 2,
+                    "instances": 0,
+                    "files": 0,
+                    "detached": 2,
+                    "weeks": []
+                }
+            ]
+        });
+        let model = UsageModel::read(&answer, UsageKind::Components);
+        assert_eq!(model.rows.len(), 2);
+        let button = &model.rows[0];
+        assert_eq!(button.name, "Button");
+        assert_eq!(button.count, 6, "the insertions in the period");
+        assert_eq!(button.share, 0.75, "6 of the list's 8 insertions");
+        assert_eq!(button.order, 0, "the engine's order is the panel's order");
+        assert_eq!(
+            button.detail, "4 instances in 2 files · 1 detached · 6 inserted",
+            "instances, files, detachments and insertions, as the answer has them"
+        );
+        let card = &model.rows[1];
+        assert_eq!(card.name, "Card");
+        assert_eq!(card.share, 0.25);
+        assert_eq!(card.order, 1);
+        assert_eq!(
+            card.detail, "2 detached · 2 inserted",
+            "a component with nothing placed says only what was detached"
+        );
+    }
+
+    #[test]
+    fn a_style_row_reads_its_layers_and_an_unnamed_row_says_it_is_gone() {
+        let answer = json!({
+            "days": 90,
+            "assetActionsKnown": true,
+            "assetsKnown": true,
+            "periodWeeks": [100],
+            "styles": [
+                {
+                    "name": "Primary",
+                    "layers": 3,
+                    "files": 2,
+                    "insertions": 2,
+                    "detachments": 1,
+                    "weeks": [{ "week": 100, "insertions": 2, "detachments": 1 }]
+                },
+                { "layers": 1, "files": 1, "insertions": 0, "detachments": 0 }
+            ]
+        });
+        let model = UsageModel::read(&answer, UsageKind::Styles);
+        assert_eq!(
+            model.rows[0].detail, "3 layers in 2 files · 2 inserted · 1 detached",
+            "a style counts layers, not instances"
+        );
+        assert_eq!(
+            model.rows[1].name, "(no longer published)",
+            "a row with no name is an asset the library dropped"
+        );
+        assert_eq!(
+            model.rows[1].detail, "1 layer in 1 file",
+            "and a singular layer is one layer"
+        );
+        assert_eq!(model.period_label(), "90 days");
+        assert_eq!(model.period_summary(), "Past 90 days");
+    }
+
+    #[test]
+    fn a_mode_row_is_named_with_its_collection_and_is_never_charted() {
+        let answer = json!({
+            "days": 30,
+            "assetActionsKnown": true,
+            "assetsKnown": true,
+            "periodWeeks": [100, 200],
+            "modes": [{
+                "name": "Dark",
+                "collection": "Theme",
+                "insertions": 3,
+                "detachments": 0,
+                "weeks": [{ "week": 100, "insertions": 3 }]
+            }]
+        });
+        let model = UsageModel::read(&answer, UsageKind::Modes);
+        assert_eq!(
+            model.rows[0].name, "Theme · Dark",
+            "a mode is named with its collection, because two collections often share mode names"
+        );
+        assert_eq!(model.rows[0].count, 3);
+        assert!(
+            model.rows[0].weeks.is_empty(),
+            "a mode is set, never detached: it is never charted, even with weeks in the answer"
+        );
+        assert_eq!(
+            model.totals,
+            Some((3, 0)),
+            "the period's insertions are still counted for the mode"
+        );
+    }
+
+    #[test]
+    fn a_server_that_does_not_count_actions_charts_no_weeks() {
+        let answer = json!({
+            "days": 30,
+            "periodWeeks": [100],
+            "components": [{
+                "name": "Button",
+                "insertions": 2,
+                "instances": 1,
+                "files": 1,
+                "weeks": [{ "week": 100, "insertions": 2 }]
+            }]
+        });
+        let model = UsageModel::read(&answer, UsageKind::Components);
+        assert!(!model.actions_known);
+        assert!(
+            model.rows[0].weeks.is_empty(),
+            "a server that keeps no weekly counts has no chart"
+        );
+        assert_eq!(model.totals, None, "and no period totals");
+        assert_eq!(
+            model.rows[0].detail, "1 instance in 1 file",
+            "and the panel claims no insertions it was not told about"
+        );
+    }
+
+    #[test]
+    fn eight_rows_are_listed_and_show_all_lists_the_rest() {
+        let model = UsageModel::read(&many_components(10), UsageKind::Components);
+        assert!(model.is_long(), "ten rows are more than the cap");
+        assert_eq!(
+            model.rows_to_show(false).len(),
+            USAGE_ROWS,
+            "the panel lists eight rows"
+        );
+        assert_eq!(
+            model.rows_to_show(false).last().map(|row| row.order),
+            Some(7),
+            "the eighth row is the last one listed"
+        );
+        assert_eq!(
+            model.rows_to_show(true).len(),
+            10,
+            "Show all lists every row"
+        );
+        assert_eq!(
+            model.rows_to_show(true).last().map(|row| row.order),
+            Some(9)
+        );
+    }
+
+    #[test]
+    fn exactly_eight_rows_are_not_long() {
+        let model = UsageModel::read(&many_components(8), UsageKind::Components);
+        assert!(
+            !model.is_long(),
+            "eight rows fit, so there is nothing more to show"
+        );
+        assert_eq!(model.rows_to_show(false).len(), 8);
+    }
+
+    // ── The panel, in a window ──────────────────────────────────────────────
+
+    /// A host for the section in a window: it draws the model and owns the
+    /// panel's state.
+    struct Host {
+        model: UsageModel,
+        state: Rc<RefCell<UsagePanelState>>,
+    }
+
+    impl Host {
+        fn new(model: UsageModel) -> Self {
+            Self {
+                model,
+                state: Rc::new(RefCell::new(UsagePanelState::new())),
+            }
+        }
+    }
+
+    impl Render for Host {
+        fn render(
+            &mut self,
+            _window: &mut gpui::Window,
+            cx: &mut Context<Self>,
+        ) -> impl IntoElement {
+            let model = self.model.clone();
+            let state = Rc::clone(&self.state);
+            section(&model, &state, cx)
+        }
+    }
+
+    /// Open a window with the section in it, over the given model.
+    fn open_section(
+        cx: &mut TestAppContext,
+        model: UsageModel,
+    ) -> (Entity<Host>, &mut VisualTestContext) {
+        cx.add_window_view(|_, _| Host::new(model))
+    }
+
+    /// Draw the section in a window and settle.
+    fn draw(root: &Entity<Host>, window: &mut VisualTestContext) {
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(320.0), px(900.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+    }
+
+    /// The bounds of an element the section draws.
+    fn bounds_of(window: &mut VisualTestContext, selector: &str) -> gpui::Bounds<gpui::Pixels> {
+        let selector: &'static str = Box::leak(selector.to_owned().into_boxed_str());
+        window
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("the section draws {selector}"))
+    }
+
+    /// That two lengths are the same length, up to layout's rounding.
+    fn assert_same(actual: f32, expected: f32, what: &str) {
+        assert!(
+            (actual - expected).abs() < 0.01,
+            "{what}: {actual} is not {expected}"
+        );
+    }
+
+    #[gpui::test]
+    fn the_chart_draws_its_bars_in_week_order_at_their_heights_and_labels_the_hovered_week(
+        cx: &mut TestAppContext,
+    ) {
+        let period = mondays(1_699_833_600, 3);
+        let answer = json!({
+            "days": 30,
+            "actionsKnown": true,
+            "detachesKnown": true,
+            "periodWeeks": period,
+            "components": [{
+                "name": "Button",
+                "insertions": 7,
+                "instances": 1,
+                "files": 1,
+                "weeks": [
+                    { "week": period[0], "insertions": 1 },
+                    { "week": period[1], "insertions": 4, "detachments": 2 },
+                    { "week": period[2], "insertions": 2 }
+                ]
+            }]
+        });
+        let model = UsageModel::read(&answer, UsageKind::Components);
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+
+        // The weeks are drawn left to right in the period's order.
+        let first = bounds_of(window, "usage-week-0-0");
+        let second = bounds_of(window, "usage-week-0-1");
+        let third = bounds_of(window, "usage-week-0-2");
+        assert!(
+            first.origin.x < second.origin.x && second.origin.x < third.origin.x,
+            "the weeks are laid out in the period's order"
+        );
+
+        // A taller count draws a taller bar: 4 insertions > 2 > 1.
+        let one = bounds_of(window, "usage-bar-0-0-inserted");
+        let four = bounds_of(window, "usage-bar-0-1-inserted");
+        let two = bounds_of(window, "usage-bar-0-2-inserted");
+        let height = |bounds: gpui::Bounds<gpui::Pixels>| f32::from(bounds.size.height);
+        assert!(
+            height(four) > height(two) && height(two) > height(one),
+            "a week's bar is as tall as its count"
+        );
+        assert!(
+            height(one) >= 1.5,
+            "a week with any count shows at least a sliver: {}",
+            height(one)
+        );
+
+        // Detachments hang below the middle line, under their insertions.
+        let down = bounds_of(window, "usage-bar-0-1-detached");
+        assert_same(
+            height(down),
+            height(two),
+            "two detachments are drawn as tall as two insertions",
+        );
+        assert!(
+            f32::from(down.origin.y) + 0.01
+                >= f32::from(four.origin.y) + f32::from(four.size.height),
+            "the detachment starts where the insertion ends, at the middle line"
+        );
+        assert_same(
+            f32::from(down.origin.x),
+            f32::from(four.origin.x),
+            "both bars are centred on the same week column",
+        );
+        assert!(
+            window.debug_bounds("usage-bar-0-0-detached").is_none(),
+            "a week with no detachments draws none"
+        );
+
+        // Nothing is labelled until a week is hovered.
+        assert!(window.debug_bounds("usage-week-label-0-1").is_none());
+        window.simulate_mouse_move(second.center(), None, gpui::Modifiers::none());
+        assert!(
+            window.debug_bounds("usage-week-label-0-1").is_some(),
+            "hovering a week labels it with its date and counts"
+        );
+
+        // Moving to the next week moves the label: only one week is labelled.
+        window.simulate_mouse_move(third.center(), None, gpui::Modifiers::none());
+        assert!(
+            window.debug_bounds("usage-week-label-0-2").is_some(),
+            "the label follows the pointer"
+        );
+        assert!(
+            window.debug_bounds("usage-week-label-0-1").is_none(),
+            "and the week left behind is unlabelled"
+        );
+    }
+
+    #[gpui::test]
+    fn show_all_lists_the_rows_past_the_cap(cx: &mut TestAppContext) {
+        let model = UsageModel::read(&many_components(10), UsageKind::Components);
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+
+        assert!(
+            window.debug_bounds("usage-row-7").is_some(),
+            "the eighth row is listed"
+        );
+        assert!(
+            window.debug_bounds("usage-row-8").is_none(),
+            "the ninth waits behind Show all"
+        );
+        let button = bounds_of(window, "usage-all");
+        window.simulate_click(button.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        assert!(
+            window.debug_bounds("usage-row-8").is_some(),
+            "Show all lists the rest"
+        );
+        assert!(window.debug_bounds("usage-row-9").is_some());
+    }
+}
