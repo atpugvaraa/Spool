@@ -29,10 +29,17 @@
 //! windows a presentation can move into. Those are the presenter's own
 //! modules; this one is the chrome it mounts.
 
+use std::rc::Rc;
+
 use figcraft_doc::NodeId;
 use figcraft_doc::proto::{Device, PrototypeSettings};
+use gpui::{
+    Div, Hsla, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, Stateful,
+    StatefulInteractiveElement, Styled, canvas, div, point, px, rgb,
+};
 
 use super::present_layout::PresentScale;
+use crate::theme;
 
 // ---------------------------------------------------------------------------
 // What the bars ask for
@@ -555,5 +562,432 @@ impl EscapeFocus {
             EscapeFocus::CommentMode => Some(BarAction::Comments),
             EscapeFocus::Menu | EscapeFocus::CommentDraft => None,
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+/// The height of the presenter's top bar.
+const TOP_BAR_H: f32 = 40.0;
+
+/// The distance of the navigation bar from the window's bottom.
+const NAV_BOTTOM: f32 = 18.0;
+
+/// The corner radius of the navigation pill.
+const PILL_RADIUS: f32 = 9.0;
+
+/// The text size of the chrome.
+const CHROME_TEXT: f32 = 12.0;
+
+/// The tallest a menu gets before it scrolls.
+const MENU_MAX_H: f32 = 410.0;
+
+/// The narrowest a menu gets.
+const MENU_MIN_W: f32 = 212.0;
+
+/// What the bars call when a control is pressed.
+type Sink = dyn Fn(ChromeAction);
+
+/// Whether a control takes input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Availability {
+    Enabled,
+    Disabled,
+}
+
+impl Availability {
+    /// `Enabled` for true.
+    fn of(takes_input: bool) -> Self {
+        if takes_input {
+            Availability::Enabled
+        } else {
+            Availability::Disabled
+        }
+    }
+
+    fn is_enabled(self) -> bool {
+        matches!(self, Availability::Enabled)
+    }
+}
+
+/// Which way a chevron points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Chevron {
+    Left,
+    Right,
+    Down,
+}
+
+/// A row of a menu, as drawn.
+struct MenuRow {
+    id: String,
+    label: String,
+    selected: bool,
+    action: ChromeAction,
+}
+
+/// The presenter's bars, ready to draw.
+pub struct PresentBars {
+    state: BarState,
+}
+
+impl PresentBars {
+    /// The bars for `state`.
+    pub fn new(state: BarState) -> Self {
+        Self { state }
+    }
+
+    /// The bars as one overlay over the presenter, reporting every press to
+    /// `on_action`. Nothing is drawn while the UI is hidden.
+    pub fn element(self, on_action: impl Fn(ChromeAction) + 'static) -> impl IntoElement {
+        let state = self.state;
+        let sink: Rc<Sink> = Rc::new(on_action);
+        let mut layer = div()
+            .id("present-bars")
+            .debug_selector(|| "present-bars".to_owned())
+            .absolute()
+            .inset_0();
+        if let Some(bar) = TopBar::of(&state) {
+            layer = layer.child(top_bar(&bar, Rc::clone(&sink)));
+        }
+        if let Some(nav) = NavigationBar::of(&state) {
+            layer = layer.child(navigation_bar(&nav, &state, sink));
+        }
+        layer
+    }
+}
+
+/// The top bar: restart at the left, the other controls at the right.
+fn top_bar(bar: &TopBar, sink: Rc<Sink>) -> Stateful<Div> {
+    let mut left = div().flex().items_center().gap_2();
+    for item in &bar.leading {
+        left = left.child(top_button(item, Rc::clone(&sink)));
+    }
+    let mut right = div().flex().items_center().gap_2();
+    for item in &bar.trailing {
+        right = right.child(top_button(item, Rc::clone(&sink)));
+    }
+    div()
+        .id("present-top-bar")
+        .debug_selector(|| "present-top-bar".to_owned())
+        .absolute()
+        .top_0()
+        .left_0()
+        .w_full()
+        .h(px(TOP_BAR_H))
+        .px(px(10.0))
+        .flex()
+        .items_center()
+        .justify_between()
+        .bg(rgb(theme::SURFACE))
+        .border_b_1()
+        .border_color(rgb(theme::BORDER))
+        .child(left)
+        .child(right)
+}
+
+/// One top bar control: a text button, lit while its toggle is on.
+fn top_button(item: &TopItem, sink: Rc<Sink>) -> Stateful<Div> {
+    let id = item.control.debug_id();
+    let action = item.action;
+    let availability = Availability::of(item.enabled);
+    let mut button = div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .h(px(24.0))
+        .px(px(8.0))
+        .rounded_md()
+        .flex()
+        .items_center()
+        .text_size(px(CHROME_TEXT))
+        .text_color(rgb(if availability.is_enabled() {
+            theme::TEXT
+        } else {
+            theme::TEXT_MUTED
+        }))
+        .child(item.control.label());
+    if item.lit {
+        button = button.bg(rgb(theme::SURFACE_HOVER));
+    }
+    if availability.is_enabled() {
+        button = button
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .on_click(move |_, _, _| sink(ChromeAction::Bar(action)));
+    }
+    button
+}
+
+/// The navigation bar: the frame steps, then the device and scale menus,
+/// under any open menu.
+fn navigation_bar(nav: &NavigationBar, state: &BarState, sink: Rc<Sink>) -> Stateful<Div> {
+    let mut pill = div()
+        .id("present-nav-pill")
+        .debug_selector(|| "present-nav-pill".to_owned())
+        .flex()
+        .items_center()
+        .gap_1()
+        .px(px(8.0))
+        .py(px(5.0))
+        .rounded(px(PILL_RADIUS))
+        .bg(rgb(theme::SURFACE))
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+        .child(step_button(
+            "present-back",
+            Chevron::Left,
+            Availability::of(nav.can_go_back()),
+            NavAction::Previous,
+            Rc::clone(&sink),
+        ))
+        .child(
+            div()
+                .id("present-counter")
+                .debug_selector(|| "present-counter".to_owned())
+                .px(px(4.0))
+                .text_size(px(CHROME_TEXT))
+                .text_color(rgb(theme::TEXT))
+                .child(nav.position.label()),
+        )
+        .child(step_button(
+            "present-next",
+            Chevron::Right,
+            Availability::of(nav.can_go_forward()),
+            NavAction::Next,
+            Rc::clone(&sink),
+        ))
+        .child(separator(px(16.0)));
+    if let Some(device) = &nav.device {
+        pill = pill.child(menu_button(
+            "present-device",
+            &device.label,
+            NavMenu::Device,
+            Rc::clone(&sink),
+        ));
+    }
+    pill = pill.child(menu_button(
+        "present-scale",
+        nav.scale.label(),
+        NavMenu::Scale,
+        Rc::clone(&sink),
+    ));
+    let mut column = div()
+        .id("present-nav-bar")
+        .debug_selector(|| "present-nav-bar".to_owned())
+        .absolute()
+        .bottom(px(NAV_BOTTOM))
+        .left_0()
+        .w_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_2();
+    if let Some(menu) = state.menu {
+        column = column.child(menu_panel(nav, menu, Rc::clone(&sink)));
+    }
+    column.child(pill)
+}
+
+/// One frame step: a chevron button, muted and inert at the flow's ends.
+fn step_button(
+    id: &'static str,
+    chevron: Chevron,
+    availability: Availability,
+    action: NavAction,
+    sink: Rc<Sink>,
+) -> Stateful<Div> {
+    let mut button = div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .w(px(26.0))
+        .h(px(24.0))
+        .rounded_md()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(chevron_icon(
+            chevron,
+            if availability.is_enabled() {
+                theme::TEXT
+            } else {
+                theme::TEXT_MUTED
+            },
+        ));
+    if availability.is_enabled() {
+        button = button
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .on_click(move |_, _, _| sink(ChromeAction::Nav(action)));
+    }
+    button
+}
+
+/// A menu's button: its text and a chevron.
+fn menu_button(id: &'static str, label: &str, menu: NavMenu, sink: Rc<Sink>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .h(px(24.0))
+        .px(px(6.0))
+        .rounded_md()
+        .flex()
+        .items_center()
+        .gap_1()
+        .text_size(px(CHROME_TEXT))
+        .text_color(rgb(theme::TEXT))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .child(label.to_owned())
+        .child(chevron_icon(Chevron::Down, theme::TEXT_SECONDARY))
+        .on_click(move |_, _, _| sink(ChromeAction::Nav(NavAction::Menu(menu))))
+}
+
+/// An open menu: the device's rows or the scale's options.
+fn menu_panel(nav: &NavigationBar, menu: NavMenu, sink: Rc<Sink>) -> Stateful<Div> {
+    let id = match menu {
+        NavMenu::Device => "present-device-menu",
+        NavMenu::Scale => "present-scale-menu",
+    };
+    let mut panel = div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .min_w(px(MENU_MIN_W))
+        .max_h(px(MENU_MAX_H))
+        .overflow_y_scroll()
+        .py(px(4.0))
+        .rounded_md()
+        .bg(rgb(theme::SURFACE_RAISED))
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+        .flex()
+        .flex_col();
+    match menu {
+        NavMenu::Device => {
+            if let Some(device) = &nav.device {
+                for row in &device.rows {
+                    panel = match row {
+                        DeviceRow::Item(item) => panel.child(menu_row(
+                            MenuRow {
+                                id: format!("present-device-{}", slug(item.choice.device_name())),
+                                label: item.label.clone(),
+                                selected: item.selected,
+                                action: ChromeAction::Nav(NavAction::Device(item.choice)),
+                            },
+                            Rc::clone(&sink),
+                        )),
+                        DeviceRow::Separator => panel.child(menu_separator()),
+                    };
+                }
+            }
+        }
+        NavMenu::Scale => {
+            for item in &nav.scale.items {
+                panel = panel.child(menu_row(
+                    MenuRow {
+                        id: format!("present-scale-{}", scale_id(item.scale)),
+                        label: item.label.to_owned(),
+                        selected: item.selected,
+                        action: ChromeAction::Nav(NavAction::Scale(item.scale)),
+                    },
+                    Rc::clone(&sink),
+                ));
+            }
+        }
+    }
+    panel
+}
+
+/// One row of a menu: a full-width choice, washed when it is the picked one.
+fn menu_row(row: MenuRow, sink: Rc<Sink>) -> Stateful<Div> {
+    let debug = row.id.clone();
+    let action = row.action;
+    let mut element = div()
+        .id(row.id)
+        .debug_selector(move || debug.clone())
+        .h(px(24.0))
+        .mx(px(4.0))
+        .px(px(8.0))
+        .rounded_sm()
+        .flex()
+        .items_center()
+        .text_size(px(CHROME_TEXT))
+        .text_color(rgb(theme::TEXT))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .child(row.label)
+        .on_click(move |_, _, _| sink(action));
+    if row.selected {
+        element = element
+            .bg(rgb(theme::ACCENT_WASH))
+            .text_color(rgb(theme::ACCENT));
+    }
+    element
+}
+
+/// The line between groups of a menu's rows.
+fn menu_separator() -> Div {
+    div()
+        .h(px(1.0))
+        .mx(px(8.0))
+        .my(px(4.0))
+        .bg(rgb(theme::BORDER_SOFT))
+}
+
+/// A vertical rule inside the navigation pill.
+fn separator(height: Pixels) -> Div {
+    div().w(px(1.0)).h(height).bg(rgb(theme::BORDER))
+}
+
+/// A chevron icon, drawn with the window's path builder.
+fn chevron_icon(chevron: Chevron, color: u32) -> impl IntoElement {
+    let color = Hsla::from(rgb(color));
+    canvas(
+        |bounds, _window, _app| bounds,
+        move |bounds, _prepainted, window, _app| {
+            let (x, y) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+            let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            let (mid_x, mid_y) = (x + w / 2.0, y + h / 2.0);
+            let (dx, dy) = (w * 0.16, h * 0.2);
+            let mut path = PathBuilder::stroke(px(1.5));
+            match chevron {
+                Chevron::Left => {
+                    path.move_to(point(px(mid_x + dx), px(mid_y - dy)));
+                    path.line_to(point(px(mid_x - dx), px(mid_y)));
+                    path.line_to(point(px(mid_x + dx), px(mid_y + dy)));
+                }
+                Chevron::Right => {
+                    path.move_to(point(px(mid_x - dx), px(mid_y - dy)));
+                    path.line_to(point(px(mid_x + dx), px(mid_y)));
+                    path.line_to(point(px(mid_x - dx), px(mid_y + dy)));
+                }
+                Chevron::Down => {
+                    path.move_to(point(px(mid_x - dx), px(mid_y - dy)));
+                    path.line_to(point(px(mid_x), px(mid_y + dy)));
+                    path.line_to(point(px(mid_x + dx), px(mid_y - dy)));
+                }
+            }
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+    .w(px(14.0))
+    .h(px(14.0))
+}
+
+/// A name as a debug selector: lowercase, spaces as dashes.
+fn slug(name: &str) -> String {
+    name.to_lowercase().replace(' ', "-")
+}
+
+/// A scale's debug selector.
+fn scale_id(scale: PresentScale) -> &'static str {
+    match scale {
+        PresentScale::Fit => "fit",
+        PresentScale::FitWidth => "fit-width",
+        PresentScale::Fill => "fill",
+        PresentScale::Actual => "actual",
     }
 }
