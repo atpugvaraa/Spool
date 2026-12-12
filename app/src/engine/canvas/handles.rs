@@ -658,3 +658,197 @@ fn paint(
         });
     }
 }
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A document with one rectangle at `(40, 30)` sized `w × h`.
+    fn rect_doc(w: f64, h: f64) -> (Document, NodeId) {
+        let mut doc = Document::new("handles-test");
+        let page = doc.first_page().expect("a new document has a page");
+        let id = doc
+            .create(page, NodeKind::Rectangle, "Rect", 40.0, 30.0, w, h)
+            .expect("a rectangle can be created on a page");
+        (doc, id)
+    }
+
+    #[test]
+    fn a_box_shows_its_four_corners() {
+        let (doc, id) = rect_doc(80.0, 60.0);
+        let m = HandleModel::of(&doc, &[id], 1.0).expect("a big unlocked box shows handles");
+        assert_eq!(m.kind(), BoxKind::Box);
+        assert_eq!(
+            m.drawn(),
+            vec![
+                Handle::Corner(0),
+                Handle::Corner(1),
+                Handle::Corner(2),
+                Handle::Corner(3)
+            ]
+        );
+        assert_eq!(
+            m.corners(),
+            &[
+                Point::new(40.0, 30.0),
+                Point::new(120.0, 30.0),
+                Point::new(120.0, 90.0),
+                Point::new(40.0, 90.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_selection_with_no_handles() {
+        let (doc, id) = rect_doc(80.0, 60.0);
+        assert_eq!(HandleModel::of(&doc, &[], 1.0), None, "nothing selected");
+        assert_eq!(HandleModel::of(&doc, &[id], 0.0), None, "no zoom");
+        assert_eq!(HandleModel::of(&doc, &[id], f64::NAN), None, "no zoom");
+        // A 10x10 box at zoom 1 is shorter than its handles on screen.
+        let (small, sid) = rect_doc(10.0, 10.0);
+        assert_eq!(
+            HandleModel::of(&small, &[sid], 1.0),
+            None,
+            "smaller than its handles"
+        );
+        assert!(
+            HandleModel::of(&small, &[sid], 4.0).is_some(),
+            "zoomed in, they show"
+        );
+        // A locked layer can be selected in the layers panel but not resized.
+        let (mut locked, lid) = rect_doc(80.0, 60.0);
+        locked.node_mut(lid).expect("the rectangle is there").locked = true;
+        assert_eq!(
+            HandleModel::of(&locked, &[lid], 1.0),
+            None,
+            "locked layers have none"
+        );
+    }
+
+    #[test]
+    fn a_line_shows_its_two_ends() {
+        let mut doc = Document::new("handles-line");
+        let page = doc.first_page().expect("a new document has a page");
+        let id = doc
+            .create(page, NodeKind::Line, "Line", 0.0, 0.0, 100.0, 0.0)
+            .expect("a line can be created on a page");
+        let m = HandleModel::of(&doc, &[id], 1.0).expect("a line shows handles");
+        assert_eq!(m.kind(), BoxKind::Line);
+        assert_eq!(m.drawn(), vec![Handle::Corner(0), Handle::Corner(1)]);
+        // A zero-height line's bottom corners coincide with its top ones, so a
+        // point can't tell them apart; what matters is that no bottom edge
+        // answers below the line.
+        assert_eq!(m.handle_at(Point::new(50.0, 5.0), 1.0), None);
+    }
+
+    #[test]
+    fn hit_geometry_follows_the_engine() {
+        let (doc, id) = rect_doc(80.0, 60.0);
+        let m = HandleModel::of(&doc, &[id], 1.0).expect("handles");
+        let [tl, tr, _, _] = *m.corners();
+        assert_eq!(
+            m.handle_at(tl, 1.0),
+            Some(Handle::Corner(0)),
+            "on the corner"
+        );
+        assert_eq!(
+            m.handle_at(Point::new((tl.x + tr.x) / 2.0, tl.y), 1.0),
+            Some(Handle::Edge(0)),
+            "the top edge's middle"
+        );
+        assert_eq!(
+            m.handle_at(Point::new(80.0, 60.0), 1.0),
+            None,
+            "the middle moves, it does not resize"
+        );
+        // Just outside the corner, in the rotation zone.
+        assert_eq!(
+            m.handle_at(Point::new(tl.x - 8.0, tl.y - 8.0), 1.0),
+            Some(Handle::Rotate(0))
+        );
+        // Inside the corner the corner still wins.
+        assert_eq!(
+            m.handle_at(Point::new(tl.x + 2.0, tl.y + 2.0), 1.0),
+            Some(Handle::Corner(0))
+        );
+    }
+
+    #[test]
+    fn a_width_only_box_keeps_only_its_side_handles() {
+        let corners = [
+            Point::new(0.0, 0.0),
+            Point::new(100.0, 0.0),
+            Point::new(100.0, 50.0),
+            Point::new(0.0, 50.0),
+        ];
+        let m = HandleModel {
+            corners,
+            kind: BoxKind::WidthOnly,
+        };
+        assert_eq!(m.drawn(), vec![Handle::Edge(1), Handle::Edge(3)]);
+        assert_eq!(
+            m.handle_at(Point::new(100.0, 25.0), 1.0),
+            Some(Handle::Edge(1)),
+            "the right edge"
+        );
+        assert_eq!(
+            m.handle_at(Point::new(0.0, 25.0), 1.0),
+            Some(Handle::Edge(3)),
+            "the left edge"
+        );
+        assert_eq!(
+            m.handle_at(Point::new(0.0, 0.0), 1.0),
+            None,
+            "a corner is not a handle"
+        );
+        assert_eq!(
+            m.handle_at(Point::new(50.0, 0.0), 1.0),
+            None,
+            "nor is the top edge"
+        );
+    }
+
+    #[test]
+    fn a_handle_knows_the_axis_it_drags() {
+        let (doc, id) = rect_doc(80.0, 60.0);
+        let m = HandleModel::of(&doc, &[id], 1.0).expect("handles");
+        // A corner of an upright box is the diagonal: right and down.
+        assert_eq!(m.handle_degrees(Handle::Corner(0)), Some(45.0));
+        // The right edge resizes sideways.
+        assert_eq!(
+            m.handle_degrees(Handle::Edge(1))
+                .map(|d| d.rem_euclid(180.0)),
+            Some(0.0)
+        );
+        // A rotation zone points from the centre out to its corner: up and left.
+        let d = m.handle_degrees(Handle::Rotate(0)).expect("an angle");
+        assert!((d + 143.13).abs() < 0.01, "up and to the left: {d}");
+        assert_eq!(
+            m.cursor(Handle::Corner(0)),
+            Some(cursors::Shown::System(
+                gpui::CursorStyle::ResizeUpLeftDownRight
+            ))
+        );
+    }
+
+    #[test]
+    fn an_edge_handle_sits_at_its_side_middle() {
+        let (doc, id) = rect_doc(80.0, 60.0);
+        let m = HandleModel::of(&doc, &[id], 1.0).expect("handles");
+        assert_eq!(
+            m.at(Handle::Edge(0)),
+            Some(Point::new(80.0, 30.0)),
+            "the top edge"
+        );
+        assert_eq!(
+            m.at(Handle::Edge(1)),
+            Some(Point::new(120.0, 60.0)),
+            "the right edge"
+        );
+        assert_eq!(m.at(Handle::Corner(2)), Some(Point::new(120.0, 90.0)));
+    }
+}
