@@ -36,12 +36,13 @@ use std::sync::Arc;
 use figcraft_doc::proto::PrototypeSettings;
 use figcraft_doc::{Document, NodeId, NodeKind};
 use figcraft_geom::Vec2;
+use gpui::FocusHandle;
 
 use super::present_chrome::{
     BarAction, BarState, ChromeAction, DeviceChoice, NavAction, NavMenu, Position,
 };
 use super::present_layout::{PresentScale, PresentView};
-use super::present_player::PresentPlayer;
+use super::present_player::{PresentPlayer, PresentPlayerLayer};
 
 // ---------------------------------------------------------------------------
 // The host
@@ -496,6 +497,51 @@ impl Presenter {
             self.frames.push(frame);
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// The window
+// ---------------------------------------------------------------------------
+
+/// The presentation in a window: the prototype on its device, the bars over
+/// it, and the input it takes.
+///
+/// The presenter is shared with the callbacks rather than copied: the
+/// window's chrome and keys change the same presentation the next frame
+/// draws. The host's `exit` must not re-enter the presenter (see [`Host`]).
+pub fn present_element(
+    presenter: Rc<RefCell<Presenter>>,
+    focus: FocusHandle,
+) -> impl gpui::IntoElement {
+    let (player, bars, view, pan) = {
+        let presenter = presenter.borrow();
+        (
+            Rc::clone(&presenter.player),
+            presenter.bars(),
+            presenter.view(),
+            presenter.pan,
+        )
+    };
+    let on_chrome = {
+        let presenter = Rc::clone(&presenter);
+        move |action| {
+            let now = presenter.borrow().clock;
+            presenter.borrow_mut().chrome(action, now);
+        }
+    };
+    let on_key = {
+        let presenter = Rc::clone(&presenter);
+        move |key: &str| {
+            let now = presenter.borrow().clock;
+            presenter.borrow_mut().key(key, now);
+        }
+    };
+    PresentPlayerLayer::new(player, focus, bars)
+        .view(view)
+        .pan(pan)
+        .on_chrome(on_chrome)
+        .on_key(on_key)
+        .element()
 }
 
 // ---------------------------------------------------------------------------
