@@ -364,3 +364,220 @@ pub fn model_cells(m: &Model, total: u64) -> [String; 6] {
         format!("+{} / −{}", group(m.lines_added), group(m.lines_deleted)),
     ]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    fn c(
+        login: &'static str,
+        display: Option<&'static str>,
+        real: Option<&'static str>,
+        added: u64,
+        deleted: u64,
+        first: &'static str,
+    ) -> Contributor {
+        Contributor {
+            login,
+            display_name: display,
+            real_name: real,
+            prs: 0,
+            commits: 1,
+            lines_added: added,
+            lines_deleted: deleted,
+            binary_added: 0,
+            binary_deleted: 0,
+            first_commit: first,
+            last_commit: first,
+        }
+    }
+
+    fn people() -> [Contributor; 4] {
+        [
+            c("zed", None, None, 5, 50, "2026-01-02T00:00:00Z"),
+            c("Bob", Some("Ann"), None, 10, 0, "2026-01-01T00:00:00Z"),
+            c("alice", None, None, 7, 1, ""),
+            c("carol", None, Some("Dana"), 1, 0, "2026-01-03T00:00:00Z"),
+        ]
+    }
+
+    fn logins(v: &[&Contributor]) -> Vec<&'static str> {
+        v.iter().map(|c| c.login).collect()
+    }
+
+    #[test]
+    fn names_fall_back_to_the_username() {
+        let p = c("bob", Some("Bobby"), None, 0, 0, "");
+        assert_eq!(p.name(NameMode::Username), "@bob");
+        assert_eq!(p.name(NameMode::DisplayName), "Bobby");
+        assert_eq!(p.name(NameMode::RealName), "@bob");
+    }
+
+    #[test]
+    fn alphabetical_ignores_at_and_case() {
+        let all = people();
+        let v = sorted(&all, NameMode::Username, SortKey::Name, true);
+        assert_eq!(logins(&v), ["alice", "Bob", "carol", "zed"]);
+        let v = sorted(&all, NameMode::DisplayName, SortKey::Name, true);
+        // "Ann" sorts with the @usernames.
+        assert_eq!(logins(&v), ["alice", "Bob", "carol", "zed"]);
+        let v = sorted(&all, NameMode::RealName, SortKey::Name, false);
+        // "Dana" falls between bob and zed.
+        assert_eq!(logins(&v), ["zed", "carol", "Bob", "alice"]);
+    }
+
+    #[test]
+    fn delta_and_dates() {
+        let all = people();
+        let v = sorted(&all, NameMode::Username, SortKey::LinesDelta, false);
+        assert_eq!(logins(&v), ["Bob", "alice", "carol", "zed"]);
+        let v = sorted(&all, NameMode::Username, SortKey::FirstCommit, true);
+        // A contributor with no date sorts last.
+        assert_eq!(logins(&v), ["Bob", "zed", "carol", "alice"]);
+    }
+
+    #[test]
+    fn formatting() {
+        assert_eq!(group(1234567), "1,234,567");
+        assert_eq!(group(12), "12");
+        assert_eq!(signed(-1000), "−1,000");
+        assert_eq!(day("2026-10-07T18:45:23Z"), "2026-10-07");
+        assert_eq!(day(""), "—");
+    }
+
+    #[test]
+    fn a_model_with_commits_never_reads_zero_percent() {
+        assert_eq!(percent(228, 482), "47%");
+        assert_eq!(percent(2, 482), "<1%");
+        assert_eq!(percent(0, 482), "0%");
+        // A total that trails the model's own count.
+        assert_eq!(percent(5, 0), "100%");
+        assert_eq!(percent(3, 1), "100%");
+    }
+
+    #[test]
+    fn sort_keys_have_a_natural_direction() {
+        assert_eq!(SortKey::ALL.len(), 10);
+        assert_eq!(NameMode::ALL.len(), 3);
+        for key in SortKey::ALL {
+            assert_eq!(key.numeric(), !key.default_ascending(), "{key:?}");
+        }
+        assert!(SortKey::Name.default_ascending());
+        assert!(!SortKey::Commits.default_ascending());
+        assert_eq!(
+            View::default(),
+            View {
+                names: NameMode::Username,
+                key: SortKey::FirstCommit,
+                ascending: true,
+                table: false,
+            }
+        );
+    }
+
+    #[test]
+    fn model_cells_line_up_with_the_heads() {
+        let m = Model {
+            company: "Anthropic",
+            model: "Claude Opus",
+            version: "5.5",
+            commits: 81,
+            lines_added: 83824,
+            lines_deleted: 6210,
+        };
+        assert_eq!(MODEL_HEADS.len(), 6);
+        assert_eq!(
+            model_cells(&m, TOTAL_COMMITS),
+            [
+                "Anthropic",
+                "Claude Opus",
+                "5.5",
+                "81",
+                "99%",
+                "+83,824 / −6,210"
+            ]
+            .map(str::to_string)
+        );
+    }
+
+    #[test]
+    fn the_built_in_tables_are_consistent() {
+        for c in CONTRIBUTORS {
+            assert!(!c.login.is_empty());
+            assert!(c.first_commit <= c.last_commit || c.last_commit.is_empty());
+        }
+        // Model counts never exceed the commits they're a share of (when the
+        // total is known).
+        for m in MODELS {
+            assert!(TOTAL_COMMITS == 0 || m.commits <= TOTAL_COMMITS, "{m:?}");
+        }
+    }
+
+    /// The static tables are a snapshot of what `ui-egui/build.rs` would
+    /// generate from the vendored JSON; this keeps them honest.
+    #[test]
+    fn the_static_tables_match_contributors_json() {
+        let json: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../vendor/figcraft/contributors/contributors.json"
+        )))
+        .expect("the vendored contributors.json parses");
+
+        assert_eq!(json["commits"].as_u64(), Some(TOTAL_COMMITS), "commits");
+
+        let people = json["contributors"]
+            .as_array()
+            .expect("contributors is a list");
+        assert_eq!(CONTRIBUTORS.len(), people.len(), "contributor count");
+        for (row, p) in CONTRIBUTORS.iter().zip(people) {
+            let login = p["login"].as_str().expect("a login");
+            assert_eq!(row.login, login);
+            // build.rs reads names only from a verified people.toml entry,
+            // and neither of these has one.
+            assert_eq!(p["people_entry"].as_bool(), Some(false), "{login}");
+            assert_eq!(row.display_name, None, "{login}");
+            assert_eq!(row.real_name, None, "{login}");
+            assert_eq!(Some(row.prs), p["prs"].as_u64(), "{login}");
+            assert_eq!(Some(row.commits), p["commits"].as_u64(), "{login}");
+            assert_eq!(Some(row.lines_added), p["lines_added"].as_u64(), "{login}");
+            assert_eq!(
+                Some(row.lines_deleted),
+                p["lines_deleted"].as_u64(),
+                "{login}"
+            );
+            assert_eq!(
+                Some(row.binary_added),
+                p["binary_added"].as_u64(),
+                "{login}"
+            );
+            assert_eq!(
+                Some(row.binary_deleted),
+                p["binary_deleted"].as_u64(),
+                "{login}"
+            );
+            assert_eq!(
+                Some(row.first_commit),
+                p["first_commit"].as_str(),
+                "{login}"
+            );
+            assert_eq!(Some(row.last_commit), p["last_commit"].as_str(), "{login}");
+        }
+
+        let models = json["models"].as_array().expect("models is a list");
+        assert_eq!(MODELS.len(), models.len(), "model count");
+        for (row, m) in MODELS.iter().zip(models) {
+            let name = m["model"].as_str().expect("a model name");
+            assert_eq!(row.company, m["company"].as_str().expect("a company"));
+            assert_eq!(row.model, name);
+            assert_eq!(row.version, m["version"].as_str().expect("a version"));
+            assert_eq!(Some(row.commits), m["commits"].as_u64(), "{name}");
+            assert_eq!(Some(row.lines_added), m["lines_added"].as_u64(), "{name}");
+            assert_eq!(
+                Some(row.lines_deleted),
+                m["lines_deleted"].as_u64(),
+                "{name}"
+            );
+        }
+    }
+}
