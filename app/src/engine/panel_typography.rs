@@ -62,6 +62,7 @@ use gpui::{
 };
 use serde_json::{Map, Value as JsonValue};
 
+use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::theme;
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1061,43 +1062,23 @@ impl TypographyPanelState {
     /// Handle one keystroke.
     ///
     /// Returns the change the key asks for, if the key was the section's own.
-    /// Escape is not claimed: it belongs to the editor's ladder, which walks
-    /// down from the topmost thing.
+    /// The buffer and the selection are [`TextDraft`]'s grammar; Enter commits
+    /// what was typed and Escape gives the draft up.
     pub fn handle_key(&mut self, key: &str) -> Option<TypographyAction> {
         let draft = self.draft.as_mut()?;
-        match key {
-            "enter" | "return" => {
+        let outcome = TextDraft::edit(&mut draft.text, &mut draft.select_all, key);
+        match outcome {
+            KeyOutcome::Commit => {
                 let draft = self.draft.take()?;
                 commit_draft(&draft)
             }
-            "escape" => {
+            KeyOutcome::Cancel => {
                 self.draft.take();
                 None
             }
-            "backspace" => {
-                // With the text selected, Backspace deletes the selection —
-                // the same rule typing follows.
-                if draft.select_all {
-                    draft.text.clear();
-                    draft.select_all = false;
-                } else {
-                    draft.text.pop();
-                }
-                None
-            }
-            // Arrows are not characters. The section has no nudge to make, so
-            // the key is swallowed rather than typed into the field.
-            "up" | "down" | "left" | "right" => None,
-            other if other.chars().count() == 1 => {
-                if draft.select_all {
-                    draft.text.clear();
-                    draft.select_all = false;
-                }
-                draft.text.push_str(other);
-                None
-            }
-            // A modifier combination is an editor shortcut, not a character.
-            _ => None,
+            // The buffer took the key, or it was nobody's here: either way the
+            // section asks the engine for nothing.
+            KeyOutcome::Consumed | KeyOutcome::Ignored => None,
         }
     }
 }
