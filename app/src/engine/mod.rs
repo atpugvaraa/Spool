@@ -52,6 +52,7 @@
 pub mod canvas;
 pub mod inspector_model;
 pub mod keymap;
+pub mod dialog_find;
 pub mod home_recents;
 pub mod layers;
 #[cfg(test)]
@@ -77,5 +78,6 @@ pub mod panel_styles;
 pub mod panel_typography;
 pub mod panel_variables;
 pub mod panel_vector;
+pub mod panel_versions;
 pub mod source_edits;
 pub mod typography_glyphs;
