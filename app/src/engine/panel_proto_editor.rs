@@ -1177,3 +1177,861 @@ fn stroke_rect(window: &mut Window, bounds: Bounds<Pixels>, width: f32, colour: 
         window.paint_path(path, colour);
     }
 }
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use figcraft_doc::proto::{ConditionalBlock, Easing, Interaction, Transition, Trigger};
+    use figcraft_doc::{NodeKind, Variable};
+    use gpui::{Context, Modifiers, Render, TestAppContext, VisualTestContext};
+
+    // --- fixtures ---------------------------------------------------------
+
+    /// A session over `doc`, with the camera at the page's origin on a
+    /// 1200x900 canvas at 100%.
+    fn session(doc: Document) -> Rc<RefCell<Session>> {
+        let session = Rc::new(RefCell::new(Session::with_document(doc)));
+        {
+            let mut session = session.borrow_mut();
+            let ds = session.ds_mut().expect("a document");
+            ds.view.vw = 1200.0;
+            ds.view.vh = 900.0;
+            ds.view.cx = 0.0;
+            ds.view.cy = 0.0;
+            ds.view.zoom = 1.0;
+        }
+        session
+    }
+
+    /// A session with one page and two frames: A at the origin, B to its right.
+    fn session_with_frames() -> (Rc<RefCell<Session>>, NodeId, NodeId, NodeId) {
+        let mut doc = Document::new("Project");
+        let page = doc.pages[0];
+        let a = doc
+            .create(page, NodeKind::Frame, "A", 0.0, 0.0, 100.0, 100.0)
+            .expect("a frame");
+        let b = doc
+            .create(page, NodeKind::Frame, "B", 200.0, 0.0, 100.0, 100.0)
+            .expect("a frame");
+        (session(doc), page, a, b)
+    }
+
+    /// A session with a component set of two variants, and a layer in the first.
+    fn session_with_variants() -> (Rc<RefCell<Session>>, NodeId, NodeId, NodeId, NodeId) {
+        let mut doc = Document::new("Project");
+        let page = doc.pages[0];
+        let set = doc
+            .create(
+                page,
+                NodeKind::ComponentSet {
+                    description: String::new(),
+                },
+                "Button",
+                0.0,
+                0.0,
+                300.0,
+                100.0,
+            )
+            .expect("a set");
+        let default = doc
+            .create(set, NodeKind::Frame, "Default", 0.0, 0.0, 100.0, 100.0)
+            .expect("a variant");
+        let hover = doc
+            .create(set, NodeKind::Frame, "Hover", 100.0, 0.0, 100.0, 100.0)
+            .expect("a variant");
+        let inner = doc
+            .create(default, NodeKind::Rectangle, "bg", 10.0, 10.0, 50.0, 50.0)
+            .expect("a layer");
+        (session(doc), set, default, hover, inner)
+    }
+
+    /// The camera and the viewport the tests draw into.
+    fn camera(session: &Rc<RefCell<Session>>) -> (ViewState, Viewport) {
+        let session = session.borrow();
+        let view = session.ds().expect("a document").view.clone();
+        (
+            view,
+            Viewport {
+                origin: point(0.0, 0.0),
+                size: (1200.0, 900.0),
+            },
+        )
+    }
+
+    /// The session's document.
+    fn doc_of(session: &Rc<RefCell<Session>>) -> Arc<Document> {
+        session.borrow().ds().expect("a document").doc.clone()
+    }
+
+    /// Select `ids`.
+    fn select(session: &Rc<RefCell<Session>>, ids: &[NodeId]) {
+        session
+            .borrow_mut()
+            .execute("select.set", &json!({ "ids": ids }))
+            .expect("a selection");
+    }
+
+    /// An interaction holding `actions`, as the document stores it.
+    fn interaction(actions: Vec<Action>) -> Interaction {
+        Interaction {
+            trigger: Trigger::default(),
+            actions,
+            transition: Transition::default(),
+            duration_ms: 300,
+            easing: Easing::default(),
+            delay_ms: 0,
+            bound: BTreeMap::new(),
+        }
+    }
+
+    // --- the model ---------------------------------------------------------
+
+    #[test]
+    fn a_wire_to_a_frame_navigates_to_it() {
+        let (session, page, a, b) = session_with_frames();
+        let doc = doc_of(&session);
+        assert_eq!(
+            target_at(&doc, page, a, Point::new(250.0, 50.0)),
+            Some(Target::Navigate(b)),
+            "the frame under the pointer is the destination"
+        );
+        assert_eq!(
+            target_at(&doc, page, a, Point::new(50.0, 50.0)),
+            None,
+            "a wire does not point back at the source's own frame"
+        );
+    }
+
+    #[test]
+    fn a_wire_to_a_sibling_variant_changes_to_it() {
+        let (session, _set, default, hover, inner) = session_with_variants();
+        let doc = doc_of(&session);
+        let page = doc.pages[0];
+        assert_eq!(
+            variant_of(&doc, inner),
+            Some(default),
+            "the layer is in the first variant"
+        );
+        assert_eq!(
+            target_at(&doc, page, inner, Point::new(150.0, 50.0)),
+            Some(Target::ChangeTo(hover)),
+            "another variant of the same set is a Change to"
+        );
+        assert_eq!(
+            target_at(&doc, page, inner, Point::new(50.0, 50.0)),
+            None,
+            "the source's own variant is not a destination"
+        );
+        assert_eq!(
+            target_at(&doc, page, inner, Point::new(250.0, 50.0)),
+            None,
+            "nor is the set's own background"
+        );
+    }
+
+    #[test]
+    fn a_layer_in_a_frame_navigates_out_of_it() {
+        let (session, page, a, b) = session_with_frames();
+        let doc = doc_of(&session);
+        assert_eq!(frame_at(&doc, page, Point::new(250.0, 50.0)), Some(b));
+        assert_eq!(
+            target_at(&doc, page, a, Point::new(250.0, 50.0)),
+            Some(Target::Navigate(b))
+        );
+    }
+
+    #[test]
+    fn handles_sit_clear_of_a_selected_layers_right_edge() {
+        let (session, _page, a, b) = session_with_frames();
+        let (view, viewport) = camera(&session);
+        let doc = doc_of(&session);
+        let found = handles(&doc, &view, viewport, &[a, b]);
+        assert_eq!(found.len(), 2);
+        // A is page (0..100, 0..100): its right edge is window x 700, its
+        // middle y 500, and the handle is HANDLE_R + 4 to the right.
+        assert_eq!(found[0], (a, point(700.0 + HANDLE_R + 4.0, 500.0)));
+        assert_eq!(found[1], (b, point(900.0 + HANDLE_R + 4.0, 500.0)));
+        // A page gets no handle: there is no wire out of the canvas itself.
+        let page = doc.pages[0];
+        assert!(handles(&doc, &view, viewport, &[page]).is_empty());
+    }
+
+    // --- the commands ------------------------------------------------------
+
+    #[test]
+    fn a_navigate_wire_is_a_click_navigate() {
+        let command = ProtoCommand::add_interaction(NodeId(3), Target::Navigate(NodeId(7)));
+        assert_eq!(command.id, "proto.interaction.add");
+        assert_eq!(
+            command.params,
+            json!({ "ids": [3], "dest": 7 }),
+            "a Navigate is the `dest` shorthand"
+        );
+    }
+
+    #[test]
+    fn a_change_to_wire_is_a_change_to_action() {
+        let command = ProtoCommand::add_interaction(NodeId(3), Target::ChangeTo(NodeId(7)));
+        assert_eq!(command.id, "proto.interaction.add");
+        assert_eq!(
+            command.params,
+            json!({ "ids": [3], "action": { "type": "changeTo", "dest": 7 } }),
+            "a Change to goes as an action"
+        );
+    }
+
+    #[test]
+    fn removing_an_interaction_names_the_layer_and_index() {
+        let command = ProtoCommand::remove_interaction(NodeId(3), 2);
+        assert_eq!(command.id, "proto.interaction.remove");
+        assert_eq!(command.params, json!({ "id": 3, "index": 2 }));
+    }
+
+    #[test]
+    fn an_action_command_addresses_its_slot() {
+        let slot = Slot::new(NodeId(3), 1, vec![0, 2, 1]);
+        let command = ProtoCommand::remove_action(&slot);
+        assert_eq!(command.id, "proto.action.remove");
+        assert_eq!(
+            command.params,
+            json!({ "ids": [3], "index": 1, "path": [0, 2, 1] }),
+            "the slot is ids, index and path"
+        );
+        let command = ProtoCommand::move_action(&slot, 4);
+        assert_eq!(command.id, "proto.action.move");
+        assert_eq!(command.params["to"], 4);
+        let command = ProtoCommand::set_action(
+            &slot,
+            Action::Navigate {
+                dest: NodeId(9),
+                preserve_scroll: false,
+            },
+        );
+        assert_eq!(command.id, "proto.action.set");
+        assert_eq!(
+            command.params["action"],
+            json!({ "type": "navigate", "dest": 9 })
+        );
+        let command = ProtoCommand::add_action(&slot, Action::Back);
+        assert_eq!(command.id, "proto.action.add");
+        assert_eq!(command.params["action"], json!({ "type": "back" }));
+    }
+
+    #[test]
+    fn a_conditional_command_addresses_its_block() {
+        let slot = Slot::new(NodeId(3), 0, vec![1]);
+        let condition = Expr::op(
+            ExprOp::Equals,
+            vec![Expr::var("count"), Expr::Value(VariableValue::Number(3.0))],
+        );
+        let command = ProtoCommand::set_condition(&slot, 2, condition.clone());
+        assert_eq!(command.id, "proto.conditional.setCondition");
+        assert_eq!(command.params["block"], 2);
+        assert_eq!(command.params["path"], json!([1]));
+        assert_eq!(
+            command.params["condition"],
+            json!(condition),
+            "the condition goes as expression JSON"
+        );
+        let command = ProtoCommand::add_block(&slot, true);
+        assert_eq!(command.id, "proto.conditional.addBlock");
+        assert_eq!(command.params["else"], true);
+        let command = ProtoCommand::remove_block(&slot, 2);
+        assert_eq!(command.id, "proto.conditional.removeBlock");
+        assert_eq!(command.params["block"], 2);
+    }
+
+    // --- conditions --------------------------------------------------------
+
+    #[test]
+    fn a_binary_condition_is_simple() {
+        let e = Expr::op(
+            ExprOp::Less,
+            vec![Expr::var("count"), Expr::Value(VariableValue::Number(3.0))],
+        );
+        assert_eq!(
+            simple(&e),
+            Some(Simple {
+                var: "count".to_owned(),
+                op: ExprOp::Less,
+                rhs: Rhs::Value(VariableValue::Number(3.0)),
+            })
+        );
+        let e = Expr::op(ExprOp::Equals, vec![Expr::var("a"), Expr::var("b")]);
+        assert_eq!(
+            simple(&e).map(|s| s.rhs),
+            Some(Rhs::Variable("b".to_owned())),
+            "a variable on the right stays a variable"
+        );
+        let e = Expr::op(ExprOp::Not, vec![Expr::var("done")]);
+        assert_eq!(
+            simple(&e).map(|s| s.rhs),
+            Some(Rhs::Nothing),
+            "not has nothing to compare with"
+        );
+        assert_eq!(
+            simple(&Expr::op(
+                ExprOp::Not,
+                vec![Expr::Value(VariableValue::Boolean(true))]
+            )),
+            None,
+            "not of a literal is not a builder condition"
+        );
+        assert_eq!(
+            simple(&Expr::op(
+                ExprOp::Add,
+                vec![Expr::var("a"), Expr::Value(VariableValue::Number(1.0))],
+            )),
+            None,
+            "an arithmetic operator is not a comparison"
+        );
+        assert_eq!(simple(&Expr::Value(VariableValue::Boolean(true))), None);
+    }
+
+    #[test]
+    fn a_simple_condition_round_trips_through_its_expression() {
+        for s in [
+            Simple {
+                var: "count".to_owned(),
+                op: ExprOp::GreaterOrEqual,
+                rhs: Rhs::Value(VariableValue::Number(3.0)),
+            },
+            Simple {
+                var: "theme".to_owned(),
+                op: ExprOp::Equals,
+                rhs: Rhs::Variable("accent".to_owned()),
+            },
+            Simple {
+                var: "done".to_owned(),
+                op: ExprOp::Not,
+                rhs: Rhs::Nothing,
+            },
+        ] {
+            assert_eq!(simple(&s.expr()), Some(s.clone()), "{s:?}");
+        }
+    }
+
+    #[test]
+    fn the_operators_follow_the_variables_type() {
+        assert!(
+            ops_for(Some(VariableType::Number)).contains(&ExprOp::Less),
+            "a number compares by order"
+        );
+        assert!(
+            ops_for(Some(VariableType::Boolean)).contains(&ExprOp::And),
+            "a boolean combines"
+        );
+        assert!(
+            !ops_for(Some(VariableType::Boolean)).contains(&ExprOp::Less),
+            "a boolean has no order"
+        );
+        assert_eq!(ops_for(None), &[ExprOp::Equals, ExprOp::NotEqual]);
+        assert_eq!(
+            ops_for(Some(VariableType::String)),
+            &[ExprOp::Equals, ExprOp::NotEqual]
+        );
+    }
+
+    /// A document's variables: one number variable, `count`.
+    fn variables() -> Variables {
+        Variables {
+            collections: Vec::new(),
+            variables: vec![Variable {
+                id: "count".to_owned(),
+                name: "Count".to_owned(),
+                collection: "numbers".to_owned(),
+                kind: VariableType::Number,
+                values: BTreeMap::from([("default".to_owned(), VariableValue::Number(4.0))]),
+                description: String::new(),
+                scopes: None,
+                hidden_from_publishing: false,
+                extends: None,
+                overrides: BTreeSet::new(),
+                code_syntax: BTreeMap::new(),
+            }],
+        }
+    }
+
+    #[test]
+    fn changing_the_operator_keeps_the_comparison_it_can() {
+        let vars = variables();
+        let s = Simple {
+            var: "count".to_owned(),
+            op: ExprOp::Equals,
+            rhs: Rhs::Value(VariableValue::Number(4.0)),
+        };
+        assert_eq!(
+            with_op(&s, ExprOp::Greater, &vars).rhs,
+            Rhs::Value(VariableValue::Number(4.0)),
+            "a value stays when the operator still compares"
+        );
+        assert_eq!(
+            with_op(&s, ExprOp::Not, &vars).rhs,
+            Rhs::Nothing,
+            "not has nothing to compare with"
+        );
+    }
+
+    #[test]
+    fn changing_from_not_starts_from_the_variables_value() {
+        let vars = variables();
+        let s = Simple {
+            var: "count".to_owned(),
+            op: ExprOp::Not,
+            rhs: Rhs::Nothing,
+        };
+        let next = with_op(&s, ExprOp::Equals, &vars);
+        assert_eq!(next.var, "count");
+        assert!(
+            matches!(next.rhs, Rhs::Value(VariableValue::Number(_))),
+            "a comparison starts from the variable's own value: {:?}",
+            next.rhs
+        );
+    }
+
+    // --- the wires ---------------------------------------------------------
+
+    #[test]
+    fn a_wire_is_drawn_for_each_interaction_on_the_page() {
+        let (session, page, a, b) = session_with_frames();
+        {
+            let mut session = session.borrow_mut();
+            session
+                .execute("proto.interaction.add", &json!({ "ids": [a], "dest": b }))
+                .expect("an interaction");
+        }
+        let doc = doc_of(&session);
+        assert_eq!(noodle_edges(&doc, page), vec![(a, 0, b)]);
+    }
+
+    #[test]
+    fn a_wire_to_another_page_is_not_drawn() {
+        let (session, page, a, b) = session_with_frames();
+        let elsewhere = {
+            let mut session = session.borrow_mut();
+            let doc = session.doc_mut().expect("a document");
+            let other = doc.add_page("Elsewhere");
+            let far = doc
+                .create(other, NodeKind::Frame, "Far", 0.0, 0.0, 100.0, 100.0)
+                .expect("a frame");
+            session
+                .execute("proto.interaction.add", &json!({ "ids": [a], "dest": far }))
+                .expect("an interaction");
+            far
+        };
+        let doc = doc_of(&session);
+        assert!(
+            noodle_edges(&doc, page).is_empty(),
+            "there is nowhere on this page to point at"
+        );
+        assert_eq!(doc.page_of(elsewhere), Some(doc.pages[1]));
+        assert_eq!(doc.page_of(b), Some(page));
+    }
+
+    #[test]
+    fn a_conditional_action_still_gives_its_wire_a_destination() {
+        let (session, page, a, b) = session_with_frames();
+        {
+            let mut session = session.borrow_mut();
+            let doc = session.doc_mut().expect("a document");
+            doc.get_mut(a)
+                .expect("a layer")
+                .interactions
+                .push(interaction(vec![Action::Conditional {
+                    blocks: vec![ConditionalBlock {
+                        condition: None,
+                        actions: vec![Action::Navigate {
+                            dest: b,
+                            preserve_scroll: false,
+                        }],
+                    }],
+                }]));
+        }
+        let doc = doc_of(&session);
+        assert_eq!(
+            noodle_edges(&doc, page),
+            vec![(a, 0, b)],
+            "the destination inside a block is the wire's end"
+        );
+    }
+
+    #[test]
+    fn the_curve_leaves_the_facing_side() {
+        let a = Bounds::new(point(px(0.0), px(0.0)), size(px(50.0), px(20.0)));
+        let b = Bounds::new(point(px(200.0), px(100.0)), size(px(100.0), px(200.0)));
+        let c = curve_between(a, b);
+        assert_eq!(c[0], point(50.0, 10.0), "it leaves a's right edge");
+        assert_eq!(c[3], point(200.0, 200.0), "it lands on b's left edge");
+        let back = curve_between(b, a);
+        assert_eq!(
+            back[0],
+            point(200.0, 200.0),
+            "and from b it leaves its left"
+        );
+        assert_eq!(back[3], point(50.0, 10.0));
+        assert!(
+            bezier_distance(&c, bezier(&c, 0.5)) < 0.5,
+            "a point on the curve is at no distance from it"
+        );
+        assert!(bezier_distance(&c, point(0.0, 300.0)) > 50.0);
+    }
+
+    #[test]
+    fn the_distance_to_a_wire_is_measured_along_it() {
+        let a = point(0.0, 0.0);
+        let b = point(100.0, 0.0);
+        assert_eq!(segment_distance(a, b, point(50.0, 4.0)), 4.0);
+        assert_eq!(
+            segment_distance(a, b, point(-10.0, 0.0)),
+            10.0,
+            "past the end it is the distance to the end"
+        );
+        assert_eq!(
+            segment_distance(a, a, point(3.0, 4.0)),
+            5.0,
+            "a degenerate segment is a point"
+        );
+    }
+
+    #[test]
+    fn the_nearest_wire_wins_a_click() {
+        let straight = Noodle {
+            source: NodeId(1),
+            index: 0,
+            dest: NodeId(2),
+            points: [
+                point(0.0, 0.0),
+                point(10.0, 0.0),
+                point(90.0, 0.0),
+                point(100.0, 0.0),
+            ],
+            dest_bounds: Bounds::new(point(px(100.0), px(0.0)), size(px(10.0), px(10.0))),
+        };
+        let lower = Noodle {
+            source: NodeId(3),
+            index: 1,
+            points: [
+                point(0.0, 10.0),
+                point(10.0, 10.0),
+                point(90.0, 10.0),
+                point(100.0, 10.0),
+            ],
+            ..straight
+        };
+        let wires = [straight, lower];
+        assert_eq!(
+            connection_at(&wires, point(50.0, 1.0)),
+            Some((NodeId(1), 0)),
+            "one point from the first wire"
+        );
+        assert_eq!(
+            connection_at(&wires, point(50.0, 8.0)),
+            Some((NodeId(3), 1)),
+            "two points from the second: it wins"
+        );
+        assert_eq!(
+            connection_at(&wires, point(50.0, 50.0)),
+            None,
+            "far from both"
+        );
+    }
+
+    // --- the layer, in a real window ---------------------------------------
+
+    /// The window the layer is drawn in.
+    const WINDOW: (f32, f32) = (1200.0, 900.0);
+
+    /// The prototype layer on its own, in a window.
+    struct LayerView {
+        session: Rc<RefCell<Session>>,
+        state: Rc<RefCell<ProtoEditorState>>,
+        focus: FocusHandle,
+    }
+
+    impl Render for LayerView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            // A size of its own, so the layer's bounds are the ones the test
+            // says they are and the camera can be set to match.
+            div().w(px(WINDOW.0)).h(px(WINDOW.1)).child(
+                ProtoEditorLayer::new(self.session.clone(), self.focus.clone(), self.state.clone())
+                    .element(),
+            )
+        }
+    }
+
+    /// The layer, drawn in a window of its own.
+    fn open_layer(
+        cx: &mut TestAppContext,
+        session: Rc<RefCell<Session>>,
+    ) -> (Rc<RefCell<ProtoEditorState>>, &mut VisualTestContext) {
+        let state = Rc::new(RefCell::new(ProtoEditorState::default()));
+        let (view, window) = cx.add_window_view({
+            let session = session.clone();
+            let state = state.clone();
+            move |_, cx| LayerView {
+                session,
+                state,
+                focus: cx.focus_handle(),
+            }
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(WINDOW.0), px(WINDOW.1)),
+            |_, _| view.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        (state, window)
+    }
+
+    /// The handle centre of `id`, from the layer's own maths.
+    fn handle_of(
+        session: &Rc<RefCell<Session>>,
+        state: &Rc<RefCell<ProtoEditorState>>,
+        id: NodeId,
+    ) -> GPoint<f32> {
+        let doc = doc_of(session);
+        let (view, _) = camera(session);
+        let viewport = state.borrow().viewport;
+        handles(&doc, &view, viewport, &[id])
+            .into_iter()
+            .find(|(i, _)| *i == id)
+            .map(|(_, c)| c)
+            .expect("a handle")
+    }
+
+    /// The middle of the first wire on `page`, in window points.
+    fn wire_midpoint(
+        session: &Rc<RefCell<Session>>,
+        state: &Rc<RefCell<ProtoEditorState>>,
+        page: NodeId,
+    ) -> GPoint<f32> {
+        let doc = doc_of(session);
+        let (view, _) = camera(session);
+        let viewport = state.borrow().viewport;
+        let wires = noodles(&doc, page, &view, viewport);
+        assert_eq!(wires.len(), 1, "one wire to click");
+        bezier(&wires[0].points, 0.5)
+    }
+
+    /// The interactions of `id`.
+    fn interactions_of(session: &Rc<RefCell<Session>>, id: NodeId) -> Vec<Interaction> {
+        let doc = doc_of(session);
+        doc.node(id)
+            .map(|n| n.interactions.clone())
+            .unwrap_or_default()
+    }
+
+    #[gpui::test]
+    fn the_layer_fills_the_window(cx: &mut TestAppContext) {
+        let (session, _page, _a, _b) = session_with_frames();
+        let (state, window) = open_layer(cx, session);
+        let bounds = window
+            .debug_bounds("proto-editor-layer")
+            .expect("the prototype layer is laid out");
+        assert_eq!(
+            (f32::from(bounds.size.width), f32::from(bounds.size.height)),
+            WINDOW,
+            "the layer fills the window it is drawn in"
+        );
+        assert_eq!(
+            state.borrow().viewport,
+            Viewport::new(bounds),
+            "and it knows where the canvas is, so it can draw on it"
+        );
+    }
+
+    #[gpui::test]
+    fn a_wire_dragged_from_a_handle_makes_a_navigate_interaction(cx: &mut TestAppContext) {
+        let (session, _page, a, b) = session_with_frames();
+        select(&session, &[a]);
+        let (state, window) = open_layer(cx, session.clone());
+        let handle = handle_of(&session, &state, a);
+        window.simulate_mouse_down(
+            point(px(handle.x), px(handle.y)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        // B is at page x 200..300, y 0..100: (850, 500) is its middle.
+        window.simulate_mouse_move(
+            point(px(850.0), px(500.0)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        window.simulate_mouse_up(
+            point(px(850.0), px(500.0)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        let interactions = interactions_of(&session, a);
+        assert_eq!(interactions.len(), 1, "the drag made a link");
+        assert!(
+            matches!(
+                interactions[0].actions.as_slice(),
+                [Action::Navigate { dest, .. }] if *dest == b
+            ),
+            "a Navigate to the frame under the pointer: {:?}",
+            interactions[0].actions
+        );
+        assert_eq!(state.borrow().open, Some((a, 0)), "and its editor opens");
+    }
+
+    #[gpui::test]
+    fn a_wire_dragged_to_a_sibling_variant_changes_to_it(cx: &mut TestAppContext) {
+        let (session, _set, _default, hover, inner) = session_with_variants();
+        select(&session, &[inner]);
+        let (state, window) = open_layer(cx, session.clone());
+        let handle = handle_of(&session, &state, inner);
+        window.simulate_mouse_down(
+            point(px(handle.x), px(handle.y)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        // The hover variant is at page (100..200, 0..100): (750, 500) is in it.
+        window.simulate_mouse_move(
+            point(px(750.0), px(500.0)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        window.simulate_mouse_up(
+            point(px(750.0), px(500.0)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        let interactions = interactions_of(&session, inner);
+        assert_eq!(interactions.len(), 1);
+        assert!(
+            matches!(
+                interactions[0].actions.as_slice(),
+                [Action::ChangeTo { dest }] if *dest == hover
+            ),
+            "a Change to the sibling variant: {:?}",
+            interactions[0].actions
+        );
+    }
+
+    #[gpui::test]
+    fn a_wire_dragged_to_nowhere_makes_nothing(cx: &mut TestAppContext) {
+        let (session, _page, a, _b) = session_with_frames();
+        select(&session, &[a]);
+        let (state, window) = open_layer(cx, session.clone());
+        let handle = handle_of(&session, &state, a);
+        window.simulate_mouse_down(
+            point(px(handle.x), px(handle.y)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        window.simulate_mouse_move(
+            point(px(50.0), px(50.0)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        window.simulate_mouse_up(
+            point(px(50.0), px(50.0)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        assert!(
+            interactions_of(&session, a).is_empty(),
+            "a wire let go over nothing makes no interaction"
+        );
+        assert_eq!(state.borrow().open, None);
+    }
+
+    #[gpui::test]
+    fn a_click_on_a_wire_selects_and_opens_it(cx: &mut TestAppContext) {
+        let (session, page, a, b) = session_with_frames();
+        session
+            .borrow_mut()
+            .execute("proto.interaction.add", &json!({ "ids": [a], "dest": b }))
+            .expect("an interaction");
+        let (state, window) = open_layer(cx, session.clone());
+        let at = wire_midpoint(&session, &state, page);
+        window.simulate_mouse_down(
+            point(px(at.x), px(at.y)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        window.simulate_mouse_up(
+            point(px(at.x), px(at.y)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        {
+            let session = session.borrow();
+            let ds = session.ds().expect("a document");
+            assert_eq!(ds.selection, vec![a], "the wire's layer is selected");
+        }
+        assert_eq!(
+            state.borrow().open,
+            Some((a, 0)),
+            "and its interaction is open"
+        );
+    }
+
+    #[gpui::test]
+    fn a_secondary_click_on_a_wire_removes_it(cx: &mut TestAppContext) {
+        let (session, page, a, b) = session_with_frames();
+        session
+            .borrow_mut()
+            .execute("proto.interaction.add", &json!({ "ids": [a], "dest": b }))
+            .expect("an interaction");
+        let (state, window) = open_layer(cx, session.clone());
+        let at = wire_midpoint(&session, &state, page);
+        window.simulate_mouse_down(
+            point(px(at.x), px(at.y)),
+            MouseButton::Right,
+            Modifiers::none(),
+        );
+        window.simulate_mouse_up(
+            point(px(at.x), px(at.y)),
+            MouseButton::Right,
+            Modifiers::none(),
+        );
+        assert!(
+            interactions_of(&session, a).is_empty(),
+            "the secondary click removed the interaction"
+        );
+        assert_eq!(state.borrow().open, None);
+    }
+
+    #[gpui::test]
+    fn a_click_on_empty_canvas_closes_the_open_editor(cx: &mut TestAppContext) {
+        let (session, page, a, b) = session_with_frames();
+        session
+            .borrow_mut()
+            .execute("proto.interaction.add", &json!({ "ids": [a], "dest": b }))
+            .expect("an interaction");
+        let (state, window) = open_layer(cx, session.clone());
+        let at = wire_midpoint(&session, &state, page);
+        window.simulate_mouse_down(
+            point(px(at.x), px(at.y)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        window.simulate_mouse_up(
+            point(px(at.x), px(at.y)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        assert_eq!(state.borrow().open, Some((a, 0)));
+        // Far from every layer and wire.
+        window.simulate_mouse_down(
+            point(px(50.0), px(50.0)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        window.simulate_mouse_up(
+            point(px(50.0), px(50.0)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        assert_eq!(state.borrow().open, None, "the editor closed");
+    }
+}
