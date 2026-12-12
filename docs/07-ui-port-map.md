@@ -1,0 +1,214 @@
+# The complete UI port map: figcraft's egui frontend → Spool's GPUI frontend
+
+The working agreement for how a slice is ported is `docs/06-ui-parity.md`. This
+file is the inventory: every reference surface, what Spool has, and the units
+the work splits into.
+
+## Scale, measured
+
+| | files | lines |
+|---|---|---|
+| egui reference (`vendor/figcraft/crates/ui-egui/src`, production files only) | 181 | 96,462 |
+| Spool frontend (`app/src/**/*.rs`) | 205 | 92,818 |
+
+Parity is a multi-month effort, not a batch of patches. The point of the map is
+that it is parallelizable: each unit below is one file-and-a-half of reference
+behaviour, owned by one agent at a time.
+
+## Status legend
+
+| mark | meaning |
+|---|---|
+| ✅ | ported and mounted |
+| 🟡 | ported, not mounted |
+| 🔧 | Spool already has some behaviour inline; audit before porting (port only the gap) |
+| ⬜ | not started |
+| ⛔ | deferred by `Agents.md` (do not start) |
+
+The ⬜/🔧 split is by module-level evidence. A 🔧 unit's first step is always an
+audit of the Spool side against the reference, never a rewrite.
+
+## A. Canvas and interaction
+
+Reference: `canvas.rs` + `canvas/*`.
+
+| unit | reference | Spool | state |
+|---|---|---|---|
+| base canvas, camera, paint loop | `canvas.rs` | `engine/canvas.rs` | ✅ |
+| ruler guides | `canvas/guides.rs` | `canvas/guides.rs` | ✅ |
+| measurement overlay | `canvas/measure_overlay.rs` | `canvas/measure.rs` | ✅ mounted `9808e14` |
+| selection handles | `canvas/handles.rs` (+ padding/region/straight-line/character-fill) | `canvas/handles.rs` | ✅ mounted `8b42577` |
+| cursors | `canvas/cursors.rs` | `canvas/cursors.rs` | 🟡 ported `9084713`; mount needs dedup with `canvas.rs::paint_cursor` |
+| autopan | `canvas/autopan.rs` | | 🔧 audit |
+| background | `canvas/background.rs` | | 🔧 audit |
+| board bar / connect / facilitate / fit | `canvas/board_*.rs` | | ⬜ |
+| shape builder | `canvas/builder.rs` | | 🔧 audit |
+| comments | `canvas/comments.rs` | `panel_comments.rs` | 🔧 audit |
+| crop bar | `canvas/crop_bar.rs` | | ⬜ |
+| drag sprite | `canvas/drag_sprite.rs` | | 🔧 audit |
+| frame add / labels / stats | `canvas/frame_*.rs` | | 🔧 audit |
+| grid clip | `canvas/grid_clip.rs` | | 🔧 audit |
+| ink bar | `canvas/ink_bar.rs` | | ⬜ |
+| input routing | `canvas/input.rs` | `canvas.rs` pointer/key paths | 🔧 audit |
+| live text | `canvas/live_text.rs` | `canvas.rs` text edit | 🔧 audit |
+| mind handles | `canvas/mind_handles.rs` | | ⬜ |
+| outline | `canvas/outline.rs` | | 🔧 audit |
+| overlays | `canvas/overlays.rs` | `canvas.rs::Overlays` | 🔧 audit |
+| place queue | `canvas/place_queue.rs` | | ⬜ |
+| proto canvas + ghost | `canvas/proto_canvas.rs` | `panel_proto_editor.rs` | 🔧 audit |
+| reflow | `canvas/reflow.rs` | | ⬜ |
+| render / render worker | `canvas/render*.rs` | `canvas_render.rs` | 🔧 audit |
+| rulers | `canvas/rulers.rs` | `canvas.rs::paint_rulers` | ✅ |
+| selection spacing | `canvas/selection_spacing.rs` | | ⬜ |
+| stamp wheel | `canvas/stamp_wheel.rs` | | ⬜ |
+| variant add | `canvas/variant_add.rs` | | ⬜ |
+| widget bar | `canvas/widget_bar.rs` | | ⬜ |
+
+## B. Inspector and panels
+
+Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
+
+| unit | reference | Spool | state |
+|---|---|---|---|
+| inspector model | `right.rs`, `right/inspect.rs` | `engine/inspector_model.rs` | ✅ |
+| effects | `right/effects.rs` | `panel_effects.rs` | ✅ |
+| paints / stroke / menu | `right/paints.rs`, `right/stroke.rs`, `right/menu.rs` | `inspector.rs` inline? | 🔧 audit |
+| arrange | part of `right.rs` | `panel_arrange.rs` | 🟡 mount blocked (7 field tests broke) |
+| section header / shared row | `panels/section_panel.rs` | `inspector_section` in `inspector.rs` | 🔧 audit |
+| layout panel | `panels/layout_panel.rs` | `inspector.rs` layout section | 🔧 audit |
+| design map | `panels/design_map.rs` | | ⬜ |
+| icons panel | `panels/icons_panel.rs` | | ⬜ |
+| list drag | `panels/list_drag.rs` | | ⬜ |
+| markdown panel | `panels/markdown_panel.rs` | | ⬜ |
+| mind outline | `panels/mind_outline.rs` | | ⬜ |
+| proto media | `panels/proto_media.rs` | | ⬜ |
+| selection colors | `panels/selection_colors.rs` | | ⬜ |
+| usage chart | `panels/usage_chart.rs` | | ⬜ |
+| versions | `panels/versions.rs` | | ⬜ |
+| typography base | `panels/typography.rs` | `panel_typography.rs` | ✅ |
+| typography axes/fields/glyphs/picker/spacing | `panels/typography/*` | | ⬜ |
+| vector panel | `panels/vector_panel.rs` | `panel_vector.rs` | ✅ (read-only where source has no spelling) |
+| variables | `panels/variable_ui.rs`, `dialogs/variables_panel.rs` | `panel_variables.rs` | 🔧 audit |
+| frame presets | `panels/frame_presets.rs` | `panel_frame_presets.rs` | ✅ |
+| scale panel | `panels/scale_panel.rs` | `panel_scale.rs` | 🟡 ported `55a3976`/`1ee5d56`/`55e47cb`; mount pending |
+| export panel | `panels/export_panel.rs` | `panel_export.rs` | ✅ |
+| assets | `panels/assets_panel.rs` | `panel_assets.rs` | ✅ |
+| components | `panels/component_panel.rs` | `panel_components.rs` | ✅ |
+| dev mode | `panels/dev_mode.rs` | `panel_devmode.rs` | ✅ |
+| dev compare | `panels/dev_compare.rs` | | ⬜ |
+| shortcuts panel | `panels/shortcuts_panel.rs` | `panel_shortcuts.rs` | ✅ |
+| a11y | `a11y.rs` | `panel_a11y.rs` | ✅ |
+| proto editor | `panels/proto_editor.rs` | `panel_proto_editor.rs` | ✅ mounted `718d8c1` |
+| proto panel | `panels/proto_panel.rs` | `panel_prototyping.rs` | 🔧 audit (duplicate paint retired) |
+
+## C. Layers and menus
+
+| unit | reference | Spool | state |
+|---|---|---|---|
+| layers | `panels/layers.rs` | `engine/layers.rs` | ✅ |
+| menus | `menus.rs` | `engine/menus.rs` | ✅ |
+| palette | `menus/palette.rs` | `engine/palette.rs` | ✅ |
+| menu clipboard / select-layer / tree | `menus/*` | | ⬜ |
+| shortcuts + keymap | `shortcuts.rs` | `engine/keymap.rs` | ✅ |
+| combo menu, popover, property rows | `combo_menu.rs`, `popover.rs`, `property_rows.rs` | | ⬜ |
+
+## D. App shell
+
+| unit | reference | state |
+|---|---|---|
+| app shell + frame/files/commands/control/clipboard/ime | `app.rs`, `app/*` | ⬜ (Spool's `shell.rs` is its own shell; audit what already exists) |
+| tabs | `tabs.rs` | ⬜ |
+| toolbar | `toolbar.rs` | ⬜ |
+| windows / open / restore / pending open | `windows.rs`, `open.rs`, `restore.rs`, `pending_open.rs` | ⬜ audit |
+| state, services, notices, packed, view-only | `state.rs`, `services.rs`, `notices.rs`, `packed.rs`, `view_only.rs` | ⬜ audit |
+| theme / ui scale / i18n / bidi / cjk / icons / clock / timer | `theme.rs`, `ui_scale.rs`, `i18n.rs`, `bidi.rs`, `cjk.rs`, `icons.rs`, `clock.rs`, `timer_music.rs` | ⬜ audit (Spool has `theme.rs`) |
+| framework, channel, control | `framework.rs`, `channel.rs`, `control.rs` | ⬜ |
+
+## E. Home and project management
+
+| unit | reference | state |
+|---|---|---|
+| home | `home.rs` | ⬜ |
+| projects / recents / online / server files | `home/*` | ⬜ (online/server need the deferred server) |
+
+## F. Dialogs
+
+Reference: `dialogs.rs` + `dialogs/*`. All ⬜:
+
+`batch_rename`, `branch_ui`, `check_designs`, `color_profile`, `credits`,
+`export`, `find`, `import_report`, `menu_input`, `missing_fonts`,
+`plugins_ui` (⛔ wasm plugin sandbox is deferred), `sampled_color`,
+`updates_ui`, `variables_panel`, `version_compare`.
+
+## G. Present mode
+
+Reference: `present.rs` + `present/*`. All ⬜:
+
+`actions`, `chrome`, `detail`, `device`, `draw`, `input`, `layout`, `media`,
+`navigate`, `player`, `scroll`, `transition`.
+
+## H. Widgets and motion
+
+| unit | reference | state |
+|---|---|---|
+| colour picker | `widgets/colorpicker.rs` | ✅ `panel_colorpicker.rs` |
+| style picker | `widgets/style_picker.rs` | ✅ `panel_styles.rs` (audit) |
+| board picker | `widgets/board_picker.rs` | ⬜ |
+| field math / field wheel | `widgets/field_math.rs`, `widgets/field_wheel.rs` | ⬜ (Spool's `inspect` fields exist; audit) |
+| font preview | `widgets/font_preview.rs` | ⬜ |
+| plugin tile | `widgets/plugin_tile.rs` | ⛔ plugin sandbox deferred |
+| video fill | `widgets/video_fill.rs` | ⬜ |
+| motion timeline + easing + inspector + style menu + sound | `motion/*` | ⬜ (motion/audio may be out of scope; audit) |
+
+## I. Live, agents, chat
+
+`live.rs` + `live/agent.rs`, `chat.rs`, `agents.rs`: ⛔ the collaboration server
+and the AI agent runtime are deferred by `Agents.md`; the UI port waits for them.
+
+## J. Deferred by the project, not by the map
+
+- wasm plugin sandbox (and `plugins_ui`, `plugin_tile`)
+- the browser/wasm build
+- the collaboration server app
+- the AI agent runtime
+
+---
+
+## The task breakdown: parallel units
+
+Each unit is one subagent, one file, one stacked PR (docs/06 §4). Units in the
+same row can run in parallel; rows are ordered by dependency.
+
+### Wave 1 (no mount work, pure slices)
+
+| unit | file to create | reference |
+|---|---|---|
+| canvas: autopan | `app/src/engine/canvas/autopan.rs` | `canvas/autopan.rs` |
+| canvas: selection spacing | `app/src/engine/canvas/selection_spacing.rs` | `canvas/selection_spacing.rs` |
+| canvas: frame labels + stats | `app/src/engine/canvas/frame_labels.rs` | `canvas/frame_labels.rs`, `frame_stats.rs` |
+| panels: design map | `app/src/engine/panel_design_map.rs` | `panels/design_map.rs` |
+| panels: selection colors | `app/src/engine/panel_selection_colors.rs` | `panels/selection_colors.rs` |
+| typography: glyphs | `app/src/engine/typography_glyphs.rs` | `panels/typography/glyphs.rs` |
+| widgets: field wheel | `app/src/engine/widget_field_wheel.rs` | `widgets/field_wheel.rs` |
+| home: recents | `app/src/engine/home_recents.rs` | `home/home_recents.rs` |
+| dialogs: find | `app/src/engine/dialog_find.rs` | `dialogs/find.rs` |
+| present: device + layout | `app/src/engine/present_layout.rs` | `present/device.rs`, `present/layout.rs` |
+
+### Wave 2 (mounts, owned by the integrator)
+
+- cursors mount (dedup `paint_cursor`)
+- scale panel mount into `inspector.rs`
+- arrange mount retry (find the 7 field-test interference)
+- taxonomy: audit `right/paints`, `right/stroke`, `right/menu`, `layout_panel` against `inspector.rs`
+
+### Wave 3 (the app shell, after Wave 1 patterns settle)
+
+- tabs, toolbar, dialogs base, home base, present player, motion timeline
+
+### Every brief carries
+
+- `docs/06-ui-parity.md` conventions and the graph path
+- the one-file rule and the staged-commit rule
+- the BeautifulRust rules inlined (no borrow-checker clones, no bool params,
+  `&str` over `&String`, `#[expect]` over `#[allow]`, no `unwrap` outside tests)
+- fail-before/pass-after evidence and a real window test
