@@ -117,14 +117,28 @@ const MAX_TILE: f64 = 2048.0;
 /// A pattern as an image paint (see the module docs). `None` when it shows nothing or can't be
 /// placed (a rotated, skewed or spaced-out repeating image).
 fn pattern(cx: &mut Ctx, pat: &usvg::Pattern, t: Target) -> Option<Paint> {
+    if pat.root().children().is_empty() {
+        return None;
+    }
     let r = pat.rect();
     let (rw, rh) = (f64::from(r.width()), f64::from(r.height()));
     let tile = t.to_node * xf(pat.transform()) * Affine::translate((f64::from(r.x()), f64::from(r.y())));
     if !finite(tile) || tile.determinant().abs() < 1e-12 {
         return None;
     }
-    let tile_rect = Rect::new(0.0, 0.0, rw, rh).inflate(1e-3, 1e-3);
-    // One image inside the tile is used as it is; anything else is drawn into a tile image.
+    let node = figcraft_geom::transform_rect_bbox(tile.inverse(), Rect::new(0.0, 0.0, t.size.0, t.size.1));
+    // Tile indices whose content interval intersects the layer's box.
+    let copies = |lo: f64, hi: f64, ilo: f64, ihi: f64, period: f64| -> (f64, f64) {
+        let eps = 1e-6;
+        (((lo - ihi) / period + eps).ceil(), ((hi - ilo) / period - eps).floor())
+    };
+    let tile_bounds = Rect::new(0.0, 0.0, rw, rh);
+    let tile_rect = tile_bounds.inflate(1e-3, 1e-3);
+    let tx = copies(node.x0, node.x1, 0.0, rw, rw);
+    let ty = copies(node.y0, node.y1, 0.0, rh, rh);
+    // A single tile can crop a larger source image directly. Keep its original pixels and
+    // placement; only a repeating crop needs to be drawn into a new tile image.
+    let single_tile = tx.0 == tx.1 && ty.0 == ty.1;
     let lone = lone_image(pat.root(), Affine::IDENTITY, 0).and_then(|(img, m)| {
         let bytes = match img.kind() {
             usvg::ImageKind::PNG(b) | usvg::ImageKind::JPEG(b) | usvg::ImageKind::GIF(b) | usvg::ImageKind::WEBP(b) => b.clone(),
@@ -133,24 +147,32 @@ fn pattern(cx: &mut Ctx, pat: &usvg::Pattern, t: Target) -> Option<Paint> {
         let s = img.size();
         let (iw, ih) = (f64::from(s.width()), f64::from(s.height()));
         let b = figcraft_geom::transform_rect_bbox(m, Rect::new(0.0, 0.0, iw, ih));
-        (tile_rect.contains(b.origin()) && tile_rect.contains(Point::new(b.x1, b.y1))).then(|| (add_image(cx.doc, bytes, iw, ih), iw, ih, m))
+        (single_tile || (tile_rect.contains(b.origin()) && tile_rect.contains(Point::new(b.x1, b.y1)))).then(|| (cx.image(bytes, iw, ih), iw, ih, m))
     });
     let (hash, iw, ih, content) = match lone {
         Some(l) => l,
         None => render_tile(cx, pat, tile)?,
     };
-    let image = figcraft_geom::transform_rect_bbox(content, Rect::new(0.0, 0.0, iw, ih));
-    let node = figcraft_geom::transform_rect_bbox(tile.inverse(), Rect::new(0.0, 0.0, t.size.0, t.size.1));
-    // The copies of the image (one per tile) that show in the layer's box.
-    let copies = |lo: f64, hi: f64, ilo: f64, ihi: f64, period: f64| -> (f64, f64) {
-        let eps = 1e-6;
-        (((lo - ihi) / period + eps).ceil(), ((hi - ilo) / period - eps).floor())
-    };
+    let image = figcraft_geom::transform_rect_bbox(content, Rect::new(0.0, 0.0, iw, ih)).intersect(tile_bounds);
+    if image.is_zero_area() {
+        return None;
+    }
     let (kx, ky) = (copies(node.x0, node.x1, image.x0, image.x1, rw), copies(node.y0, node.y1, image.y0, image.y1, rh));
     if !(kx.0 <= kx.1 && ky.0 <= ky.1) {
         return None;
     }
-    let mut ip = ImagePaint { image: hash, scale_mode: ImageScaleMode::Fill, scale: 1.0, rotation: 0, crop: None, filters: Default::default() };
+    let mut ip = ImagePaint {
+        image: hash,
+        scale_mode: ImageScaleMode::Fill,
+        scale: 1.0,
+        rotation: 0,
+        crop: None,
+        tile_transform: figcraft_color::IDENTITY6,
+        filters: Default::default(),
+        rendition: None,
+        video: Default::default(),
+        alt: String::new(),
+    };
     if kx.0 == kx.1 && ky.0 == ky.1 {
         // Shows once: fill, fit or a crop placing it exactly.
         let m = tile * Affine::translate((kx.0 * rw, ky.0 * rh)) * content;
@@ -228,17 +250,36 @@ fn unstale(root: &usvg::Group) -> (&usvg::Group, Affine) {
     (g, base)
 }
 
+/// A pattern tile drawn into an image: the image's hash, its size and its pixels → pattern space
+/// transform.
+pub(crate) type Tile = (String, f64, f64, Affine);
+
 /// Draws pattern `pat`'s tile into an image (at twice its size on the page, at most [`MAX_TILE`]
-/// a side): the image's hash, its size and its pixels → pattern space transform.
-fn render_tile(cx: &mut Ctx, pat: &usvg::Pattern, tile: Affine) -> Option<(String, f64, f64, Affine)> {
+/// a side), once per pattern and scale in an import: other uses get the same tile.
+fn render_tile(cx: &mut Ctx, pat: &usvg::Pattern, tile: Affine) -> Option<Tile> {
     if cx.pattern_depth >= 2 {
         return None;
     }
     let r = pat.rect();
     let (rw, rh) = (f64::from(r.width()), f64::from(r.height()));
     let k = (length_scale(tile) * 2.0).max(0.01).min(MAX_TILE / rw.max(rh));
+    // The tile depends only on the pattern and the scale; the tree outlives the import, so its
+    // address names the pattern (ids repeat across embedded documents).
+    let key = (std::ptr::from_ref(pat), k.to_bits());
+    if let Some(t) = cx.tiles.get(&key) {
+        return t.clone();
+    }
+    let t = draw_tile(cx, pat, k);
+    cx.tiles.insert(key, t.clone());
+    t
+}
+
+/// [`render_tile`]'s drawing at scale `k`, its layers counted in the import's layer budget.
+fn draw_tile(cx: &mut Ctx, pat: &usvg::Pattern, k: f64) -> Option<Tile> {
+    let r = pat.rect();
+    let (rw, rh) = (f64::from(r.width()), f64::from(r.height()));
     let (pw, ph) = ((rw * k).ceil().max(1.0), (rh * k).ceil().max(1.0));
-    if !(pw.is_finite() && ph.is_finite()) || pw > MAX_TILE || ph > MAX_TILE {
+    if !(pw.is_finite() && ph.is_finite()) || pw > MAX_TILE || ph > MAX_TILE || cx.full() {
         return None;
     }
     let mut sub = Document::new("Pattern");
@@ -247,13 +288,15 @@ fn render_tile(cx: &mut Ctx, pat: &usvg::Pattern, tile: Affine) -> Option<(Strin
     if let Some(f) = sub.node_mut(frame) {
         f.fills.clear();
     }
-    let notes = {
+    let (notes, count) = {
         let mut scx = Ctx::new(&mut sub);
+        scx.count = cx.count;
         scx.pattern_depth = cx.pattern_depth + 1;
         let (content, base) = unstale(pat.root());
         children(&mut scx, content, frame, base, 0);
-        std::mem::take(&mut scx.notes)
+        (std::mem::take(&mut scx.notes), scx.count)
     };
+    cx.count = count;
     cx.notes.extend(notes);
     let view = figcraft_render::View { origin: (0.0, 0.0), scale: k, width: pw as u32, height: ph as u32 };
     let mut pix = figcraft_render::Pixmap::new(pw as u32, ph as u32)?;

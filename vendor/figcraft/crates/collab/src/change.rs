@@ -45,6 +45,9 @@ impl<'de> Deserialize<'de> for Json {
                 f.write_str("JSON text")
             }
             fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Json, E> {
+                // A full snapshot holds one of these per property: while one is read, on the web
+                // the heap grows in large steps ([`crate::heap`]).
+                crate::heap::keep_ahead();
                 // serde_json caps nesting depth, so hostile input can't overflow the stack.
                 serde_json::from_str(v).map(Json).map_err(E::custom)
             }
@@ -87,8 +90,9 @@ macro_rules! node_props {
     ($($variant:ident => $field:ident),* $(,)?) => {
         /// A node property: the tree position (`parent`, `position`) or one saved field of
         /// [`Node`]. List-valued fields (fills, text runs, vector networks…) are one property each,
-        /// replaced whole (three-way merges line fills, strokes and effects up item by item, see
-        /// [`merge`](crate::merge)). New properties go at the end (the binary form numbers them).
+        /// replaced whole (three-way merges line the lists whose items stand on their own, such as
+        /// fills, up item by item, see [`merge`](crate::merge)). New properties go at the end (the
+        /// binary form numbers them).
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
         #[serde(rename_all = "camelCase")]
         pub enum Prop {
@@ -180,6 +184,13 @@ node_props! {
     Annotations => annotations,
     CodeLinks => code_links,
     DevResources => dev_resources,
+    Measurements => measurements,
+    Board => board,
+    ScaleFactor => scale_factor,
+    Motion => motion,
+    ShowMask => show_mask,
+    Markdown => markdown,
+    DocsUrl => docs_url,
 }
 
 /// A document-level property. Lists of entries with ids (styles, comments, variable collections,
@@ -218,6 +229,19 @@ pub enum DocProp {
     Variables,
     /// Variable ids in order.
     VariableOrder,
+    /// A design file or a board.
+    Kind,
+    /// A board's countdown (`null`: none).
+    Timer,
+    /// A board's vote (`null`: none); the ballots are [`Entry::Ballot`]s.
+    Vote,
+    /// Ended votes' results kept in the file, oldest first (whole).
+    VoteHistory,
+    /// The file's design review settings (`design.configure`).
+    ///
+    /// Kept last: the wire encodes a variant's position, so adding one before it would shift the
+    /// existing properties.
+    DesignReview,
 }
 
 /// A document-level entry, by id.
@@ -236,7 +260,21 @@ pub enum Entry {
     /// [`DevSnapshot`](figcraft_doc::DevSnapshot)).
     DevSnapshot(NodeId),
     /// An image by content hash (value: `{width, height, bytes}` with the encoded bytes in base64).
+    /// A key with the shape of a content hash (64 hex chars) must be exactly the lowercase sha256
+    /// hex `figcraft_format::image_hash` produces for the bytes; every key must be a plain
+    /// archive member name ([`figcraft_doc::ImageData::is_valid_key`]), and dimensions and byte
+    /// size are bounded as the entry applies (`image_of` in `docprops.rs`).
     Image(String),
+    /// A voter's ballot in a board's vote (value: the layer ids voted on).
+    Ballot(String),
+    /// A page's motion timeline settings (value:
+    /// [`TimelineSettings`](figcraft_doc::anim::motion::TimelineSettings)).
+    Timeline(NodeId),
+    /// A key a plugin keeps on the document, by plugin id and key (value: the string;
+    /// `document.setPluginData`). Each key syncs on its own, so two people's writes both stay.
+    /// Kept last, like [`DocProp::DesignReview`]; read only by peers that announce
+    /// [`crate::message::PLUGIN_DATA`].
+    PluginData(String, String),
 }
 
 /// One synced value a change writes: a node property, a document-level property or a
@@ -298,7 +336,74 @@ impl DocProp {
     }
 }
 
+impl Change {
+    /// Whether this puts or removes an image entry.
+    pub(crate) fn is_image(&self) -> bool {
+        matches!(self, Change::Put { entry: Entry::Image(_), .. } | Change::Remove { entry: Entry::Image(_) })
+    }
+
+    /// Whether this only changes comment threads (a thread, their order, or all of them): what a
+    /// comment link may send.
+    pub fn is_comment(&self) -> bool {
+        match self {
+            Change::Put { entry, .. } | Change::Remove { entry } => entry.list() == Some(Family::Comments),
+            Change::SetDoc { prop, .. } => matches!(prop.list(), Some(Ok(Family::Comments) | Err(Family::Comments))),
+            Change::Create { .. } | Change::Set { .. } | Change::Delete { .. } => false,
+        }
+    }
+
+    /// Whether this writes the file's design review settings: a batch carrying one can't be read
+    /// by a peer that doesn't announce [`crate::message::DESIGN_REVIEW`], so the server keeps it
+    /// out of what it sends them ([`Reads::keep`]).
+    pub(crate) fn is_design_review(&self) -> bool {
+        matches!(self, Change::SetDoc { prop: DocProp::DesignReview, .. })
+    }
+}
+
+/// Which of the document properties and entries added after the protocol a peer can decode, by the words its
+/// client version announces: the server keeps the others out of everything it sends that peer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Reads {
+    /// [`DocProp::DesignReview`] ([`crate::message::DESIGN_REVIEW`]).
+    pub design_review: bool,
+    /// [`Entry::PluginData`] ([`crate::message::PLUGIN_DATA`]).
+    pub plugin_data: bool,
+}
+
+impl Reads {
+    pub(crate) const ALL: Reads = Reads { design_review: true, plugin_data: true };
+
+    pub(crate) fn of(client_version: &str) -> Self {
+        Reads { design_review: crate::message::reads_design_review(client_version), plugin_data: crate::message::reads_plugin_data(client_version) }
+    }
+
+    /// Whether the peer can decode `change`.
+    pub(crate) fn reads(self, change: &Change) -> bool {
+        match change {
+            c if c.is_design_review() => self.design_review,
+            Change::Put { entry: Entry::PluginData(..), .. } | Change::Remove { entry: Entry::PluginData(..) } => self.plugin_data,
+            _ => true,
+        }
+    }
+
+    /// What the peer reads of `changes` (a batch, a catch-up delta or snapshot), order kept.
+    pub(crate) fn keep(self, changes: Vec<Change>) -> Vec<Change> {
+        if self == Self::ALL { changes } else { changes.into_iter().filter(|c| self.reads(c)).collect() }
+    }
+}
+
 impl Entry {
+    /// The synced list this entry belongs to (`None` for entries kept in maps).
+    pub(crate) fn family(&self) -> Option<Family> {
+        match self {
+            Entry::Style(_) => Some(Family::Styles),
+            Entry::Comment(_) => Some(Family::Comments),
+            Entry::Collection(_) => Some(Family::Collections),
+            Entry::Variable(_) => Some(Family::Variables),
+            Entry::DevSnapshot(_) | Entry::Image(_) | Entry::Ballot(_) | Entry::Timeline(_) | Entry::PluginData(..) => None,
+        }
+    }
+
     /// The client id space the entry's id lies in ([`figcraft_doc::ids`]): ids made during a live
     /// session carry their creator's client id, ids from before and ids of other forms are in
     /// space 0. `None` for entries keyed by something else (dev snapshots by layer, images by
@@ -310,7 +415,7 @@ impl Entry {
             Entry::Variable(id) => Some(id_space(id, VARIABLE_ID_PREFIX)),
             Entry::Collection(id) => Some(id_space(id, COLLECTION_ID_PREFIX)),
             Entry::Comment(id) => Some(space_of(*id)),
-            Entry::DevSnapshot(_) | Entry::Image(_) => None,
+            Entry::DevSnapshot(_) | Entry::Image(_) | Entry::Ballot(_) | Entry::Timeline(_) | Entry::PluginData(..) => None,
         }
     }
 
@@ -323,6 +428,9 @@ impl Entry {
             Entry::Variable(id) => format!("variable {id}"),
             Entry::DevSnapshot(id) => format!("ready-for-dev snapshot of {id}"),
             Entry::Image(hash) => format!("image {hash}"),
+            Entry::Ballot(voter) => format!("ballot of {voter}"),
+            Entry::Timeline(page) => format!("timeline of {page}"),
+            Entry::PluginData(plugin, key) => format!("{plugin}'s document data {key}"),
         }
     }
 
@@ -333,7 +441,7 @@ impl Entry {
             Entry::Comment(_) => Some(Family::Comments),
             Entry::Collection(_) => Some(Family::Collections),
             Entry::Variable(_) => Some(Family::Variables),
-            Entry::DevSnapshot(_) | Entry::Image(_) => None,
+            Entry::DevSnapshot(_) | Entry::Image(_) | Entry::Ballot(_) | Entry::Timeline(_) | Entry::PluginData(..) => None,
         }
     }
 }

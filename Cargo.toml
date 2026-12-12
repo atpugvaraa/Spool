@@ -27,6 +27,7 @@ members = [
   "vendor/figcraft/crates/pdf",
   "vendor/figcraft/crates/collab",
   "vendor/figcraft/crates/plugin",
+  "vendor/figcraft/crates/vectordrawable",
   "vendor/figcraft/crates/engine",
 ]
 # Not compiled by Spool. See vendor/figcraft/UPSTREAM.md:
@@ -47,7 +48,68 @@ rust-version = "1.95"
 repository = "https://github.com/storytold/figcraft"
 
 [workspace.dependencies]
+# --- inherited by the vendored figcraft crates (mirrors upstream's workspace) ---
+craft-xml = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-svg = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42", default-features = false, features = ["tree"] }
+craft-pdf = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+figcraft-tools = { path = "vendor/figcraft/crates/tools" }
+figcraft-ui-egui = { path = "vendor/figcraft/crates/ui-egui" }
+figcraft-mcp = { path = "vendor/figcraft/crates/mcp" }
+figcraft-collab-net = { path = "vendor/figcraft/crates/collab-net" }
+figcraft-agent = { path = "vendor/figcraft/crates/agent" }
+craft-docpath = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-window = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-control = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42", features = ["agents"] }
+craft-automation = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-update = { git = "https://github.com/storytold/craft-libs", version = "=0.1.0", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42", features = ["ui"] }
+craft-font-store = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-font-catalog = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-tablet = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42", features = ["egui", "wayland"] }
+craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-host = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-keymap = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-theme = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-i18n = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-menu = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-settings = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-nightly = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-penpot = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-sketch = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-zip = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-fig = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-figcraft-format = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-figma-rest = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-jpeg = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-image-codecs = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42", default-features = false, features = ["webp"] }
+craft-heif = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-raw = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-develop = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-color-transform = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-crop-geom = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-gif = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42", features = ["frames"] }
+craft-media = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42", default-features = false, features = ["isobmff", "matroska"] }
+craft-video = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42", features = ["h264-decode", "av1-decode"] }
+craft-audio = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+craft-color = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+clap = { version = "4", features = ["derive", "env"] }
+same-file = "1.0.6"
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
+deunicode = "1.6"
+brotli = { version = "9", default-features = false, features = ["std"] }
+brotli-decompressor = { version = "6", default-features = false, features = ["std"] }
+sha1 = "0.11"
+ureq = { version = "3.5", features = ["json"] }
+tar = { version = "0.4", default-features = false }
+egui = "0.37"
+egui_extras = { version = "0.37", default-features = false }
+eframe = { version = "0.37", default-features = false }
+rfd = "0.17"
+arboard = { version = "3.6", default-features = false }
+webbrowser = "1"
 # --- vendored figcraft engine crates ---
+craft-vectordrawable = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
 figcraft-geom = { path = "vendor/figcraft/crates/geom" }
 figcraft-color = { path = "vendor/figcraft/crates/color" }
 figcraft-doc = { path = "vendor/figcraft/crates/doc" }
@@ -61,6 +123,7 @@ figcraft-pdf = { path = "vendor/figcraft/crates/pdf" }
 figcraft-collab = { path = "vendor/figcraft/crates/collab" }
 figcraft-engine = { path = "vendor/figcraft/crates/engine" }
 figcraft-plugin = { path = "vendor/figcraft/crates/plugin" }
+figcraft-vectordrawable = { path = "vendor/figcraft/crates/vectordrawable" }
 
 # --- foundation, shared with upstream ---
 kurbo = { version = "0.13", features = ["serde"] }
@@ -84,8 +147,8 @@ skrifa = "0.47"
 harfrust = "0.13"
 unicode-bidi = "0.3"
 unicode-segmentation = "1.13"
-linesweeper = "0.4"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+linesweeper = "0.5"
+zip = { version = "=9.8.2", default-features = false, features = ["deflate-flate2"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
 sha2 = "0.10"
@@ -139,3 +202,20 @@ opt-level = 1
 [profile.release]
 lto = "thin"
 codegen-units = 4
+# --- the same [patch.crates-io] upstream's root manifest applies ---
+#
+# Spool does not use upstream's root manifest, so without these the vendored
+# crates would compile against crates.io's releases while upstream's code is
+# written against craft-libs' forks. `craft-pdf` is the first to break: its
+# krilla API is the patched one, not 0.8 from crates.io.
+#
+# Only the entries that can appear in Spool's graph are copied: the egui and
+# winit patches are for the egui frontend, which Spool does not compile.
+[patch.crates-io]
+krilla = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+hayro = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+hayro-interpret = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+vello_cpu = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
+vello_common = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }

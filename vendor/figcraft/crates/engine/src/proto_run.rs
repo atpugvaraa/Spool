@@ -29,6 +29,7 @@ pub fn literal(kind: VariableType, v: &Value) -> Option<VariableValue> {
             Value::Bool(_) | Value::Number(_) => v.to_string(),
             _ => return None,
         }),
+        VariableType::Easing => VariableValue::Easing(serde_json::from_value(v.clone()).ok()?),
     })
 }
 
@@ -42,22 +43,25 @@ fn fit(kind: VariableType, v: VariableValue) -> Option<VariableValue> {
     }
 }
 
-/// Set `variable` to `value`, or to `expr` evaluated in the modes of `node` (the layer whose
-/// interaction runs), in every mode, and re-apply bindings. False when nothing could be set.
+/// Set stored variable id `variable` to `value`, or to `expr` evaluated in the modes of `node`
+/// (the layer whose interaction runs), in every mode, and re-apply bindings. False when nothing
+/// could be set.
 pub fn set_variable(doc: &mut Document, node: NodeId, variable: &str, value: &Value, expr: Option<&Expr>) -> bool {
-    let Some(var) = doc.variables.get(variable) else { return false };
+    let Some(var) = doc.variables.get_by_id(variable) else { return false };
     let (id, kind) = (var.id.clone(), var.kind);
     let v = match expr {
         Some(e) => e.eval(&doc.variables, &doc.modes_for(node)).and_then(|v| fit(kind, v)),
         None => literal(kind, value),
     };
     let Some(v) = v else { return false };
+    // What layers showed before, so text chars keep their local changes on top of their styles.
+    let before = doc.clone();
     let Some(slot) = doc.variables.variables.iter_mut().find(|x| x.id == id) else { return false };
     for val in slot.values.values_mut() {
         *val = v.clone();
     }
     apply_bindings(doc);
-    crate::style_vars::refresh(doc, None, None);
+    crate::style_vars::follow_variables(doc, &before);
     true
 }
 
@@ -66,7 +70,16 @@ pub fn set_variable(doc: &mut Document, node: NodeId, variable: &str, value: &Va
 /// win), then re-apply bindings. False for an unknown collection or mode.
 pub fn set_mode(doc: &mut Document, frame: NodeId, collection: &str, mode: &str) -> bool {
     let Some(c) = doc.variables.collection(collection) else { return false };
-    let Some(mode) = c.find_mode(mode).map(|m| m.id.clone()) else {
+    let Some(m) = c.find_mode(mode) else { return false };
+    let (collection, mode) = (c.id.clone(), m.id.clone());
+    set_mode_by_id(doc, frame, &collection, &mode)
+}
+
+/// Switch a stored collection id to a stored mode id (a prototype action's), without matching
+/// another collection's or mode's name (#1613). Otherwise behaves like [`set_mode`].
+pub fn set_mode_by_id(doc: &mut Document, frame: NodeId, collection: &str, mode: &str) -> bool {
+    let Some(c) = doc.variables.collection_by_id(collection) else { return false };
+    let Some(mode) = c.mode_by_id(mode).map(|m| m.id.clone()) else {
         return false;
     };
     let cid = c.id.clone();
@@ -76,13 +89,14 @@ pub fn set_mode(doc: &mut Document, frame: NodeId, collection: &str, mode: &str)
         .map(|p| p.children.iter().copied().filter(|t| doc.node(*t).is_some_and(|n| n.var_modes.contains_key(&cid))).collect())
         .unwrap_or_default();
     targets.push(page);
+    let before = doc.clone();
     for id in targets {
         if let Some(n) = doc.node_mut(id) {
             n.var_modes.insert(cid.clone(), mode.clone());
         }
     }
     apply_bindings(doc);
-    crate::style_vars::refresh(doc, None, None);
+    crate::style_vars::follow_variables(doc, &before);
     true
 }
 
@@ -124,12 +138,19 @@ pub fn play_interactions(doc: &mut Document) {
             let NodeKind::Instance { component, .. } = &n.kind else { return None };
             let main = doc.node(*component)?;
             let variants = crate::components::variant_set(doc, *component).and_then(|s| doc.node(s)).map_or(vec![*component], |s| s.children.clone());
-            let copied = |it: &Interaction| variants.iter().filter_map(|v| doc.node(*v)).any(|v| v.interactions.contains(it));
+            let copied =
+                |it: &Interaction| variants.iter().filter_map(|v| doc.node(*v)).any(|v| v.interactions.iter().any(|x| x.same_definition(it)));
             let own: Vec<&Interaction> = n.interactions.iter().filter(|it| !copied(it)).collect();
             let plays: Vec<Interaction> = own
                 .iter()
                 .map(|it| (*it).clone())
-                .chain(main.interactions.iter().filter(|it| own.iter().all(|o| o.trigger != it.trigger)).cloned())
+                .chain(main.interactions.iter().filter(|it| own.iter().all(|o| o.trigger != it.trigger)).map(|it| {
+                    let mut cloned = it.clone();
+                    for a in &mut cloned.actions {
+                        remap_inherited_video_dest(doc, n.id, *component, a);
+                    }
+                    cloned
+                }))
                 .collect();
             (plays != n.interactions).then_some((n.id, plays))
         })
@@ -138,6 +159,73 @@ pub fn play_interactions(doc: &mut Document) {
         if let Some(n) = doc.node_mut(id) {
             n.interactions = its;
         }
+    }
+    // Ordinary child layers cloned into an instance keep the main's interactions and video targets;
+    // remap any video target inside the owning instance's component onto its copy in the instance.
+    let child_updates: Vec<(NodeId, Vec<Interaction>)> = doc
+        .nodes()
+        .filter(|n| !n.interactions.is_empty() && !matches!(n.kind, NodeKind::Instance { .. }) && !n.overrides.contains("interactions"))
+        .filter_map(|n| {
+            let inst_id = crate::components::owning_instance(doc, n.id)?;
+            let NodeKind::Instance { component, .. } = &doc.node(inst_id)?.kind else { return None };
+            let mut its = n.interactions.clone();
+            for it in &mut its {
+                for a in &mut it.actions {
+                    remap_inherited_video_dest(doc, inst_id, *component, a);
+                }
+            }
+            (its != n.interactions).then_some((n.id, its))
+        })
+        .collect();
+    for (id, its) in child_updates {
+        if let Some(n) = doc.node_mut(id) {
+            n.interactions = its;
+        }
+    }
+    // Inherited interactions came with the timing their variables have in the main's modes: they
+    // play in the instance's.
+    crate::cmd::styles::apply_interaction_bindings(doc, None);
+}
+
+/// Whether `cur` or any node along its `source` chain equals `target`.
+fn matches_source_chain(doc: &Document, mut cur: NodeId, target: NodeId) -> bool {
+    for _ in 0..64 {
+        if cur == target {
+            return true;
+        }
+        let Some(next) = doc.node(cur).and_then(|n| n.source) else { return false };
+        cur = next;
+    }
+    false
+}
+
+/// Remap a video action inherited from `component_id` onto `instance_id` when it targets the
+/// component root or one of its layers; external targets stay unchanged.
+fn remap_inherited_video_dest(doc: &Document, instance_id: NodeId, component_id: NodeId, action: &mut Action) {
+    match action {
+        Action::Video { dest, .. } => {
+            if *dest == component_id {
+                *dest = instance_id;
+            } else if doc.ancestors(*dest).contains(&component_id) {
+                let subtree = doc.subtree(instance_id);
+                if let Some(mapped) = subtree
+                    .iter()
+                    .copied()
+                    .find(|id| doc.node(*id).and_then(|n| n.source) == Some(*dest))
+                    .or_else(|| subtree.into_iter().find(|id| matches_source_chain(doc, *id, *dest)))
+                {
+                    *dest = mapped;
+                }
+            }
+        }
+        Action::Conditional { blocks } => {
+            for b in blocks {
+                for inner in &mut b.actions {
+                    remap_inherited_video_dest(doc, instance_id, component_id, inner);
+                }
+            }
+        }
+        _ => {}
     }
 }
 

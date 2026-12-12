@@ -8,29 +8,65 @@
 //! live in higher crates.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+pub mod anim;
+pub mod board;
+mod board_code;
+mod board_mindmap;
+mod board_route;
+mod board_sticker;
+mod board_tape;
 pub mod colors;
 pub mod comments;
+pub mod design_review;
+pub mod facilitation;
+pub mod font_record;
 pub mod geometry;
 pub mod handoff;
 pub mod ids;
+mod image_data;
 pub mod library;
+mod markdown;
 pub mod node;
+pub mod plugin_store;
 pub mod props;
 pub mod proto;
+mod section_tone;
+pub mod shader_code;
+pub mod shared;
 pub mod styles;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 pub mod text;
 pub mod vector;
 pub mod vector_faces;
+pub mod vector_islands;
 pub mod vector_regions;
 
+pub use board::*;
+pub use board_code::*;
+pub use board_mindmap::{MIND_GAP_X, MIND_GAP_Y, MIND_MAX_DEPTH, MIND_MAX_NODES, MindBox, mind_layout, mind_layout_down};
+pub use board_route::{
+    END_GAP, MAX_RUNS, RouteEnd, attach_points, attached_sides, path_handles, reshaped, restyled, route_along, route_around, route_points,
+};
+pub use board_sticker::*;
+pub use board_tape::*;
 pub use colors::*;
 pub use comments::*;
+pub use design_review::{DesignPreset, DesignReview, GRID_MAX, GRID_MIN, MAX_BRAND_COLORS, MAX_DISABLED, MAX_RADII};
+pub use facilitation::*;
 pub use figcraft_color as color;
 pub use figcraft_geom as geom;
+pub use font_record::FontRecord;
 pub use handoff::*;
+pub use image_data::{ImageData, ImageLoader};
 pub use library::*;
+pub use markdown::*;
 pub use node::*;
+pub use plugin_store::PluginStore;
 pub use props::*;
+pub use section_tone::{SECTION_COLORS, section_dark_tone};
+pub use shader_code::*;
+pub use shared::Shared;
 pub use styles::*;
 pub use text::*;
 pub use vector::*;
@@ -42,10 +78,33 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+/// A walk for [`Document::world_render_bounds_with`]: how many more nodes it may visit, and how it
+/// measures each.
+struct Walk<'a> {
+    left: std::cell::Cell<usize>,
+    own: &'a dyn Fn(&Node, Affine) -> Option<Rect>,
+    grow: &'a dyn Fn(&Node, Rect) -> Rect,
+}
+
+/// Deepest descendant [`Document::world_render_bounds`] follows: as deep as the renderer draws
+/// (`figcraft_render::MAX_EXPORT_DEPTH`), so a crafted chain can't overflow the stack (#1062).
+const MAX_RENDER_DEPTH: usize = 256;
+
 /// Stable node identifier, unique within a document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct NodeId(pub u64);
+
+impl NodeId {
+    /// What a layer's link starts with: `figcraft://node/<id>`.
+    pub const LINK_PREFIX: &str = "figcraft://node/";
+
+    /// The layer's link, as Copy link to selection copies it: an agent given it can pass it
+    /// wherever a layer id goes, and read it as a resource.
+    pub fn link(self) -> String {
+        format!("{}{}", Self::LINK_PREFIX, self.0)
+    }
+}
 
 impl std::fmt::Display for NodeId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -56,9 +115,14 @@ impl std::fmt::Display for NodeId {
 impl std::str::FromStr for NodeId {
     type Err = std::num::ParseIntError;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        // Accept "12" and Figma-style "0:12".
+        // Accept "12", the "0:12" form other tools write and a layer's link ("figcraft://node/12").
         let t = s.trim();
+        let t = t.strip_prefix(Self::LINK_PREFIX).unwrap_or(t);
         let t = t.rsplit(':').next().unwrap_or(t);
+        if t.starts_with('+') {
+            // `u64::parse` accepts a leading '+'; ids are digits only.
+            return "-".parse::<u64>().map(NodeId);
+        }
         t.parse::<u64>().map(NodeId)
     }
 }
@@ -77,17 +141,19 @@ pub enum DocError {
 
 pub type DocResult<T> = Result<T, DocError>;
 
-/// The set of touched node ids, and whether any layer is a mask (worked out when first asked
-/// after a change: hit testing skips its mask checks without one). Never part of equality or
+/// The set of touched node ids, whether any layer is a mask (hit testing skips its mask checks
+/// without one) and the largest background blur radius (renders keep that much overlap between
+/// their bands), both worked out when first asked after a change. Never part of equality or
 /// serialisation.
 #[derive(Clone, Debug, Default)]
-pub struct Dirty(pub std::collections::BTreeSet<NodeId>, std::sync::OnceLock<bool>);
+pub struct Dirty(pub std::collections::BTreeSet<NodeId>, std::sync::OnceLock<bool>, std::sync::OnceLock<f64>);
 
 impl Dirty {
     /// Record node `id` as touched (edited, added or removed).
     fn touch(&mut self, id: NodeId) {
         self.0.insert(id);
         self.1 = std::sync::OnceLock::new();
+        self.2 = std::sync::OnceLock::new();
     }
 }
 
@@ -143,21 +209,54 @@ impl IdAlloc {
     }
 }
 
-/// Raw image bytes (encoded PNG/JPEG/…) kept by content hash.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ImageData {
-    pub bytes: Arc<Vec<u8>>,
-    pub width: u32,
-    pub height: u32,
+/// Shared `Arc<Node>` wrapper whose `PartialEq` short-circuits on pointer identity.
+///
+/// `Node` contains `f64` fields so it implements `PartialEq` without `Eq`, which disables the
+/// stdlib `Arc::ptr_eq` specialization. Short-circuiting here makes `imbl::OrdMap::diff` skip
+/// untouched sibling nodes inside modified leaf chunks in O(1) instead of deep-comparing large
+/// `interactions` trees.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct NodeArc(pub(crate) Arc<Node>);
+
+impl NodeArc {
+    pub(crate) fn new(node: Node) -> Self {
+        Self(Arc::new(node))
+    }
+
+    pub(crate) fn as_arc(&self) -> &Arc<Node> {
+        &self.0
+    }
+
+    pub(crate) fn make_mut(&mut self) -> &mut Node {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl std::ops::Deref for NodeArc {
+    type Target = Node;
+
+    fn deref(&self) -> &Node {
+        &self.0
+    }
+}
+
+impl PartialEq for NodeArc {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || *self.0 == *other.0
+    }
 }
 
 /// A whole design file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Document {
     pub name: String,
+    /// A design file or a board (files from before boards are design files).
+    #[serde(default, skip_serializing_if = "FileKind::is_design")]
+    pub kind: FileKind,
     /// Page ids in order.
     pub pages: Vec<NodeId>,
-    nodes: imbl::OrdMap<NodeId, Arc<Node>>,
+    nodes: imbl::OrdMap<NodeId, NodeArc>,
     /// Nodes touched since the last [`take_dirty`](Self::take_dirty) (edited, added or removed).
     #[serde(skip)]
     dirty: Dirty,
@@ -190,6 +289,9 @@ pub struct Document {
     /// Image adjustment presets saved in this file.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub image_presets: Vec<ImagePreset>,
+    /// The design system and rules this file's review follows (`design.configure`).
+    #[serde(default, skip_serializing_if = "DesignReview::is_default")]
+    pub design_review: DesignReview,
     /// Annotation categories (`None`: [`AnnotationCategory::defaults`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub annotation_categories: Option<Vec<AnnotationCategory>>,
@@ -197,6 +299,29 @@ pub struct Document {
     /// [`handoff`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub dev_snapshots: BTreeMap<NodeId, Arc<DevSnapshot>>,
+    /// A board's countdown (see [`facilitation`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timer: Option<BoardTimer>,
+    /// A board's vote, running or ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vote: Option<Vote>,
+    /// The vote's ballots, by voter.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub votes: Ballots,
+    /// Ended votes' results kept in the file, oldest first (at most [`VOTE_HISTORY_MAX`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vote_history: Vec<VoteRecord>,
+    /// Motion timeline settings per page: duration, fps and loop. A page is the unit played and
+    /// exported, and pages at their defaults are left out of the file.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub timelines: BTreeMap<NodeId, crate::anim::motion::TimelineSettings>,
+    /// The fonts the text is set in, as they were when the file was last saved (see
+    /// [`font_record`]); written when the file is saved, by family and style.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fonts: Vec<FontRecord>,
+    /// Data plugins keep on the document, by plugin id (see [`plugin_store`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub plugin_data: PluginStore,
 }
 
 impl Default for Document {
@@ -219,6 +344,7 @@ impl Document {
     pub fn without_pages(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
+            kind: FileKind::Design,
             pages: Vec::new(),
             nodes: imbl::OrdMap::new(),
             dirty: Dirty::default(),
@@ -233,8 +359,16 @@ impl Document {
             published: None,
             color_profile: ColorProfile::Srgb,
             image_presets: Vec::new(),
+            design_review: DesignReview::default(),
             annotation_categories: None,
             dev_snapshots: BTreeMap::new(),
+            timer: None,
+            vote: None,
+            votes: BTreeMap::new(),
+            vote_history: Vec::new(),
+            timelines: BTreeMap::new(),
+            fonts: Vec::new(),
+            plugin_data: PluginStore::new(),
         }
     }
 
@@ -254,6 +388,11 @@ impl Document {
         *self.dirty.1.get_or_init(|| self.nodes.values().any(|n| n.is_mask))
     }
 
+    /// The largest background blur or glass radius of any layer's effects (0 without any).
+    pub fn max_backdrop_radius(&self) -> f64 {
+        *self.dirty.2.get_or_init(|| self.nodes.values().flat_map(|n| n.effects.iter()).map(Effect::backdrop_radius).fold(0.0, f64::max))
+    }
+
     /// Node ids touched so far (without clearing).
     pub fn dirty(&self) -> &std::collections::BTreeSet<NodeId> {
         &self.dirty.0
@@ -262,12 +401,38 @@ impl Document {
     /// A fresh unused id (in this document's client space during a collaboration session; see
     /// [`set_client_id`](Self::set_client_id)).
     pub fn alloc_id(&mut self) -> NodeId {
-        self.next_id.alloc()
+        // A file's saved `next_id` can be stale (behind ids already in use): skip taken ids.
+        let mut id = self.next_id.alloc();
+        while self.nodes.contains_key(&id) {
+            let next = self.next_id.alloc();
+            if next == id {
+                break;
+            }
+            id = next;
+        }
+        id
     }
 
     /// The id [`alloc_id`](Self::alloc_id) returns next.
     pub fn next_id(&self) -> NodeId {
         NodeId(self.next_id.next)
+    }
+
+    /// Replace the document's raw node map and `next_id` counter (used by compact format loaders
+    /// before [`Self::validate`] / [`Self::repair`]).
+    ///
+    /// On a fresh single-user document (`client_id() == 0`) the saved `next_id` is preserved; on a
+    /// document bound to a collaboration client the counter is normalized into that client's ID
+    /// space so [`Self::alloc_id`] never emits cross-client IDs.
+    pub fn set_raw_nodes(&mut self, nodes: impl IntoIterator<Item = (NodeId, Arc<Node>)>, next_id: NodeId) {
+        self.nodes = nodes.into_iter().map(|(id, node)| (id, NodeArc(node))).collect();
+        let client = self.next_id.client;
+        if client == 0 {
+            self.next_id.next = next_id.0;
+        } else {
+            self.set_client_id(client);
+        }
+        self.dirty = Dirty::default();
     }
 
     /// The collaboration client ids are allocated for (0: none, a single-user document).
@@ -291,16 +456,16 @@ impl Document {
     }
 
     pub fn node(&self, id: NodeId) -> Option<&Node> {
-        self.nodes.get(&id).map(Arc::as_ref)
+        self.nodes.get(&id).map(|n| n.as_arc().as_ref())
     }
 
     pub fn node_arc(&self, id: NodeId) -> Option<&Arc<Node>> {
-        self.nodes.get(&id)
+        self.nodes.get(&id).map(NodeArc::as_arc)
     }
 
     /// Mutable access (copy-on-write when a snapshot shares the node).
     pub fn node_mut(&mut self, id: NodeId) -> Option<&mut Node> {
-        let n = self.nodes.get_mut(&id).map(Arc::make_mut);
+        let n = self.nodes.get_mut(&id).map(NodeArc::make_mut);
         if n.is_some() {
             self.dirty.touch(id);
         }
@@ -312,9 +477,9 @@ impl Document {
     /// leaves the dirty set. Returns whether it did.
     pub fn keep_if_unchanged(&mut self, old: Arc<Node>, was_dirty: bool) -> bool {
         let id = old.id;
-        let same = self.nodes.get(&id).is_some_and(|n| Arc::ptr_eq(n, &old) || **n == *old);
+        let same = self.nodes.get(&id).is_some_and(|n| Arc::ptr_eq(n.as_arc(), &old) || **n == *old);
         if same {
-            self.nodes.insert(id, old);
+            self.nodes.insert(id, NodeArc(old));
             if !was_dirty {
                 self.dirty.0.remove(&id);
             }
@@ -355,13 +520,66 @@ impl Document {
         Some(out)
     }
 
+    /// Make the nodes `ids` what they are in `src`: its node (shared, not copied), or none where
+    /// `src` has none. For taking back one edit out of several (undo of one page among others);
+    /// the caller keeps the tree whole by passing every node the edit changed.
+    pub fn take_nodes_from(&mut self, src: &Document, ids: &[NodeId]) {
+        for &id in ids {
+            match src.nodes.get(&id) {
+                Some(n) => {
+                    self.nodes.insert(id, n.clone());
+                    self.next_id.reserve(id);
+                }
+                None => {
+                    self.nodes.remove(&id);
+                }
+            }
+            self.dirty.touch(id);
+        }
+    }
+
+    /// Whether everything of the file but its nodes, page order, id counter, image store and the
+    /// pages' own settings (styles, variables, comments, file settings…) is the same in `other`.
+    pub fn same_file_data(&self, other: &Document) -> bool {
+        self.file_data() == other.file_data()
+    }
+
+    /// Take everything of the file but its nodes, page order, id counter, image store and the
+    /// pages' own settings from `src` (see [`same_file_data`](Self::same_file_data)).
+    pub fn take_file_data_from(&mut self, src: &Document) {
+        *self = Document {
+            pages: std::mem::take(&mut self.pages),
+            nodes: std::mem::take(&mut self.nodes),
+            dirty: std::mem::take(&mut self.dirty),
+            next_id: self.next_id,
+            images: std::mem::take(&mut self.images),
+            timelines: std::mem::take(&mut self.timelines),
+            ..src.file_data()
+        };
+    }
+
+    /// The file without its nodes, page order, image store and the pages' own settings (motion
+    /// timelines): what [`same_file_data`](Self::same_file_data) compares. The node map and
+    /// images are shared, so the copy is cheap, and a field added to the file is part of it
+    /// without listing it here.
+    fn file_data(&self) -> Document {
+        Document {
+            pages: Vec::new(),
+            nodes: imbl::OrdMap::new(),
+            dirty: Dirty::default(),
+            images: BTreeMap::new(),
+            timelines: BTreeMap::new(),
+            ..self.clone()
+        }
+    }
+
     /// Every node id (pages included), ascending.
     pub fn ids(&self) -> impl Iterator<Item = NodeId> + '_ {
         self.nodes.keys().copied()
     }
 
     pub fn nodes(&self) -> impl Iterator<Item = &Node> + '_ {
-        self.nodes.values().map(Arc::as_ref)
+        self.nodes.values().map(|n| n.as_arc().as_ref())
     }
 
     /// Add a page at the end.
@@ -369,12 +587,18 @@ impl Document {
         let id = self.alloc_id();
         let node = Node::new(
             id,
-            NodeKind::Page { background: Color::DEFAULT_PAGE, flows: Vec::new(), prototype: Default::default(), guides: Vec::new() },
+            NodeKind::Page {
+                background: Color::DEFAULT_PAGE,
+                flows: Vec::new(),
+                prototype: Default::default(),
+                opening: false,
+                audio: Default::default(),
+            },
             name,
             0.0,
             0.0,
         );
-        self.nodes.insert(id, Arc::new(node));
+        self.nodes.insert(id, NodeArc::new(node));
         self.dirty.touch(id);
         self.pages.push(id);
         id
@@ -421,7 +645,7 @@ impl Document {
         }
         self.reserve_ids(id);
         node.parent = Some(parent);
-        self.nodes.insert(id, Arc::new(node));
+        self.nodes.insert(id, NodeArc::new(node));
         self.dirty.touch(id);
         let p = self.get_mut(parent)?;
         let at = index.unwrap_or(p.children.len()).min(p.children.len());
@@ -446,8 +670,9 @@ impl Document {
                 return true;
             }
             guard += 1;
-            if guard > 10_000 {
-                return false;
+            // More hops than nodes means the parent chain loops; fail closed so callers reject the move.
+            if guard > self.nodes.len() {
+                return true;
             }
             cur = self.node(c).and_then(|n| n.parent);
         }
@@ -492,6 +717,9 @@ impl Document {
                 return Err(DocError::Invalid("a file needs at least one page".into()));
             }
             self.pages.retain(|p| *p != id);
+            // A page's timeline settings go with the page: leaving the entry behind would keep it
+            // in the saved and synchronized document until `repair` ran.
+            self.timelines.remove(&id);
             if self.current_page == Some(id) {
                 self.current_page = self.pages.first().copied();
             }
@@ -508,6 +736,19 @@ impl Document {
         Ok(())
     }
 
+    /// Remove every child of `id` with its subtree, in one pass over `id`'s child list (removing
+    /// them one by one would search that list once per child).
+    pub fn remove_children(&mut self, id: NodeId) -> DocResult<()> {
+        let kids = std::mem::take(&mut self.get_mut(id)?.children);
+        for c in kids {
+            for d in self.subtree(c) {
+                self.nodes.remove(&d);
+                self.dirty.touch(d);
+            }
+        }
+        Ok(())
+    }
+
     /// Whether sections may go in `parent`: a page or another section (never a frame or a group).
     pub fn takes_sections(&self, parent: NodeId) -> bool {
         self.node(parent).is_some_and(|p| p.is_page() || matches!(p.kind, NodeKind::Section { .. }))
@@ -519,7 +760,14 @@ impl Document {
         let Some(n) = self.node(id) else { return Affine::IDENTITY };
         let mut t = n.transform;
         let mut parent = n.parent;
+        // More hops than nodes means the parent chain loops (a restored snapshot can leave one):
+        // stop rather than spin.
+        let mut hops = 0;
         while let Some(p) = parent.and_then(|p| self.node(p)).filter(|p| p.kind.bounds_follow_children()) {
+            hops += 1;
+            if hops > self.nodes.len() {
+                break;
+            }
             t = p.transform * t;
             parent = p.parent;
         }
@@ -599,7 +847,7 @@ impl Document {
         self.reserve_ids(id);
         node.parent = None;
         node.children.clear();
-        self.nodes.insert(id, Arc::new(node));
+        self.nodes.insert(id, NodeArc::new(node));
         self.dirty.touch(id);
         self.pages.push(id);
         Ok(id)
@@ -678,30 +926,60 @@ impl Document {
 
     /// Bounds of everything painted by a node, effects and strokes included (page coordinates):
     /// a clipping frame's own area, else that and what its visible children show (masked
-    /// children only within their mask). A group is what its children show, grown by its effects.
+    /// children only within their mask). A group, or an unclipped frame past its box, is what its
+    /// children show grown by its effects, which apply to all of it.
     pub fn world_render_bounds(&self, id: NodeId) -> Option<Rect> {
+        self.world_render_bounds_with(id, &|n, world| Some(n.own_paint_bounds(world)), &|n, kids| n.grow_by_effects(kids))
+    }
+
+    /// [`Document::world_render_bounds`] measured by the caller, for one that measures more
+    /// closely than [`Node::own_paint_bounds`] (an export measures the stroke itself and frames
+    /// shadows by their blur radius): `own` gives the page area a node paints itself under its
+    /// world transform (its children aside), `None` for one that doesn't count, and `grow` what a
+    /// group's or an unclipped frame's effects add round its children's area.
+    pub fn world_render_bounds_with(
+        &self,
+        id: NodeId,
+        own: &dyn Fn(&Node, Affine) -> Option<Rect>,
+        grow: &dyn Fn(&Node, Rect) -> Rect,
+    ) -> Option<Rect> {
+        // A tree visits each node once; a child list deserialized with repeats (a graph) is cut off
+        // after twice the document's node count rather than walked in full.
+        let left = std::cell::Cell::new(self.nodes.len().saturating_mul(2).saturating_add(8));
+        self.render_bounds_at(id, 0, &Walk { left, own, grow })
+    }
+
+    fn render_bounds_at(&self, id: NodeId, depth: usize, walk: &Walk) -> Option<Rect> {
         let n = self.node(id)?;
-        let own = n.own_paint_bounds(self.world_transform(id));
-        if n.clip && n.kind.is_frame_like() && !n.kind.bounds_follow_children() {
-            return Some(own);
+        let own = (walk.own)(n, self.world_transform(id));
+        let visit = walk.left.get();
+        walk.left.set(visit.saturating_sub(1));
+        if (n.clip && n.kind.is_frame_like() && !n.kind.bounds_follow_children()) || depth >= MAX_RENDER_DEPTH || visit == 0 {
+            return own;
         }
-        Some(match (self.children_render_bounds(n), &n.kind) {
-            (Some(kids), NodeKind::Group) => n.grow_by_effects(kids),
-            (Some(kids), _) => own.union(kids),
+        match (self.children_render_bounds(n, depth + 1, walk), &n.kind) {
+            (Some(kids), NodeKind::Group) => Some((walk.grow)(n, kids)),
+            // An unclipped frame's effects apply to its children too, past its box included.
+            (Some(kids), _) => {
+                let kids = (walk.grow)(n, kids);
+                Some(own.map_or(kids, |o| o.union(kids)))
+            }
             (None, _) => own,
-        })
+        }
     }
 
     /// What `n`'s visible children show, together: each mask's run within the mask's bounds.
-    fn children_render_bounds(&self, n: &Node) -> Option<Rect> {
+    fn children_render_bounds(&self, n: &Node, depth: usize, walk: &Walk) -> Option<Rect> {
         let shown = |i: &NodeId| self.node(*i).is_some_and(|c| c.visible && !c.is_mask);
         let mut out: Option<Rect> = None;
         for run in self.paint_runs(n) {
             let ids = n.children.get(run).unwrap_or(&[]);
             let mask = ids.first().copied().filter(|m| self.node(*m).is_some_and(|c| c.is_mask && c.visible));
-            let r = ids.iter().filter(|i| shown(i)).filter_map(|i| self.world_render_bounds(*i)).reduce(|a, b| a.union(b));
+            let r = ids.iter().filter(|i| shown(i)).filter_map(|i| self.render_bounds_at(*i, depth, walk)).reduce(|a, b| a.union(b));
             let r = match mask {
-                Some(m) => r.zip(self.world_render_bounds(m)).map(|(a, b)| a.intersect(b)).filter(|x| x.width() > 0.0 && x.height() > 0.0),
+                // A shown mask draws all of itself, and what it masks only within it.
+                Some(m) if self.node(m).is_some_and(|c| c.show_mask) => self.render_bounds_at(m, depth, walk),
+                Some(m) => r.zip(self.render_bounds_at(m, depth, walk)).map(|(a, b)| a.intersect(b)).filter(|x| x.width() > 0.0 && x.height() > 0.0),
                 None => r,
             };
             out = match (out, r) {
@@ -734,7 +1012,8 @@ impl Document {
         // Children bounds in the group's current local space (a mask stands for what it masks).
         let mut local: Option<Rect> = None;
         for (c, cn) in self.box_children(n) {
-            let r = figcraft_geom::transform_rect_bbox(inv * self.world_transform(c), cn.local_rect());
+            let xf = inv * self.world_transform(c);
+            let r = cn.fit_box(xf);
             local = Some(local.map_or(r, |l| l.union(r)));
         }
         let Some(local) = local else { return Ok(()) };
@@ -778,7 +1057,21 @@ impl Document {
             let nid = self.alloc_id();
             map.insert(n.id, nid);
         }
-        self.paste_nodes(&src_nodes, &map, id, parent, index)
+        let root = self.paste_nodes(&src_nodes, &map, id, parent, index)?;
+        self.drop_figma_identity_in(root);
+        Ok(root)
+    }
+
+    /// Drop the Figma identity (see [`Node::drop_figma_identity`]) from `root` and every layer under
+    /// it. For copies FigCraft makes of layers.
+    pub fn drop_figma_identity_in(&mut self, root: NodeId) {
+        for i in self.subtree(root) {
+            if self.node(i).is_some_and(Node::has_figma_identity)
+                && let Some(n) = self.node_mut(i)
+            {
+                n.drop_figma_identity();
+            }
+        }
     }
 
     /// Deep-copy each of `ids`' subtrees to the end of `parent`, in order, returning the new root
@@ -795,7 +1088,12 @@ impl Document {
             }
             trees.push((id, src_nodes));
         }
-        trees.into_iter().map(|(id, src_nodes)| self.paste_nodes(&src_nodes, &map, id, parent, None)).collect()
+        let roots: Vec<NodeId> =
+            trees.into_iter().map(|(id, src_nodes)| self.paste_nodes(&src_nodes, &map, id, parent, None)).collect::<DocResult<_>>()?;
+        for r in &roots {
+            self.drop_figma_identity_in(*r);
+        }
+        Ok(roots)
     }
 
     /// Insert copies of `nodes` (a subtree rooted at `root`, from this or another document) with ids
@@ -814,6 +1112,11 @@ impl Document {
             return Err(DocError::NotContainer(parent));
         }
         let new_root = *map.get(&root).ok_or(DocError::NoNode(root))?;
+        // Never overwrite an existing node, or another copy, with a copy.
+        let mut copied = std::collections::BTreeSet::new();
+        if let Some(taken) = nodes.iter().filter_map(|n| map.get(&n.id)).find(|i| self.nodes.contains_key(*i) || !copied.insert(**i)) {
+            return Err(DocError::Invalid(format!("node {taken} already exists")));
+        }
         for n in nodes {
             let Some(new_id) = map.get(&n.id) else { continue };
             let mut c = n.clone();
@@ -828,6 +1131,16 @@ impl Document {
             {
                 *component = *m;
             }
+            // A measurement copied with the layer it measures to measures to the copy; one to a
+            // layer left behind isn't copied.
+            c.measurements.retain_mut(|m| match m.to {
+                Some(t) => map.get(&t).map(|n| m.to = Some(*n)).is_some(),
+                None => true,
+            });
+            // A connector (or label) copied with what it joins joins the copies.
+            if let Some(b) = c.board.as_mut() {
+                b.remap(map);
+            }
             // A pattern tiling a layer of the copy tiles the copy's layer.
             for p in c.fills.iter_mut().chain(c.strokes.iter_mut()) {
                 if let figcraft_color::PaintKind::Pattern(pt) = &mut p.kind
@@ -836,8 +1149,24 @@ impl Document {
                     pt.source = m.0;
                 }
             }
+            if let NodeKind::Vector { network } = &mut c.kind
+                && network
+                    .regions
+                    .iter()
+                    .filter_map(|r| r.fills.as_deref())
+                    .flatten()
+                    .any(|p| matches!(&p.kind, figcraft_color::PaintKind::Pattern(pt) if map.contains_key(&NodeId(pt.source))))
+            {
+                for p in network.regions.iter_mut().filter_map(|r| r.fills.as_mut()).flatten() {
+                    if let figcraft_color::PaintKind::Pattern(pt) = &mut p.kind
+                        && let Some(m) = map.get(&NodeId(pt.source))
+                    {
+                        pt.source = m.0;
+                    }
+                }
+            }
             self.reserve_ids(*new_id);
-            self.nodes.insert(*new_id, Arc::new(c));
+            self.nodes.insert(*new_id, NodeArc::new(c));
             self.dirty.touch(*new_id);
         }
         let p = self.get_mut(parent)?;
@@ -942,58 +1271,96 @@ impl Document {
         self.styles.iter().find(|s| s.id == id || s.name == id)
     }
 
-    /// The effective variable modes for a node (walking up its ancestors).
+    /// The effective variable modes for a node: the ones it sets over [`Self::inherited_modes`].
     pub fn modes_for(&self, id: NodeId) -> BTreeMap<CollectionId, ModeId> {
-        let mut out = BTreeMap::new();
-        let mut chain = vec![id];
-        chain.extend(self.ancestors(id));
-        for c in chain.into_iter().rev() {
-            if let Some(n) = self.node(c) {
-                for (k, v) in &n.var_modes {
-                    out.insert(k.clone(), v.clone());
-                }
-            }
+        let mut out = self.inherited_modes(id);
+        if let Some(n) = self.node(id) {
+            out.extend(n.var_modes.iter().map(|(k, v)| (k.clone(), v.clone())));
         }
         out
     }
 
+    /// The modes a node is on where it sets none (Auto): its ancestors', and for an instance the
+    /// ones its main component sets, which are closer than any container's.
+    pub fn inherited_modes(&self, id: NodeId) -> BTreeMap<CollectionId, ModeId> {
+        let mut out = BTreeMap::new();
+        for c in self.ancestors(id).into_iter().rev() {
+            if let Some(n) = self.node(c) {
+                out.extend(self.main_modes(n).chain(&n.var_modes).map(|(k, v)| (k.clone(), v.clone())));
+            }
+        }
+        if let Some(n) = self.node(id) {
+            out.extend(self.main_modes(n).map(|(k, v)| (k.clone(), v.clone())));
+        }
+        out
+    }
+
+    /// The modes an instance's main component sets (none for other layers).
+    fn main_modes<'a>(&'a self, n: &Node) -> impl Iterator<Item = (&'a CollectionId, &'a ModeId)> {
+        let main = match n.kind {
+            NodeKind::Instance { component, .. } => self.node(component),
+            _ => None,
+        };
+        main.into_iter().flat_map(|m| &m.var_modes)
+    }
+
     /// Check structural invariants (used by tests and after loading untrusted files).
     pub fn validate(&self) -> Vec<String> {
+        // Hostile files can break an invariant per child; keep only the first few reports.
+        const MAX_ISSUES: usize = 100;
+        fn note(issues: &mut Vec<String>, msg: impl FnOnce() -> String) {
+            if issues.len() < MAX_ISSUES {
+                issues.push(msg());
+            }
+        }
         let mut issues = Vec::new();
+        // Every (parent, child) edge and the page list, indexed once so each node's checks are
+        // lookups: a wide parent or a long page list doesn't make validation quadratic.
+        let edges: std::collections::BTreeSet<(NodeId, NodeId)> = self.nodes.iter().flat_map(|(p, n)| n.children.iter().map(|c| (*p, *c))).collect();
+        let page_ids: std::collections::BTreeSet<NodeId> = self.pages.iter().copied().collect();
+        if page_ids.len() != self.pages.len() {
+            note(&mut issues, || "a page is listed twice".to_string());
+        }
         for (id, n) in self.nodes.iter() {
             if n.id != *id {
-                issues.push(format!("node key {id} has id {}", n.id));
+                note(&mut issues, || format!("node key {id} has id {}", n.id));
             }
             let mut seen = std::collections::BTreeSet::new();
             for c in &n.children {
                 if !seen.insert(*c) {
-                    issues.push(format!("child {c} listed twice in {id}"));
+                    note(&mut issues, || format!("child {c} listed twice in {id}"));
                 }
                 match self.node(*c) {
                     Some(cn) if cn.parent == Some(*id) => {}
-                    Some(_) => issues.push(format!("child {c} of {id} has another parent")),
-                    None => issues.push(format!("child {c} of {id} missing")),
+                    Some(_) => note(&mut issues, || format!("child {c} of {id} has another parent")),
+                    None => note(&mut issues, || format!("child {c} of {id} missing")),
                 }
             }
             if let Some(p) = n.parent
-                && !self.node(p).is_some_and(|pn| pn.children.contains(id))
+                && !(self.node(p).is_some() && edges.contains(&(p, *id)))
             {
-                issues.push(format!("{id} not listed in parent {p}"));
+                note(&mut issues, || format!("{id} not listed in parent {p}"));
             }
             // The library store's root is a page that is never listed.
-            let listed = self.pages.contains(id) || (n.is_page() && self.libraries.store == Some(*id));
+            let listed = page_ids.contains(id) || (n.is_page() && self.libraries.store == Some(*id));
             if n.is_page() != listed {
-                issues.push(format!("page list mismatch for {id}"));
+                note(&mut issues, || format!("page list mismatch for {id}"));
             }
             if n.is_page() && n.parent.is_some() {
-                issues.push(format!("page {id} has a parent"));
+                note(&mut issues, || format!("page {id} has a parent"));
             }
         }
         let reachable = self.reachable();
         for id in self.nodes.keys().filter(|k| !reachable.contains(*k)) {
-            issues.push(format!("{id} is not under a page (cycle or detached)"));
+            note(&mut issues, || format!("{id} is not under a page (cycle or detached)"));
         }
         issues
+    }
+
+    /// The layers' code shaders whose code can't be drawn, each with its layer and why (the
+    /// first hundred): they are kept as written, and draw nothing.
+    pub fn shader_issues(&self) -> Vec<String> {
+        self.nodes.values().flat_map(|n| n.shader_problems()).take(100).collect()
     }
 
     /// Every node reachable from a page through reciprocal parent/child links, each once (cycles
@@ -1016,7 +1383,7 @@ impl Document {
         let ids: Vec<NodeId> = self.nodes.keys().copied().collect();
         for id in &ids {
             if let Some(n) = self.nodes.get_mut(id) {
-                let n = Arc::make_mut(n);
+                let n = n.make_mut();
                 n.id = *id;
                 // Pages are roots.
                 if n.is_page() {
@@ -1034,7 +1401,7 @@ impl Document {
             if keep != n.children
                 && let Some(n) = self.nodes.get_mut(id)
             {
-                Arc::make_mut(n).children = keep;
+                n.make_mut().children = keep;
             }
         }
         // Nodes not under a page (orphans, detached subtrees, cycles) are removed.
@@ -1053,9 +1420,14 @@ impl Document {
         if store != self.libraries.store {
             Arc::make_mut(&mut self.libraries).store = store;
         }
-        self.pages.retain(|p| self.nodes.get(p).is_some_and(|n| n.is_page()) && Some(*p) != store);
+        // A page listed twice would be imported, exported and walked once per listing.
+        let mut listed = std::collections::BTreeSet::new();
+        self.pages.retain(|p| self.nodes.get(p).is_some_and(|n| n.is_page()) && Some(*p) != store && listed.insert(*p));
+        // Timeline settings belong to a page: the settings of a page that is gone are dropped.
+        self.timelines.retain(|k, _| self.nodes.get(k).is_some_and(|n| n.is_page()));
+        // Unlisted pages join the list; a set keeps many pages from making this quadratic (#1078).
         for (k, n) in self.nodes.iter() {
-            if n.is_page() && !self.pages.contains(k) && Some(*k) != store {
+            if n.is_page() && Some(*k) != store && listed.insert(*k) {
                 self.pages.push(*k);
             }
         }
@@ -1072,17 +1444,11 @@ impl Document {
     }
 
     /// Text layers linked to a text style whose chars carry no link (files from before per-char
-    /// links, importers that link layers): the chars showing the style link to it, and the layer
-    /// stays linked only if they all do.
+    /// links, importers that link layers): every char links to it, what it sets unlike the style
+    /// kept as a local change; a layer whose style is gone unlinks.
     pub fn link_layer_text_styles(&mut self) {
-        let defs: BTreeMap<String, TextStyle> = self
-            .styles
-            .iter()
-            .filter_map(|s| match &s.kind {
-                StyleKind::Text { style } => Some((s.id.clone(), style.clone())),
-                _ => None,
-            })
-            .collect();
+        let texts: std::collections::BTreeSet<String> =
+            self.styles.iter().filter(|s| matches!(s.kind, StyleKind::Text { .. })).map(|s| s.id.clone()).collect();
         let legacy = |n: &Node| match &n.kind {
             NodeKind::Text(t) => n.styles.text.is_some() && t.spans().iter().all(|(_, _, s)| s.style_id.is_none()),
             _ => false,
@@ -1090,15 +1456,11 @@ impl Document {
         let ids: Vec<NodeId> = self.nodes.iter().filter(|(_, n)| legacy(n)).map(|(k, _)| *k).collect();
         for id in ids {
             let Some(n) = self.nodes.get_mut(&id) else { continue };
-            let n = Arc::make_mut(n);
+            let n = n.make_mut();
             let sid = n.styles.text.clone().unwrap_or_default();
             if let NodeKind::Text(t) = &mut n.kind {
-                if let Some(def) = defs.get(&sid) {
-                    t.each_style(|s| {
-                        if s.shows_text_style(def) {
-                            s.style_id = Some(sid.clone());
-                        }
-                    });
+                if texts.contains(&sid) {
+                    t.each_style(|s| s.style_id = Some(sid.clone()));
                 }
                 n.styles.text = t.text_style_link().flatten().map(str::to_string);
             }
@@ -1117,8 +1479,14 @@ impl Document {
     /// mask with the layers above it up to the next mask, or a single layer. An auto layout frame
     /// whose first child paints on top paints the runs in reverse (see [`Node::paint_order`]).
     pub fn paint_runs(&self, n: &Node) -> Vec<std::ops::Range<usize>> {
-        let kids = &n.children;
-        let node = |i: usize| kids.get(i).and_then(|k| self.node(*k));
+        let kids: Vec<Option<&Node>> = n.children.iter().map(|k| self.node(*k)).collect();
+        Self::paint_runs_of(&kids, n.layout.as_ref().is_some_and(|l| l.reverse_z))
+    }
+
+    /// [`Self::paint_runs`] of children already looked up (`None`: not in the document), last run
+    /// first when `reverse_z`.
+    pub fn paint_runs_of(kids: &[Option<&Node>], reverse_z: bool) -> Vec<std::ops::Range<usize>> {
+        let node = |i: usize| kids.get(i).copied().flatten();
         let mut runs = Vec::new();
         let mut i = 0;
         while i < kids.len() {
@@ -1131,7 +1499,7 @@ impl Document {
             runs.push(i..j);
             i = j;
         }
-        if n.layout.as_ref().is_some_and(|l| l.reverse_z) {
+        if reverse_z {
             runs.reverse();
         }
         runs
@@ -1141,7 +1509,7 @@ impl Document {
 fn remap_action(a: &mut proto::Action, map: &BTreeMap<NodeId, NodeId>) {
     use proto::Action::*;
     match a {
-        Navigate { dest, .. } | ScrollTo { dest, .. } | OpenOverlay { dest, .. } | SwapOverlay { dest } | ChangeTo { dest } => {
+        Navigate { dest, .. } | ScrollTo { dest, .. } | OpenOverlay { dest, .. } | SwapOverlay { dest } | ChangeTo { dest } | Video { dest, .. } => {
             if let Some(m) = map.get(dest) {
                 *dest = *m;
             }
@@ -1153,6 +1521,22 @@ fn remap_action(a: &mut proto::Action, map: &BTreeMap<NodeId, NodeId>) {
 #[cfg(test)]
 mod blur_tests;
 #[cfg(test)]
+mod board_code_tests;
+#[cfg(test)]
+mod board_mindmap_down_tests;
+#[cfg(test)]
+mod board_mindmap_tests;
+#[cfg(test)]
+mod board_route_around_tests;
+#[cfg(test)]
+mod board_route_tests;
+#[cfg(test)]
+mod board_shape_tests;
+#[cfg(test)]
+mod board_stamp_tests;
+#[cfg(test)]
+mod board_sticker_tests;
+#[cfg(test)]
 mod boolean_hit_tests;
 #[cfg(test)]
 mod client_id_tests;
@@ -1163,9 +1547,15 @@ mod diff_tests;
 #[cfg(test)]
 mod effects_tests;
 #[cfg(test)]
+mod guides_tests;
+#[cfg(test)]
 mod handoff_tests;
 #[cfg(test)]
 mod ids_tests;
+#[cfg(test)]
+mod image_data_tests;
+#[cfg(test)]
+mod markdown_tests;
 #[cfg(test)]
 mod print_tests;
 #[cfg(test)]
@@ -1175,7 +1565,21 @@ mod proto_expr_parse_tests;
 #[cfg(test)]
 mod proto_expr_tests;
 #[cfg(test)]
+mod proto_overlay_anchor_tests;
+#[cfg(test)]
+mod section_tone_tests;
+#[cfg(test)]
+mod shader_code_tests;
+#[cfg(test)]
+mod shared_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod text_style_follow_tests;
+#[cfg(test)]
+mod vector_islands_tests;
+#[cfg(test)]
+mod vector_radius_tests;
 #[cfg(test)]
 mod vector_regions_tests;
 #[cfg(test)]

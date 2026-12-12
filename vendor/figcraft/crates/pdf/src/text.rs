@@ -1,11 +1,11 @@
 //! Text: real, selectable text in embedded (subset) fonts, positioned glyph by glyph from the
 //! `figcraft_text` layout the renderer uses, with outline fallbacks.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::Arc;
 
-use figcraft_doc::{Node, NodeKind, StrokeAlign, StrokeProps};
+use figcraft_doc::{Node, NodeKind};
 use figcraft_geom::{Affine, BezPath};
 use figcraft_text::fontdb::FontBytes;
 use figcraft_text::{Face, Glyph, TextLayout};
@@ -16,7 +16,7 @@ use krilla::text::{Font, GlyphId, KrillaGlyph};
 
 use figcraft_color::{GradientKind, Paint, PaintKind};
 
-use crate::draw::{Exporter, above, affine_ok, blend, to_xf, vector_paint};
+use crate::draw::{Exporter, PaintFrame, PaintSize, above, affine_ok, blend, stroke_rule, to_xf, vector_paint};
 use crate::raster::Raster;
 
 /// Glyphs of one face and size on one line, written as one text run.
@@ -26,11 +26,19 @@ struct Run {
     size: f64,
     x0: f64,
     y0: f64,
+    /// The horizontal and vertical scale the run's glyphs are drawn at ([`glyph_scale`]).
+    scale: (f64, f64),
     /// (glyph id, x, y, advance, source text range in `text`)
     glyphs: Vec<(u32, f64, f64, f64, Range<usize>)>,
     text: String,
     /// The last glyph's source chars (glyphs of one cluster share their text).
     last_chars: Option<(usize, usize)>,
+}
+
+struct GlyphSelection<'a> {
+    layout: &'a TextLayout,
+    style: usize,
+    chars: &'a [char],
 }
 
 /// Draw a text node; `xf` maps its local space to the page.
@@ -45,18 +53,29 @@ pub(crate) fn draw_text(ex: &mut Exporter, s: &mut Surface, n: &Node, xf: Affine
         record_links(ex, &layout, gxf);
     }
     let (w, h) = (n.width, n.height);
+    let frame = PaintFrame { size: PaintSize { width: w, height: h }, transform: gxf };
     let chars: Vec<char> = t.characters.chars().collect();
     let styles: BTreeSet<usize> = layout.glyphs.iter().map(|g| g.style).chain(layout.decorations.iter().map(|d| d.style)).collect();
     // Every run's fills, then the inner shadows over them, then the strokes on top.
     let mut stroked = Vec::new();
+    // Glyphs and decorations are grouped by style in one pass; each style's paths are built (and
+    // dropped) inside its own iteration, so only one style's paths are held at a time.
+    let mut decoration_of: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (i, d) in layout.decorations.iter().enumerate() {
+        decoration_of.entry(d.style).or_default().push(i);
+    }
+    let mut glyph_of: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (i, g) in layout.glyphs.iter().enumerate() {
+        glyph_of.entry(g.style).or_default().push(i);
+    }
     for k in styles {
         let fills = layout.styles.get(k).and_then(|st| st.fills.as_ref()).unwrap_or(&n.fills);
         let mut decorations = BezPath::new();
-        for d in layout.decorations.iter().filter(|d| d.style == k) {
+        for d in decoration_of.remove(&k).unwrap_or_default().into_iter().filter_map(|i| layout.decorations.get(i)) {
             decorations.extend(d.path());
         }
         let mut outlines = BezPath::new();
-        for g in layout.glyphs.iter().filter(|g| g.style == k) {
+        for g in glyph_of.remove(&k).unwrap_or_default().into_iter().filter_map(|i| layout.glyphs.get(i)) {
             outlines.extend(g.path());
         }
         outlines.extend(decorations.iter());
@@ -72,11 +91,11 @@ pub(crate) fn draw_text(ex: &mut Exporter, s: &mut Surface, n: &Node, xf: Affine
             if embeddable && !real_text_written && !ex.opts.outline_text && layout.on_path.is_none() {
                 // The first fill writes the text itself; the rest paint its outlines on top.
                 real_text_written = true;
-                let mut rest = glyph_runs(ex, s, &layout, k, &chars, p, w, h, gxf);
+                let mut rest = glyph_runs(ex, s, GlyphSelection { layout: &layout, style: k, chars: &chars }, p, frame);
                 rest.extend(decorations.iter());
-                ex.fill(s, &rest, FillRule::NonZero, p, w, h, gxf);
+                ex.fill(s, &rest, FillRule::NonZero, p, frame);
             } else {
-                ex.fill(s, &outlines, FillRule::NonZero, p, w, h, gxf);
+                ex.fill(s, &outlines, FillRule::NonZero, p, frame);
             }
         }
         if n.has_visible_stroke() {
@@ -84,12 +103,22 @@ pub(crate) fn draw_text(ex: &mut Exporter, s: &mut Surface, n: &Node, xf: Affine
         }
     }
     ex.place_inner(s, inner);
-    let props = StrokeProps { align: StrokeAlign::Center, ..n.stroke.clone() };
+    // Glyph outlines are closed: inside and outside strokes clip to them, as on the canvas (#615).
     for outlines in &stroked {
-        let area = figcraft_pathops::stroke_center(outlines, props.weight, &props);
+        let area = figcraft_render::draw::stroke_area(n, outlines, true);
         for p in &n.strokes {
-            ex.fill(s, &area, FillRule::NonZero, p, w, h, gxf);
+            ex.fill(s, &area, stroke_rule(n, true), p, frame);
         }
+    }
+}
+
+/// Note the hyperlinked text of text node `n` (`xf`: its local space → PDF page) without drawing
+/// it: text drawn as an image keeps its links.
+pub(crate) fn record_text_links(ex: &mut Exporter, n: &Node, xf: Affine) {
+    let Some((layout, dy)) = figcraft_text::layout_node(n) else { return };
+    let gxf = xf * Affine::translate((0.0, dy));
+    if affine_ok(gxf) {
+        record_links(ex, &layout, gxf);
     }
 }
 
@@ -104,7 +133,9 @@ fn record_links(ex: &mut Exporter, layout: &TextLayout, gxf: Affine) {
         let glyphs = layout.glyphs.get(line.glyph_start..line.glyph_end).unwrap_or(&[]);
         for g in glyphs.iter().map(Some).chain([None]) {
             let link = g.and_then(|g| {
-                let url = layout.styles.get(g.style)?.link.as_deref().filter(|u| !u.trim().is_empty())?;
+                // Checked here, not when the annotation is written: every linked line copies
+                // the destination, so one oversized link must not be copied at all.
+                let url = layout.styles.get(g.style)?.link.as_deref().map(str::trim).filter(|u| !u.is_empty() && u.len() <= crate::MAX_URL)?;
                 let (a, b) = (g.x, g.x + g.advance);
                 (a.is_finite() && b.is_finite()).then(|| (url, a.min(b), a.max(b)))
             });
@@ -147,18 +178,8 @@ impl Exporter<'_> {
 
 /// Write the glyphs of style `style` as real text filled with `p` (layout space, mapped to the
 /// page by `gxf`). Returns the outlines of glyphs that can't be written as text.
-#[allow(clippy::too_many_arguments)]
-fn glyph_runs(
-    ex: &mut Exporter,
-    s: &mut Surface,
-    layout: &TextLayout,
-    style: usize,
-    chars: &[char],
-    p: &Paint,
-    w: f64,
-    h: f64,
-    gxf: Affine,
-) -> BezPath {
+fn glyph_runs(ex: &mut Exporter, s: &mut Surface, selection: GlyphSelection<'_>, p: &Paint, frame: PaintFrame) -> BezPath {
+    let GlyphSelection { layout, style, chars } = selection;
     let mut rest = BezPath::new();
     for line in &layout.lines {
         let mut run: Option<Run> = None;
@@ -166,28 +187,45 @@ fn glyph_runs(
             // Glyphs at a variable font instance other than the default are outlined (an
             // embedded font draws its default instance).
             let has_source = g.char_end > g.char_start && g.char_end <= chars.len() && g.coords.is_empty();
-            let font = if has_source && g.size.is_finite() && g.size > 0.0 && g.x.is_finite() && g.y.is_finite() { ex.font(&g.face) } else { None };
-            let Some(font) = font else {
-                // List markers, ellipses and unembeddable fonts: outlines.
+            // A run's scale would scale its paint too: a gradient, laid out over the whole layer,
+            // is drawn on condensed glyphs' outlines instead.
+            let scale = glyph_scale(g).filter(|s| *s == (1.0, 1.0) || matches!(p.kind, PaintKind::Solid { .. }));
+            let font = match scale {
+                Some(_) if has_source && g.size.is_finite() && g.size > 0.0 && g.x.is_finite() && g.y.is_finite() => ex.font(&g.face),
+                _ => None,
+            };
+            let (Some(font), Some(scale)) = (font, scale) else {
+                // List markers, ellipses, unembeddable fonts and other warps: outlines.
                 rest.extend(g.path());
                 continue;
             };
-            let continues = run.as_ref().is_some_and(|r| r.face == g.face.id && (r.size - g.size).abs() < 1e-9);
+            let continues = run.as_ref().is_some_and(|r| r.face == g.face.id && (r.size - g.size).abs() < 1e-9 && r.scale == scale);
             if !continues {
                 if let Some(r) = run.take() {
-                    write_run(s, r, p, w, h, gxf, ex.ink());
+                    write_run(s, r, p, frame, ex.ink());
                 }
-                run = Some(Run { face: g.face.id, font, size: g.size, x0: g.x, y0: g.y, glyphs: Vec::new(), text: String::new(), last_chars: None });
+                let (x0, y0) = (g.x, g.y);
+                run = Some(Run { face: g.face.id, font, size: g.size, x0, y0, scale, glyphs: Vec::new(), text: String::new(), last_chars: None });
             }
             if let Some(r) = run.as_mut() {
                 push_glyph(r, g, chars);
             }
         }
         if let Some(r) = run.take() {
-            write_run(s, r, p, w, h, gxf, ex.ink());
+            write_run(s, r, p, frame, ex.ink());
         }
     }
     rest
+}
+
+/// The horizontal and vertical scale a glyph's warp draws it at about its own origin (a line a
+/// stand-in font is condensed to fit its box with; 1 × 1 unwarped). None for any other warp,
+/// which only outlines draw.
+fn glyph_scale(g: &Glyph) -> Option<(f64, f64)> {
+    let [a, b, c, d, e, f] = g.warp.as_coeffs();
+    let near = |u: f64, v: f64| (u - v).abs() <= 1e-6 * u.abs().max(v.abs()).max(1.0);
+    let about_origin = near(e, g.x * (1.0 - a)) && near(f, g.y * (1.0 - d));
+    (b == 0.0 && c == 0.0 && a.is_finite() && d.is_finite() && a > 0.0 && d > 0.0 && about_origin).then_some((a, d))
 }
 
 fn push_glyph(r: &mut Run, g: &Glyph, chars: &[char]) {
@@ -205,13 +243,17 @@ fn push_glyph(r: &mut Run, g: &Glyph, chars: &[char]) {
     r.glyphs.push((g.gid, g.x, g.y, g.advance, range));
 }
 
-#[allow(clippy::too_many_arguments)]
-fn write_run(s: &mut Surface, r: Run, p: &Paint, w: f64, h: f64, gxf: Affine, ink: crate::print::Ink) {
+fn write_run(s: &mut Surface, r: Run, p: &Paint, frame: PaintFrame, ink: crate::print::Ink) {
     if r.glyphs.is_empty() {
         return;
     }
-    let Some((paint, opacity)) = vector_paint(p, w, h, ink) else { return };
+    let Some((paint, opacity)) = vector_paint(p, frame.size.width, frame.size.height, ink) else { return };
     let size = r.size;
+    // A condensed run is written at its glyphs' natural size and scaled about its start, so the
+    // text stays selectable and draws as narrow as on the canvas.
+    let (sx, sy) = r.scale;
+    let (x0, y0) = (r.x0, r.y0);
+    let local = |x: f64, y: f64| (x0 + (x - x0) / sx, y0 + (y - y0) / sy);
     let glyphs: Vec<KrillaGlyph> = r
         .glyphs
         .iter()
@@ -219,14 +261,16 @@ fn write_run(s: &mut Surface, r: Run, p: &Paint, w: f64, h: f64, gxf: Affine, in
         .map(|(i, (gid, x, y, advance, range))| {
             // Absolute positions: each advance reaches the next glyph's pen position.
             let next = r.glyphs.get(i + 1).map_or(x + advance, |n| n.1);
-            KrillaGlyph::new(GlyphId::new(*gid), ((next - x) / size) as f32, 0.0, ((r.y0 - y) / size) as f32, 0.0, range.clone(), None)
+            let ((lx, ly), (lnext, _)) = (local(*x, *y), local(next, *y));
+            KrillaGlyph::new(GlyphId::new(*gid), ((lnext - lx) / size) as f32, 0.0, ((y0 - ly) / size) as f32, 0.0, range.clone(), None)
         })
         .collect();
     let pb = blend(p.blend);
     if let Some(b) = pb {
         s.push_blend_mode(b);
     }
-    s.push_transform(&to_xf(gxf));
+    let squeeze = Affine::translate((x0, y0)) * Affine::scale_non_uniform(sx, sy) * Affine::translate((-x0, -y0));
+    s.push_transform(&to_xf(frame.transform * squeeze));
     s.set_stroke(None);
     s.set_fill(Some(Fill { paint, opacity, rule: FillRule::NonZero }));
     s.draw_glyphs(Point::from_xy(r.x0 as f32, r.y0 as f32), &glyphs, r.font, &r.text, size as f32, false);

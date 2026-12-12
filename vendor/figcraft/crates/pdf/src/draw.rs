@@ -6,6 +6,7 @@ use figcraft_color::{BlendMode, Gradient, GradientKind, ImagePaint, ImageScaleMo
 use figcraft_doc::{Document, EffectKind, MaskType as DocMaskType, Node, NodeId, NodeKind, StrokeAlign};
 use figcraft_geom::{Affine, BezPath, Rect, Shape};
 
+use crate::plus_darker::{Scope, own_layer, uses_plus_darker};
 use crate::raster::Raster;
 use krilla::geom::{Path, PathBuilder, Size, Transform};
 use krilla::image::Image;
@@ -22,6 +23,18 @@ pub(crate) const MAX_DEPTH: usize = figcraft_render::MAX_EXPORT_DEPTH;
 /// Largest side of any raster made for the PDF, in pixels.
 pub(crate) const MAX_RASTER_SIDE: f64 = 4096.0;
 
+#[derive(Clone, Copy)]
+pub(crate) struct PaintSize {
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct PaintFrame {
+    pub size: PaintSize,
+    pub transform: Affine,
+}
+
 pub(crate) struct Exporter<'a> {
     pub doc: &'a Document,
     pub opts: &'a PdfOptions,
@@ -35,10 +48,15 @@ pub(crate) struct Exporter<'a> {
     pub links: Vec<(Rect, String)>,
     /// Above zero while drawing into a soft mask (nothing there is visible or clickable).
     pub(crate) masking: usize,
+    /// [`Self::masking`] where the scene being drawn began (a pattern source is a scene of its
+    /// own): above it, a shown mask draws once and masks through that drawing.
+    pub(crate) mask_scope: usize,
     /// Above zero while drawing a pattern tile (links and backdrops belong to the page).
     pub(crate) tiling: usize,
     /// The page's frame and the bleed its fills and clip reach out to.
     pub bleed_root: Option<(NodeId, f64)>,
+    /// The scopes being drawn, innermost last: what a plus-darker layer blends with.
+    pub(crate) scopes: Vec<Scope>,
     pub(crate) fonts: HashMap<u32, Option<krilla::text::Font>>,
     images: HashMap<String, Option<(Image, u32, u32)>>,
 }
@@ -89,7 +107,8 @@ pub(crate) fn blend(b: BlendMode) -> Option<krilla::blend::BlendMode> {
         BlendMode::PassThrough | BlendMode::Normal => return None,
         BlendMode::Darken => K::Darken,
         BlendMode::Multiply => K::Multiply,
-        // PDF has no plus-darker/plus-lighter: the nearest separable modes.
+        // PDF has no plus-darker/plus-lighter: the nearest separable modes (plus darker is drawn
+        // as an image where it can be, see `crate::plus_darker`).
         BlendMode::PlusDarker => K::Multiply,
         BlendMode::ColorBurn => K::ColorBurn,
         BlendMode::Lighten => K::Lighten,
@@ -116,7 +135,7 @@ pub(crate) fn rule(r: figcraft_render::FillRule) -> FillRule {
 }
 
 /// The renderer's stroke fill rule: even-odd ring paths for aligned strokes, else non-zero.
-fn stroke_rule(n: &Node, closed: bool) -> FillRule {
+pub(crate) fn stroke_rule(n: &Node, closed: bool) -> FillRule {
     if n.stroke.sides.is_some() || (n.stroke.dashes.is_empty() && closed && n.stroke.align != StrokeAlign::Center) {
         FillRule::EvenOdd
     } else {
@@ -217,8 +236,10 @@ impl<'a> Exporter<'a> {
             page_ids: Vec::new(),
             links: Vec::new(),
             masking: 0,
+            mask_scope: 0,
             tiling: 0,
             bleed_root: None,
+            scopes: Vec::new(),
             fonts: HashMap::new(),
             images: HashMap::new(),
         }
@@ -233,32 +254,49 @@ impl<'a> Exporter<'a> {
     /// Draw node `id`; `parent_xf` maps its parent's space to PDF page space. `as_mask` draws a
     /// mask layer itself (into a soft mask).
     pub(crate) fn node(&mut self, s: &mut Surface, id: NodeId, parent_xf: Affine, depth: usize, as_mask: bool) {
+        // What the renderer draws for this layer (images of its effects, pattern cells) and its
+        // pattern sources go on from its depth: one cap for the whole export (#1082).
+        figcraft_render::at_layer_depth(depth, || self.layer(s, id, parent_xf, depth, as_mask));
+    }
+
+    fn layer(&mut self, s: &mut Surface, id: NodeId, parent_xf: Affine, depth: usize, as_mask: bool) {
         if depth > MAX_DEPTH {
             return;
         }
         let doc = self.doc;
         let Some(n) = doc.node(id) else { return };
-        if !n.visible || !above(n.opacity, 0.0) || (n.is_mask && !as_mask) {
+        if !n.visible || !above(n.opacity, 0.0) || (n.is_mask && !n.show_mask && !as_mask) {
             return;
         }
         let xf = parent_xf * n.transform;
         if !affine_ok(xf) {
             return;
         }
-        let fx: Vec<&EffectKind> = n.effects.iter().filter(|e| e.visible).map(|e| &e.kind).collect();
+        // Plus darker: an image of what the layer does to what lies under it (a pattern whose
+        // source has plus darker is drawn by the renderer, see `pattern_fill`).
+        if self.tiling == 0 && uses_plus_darker(n) && self.place_plus_darker(s, id) {
+            self.plus_darker_links(id, xf, depth);
+            return;
+        }
+        let fx: Vec<&EffectKind> = n.effects.iter().filter(|e| e.shows()).map(|e| &e.kind).collect();
         let op = n.opacity.clamp(0.0, 1.0);
         // Background blur and glass: an image drawn from what lies under the node, under its
         // content (nothing in a soft mask is seen).
-        let back =
-            if !as_mask && self.masking == 0 && self.tiling == 0 && figcraft_render::backdrop::has_effects(n) { self.backdrop(id) } else { None };
-        if fx.iter().any(|k| matches!(k, EffectKind::LayerBlur { .. } | EffectKind::Noise(_) | EffectKind::Texture(_))) {
-            // Effects that change every pixel: the renderer draws the whole node.
-            if let Some(b) = &back {
-                self.place_raster(s, b, op, n.blend);
+        let shows_backdrop = !as_mask && self.masking == 0 && self.tiling == 0 && figcraft_render::backdrop::has_effects(n);
+        if fx.iter().any(|k| matches!(k, EffectKind::LayerBlur { .. } | EffectKind::Noise(_) | EffectKind::Texture(_) | EffectKind::Shader(_))) {
+            // Effects that change every pixel: the renderer draws the whole node. A shader
+            // recolours its backdrop effects too, as on the canvas: they go into the node's image.
+            let backdrop_in_node = shows_backdrop && fx.iter().any(|k| matches!(k, EffectKind::Shader(_)));
+            if shows_backdrop
+                && !backdrop_in_node
+                && let Some(b) = self.backdrop(id)
+            {
+                self.place_raster(s, &b, op, n.blend);
             }
-            self.raster_node(s, id);
+            self.raster_node(s, id, backdrop_in_node);
             return;
         }
+        let back = if shows_backdrop { self.backdrop(id) } else { None };
         let shadows = if fx.iter().any(|k| matches!(k, EffectKind::DropShadow(_) | EffectKind::InnerShadow(_))) { self.shadows(id) } else { None };
         // Drop shadows go under the node, with its opacity.
         if let Some(sh) = &shadows {
@@ -281,7 +319,14 @@ impl<'a> Exporter<'a> {
         if let Some(b) = &back {
             self.place_raster(s, b, 1.0, BlendMode::Normal);
         }
+        let scoped = own_layer(doc, n);
+        if scoped {
+            self.scopes.push(Scope::Layer(id));
+        }
         self.content(s, n, xf, depth, shadows.as_ref().map_or(&[], |sh| sh.inner.as_slice()));
+        if scoped {
+            self.scopes.pop();
+        }
         if op < 1.0 {
             s.pop();
         }
@@ -317,11 +362,52 @@ impl<'a> Exporter<'a> {
                 if let Some((path, r)) = &outline
                     && closed
                 {
-                    for p in &n.fills {
-                        self.fill(s, path, rule(*r), p, w, h, xf);
+                    if let NodeKind::Vector { network } = &n.kind
+                        && network.regions.iter().any(|r| r.fills.is_some() || r.paint_space.is_some())
+                    {
+                        let drawn = figcraft_doc::geometry::drawn_network(network, n.corners.smoothing);
+                        let net = drawn.as_ref();
+                        for (i, region) in net.regions.iter().enumerate() {
+                            let paints = region.fills.as_deref().unwrap_or(&n.fills);
+                            if let Some(mut region_path) = net.region_path(i) {
+                                let (pw, ph, frame) = region.paint_frame(w, h);
+                                region_path.apply_affine(frame.inverse());
+                                let fill_rule =
+                                    if region.winding == figcraft_doc::WindingRule::EvenOdd { FillRule::EvenOdd } else { FillRule::NonZero };
+                                for p in paints {
+                                    self.fill(
+                                        s,
+                                        &region_path,
+                                        fill_rule,
+                                        p,
+                                        PaintFrame { size: PaintSize { width: pw, height: ph }, transform: xf * frame },
+                                    );
+                                }
+                            }
+                        }
+                    } else {
+                        for p in &n.fills {
+                            self.fill(s, path, rule(*r), p, PaintFrame { size: PaintSize { width: w, height: h }, transform: xf });
+                        }
                     }
                 }
                 self.place_inner(s, inner);
+                let stroke = |this: &mut Self, s: &mut Surface| {
+                    if !n.has_visible_stroke() {
+                        return;
+                    }
+                    let geom = if is_bool { outline.as_ref().map(|(p, _)| p.clone()) } else { figcraft_doc::geometry::stroke_geometry(n) };
+                    if let Some(g) = geom {
+                        let area = figcraft_render::draw::stroke_area(n, &g, closed);
+                        for p in &n.strokes {
+                            this.fill(s, &area, stroke_rule(n, closed), p, PaintFrame { size: PaintSize { width: w, height: h }, transform: xf });
+                        }
+                    }
+                };
+                let strokes_under = n.strokes_under_children();
+                if strokes_under {
+                    stroke(self, s);
+                }
                 if !is_bool && !n.children.is_empty() {
                     if n.clip && n.kind.is_frame_like() {
                         // Clip content: children outside the frame's outline are cut off (and
@@ -340,14 +426,8 @@ impl<'a> Exporter<'a> {
                         self.children(s, n, xf, depth);
                     }
                 }
-                if n.has_visible_stroke() {
-                    let geom = if is_bool { outline.as_ref().map(|(p, _)| p.clone()) } else { figcraft_doc::geometry::stroke_geometry(n) };
-                    if let Some(g) = geom {
-                        let area = figcraft_render::draw::stroke_area(n, &g, closed);
-                        for p in &n.strokes {
-                            self.fill(s, &area, stroke_rule(n, closed), p, w, h, xf);
-                        }
-                    }
+                if !strokes_under {
+                    stroke(self, s);
                 }
             }
         }
@@ -358,9 +438,15 @@ impl<'a> Exporter<'a> {
         let kids = &n.children;
         for run in doc.paint_runs(n) {
             let Some(&c) = kids.get(run.start) else { continue };
-            if doc.node(c).is_some_and(|cn| cn.is_mask && cn.visible) {
+            if let Some(cn) = doc.node(c).filter(|cn| cn.is_mask && cn.visible) {
+                // Inside a mask's own drawing, a shown alpha or luminance mask draws once and masks
+                // through that same drawing: drawn twice, nested ones would double at every level.
+                let once = cn.show_mask && self.masking > self.mask_scope && cn.mask_type != DocMaskType::Vector;
+                if cn.show_mask && !once {
+                    self.node(s, c, xf, depth + 1, false);
+                }
                 // Everything above the mask (until the next mask) shows through its alpha.
-                self.masked(s, c, kids.get(run.start + 1..run.end).unwrap_or(&[]), xf, depth);
+                self.masked(s, c, kids.get(run.start + 1..run.end).unwrap_or(&[]), xf, depth, once);
             } else {
                 self.node(s, c, xf, depth + 1, false);
             }
@@ -369,8 +455,9 @@ impl<'a> Exporter<'a> {
 
     /// `content` drawn through mask layer `mask_id`: its alpha or luminance (a soft mask drawn from
     /// the mask layer, so vector, gradient and image masks all work), or its outline (a clip path).
-    fn masked(&mut self, s: &mut Surface, mask_id: NodeId, content: &[NodeId], xf: Affine, depth: usize) {
-        let Some(m) = self.doc.node(mask_id).filter(|_| !content.is_empty()) else { return };
+    /// With `shown`, the mask's drawing is also drawn under `content`.
+    fn masked(&mut self, s: &mut Surface, mask_id: NodeId, content: &[NodeId], xf: Affine, depth: usize, shown: bool) {
+        let Some(m) = self.doc.node(mask_id).filter(|_| shown || !content.is_empty()) else { return };
         let kind = match m.mask_type {
             DocMaskType::Vector => {
                 // The outline, fully opaque; nothing shows through a mask without one.
@@ -382,7 +469,7 @@ impl<'a> Exporter<'a> {
                 });
                 if let Some((cp, r)) = clip {
                     s.push_clip_path(&cp, &r);
-                    self.draw_all(s, content, xf, depth);
+                    self.draw_all(s, mask_id, content, xf, depth);
                     s.pop();
                 }
                 return;
@@ -394,25 +481,34 @@ impl<'a> Exporter<'a> {
             let mut sb = s.stream_builder();
             let mut ms = sb.surface();
             self.masking += 1;
+            // The mask is drawn by itself: a blend in it reaches only the mask.
+            self.scopes.push(Scope::Run { mask: None, layers: vec![mask_id] });
             self.node(&mut ms, mask_id, xf, depth + 1, true);
+            self.scopes.pop();
             self.masking -= 1;
             ms.finish();
             sb.finish()
         };
+        if shown {
+            s.draw_graphic(krilla::graphic::Graphic::new(stream.clone(), false));
+        }
         s.push_mask(Mask::new(stream, kind));
-        self.draw_all(s, content, xf, depth);
+        self.draw_all(s, mask_id, content, xf, depth);
         s.pop();
     }
 
-    fn draw_all(&mut self, s: &mut Surface, ids: &[NodeId], xf: Affine, depth: usize) {
+    /// The layers mask `mask` applies to: the renderer draws them by themselves first.
+    fn draw_all(&mut self, s: &mut Surface, mask: NodeId, ids: &[NodeId], xf: Affine, depth: usize) {
+        self.scopes.push(Scope::Run { mask: Some(mask), layers: ids.to_vec() });
         for c in ids {
             self.node(s, *c, xf, depth + 1, false);
         }
+        self.scopes.pop();
     }
 
     /// Fill `path` (local space, mapped to the page by `xf`) with one paint on a w×h box.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn fill(&mut self, s: &mut Surface, path: &BezPath, r: FillRule, p: &Paint, w: f64, h: f64, xf: Affine) {
+    pub(crate) fn fill(&mut self, s: &mut Surface, path: &BezPath, r: FillRule, p: &Paint, frame: PaintFrame) {
+        let PaintFrame { size: PaintSize { width: w, height: h }, transform: xf } = frame;
         if !p.visible || !above(p.opacity, 0.0) {
             return;
         }
@@ -423,15 +519,13 @@ impl<'a> Exporter<'a> {
         }
         s.push_transform(&to_xf(xf));
         match &p.kind {
-            PaintKind::Image(img) => self.image_fill(s, &kp, r, img, p.opacity.clamp(0.0, 1.0), w, h),
+            PaintKind::Image(img) => self.image_fill(s, &kp, r, img, p.opacity.clamp(0.0, 1.0), frame.size),
             PaintKind::Pattern(pt) => {
-                if !self.pattern_fill(s, &kp, r, pt, p.opacity.clamp(0.0, 1.0), w, h) {
-                    self.raster_paint(s, path, &kp, r, p, w, h, xf);
+                if !self.pattern_fill(s, &kp, r, pt, p.opacity.clamp(0.0, 1.0), frame.size) {
+                    self.raster_paint(s, path, &kp, r, p, frame);
                 }
             }
-            PaintKind::Gradient(g) if !matches!(g.kind, GradientKind::Linear | GradientKind::Radial) => {
-                self.raster_paint(s, path, &kp, r, p, w, h, xf)
-            }
+            PaintKind::Gradient(g) if !matches!(g.kind, GradientKind::Linear | GradientKind::Radial) => self.raster_paint(s, path, &kp, r, p, frame),
             _ => {
                 if let Some((paint, opacity)) = vector_paint(p, w, h, self.ink()) {
                     s.set_fill(Some(Fill { paint, opacity, rule: r }));
@@ -448,18 +542,21 @@ impl<'a> Exporter<'a> {
     /// The PDF image for an image paint and its pixel size (cached per image + adjustments).
     fn image(&mut self, img: &ImagePaint) -> Option<(Image, u32, u32)> {
         let ink = self.ink();
-        let key = format!("{}|{:?}|{ink:?}", img.image, img.filters);
+        let (hash, filters) = self.doc.rendered_image(img);
+        let key = format!("{hash}|{filters:?}|{ink:?}");
         if let Some(i) = self.images.get(&key) {
             return i.clone();
         }
-        let data = self.doc.images.get(&img.image);
+        let data = self.doc.images.get(hash);
         // Decoding through the renderer checks the image is readable and applies adjustments.
-        let made = figcraft_render::images::get(&img.image, data, &img.filters, self.doc.color_profile).map(|pm| {
+        let made = figcraft_render::images::get(hash, data, filters, self.doc.color_profile).map(|pm| {
             let (pw, ph) = (pm.width(), pm.height());
             // Unadjusted RGB images embed their original bytes (JPEG stays JPEG).
-            let original = data.filter(|_| img.filters.is_identity() && ink == Ink::Rgb).and_then(|d| {
-                let bytes = krilla::Data::from(d.bytes.clone());
-                match sniff(&d.bytes) {
+            let original = data.filter(|_| filters.is_identity() && ink == Ink::Rgb).and_then(|d| {
+                let raw = d.bytes()?;
+                let kind = sniff(&raw);
+                let bytes = krilla::Data::from(raw);
+                match kind {
                     Sniffed::Png => Image::from_png(bytes, true).ok(),
                     Sniffed::Jpeg => Image::from_jpeg(bytes, true).ok(),
                     Sniffed::Gif => Image::from_gif(bytes, true).ok(),
@@ -475,8 +572,8 @@ impl<'a> Exporter<'a> {
     }
 
     /// An image fill; the surface is in the node's local space.
-    #[allow(clippy::too_many_arguments)]
-    fn image_fill(&mut self, s: &mut Surface, kp: &Path, r: FillRule, img: &ImagePaint, op: f32, w: f64, h: f64) {
+    fn image_fill(&mut self, s: &mut Surface, kp: &Path, r: FillRule, img: &ImagePaint, op: f32, size: PaintSize) {
+        let PaintSize { width: w, height: h } = size;
         let Some((image, iw, ih)) = self.image(img) else { return };
         let t = figcraft_render::paint::image_transform(img, f64::from(iw), f64::from(ih), w, h);
         let t = Affine::new([f64::from(t.sx), f64::from(t.ky), f64::from(t.kx), f64::from(t.sy), f64::from(t.tx), f64::from(t.ty)]);
@@ -511,12 +608,13 @@ impl<'a> Exporter<'a> {
     }
 
     /// A pattern fill as a PDF tiling pattern of the source's vectors; false (draw it as an image
-    /// instead) when the source has effects, which the PDF draws as page-placed images.
-    #[allow(clippy::too_many_arguments)]
-    fn pattern_fill(&mut self, s: &mut Surface, kp: &Path, r: FillRule, pt: &PatternPaint, op: f32, w: f64, h: f64) -> bool {
+    /// instead) when the source has effects or plus darker, which the PDF draws as page-placed
+    /// images.
+    fn pattern_fill(&mut self, s: &mut Surface, kp: &Path, r: FillRule, pt: &PatternPaint, op: f32, size: PaintSize) -> bool {
+        let PaintSize { width: w, height: h } = size;
         let doc = self.doc;
         let Some(src) = doc.node(NodeId(pt.source)).filter(|n| !n.is_page()) else { return true };
-        if doc.subtree(src.id).iter().filter_map(|i| doc.node(*i)).any(|n| n.effects.iter().any(|e| e.visible)) {
+        if doc.subtree(src.id).iter().filter_map(|i| doc.node(*i)).any(|n| n.effects.iter().any(|e| e.shows()) || uses_plus_darker(n)) {
             return false;
         }
         let Some(cell) = pt.cell(src.width, src.height, w, h) else { return true };
@@ -526,12 +624,16 @@ impl<'a> Exporter<'a> {
             let mut ps = sb.surface();
             // Links and backdrops belong to the page, not to a tile.
             self.tiling += 1;
+            let scope = std::mem::replace(&mut self.mask_scope, self.masking);
+            // The source is one level below the layer it fills.
+            let depth = figcraft_render::layer_depth() + 1;
             let _ = figcraft_render::pattern::nested(|| {
                 for (tx, ty) in &cell.tiles {
-                    self.node(&mut ps, src.id, Affine::translate((*tx, *ty)) * Affine::scale(cell.scale) * unrotated, 0, false);
+                    self.node(&mut ps, src.id, Affine::translate((*tx, *ty)) * Affine::scale(cell.scale) * unrotated, depth, false);
                 }
                 Some(())
             });
+            self.mask_scope = scope;
             self.tiling -= 1;
             ps.finish();
             sb.finish()
@@ -550,8 +652,8 @@ impl<'a> Exporter<'a> {
 
     /// Angular and diamond gradients, and patterns of sources with effects: an image of the paint
     /// over the path's bounds, clipped to it. The surface is in the node's local space; `xf` (local → page) sets the resolution.
-    #[allow(clippy::too_many_arguments)]
-    fn raster_paint(&mut self, s: &mut Surface, path: &BezPath, kp: &Path, r: FillRule, p: &Paint, w: f64, h: f64, xf: Affine) {
+    fn raster_paint(&mut self, s: &mut Surface, path: &BezPath, kp: &Path, r: FillRule, p: &Paint, frame: PaintFrame) {
+        let PaintFrame { size: PaintSize { width: w, height: h }, transform: xf } = frame;
         let bb = path.bounding_box();
         if !(bb.width() > 0.0 && bb.height() > 0.0 && crate::rect_finite(bb)) {
             return;

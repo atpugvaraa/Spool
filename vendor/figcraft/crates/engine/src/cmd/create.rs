@@ -1,16 +1,22 @@
 //! Creating nodes.
 
-use figcraft_color::{ImageScaleMode, Paint};
-use figcraft_doc::*;
+use figcraft_color::{ImageFilters, ImageScaleMode, Paint};
+use figcraft_doc::{Document, Node, NodeId, NodeKind, Sizing, StrokeCap, TextAutoResize, TextData, VectorNetwork};
 use figcraft_geom::Point;
 use serde_json::{Value, json};
 
 use super::{CommandSpec, ok};
-use crate::params::*;
+use crate::params::{boolean, f64_of, get, id, num, num_or, opt_id, req_targets, string};
 use crate::{EngineError, Result, Session, bad, spec};
+
+pub const PLACED_IMAGE_MAX_SIDE: f64 = 4096.0;
 
 /// Frame presets shown by the Frame tool (category, name, width, height).
 pub const FRAME_PRESETS: &[(&str, &str, f64, f64)] = &[
+    ("Phone", "iPhone 17", 402.0, 874.0),
+    ("Phone", "iPhone 17 Pro", 402.0, 874.0),
+    ("Phone", "iPhone 17 Pro Max", 440.0, 956.0),
+    ("Phone", "iPhone Air", 420.0, 912.0),
     ("Phone", "iPhone 16", 393.0, 852.0),
     ("Phone", "iPhone 16 Pro", 402.0, 874.0),
     ("Phone", "iPhone 16 Pro Max", 440.0, 956.0),
@@ -53,33 +59,61 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "node.create",
             "Create layer",
-            "{type: rectangle|ellipse|polygon|star|line|arrow|vector|text|frame|section|component|slice, x?, y? (relative to the parent frame; groups don't count), width?, height?, parent? (id; default: the page), index?, name?, text? (for text), path? (SVG path data for vector), props? {node.set keys}, select? (default true)}",
+            "{type: rectangle|ellipse|polygon|star|line|arrow|vector|text|frame|section|component|slice|document, x?, y? (relative to the parent frame; groups don't count), width?, height?, parent? (id; default: the page), index?, name?, text? | characters? (for text), markdown? (for a document: its Markdown source, which its layers are made from: headings, paragraphs, lists, fenced code, links), path? | points? (vector: SVG path data | [[x,y],..]; x/y move their own origin, so the layer's left/top is x/y plus their box's unscaled offset), closed? (vector), props? {node.set keys}, select? (default true), children? ([node.create params without parent, each with children? of its own]: made inside it in the same undo step; the result mirrors the tree, {id, children: [{id, children?}, …]})}",
             true,
             create
         ),
         spec!(
             "frame.create",
             "Create frame",
-            "{preset? (name from FRAME_PRESETS), x?, y?, width?, height?, parent?, name?, props?} (a preset without x/y lands to the right of the page's frames)",
+            "{preset? (name from FRAME_PRESETS), x?, y?, width?, height?, parent?, index?, name?, props?, select? (default true)} (a preset without x/y lands to the right of the page's frames)",
             true,
             frame_create
         ),
-        spec!("shape.rectangle", "Rectangle", "{x, y, width, height, parent?, props?}", true, |s, p| create_kind(s, p, "rectangle")),
-        spec!("shape.ellipse", "Ellipse", "{x, y, width, height, parent?, props?}", true, |s, p| create_kind(s, p, "ellipse")),
-        spec!("shape.polygon", "Polygon", "{x, y, width, height, parent?, props? {pointCount}}", true, |s, p| create_kind(s, p, "polygon")),
-        spec!("shape.star", "Star", "{x, y, width, height, parent?, props? {pointCount, innerRadius}}", true, |s, p| create_kind(s, p, "star")),
-        spec!("shape.line", "Line", "{x, y, width (length), parent?, props? {rotation}}", true, |s, p| create_kind(s, p, "line")),
-        spec!("shape.arrow", "Arrow", "{x, y, width (length), parent?, props?}", true, |s, p| create_kind(s, p, "arrow")),
-        spec!("text.create", "Text", "{text, x, y, parent?, width? (fixed width wraps), props? (fontSize, fontFamily, …)}", true, |s, p| {
-            create_kind(s, p, "text")
+        spec!("shape.rectangle", "Rectangle", "{x, y, width, height, parent?, index?, name?, props?, select? (default true)}", true, |s, p| {
+            create_kind(s, p, "rectangle")
         }),
-        spec!("vector.create", "Vector", "{path (SVG path data) | points [[x,y],..], closed?, x?, y?, parent?, props?}", true, |s, p| create_kind(
-            s, p, "vector"
+        spec!("shape.ellipse", "Ellipse", "{x, y, width, height, parent?, index?, name?, props?, select? (default true)}", true, |s, p| create_kind(
+            s, p, "ellipse"
         )),
+        spec!(
+            "shape.polygon",
+            "Polygon",
+            "{x, y, width, height, parent?, index?, name?, props? {pointCount}, select? (default true)}",
+            true,
+            |s, p| create_kind(s, p, "polygon")
+        ),
+        spec!(
+            "shape.star",
+            "Star",
+            "{x, y, width, height, parent?, index?, name?, props? {pointCount, innerRadius}, select? (default true)}",
+            true,
+            |s, p| create_kind(s, p, "star")
+        ),
+        spec!("shape.line", "Line", "{x, y, width (length), parent?, index?, name?, props? {rotation}, select? (default true)}", true, |s, p| {
+            create_kind(s, p, "line")
+        }),
+        spec!("shape.arrow", "Arrow", "{x, y, width (length), parent?, index?, name?, props?, select? (default true)}", true, |s, p| create_kind(
+            s, p, "arrow"
+        )),
+        spec!(
+            "text.create",
+            "Text",
+            "{text | characters, x?, y? (ignored inside an auto layout parent unless props.absolute is true, which keeps the transform they set), parent?, index?, name? (default: the first line), width? (fixed width wraps), props? (fontSize, fontWeight, fontFamily, …), select? (default true)}",
+            true,
+            |s, p| { create_kind(s, p, "text") }
+        ),
+        spec!(
+            "vector.create",
+            "Vector",
+            "{path (SVG path data) | points [[x,y],..], closed?, x?, y? (move the path's own origin: the layer's left/top is x/y plus the box's unscaled offset), width?, height? (scale the path; one keeps its proportion), parent?, index?, name?, props?, select? (default true)}",
+            true,
+            |s, p| create_kind(s, p, "vector")
+        ),
         spec!(
             "image.place",
             "Place image",
-            "{data (base64) | path, x?, y?, width?, height?, parent?, mode? (fill|fit|crop|tile)} → {id, image, width, height, imageProfile (its embedded colour profile; null: taken as sRGB)}",
+            "{data (base64) | path, x?, y?, width?, height?, drag? ([x, y] where a drag from x, y ended: the image takes the box the drag spans at its proportions, in place of width and height), parent?, name? (default Image), target? (an existing layer: the image is added on top of its fills instead of making a layer), mode? (fill|fit|crop|tile)} → {id, image, width, height, imageProfile (its embedded colour profile; null: taken as sRGB)}",
             true,
             place_image
         ),
@@ -95,7 +129,71 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!("frame.presets", "List frame presets", "{}", false, |_, _| {
             Ok(Value::Array(FRAME_PRESETS.iter().map(|(c, n, w, h)| json!({"category": c, "name": n, "width": w, "height": h})).collect()))
         }),
+        spec!(
+            "frame.addBeside",
+            "Add frame beside",
+            "{id? (a frame placed on the page; default: the one selected), empty? (true: an empty frame of its size instead of a copy)} → {id}  the copy (edit.duplicate) or empty frame goes to its right at its spacing (the gap to its nearest neighbour in its row, right side first, else 100) and is selected; the layers to its right that share its row move right by its width plus that gap; one undo step",
+            true,
+            add_beside
+        ),
     ]
+}
+
+/// `frame.addBeside`, the "+" beside a frame on the page: a copy of it (or, `empty`, a frame of its
+/// size) to its right, its neighbours on that side pushed aside to make room.
+fn add_beside(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "frame.addBeside";
+    let [id] = req_targets(CMD, s, p)?[..] else { return Err(bad(CMD, "takes one frame")) };
+    let doc = s.doc()?;
+    let n = doc.get(id)?;
+    let page = n.parent.filter(|q| doc.node(*q).is_some_and(Node::is_page));
+    let (Some(page), NodeKind::Frame) = (page, &n.kind) else { return Err(bad(CMD, "takes a frame placed directly on the page")) };
+    let b = doc.world_bounds(id).ok_or_else(|| bad(CMD, "the frame has no bounds"))?;
+    // The other visible layers of its row: those that overlap it from top to bottom. Hidden ones
+    // neither set the spacing nor move.
+    let row: Vec<(NodeId, figcraft_geom::Rect)> = doc
+        .get(page)?
+        .children
+        .iter()
+        .filter(|c| **c != id && doc.node(**c).is_some_and(|n| n.visible))
+        .filter_map(|c| Some((*c, doc.world_bounds(*c)?)))
+        .filter(|(_, r)| r.y0 < b.y1 && r.y1 > b.y0)
+        .collect();
+    let right: Vec<NodeId> = row.iter().filter(|(_, r)| r.x0 >= b.x1).map(|(c, _)| *c).collect();
+    // A locked layer is never moved for another; pushing the rest past it would overlap it.
+    if right.iter().any(|c| doc.node(*c).is_some_and(|n| n.locked)) {
+        return Err(EngineError::Disabled(CMD.into(), "a locked layer to its right is in the way".into()));
+    }
+    let gap = row
+        .iter()
+        .filter_map(|(_, r)| (r.x0 >= b.x1).then_some(r.x0 - b.x1))
+        .min_by(f64::total_cmp)
+        .or_else(|| row.iter().filter_map(|(_, r)| (r.x1 <= b.x0).then_some(b.x0 - r.x1)).min_by(f64::total_cmp))
+        .unwrap_or(100.0);
+    let step = b.width() + gap;
+    // A layer that stays (it starts left of the frame's right edge) but reaches into the new
+    // frame's place would end up under it.
+    if row.iter().any(|(c, r)| !right.contains(c) && r.x0 < b.x1 + step && r.x1 > b.x0 + step) {
+        return Err(EngineError::Disabled(CMD.into(), "a layer reaching past its right edge is in the way".into()));
+    }
+    let index = doc.index_in_parent(id).map(|i| i + 1);
+    let (w, h, transform) = (n.width, n.height, n.transform);
+    let empty = boolean(p, "empty") == Some(true);
+    let doc = s.doc_mut()?;
+    for c in &right {
+        super::arrange::move_world(doc, *c, step, 0.0)?;
+    }
+    // Run in this command, not through `execute`, so the push and the new frame are one undo step.
+    let made = if empty {
+        let made = frame_create(s, &json!({"x": 0, "y": 0, "width": w, "height": h, "parent": page, "index": index}))?["id"].clone();
+        // The frame's size and turn, where a copy would go.
+        let nid = crate::params::id_of(&made).ok_or_else(|| bad(CMD, "no frame made"))?;
+        s.doc_mut()?.get_mut(nid)?.transform = figcraft_geom::Affine::translate((step, 0.0)) * transform;
+        made
+    } else {
+        super::edit::duplicate(s, &json!({"ids": [id], "dx": step, "dy": 0}))?["ids"][0].clone()
+    };
+    Ok(json!({"id": made}))
 }
 
 /// The top-most frame-like (or section) node on the page containing page point `pt`,
@@ -107,7 +205,8 @@ pub fn frame_at(doc: &Document, page: NodeId, pt: Point, exclude: &[NodeId]) -> 
             return None;
         }
         let n = doc.node(id)?;
-        if !n.visible || n.locked {
+        // Board objects (stickies, shapes with text) never take layers in.
+        if !n.visible || n.locked || n.is_board_atom() {
             return None;
         }
         let is_container = n.kind.is_frame_like() || matches!(n.kind, NodeKind::Section { .. });
@@ -138,13 +237,14 @@ pub fn kind_for(t: &str) -> Option<(NodeKind, &'static str)> {
         "star" => (NodeKind::Star { count: 5, inner_ratio: 0.38 }, "Star"),
         "line" => (NodeKind::Line, "Line"),
         "arrow" => (NodeKind::Line, "Arrow"),
-        "vector" | "path" => (NodeKind::Vector { network: VectorNetwork::default() }, "Vector"),
-        "text" => (NodeKind::Text(TextData::default()), "Text"),
+        "vector" | "path" => (NodeKind::Vector { network: VectorNetwork::default().into() }, "Vector"),
+        "text" => (NodeKind::Text(TextData::default().into()), "Text"),
         "frame" => (NodeKind::Frame, "Frame"),
         "section" => (NodeKind::Section { contents_hidden: false }, "Section"),
-        "component" => (NodeKind::Component { description: String::new(), props: Default::default() }, "Component"),
+        "component" => (NodeKind::Component { description: String::new(), props: Default::default(), prop_order: Vec::new() }, "Component"),
         "group" => (NodeKind::Group, "Group"),
         "slice" => (NodeKind::Slice, "Slice"),
+        "document" => (NodeKind::Frame, "Document"),
         _ => return None,
     })
 }
@@ -159,19 +259,159 @@ fn create_kind(s: &mut Session, p: &Value, t: &str) -> Result<Value> {
 
 /// Parse SVG path data (`M L H V C S Q T A Z`, absolute and relative) into a bezier path.
 pub fn parse_path_data(d: &str) -> Option<figcraft_geom::BezPath> {
-    figcraft_geom::BezPath::from_svg(d).ok()
+    figcraft_geom::svg_path(d).ok()
 }
 
+/// A vector's geometry made from SVG path data (see [`path_network`]).
+pub(crate) struct PathShape {
+    /// The network, with the path's own box moved to the origin and scaled to the size asked for.
+    pub network: VectorNetwork,
+    pub width: f64,
+    pub height: f64,
+    /// Where the path's own box starts in its coordinates (unscaled).
+    pub offset: (f64, f64),
+}
+
+/// The network SVG path data `d` draws, for `node.create` and `node.set`: the path's own box moves
+/// to the origin, and `width`/`height` scale it as [`vector_scale`] says. Data that doesn't parse
+/// or draws nothing is refused.
+pub(crate) fn path_network(cmd: &str, d: &str, width: Option<f64>, height: Option<f64>) -> Result<PathShape> {
+    use figcraft_geom::Shape;
+    let empty = || bad(cmd, "`path` draws nothing: a vector needs a visible line or area");
+    let mut path = figcraft_geom::svg_path(d).map_err(|e| {
+        if e.contains("too large") { bad(cmd, "`path` has coordinates too large to draw") } else { bad(cmd, "`path` is not valid SVG path data") }
+    })?;
+    let bb = path.bounding_box();
+    if !(bb.x0.is_finite() && bb.y0.is_finite() && bb.width().is_finite() && bb.height().is_finite()) {
+        return Err(bad(cmd, "`path` has coordinates too large to draw"));
+    }
+    if bb.width() <= 1e-9 && bb.height() <= 1e-9 {
+        return Err(empty());
+    }
+    path.apply_affine(figcraft_geom::Affine::translate((-bb.x0, -bb.y0)));
+    let (sx, sy) = vector_scale(width, height, bb.width(), bb.height(), "a path").map_err(|e| bad(cmd, e))?;
+    if sx != 1.0 || sy != 1.0 {
+        path.apply_affine(figcraft_geom::Affine::scale_non_uniform(sx, sy));
+    }
+    let network = VectorNetwork::from_path(&path);
+    if network.segments.is_empty() {
+        return Err(empty());
+    }
+    Ok(PathShape { network, width: bb.width() * sx, height: bb.height() * sy, offset: (bb.x0, bb.y0) })
+}
+
+/// How much a vector's path is scaled to take the size asked for: with both sides, each scales
+/// independently (as resizing a vector does); with one, the other keeps its proportion. A size on
+/// an axis the geometry has none of is an error unless it is 0 (a line's height), and a size of 0
+/// or less on an axis it has is refused rather than flattening it.
+fn vector_scale(width: Option<f64>, height: Option<f64>, bw: f64, bh: f64, what: &str) -> std::result::Result<(f64, f64), String> {
+    let fit = |asked: Option<f64>, have: f64, axis: &str| match asked {
+        None => Ok(1.0),
+        Some(a) if have <= 1e-9 => {
+            if a == 0.0 {
+                Ok(1.0)
+            } else {
+                Err(format!("`{axis}` can't size {what} with no {} extent", if axis == "width" { "horizontal" } else { "vertical" }))
+            }
+        }
+        Some(a) if a > 0.0 && (a / have).is_finite() => Ok(a / have),
+        Some(_) => Err(format!("`{axis}` must be a positive, finite size: 0 or less would flatten {what}")),
+    };
+    Ok(match (width, height) {
+        (Some(_), Some(_)) => (fit(width, bw, "width")?, fit(height, bh, "height")?),
+        (Some(_), None) => {
+            let s = fit(width, bw, "width")?;
+            (s, s)
+        }
+        (None, Some(_)) => {
+            let s = fit(height, bh, "height")?;
+            (s, s)
+        }
+        (None, None) => (1.0, 1.0),
+    })
+}
+
+/// A fixed-size text (auto-resize `none`/`truncate` in `props`) is measured as auto-height
+/// before `props` are applied, so the measured height overwrites the top-level `height`. Put
+/// the top-level `height` back through the normal command path, unless `props` set a height
+/// of their own (which wins).
+fn keep_fixed_text_height(cmd: &str, doc: &mut Document, nid: NodeId, p: &Value) -> Result<()> {
+    if let Some(h) = num(p, "height")
+        && get(p, "props").and_then(Value::as_object).is_none_or(|o| !o.contains_key("height") && !o.contains_key("h"))
+        && doc
+            .node(nid)
+            .is_some_and(|n| matches!(&n.kind, NodeKind::Text(t) if matches!(t.auto_resize, TextAutoResize::None | TextAutoResize::Truncate)))
+    {
+        let mut fixed = serde_json::Map::new();
+        fixed.insert("height".into(), json!(h));
+        // With the proportions locked, `apply` would treat a lone height as a linked resize and
+        // rescale the width; pin the current width so the box keeps it. The width key does not
+        // change a fixed text's mode (`fix_size` leaves None/Truncate alone).
+        if let Some(n) = doc.node(nid)
+            && n.constrain_proportions
+            && n.width.is_finite()
+        {
+            fixed.insert("width".into(), json!(n.width));
+        }
+        // The width pin also re-fixes the horizontal sizing; keep what the props asked for.
+        let sizing_h = doc.node(nid).map(|n| n.child_layout.sizing_h);
+        super::props::apply(cmd, doc, nid, &fixed)?;
+        if let Some(sizing_h) = sizing_h {
+            doc.get_mut(nid)?.child_layout.sizing_h = sizing_h;
+        }
+    }
+    Ok(())
+}
+
+/// `node.create`: the layer, then each of its `children` inside it (each a `node.create` params
+/// object, with children of its own), in one command so one undo step. The result mirrors the
+/// tree: `{id, children: [{id, children: […]}, …]}`, so a batch step names any layer in it with a
+/// `field` path (`children/1/id`). A refused child names its place (`children[1].children[0]: …`)
+/// and nothing is made.
 pub fn create(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "node.create";
+    let mut out = create_layer(s, p)?;
+    let Some(kids) = get(p, "children") else { return Ok(out) };
+    let Value::Array(kids) = kids else { return Err(bad(cmd, "`children` must be a list of node.create params")) };
+    // The path of the child the error came from, in front of the error.
+    let at = |i: usize, e: crate::EngineError| match e {
+        crate::EngineError::BadParams { cmd, msg } => {
+            let msg = if msg.starts_with("children[") { format!("children[{i}].{msg}") } else { format!("children[{i}]: {msg}") };
+            crate::EngineError::BadParams { cmd, msg }
+        }
+        other => other,
+    };
+    let mut made = Vec::with_capacity(kids.len());
+    for (i, kid) in kids.iter().enumerate() {
+        let Value::Object(kid) = kid else { return Err(at(i, bad(cmd, "a child is a node.create params object"))) };
+        if kid.contains_key("parent") {
+            return Err(at(i, bad(cmd, "a child's parent is the layer it is listed under: leave `parent` out")));
+        }
+        let mut kid = kid.clone();
+        kid.insert("parent".into(), out["id"].clone());
+        kid.insert("select".into(), json!(false));
+        let kid = Value::Object(kid);
+        made.push(super::refuse_unknown_params(cmd, &kid).and_then(|()| create(s, &kid)).map_err(|e| at(i, e))?);
+    }
+    out["children"] = Value::Array(made);
+    Ok(out)
+}
+
+fn create_layer(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "node.create";
     let t = string(p, "type").ok_or_else(|| bad(cmd, "`type` is required"))?;
     let (mut kind, base) = kind_for(&t).ok_or_else(|| bad(cmd, format!("unknown type `{t}`")))?;
     let page = s.page()?;
-    let parent = id(p, "parent").unwrap_or(page);
+    let parent = crate::params::opt_id(cmd, p, "parent")?.unwrap_or(page);
     let doc = s.doc()?;
     let pn = doc.get(parent)?;
     if !pn.kind.is_container() {
-        return Err(bad(cmd, format!("{parent} can't contain layers")));
+        let name = pn.name.trim();
+        let what = if name.is_empty() { pn.kind.type_name().to_string() } else { format!("{} \"{}\"", pn.kind.type_name(), name) };
+        return Err(bad(cmd, format!("{parent} ({what}) can't contain layers")));
+    }
+    if pn.markdown.is_some() {
+        return Err(bad(cmd, crate::markdown_doc::NO_LAYERS_IN));
     }
     if base == "Section" && !doc.takes_sections(parent) {
         return Err(bad(cmd, "sections go on the page or in other sections"));
@@ -185,33 +425,48 @@ pub fn create(s: &mut Session, p: &Value) -> Result<Value> {
         "Text" => (num_or(p, "width", 0.0), num_or(p, "height", 0.0)),
         "Frame" | "Component" => (num_or(p, "width", 100.0), num_or(p, "height", 100.0)),
         "Section" => (num_or(p, "width", 400.0), num_or(p, "height", 300.0)),
+        // As tall as its blocks: the layout pass sets the height.
+        "Document" => (num_or(p, "width", figcraft_doc::MD_WIDTH), 2.0 * figcraft_doc::MD_PAD),
         _ => (num_or(p, "width", 100.0), num_or(p, "height", 100.0)),
     };
-    // Vectors: path data or points define the shape and its box.
+    let markdown = match get(p, "markdown") {
+        None | Some(Value::Null) => None,
+        Some(_) if base != "Document" => return Err(bad(cmd, "`markdown` is for a document")),
+        Some(v) => Some(crate::markdown_doc::source_of(cmd, v)?),
+    };
+    // Vectors: path data or points define the shape and its box. `width`/`height`, when asked
+    // for, scale the geometry: both sides independently, one side proportionally.
     let mut offset = (0.0, 0.0);
+    let asked = (num(p, "width"), num(p, "height"));
     if let NodeKind::Vector { network } = &mut kind {
         if let Some(d) = string(p, "path") {
-            let mut path = parse_path_data(&d).ok_or_else(|| bad(cmd, "`path` is not valid SVG path data"))?;
-            use figcraft_geom::Shape;
-            let bb = path.bounding_box();
-            path.apply_affine(figcraft_geom::Affine::translate((-bb.x0, -bb.y0)));
-            *network = VectorNetwork::from_path(&path);
+            let shape = path_network(cmd, &d, asked.0, asked.1)?;
+            *network = (shape.network).into();
             if boolean(p, "closed") == Some(false) {
                 network.regions.clear();
             }
-            w = bb.width();
-            h = bb.height();
-            offset = (bb.x0, bb.y0);
+            (w, h, offset) = (shape.width, shape.height, shape.offset);
         } else if let Some(Value::Array(pts)) = get(p, "points") {
-            let pts: Vec<Point> = pts.iter().filter_map(|v| Some(Point::new(f64_of(v.get(0)?)?, f64_of(v.get(1)?)?))).collect();
+            let pts: Vec<Point> = pts
+                .iter()
+                .map(|v| {
+                    let xy = v.as_array().filter(|a| a.len() == 2)?;
+                    Some(Point::new(f64_of(&xy[0])?, f64_of(&xy[1])?))
+                })
+                .collect::<Option<_>>()
+                .ok_or_else(|| bad(cmd, "`points` entries must be numeric [x, y] pairs"))?;
             if pts.len() < 2 {
                 return Err(bad(cmd, "`points` needs at least two [x, y] pairs"));
             }
             let bb = figcraft_geom::points_bounds(pts.iter().copied()).unwrap_or_default();
-            let local: Vec<Point> = pts.iter().map(|q| Point::new(q.x - bb.x0, q.y - bb.y0)).collect();
-            *network = VectorNetwork::from_points(&local, boolean(p, "closed").unwrap_or(false));
-            w = bb.width();
-            h = bb.height();
+            if bb.width() <= 1e-9 && bb.height() <= 1e-9 {
+                return Err(bad(cmd, "`points` draws nothing: a vector needs a visible line or area"));
+            }
+            let (sx, sy) = vector_scale(asked.0, asked.1, bb.width(), bb.height(), "a point set").map_err(|e| bad(cmd, e))?;
+            let local: Vec<Point> = pts.iter().map(|q| Point::new((q.x - bb.x0) * sx, (q.y - bb.y0) * sy)).collect();
+            *network = VectorNetwork::from_points(&local, boolean(p, "closed").unwrap_or(false)).into();
+            w = bb.width() * sx;
+            h = bb.height() * sy;
             offset = (bb.x0, bb.y0);
         }
     }
@@ -228,7 +483,7 @@ pub fn create(s: &mut Session, p: &Value) -> Result<Value> {
                 return first;
             }
         }
-        if matches!(base, "Frame" | "Section" | "Component" | "Group") {
+        if matches!(base, "Frame" | "Section" | "Component" | "Group" | "Document") {
             s.doc().map(|d| d.next_name(base)).unwrap_or_else(|_| base.to_string())
         } else {
             base.to_string()
@@ -249,21 +504,49 @@ pub fn create(s: &mut Session, p: &Value) -> Result<Value> {
     if base == "Arrow" {
         node.stroke.cap_end = StrokeCap::LineArrow;
     }
+    if base == "Document" {
+        crate::markdown_doc::init(&mut node, markdown.unwrap_or_default());
+    }
     if let NodeKind::Text(_) = node.kind
         && let Some((tw, th)) = figcraft_text::auto_size(&node)
     {
         node.width = tw;
         node.height = th;
     }
-    let index = num(p, "index").map(|i| i.max(0.0) as usize);
+    let index = crate::params::opt_index(cmd, p, "index")?;
     doc.insert(node, parent, index)?;
     if let Some(Value::Object(props)) = get(p, "props") {
         super::props::apply(cmd, doc, nid, props)?;
+        // An auto layout frame hugs the axes the caller left unset — the incumbent's default, and
+        // the difference between a card and a 100pt-tall box that silently clips its rows.
+        // Explicit width/height and explicit sizing keep their fixed/fill behaviour.
+        if doc.node(nid).is_some_and(|n| n.layout.is_some()) {
+            let asked = |axis: &str, keys: &[&str]| {
+                let long = if axis == "h" { "width" } else { "height" };
+                let short = if axis == "h" { "w" } else { "h" };
+                num(p, long).is_some() || props.contains_key(long) || props.contains_key(short) || keys.iter().any(|k| props.contains_key(*k))
+            };
+            if let Some(n) = doc.node_mut(nid) {
+                if !asked("h", &["sizingH", "layoutSizingHorizontal"]) {
+                    n.child_layout.sizing_h = Sizing::Hug;
+                }
+                if !asked("v", &["sizingV", "layoutSizingVertical"]) {
+                    n.child_layout.sizing_v = Sizing::Hug;
+                }
+            }
+        }
     }
+    keep_fixed_text_height(cmd, doc, nid, p)?;
+    // A family that isn't installed, or a `fontStyle` it lacks, draws in another face, the same as
+    // `node.set` says.
+    let warnings = match get(p, "props") {
+        Some(Value::Object(props)) if doc.node(nid).is_some_and(|n| n.kind.text().is_some()) => super::edit::font_warnings(doc, &[nid], props),
+        _ => Vec::new(),
+    };
     if boolean(p, "select").unwrap_or(true) {
         ds.selection = vec![nid];
     }
-    Ok(json!({"id": nid}))
+    if warnings.is_empty() { Ok(json!({"id": nid})) } else { Ok(json!({"id": nid, "warnings": warnings})) }
 }
 
 fn frame_create(s: &mut Session, p: &Value) -> Result<Value> {
@@ -311,49 +594,142 @@ fn free_spot(s: &Session, w: f64, h: f64) -> Result<(f64, f64)> {
     })
 }
 
+/// An image file to place: no larger than a document takes an image from outside (#1114).
 #[cfg(not(target_arch = "wasm32"))]
-fn read_path(path: &str) -> Result<Vec<u8>> {
-    std::fs::read(path).map_err(|e| EngineError::Other(format!("{path}: {e}")))
+pub(super) fn read_path(path: &str) -> Result<Vec<u8>> {
+    crate::file_access::read_capped(path, figcraft_doc::ImageData::MAX_BYTES)
 }
 
 #[cfg(target_arch = "wasm32")]
-fn read_path(path: &str) -> Result<Vec<u8>> {
-    Err(EngineError::Other(format!("{path}: files can't be read in the browser")))
+pub(super) fn read_path(path: &str) -> Result<Vec<u8>> {
+    Err(crate::EngineError::Other(format!("{path}: files can't be read in the browser")))
+}
+
+/// Register image `bytes` with `doc`, as [`figcraft_format::add_image`] does, once they prove to
+/// decode: their header alone can look fine on a damaged file, which would then show as an empty
+/// box with nothing said (#1474). The decode is the renderer's own, cached, so drawing the image
+/// next doesn't repeat it. Videos (a WebM's refusal included) and camera raw files go the same
+/// way. Returns the hash and pixel size, or why the file can't be used.
+pub fn add_readable_image(doc: &mut Document, bytes: Vec<u8>) -> std::result::Result<(String, u32, u32), String> {
+    let known = doc.images.contains_key(&figcraft_format::image_hash(&bytes));
+    let (hash, w, h) = figcraft_format::add_image(doc, bytes).map_err(|e| e.to_string())?;
+    let pixels = figcraft_render::images::get(&hash, doc.images.get(&hash), &ImageFilters::default(), doc.color_profile);
+    if pixels.is_none() {
+        if !known {
+            doc.images.remove(&hash);
+        }
+        return Err("this image can't be read: the file is damaged or too large".into());
+    }
+    Ok((hash, w, h))
+}
+
+/// The image `cmd` was given: `data` (base64) or a `path`, whose size is capped.
+pub(crate) fn image_bytes(cmd: &str, p: &Value) -> Result<Vec<u8>> {
+    if let Some(b64) = string(p, "data") {
+        use base64::Engine as _;
+        let b64 = b64.split_once(',').map(|(_, d)| d.to_string()).unwrap_or(b64);
+        base64::engine::general_purpose::STANDARD.decode(b64.trim()).map_err(|e| bad(cmd, format!("`data`: {e}")))
+    } else if let Some(path) = string(p, "path") {
+        read_path(&path)
+    } else {
+        Err(bad(cmd, "pass `data` (base64) or `path`"))
+    }
+}
+
+/// Layers that can show an image inside their own outline.
+pub fn accepts_image_fill(kind: &NodeKind) -> bool {
+    kind.is_shape() || kind.is_frame_like() || matches!(kind, NodeKind::Text(_) | NodeKind::BooleanOp { .. })
+}
+
+/// Add an image fill on top of the layer's fills: the others keep their place and variable
+/// bindings; a linked fill style no longer describes the list, so the link goes.
+fn add_image_fill(node: &mut Node, image: String, mode: ImageScaleMode) {
+    node.fills.push(Paint::image(image, mode));
+    node.styles.fill = None;
+}
+
+/// The box a drag from `from` to `to` places an image of proportions `aspect` (width over height)
+/// in: from the press towards where it ended, as large as the drag reaches across or down,
+/// whichever is further. A preview of the drag draws the same box. Without proportions (`aspect`
+/// not a positive number), the dragged area itself.
+pub fn drag_box(from: Point, to: Point, aspect: f64) -> figcraft_geom::Rect {
+    if !(aspect.is_finite() && aspect > 0.0) {
+        return figcraft_geom::Rect::from_points(from, to);
+    }
+    let (dx, dy) = (to.x - from.x, to.y - from.y);
+    let width = dx.abs().max(dy.abs() * aspect);
+    figcraft_geom::Rect::from_points(from, Point::new(from.x + width.copysign(dx), from.y + (width / aspect).copysign(dy)))
+}
+
+/// `drag` ([x, y], where a drag from `x`, `y` ended), refused with `width` or `height`.
+fn drag_end(cmd: &str, p: &Value) -> Result<Option<Point>> {
+    let Some(drag) = p.get("drag") else { return Ok(None) };
+    let xy = drag.as_array().map(|a| a.iter().map(Value::as_f64).collect::<Vec<_>>()).unwrap_or_default();
+    match xy[..] {
+        _ if p.get("width").is_some() || p.get("height").is_some() => Err(bad(cmd, "pass `drag`, or `width` and `height`, not both")),
+        [Some(x), Some(y)] if x.is_finite() && y.is_finite() => Ok(Some(Point::new(x, y))),
+        _ => Err(bad(cmd, "`drag` is [x, y]")),
+    }
+}
+
+/// Image `bytes` as placing one takes them: prepared as the document keeps them (a camera raw file
+/// developed), with their pixel size, which give a placed layer its proportions. A preview of an
+/// image still to place shows these.
+pub fn image_to_place(bytes: Vec<u8>) -> std::result::Result<figcraft_doc::ImageData, String> {
+    let (bytes, w, h) = figcraft_format::prepare_image(bytes).map_err(|e| e.to_string())?;
+    Ok(figcraft_doc::ImageData::new(std::sync::Arc::new(bytes), w, h))
 }
 
 /// Place an image as a rectangle with an image fill (Figma's image layer).
 pub fn place_image(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "image.place";
-    let bytes = if let Some(b64) = string(p, "data") {
-        use base64::Engine as _;
-        let b64 = b64.split_once(',').map(|(_, d)| d.to_string()).unwrap_or(b64);
-        base64::engine::general_purpose::STANDARD.decode(b64.trim()).map_err(|e| bad(cmd, format!("`data`: {e}")))?
-    } else if let Some(path) = string(p, "path") {
-        read_path(&path)?
-    } else {
-        return Err(bad(cmd, "pass `data` (base64) or `path`"));
-    };
+    let target = opt_id(cmd, p, "target")?;
+    if let Some(id) = target {
+        let node = s.doc()?.node(id).ok_or(crate::EngineError::NoNode(id))?;
+        if !accepts_image_fill(&node.kind) {
+            return Err(bad(cmd, "`target` must be a layer that can have a fill"));
+        }
+    }
+    let drag = drag_end(cmd, p)?;
+    let bytes = image_bytes(cmd, p)?;
     let mode = match string(p, "mode").unwrap_or_default().to_ascii_lowercase().as_str() {
         "fit" => ImageScaleMode::Fit,
         "crop" => ImageScaleMode::Crop,
         "tile" => ImageScaleMode::Tile,
         _ => ImageScaleMode::Fill,
     };
+    if let Some(id) = target {
+        let doc = s.doc_mut()?;
+        let (hash, _, _) = add_readable_image(doc, bytes).map_err(crate::EngineError::Other)?;
+        let profile = figcraft_render::images::profile_name(&hash, doc.images.get(&hash));
+        let node = doc.get_mut(id)?;
+        add_image_fill(node, hash.clone(), mode);
+        return Ok(json!({"id": id, "image": hash, "width": node.width, "height": node.height, "imageProfile": profile}));
+    }
     let page = s.page()?;
-    let parent = id(p, "parent").unwrap_or(page);
+    let parent = crate::params::opt_id(cmd, p, "parent")?.unwrap_or(page);
     let ds = s.ds_mut()?;
     let doc = ds.doc_mut();
-    let (hash, iw, ih) = figcraft_format::add_image(doc, bytes).map_err(|e| bad(cmd, e.to_string()))?;
+    let density = figcraft_format::pixel_density(&bytes);
+    let (hash, iw, ih) = add_readable_image(doc, bytes).map_err(crate::EngineError::Other)?;
     let profile = figcraft_render::images::profile_name(&hash, doc.images.get(&hash));
-    let (iw, ih) = (f64::from(iw), f64::from(ih));
-    // Fit large images into 1000 px like Figma does when placing.
-    let k = (1000.0 / iw.max(ih)).min(1.0);
-    let w = num(p, "width").unwrap_or(iw * k);
-    let h = num(p, "height").unwrap_or(if num(p, "width").is_some() { w * ih / iw.max(1.0) } else { ih * k });
+    let (placed_w, placed_h) = figcraft_format::placed_size(iw, ih, density, PLACED_IMAGE_MAX_SIDE);
+    let mut at = Point::new(num_or(p, "x", 0.0), num_or(p, "y", 0.0));
+    let (w, h) = match drag {
+        Some(to) => {
+            let b = drag_box(at, to, placed_w / placed_h.max(f64::MIN_POSITIVE));
+            at = Point::new(b.x0, b.y0);
+            (b.width().max(1.0), b.height().max(1.0))
+        }
+        None => {
+            let w = num(p, "width").unwrap_or(placed_w);
+            (w, num(p, "height").unwrap_or(if num(p, "width").is_some() { w * f64::from(ih) / f64::from(iw).max(1.0) } else { placed_h }))
+        }
+    };
     let nid = doc.alloc_id();
     let name = string(p, "name").unwrap_or_else(|| "Image".into());
     let mut node = Node::new(nid, NodeKind::Rectangle, name, w, h);
-    node.transform = figcraft_geom::Affine::translate((num_or(p, "x", 0.0), num_or(p, "y", 0.0)));
+    node.transform = figcraft_geom::Affine::translate((at.x, at.y));
     node.fills = vec![Paint::image(hash.clone(), mode)];
     doc.insert(node, parent, None)?;
     ds.selection = vec![nid];
