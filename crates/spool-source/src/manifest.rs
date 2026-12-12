@@ -41,6 +41,8 @@ pub enum ManifestError {
         "unsupported lamine.yaml version {found}; this build understands 1 and {MANIFEST_VERSION}"
     )]
     Version { found: u32 },
+    #[error("node id {0} is reserved for the page")]
+    ReservedId(u64),
     #[error("node id {0} appears more than once")]
     DuplicateId(u64),
     #[error("node id {id} has no source key")]
@@ -110,7 +112,8 @@ impl SourceBinding {
 #[serde(deny_unknown_fields)]
 pub struct NodeRecord {
     // --- identity and hierarchy (Owner B) ---
-    /// The engine's identity. Opaque; never derived from anything.
+    /// The engine's identity. Opaque; never derived from anything. `0` is the
+    /// page's identity and is reserved.
     pub id: u64,
     /// The authored identity, matching `data-spool-id` in markup.
     pub key: String,
@@ -644,6 +647,10 @@ impl Manifest {
         let mut seen_keys: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
 
         for node in &self.nodes {
+            // The compiled document's page owns id 0, so a managed node cannot.
+            if node.id == 0 {
+                return Err(ManifestError::ReservedId(node.id));
+            }
             if !seen_ids.insert(node.id) {
                 return Err(ManifestError::DuplicateId(node.id));
             }
@@ -765,6 +772,14 @@ mod tests {
         let mut m = page_with_child();
         m.nodes.push(record(2, "other", Some(1), vec![]));
         assert_eq!(m.validate(), Err(ManifestError::DuplicateId(2)));
+    }
+
+    #[test]
+    fn rejects_the_page_id() {
+        // `0` is the compiled page's identity, so no managed node can carry it.
+        let mut m = page_with_child();
+        m.nodes.push(record(0, "page", None, vec![]));
+        assert_eq!(m.validate(), Err(ManifestError::ReservedId(0)));
     }
 
     #[test]
