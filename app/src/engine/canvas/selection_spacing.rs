@@ -688,4 +688,97 @@ mod tests {
         assert_eq!(fmt_num(1.234), "1.23");
         assert_eq!(fmt_num(f64::NAN), "", "not finite, no text at all");
     }
+
+    // --- the drawing --------------------------------------------------------
+
+    /// A handle at `(100, 80)`, on the axis `vertical` says, at `scale`.
+    fn drawn(vertical: bool, scale: f32) -> SpacingHandle {
+        SpacingHandle {
+            value: 50.0,
+            center: point(100.0, 80.0),
+            hit: Bounds::centered_at(point(px(100.0), px(80.0)), size(px(24.0), px(10.0))),
+            scale,
+            vertical,
+        }
+    }
+
+    /// A viewport for the layer tests: the window's top-left.
+    fn window() -> Viewport {
+        Viewport {
+            origin: point(0.0, 0.0),
+            size: (800.0, 600.0),
+        }
+    }
+
+    #[test]
+    fn a_grip_is_a_small_pill_inside_its_press_target() {
+        let row = drawn(true, 1.0);
+        let pill = grip(&row);
+        assert!(
+            pill.size.width < row.hit.size.width && pill.size.height < row.hit.size.height,
+            "the pill is smaller than the target it is pressed through: {pill:?}"
+        );
+        assert!(
+            pill.size.width > pill.size.height,
+            "a row gap's pill lies wide in the band between the rows"
+        );
+        let column = grip(&drawn(false, 1.0));
+        assert!(
+            column.size.height > column.size.width,
+            "a column gap's pill stands tall between the columns"
+        );
+        let half = grip(&drawn(true, 0.5));
+        assert_eq!(
+            f32::from(half.size.width),
+            f32::from(pill.size.width) / 2.0,
+            "the pill shrinks with the handle"
+        );
+        assert_eq!(
+            f32::from(half.size.height),
+            f32::from(pill.size.height) / 2.0
+        );
+    }
+
+    #[test]
+    fn the_value_reads_out_from_the_pill_along_its_axis() {
+        let row = drawn(true, 1.0);
+        let at = label(&row);
+        assert!(
+            at.x > row.center.x && at.y == row.center.y,
+            "right of a row gap's pill: {at:?}"
+        );
+        let column = drawn(false, 1.0);
+        let at = label(&column);
+        assert!(
+            at.y < column.center.y && at.x == column.center.x,
+            "above a column gap's pill: {at:?}"
+        );
+        let small = label(&drawn(true, 0.5));
+        assert_eq!(
+            small.x - row.center.x,
+            (label(&row).x - row.center.x) / 2.0,
+            "the value moves in with the grip"
+        );
+    }
+
+    #[test]
+    fn no_grips_when_spacing_is_unavailable() {
+        let (doc, [a, b]) = two_columns(50.0, 50.0, 50.0);
+        let mut session = Session::with_document(doc);
+        session.set_selection(vec![a, b]);
+        assert_eq!(
+            on_screen(&session, true, window()).len(),
+            1,
+            "one gap, one grip"
+        );
+        assert!(
+            on_screen(&session, false, window()).is_empty(),
+            "not the Design tab"
+        );
+        session.tool.tool = ToolId::Hand;
+        assert!(
+            on_screen(&session, true, window()).is_empty(),
+            "not the Move tool"
+        );
+    }
 }
