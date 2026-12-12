@@ -130,7 +130,8 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 | unit | reference | state |
 |---|---|---|
 | home | `home.rs` | ⬜ |
-| projects / recents / online / server files | `home/*` | ⬜ (online/server need the deferred server) |
+| recents | `home/home_recents.rs` | ✅ `a3dbfea`/`5332491`/`9f8bae3`, 7 tests; not mounted in the shell |
+| projects / online / server files | `home/*` | ⬜ (online/server need the deferred server) |
 
 ## F. Dialogs
 
@@ -210,7 +211,7 @@ same row can run in parallel; rows are ordered by dependency.
 | panels: selection colors | `app/src/engine/panel_selection_colors.rs` | `panels/selection_colors.rs` (done `136fae3`) |
 | typography: glyphs | `app/src/engine/typography_glyphs.rs` | `panels/typography/glyphs.rs` (done `638fe08`) |
 | widgets: field wheel | `app/src/engine/widget_field_wheel.rs` | `widgets/field_wheel.rs` |
-| home: recents | `app/src/engine/home_recents.rs` | `home/home_recents.rs` |
+| home: recents | `app/src/engine/home_recents.rs` | `home/home_recents.rs` (done `9f8bae3`) |
 | dialogs: find | `app/src/engine/dialog_find.rs` | `dialogs/find.rs` |
 | present: device + layout | `app/src/engine/present_layout.rs` | `present/device.rs`, `present/layout.rs` |
 
