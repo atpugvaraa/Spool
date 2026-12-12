@@ -33,16 +33,22 @@
 //! are [`super::panel_typography`]'s, so a field and a panel row can never
 //! disagree about what `150%` means.
 
-use figcraft_doc::{LetterSpacing, LineHeight};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use figcraft_doc::{LetterSpacing, LineHeight, TextAlignH, TextAutoResize, TextDecoration};
+use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Div, IntoElement, SharedString};
 use serde_json::Value as JsonValue;
 
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
+use crate::theme;
 
 use super::panel_typography::{
     parse_decoration_length, parse_letter_spacing, parse_line_height, typography_command,
     SpacingUnit, TypographyAction, TypographyDraft, TypographyEdit, TypographyField,
-    TypographyModel, TypographyPanelState, TypographyTarget, AUTO, MIXED, NOT_SET,
+    TypographyHost, TypographyModel, TypographyPanelState, TypographyTarget, AUTO, MIXED, NOT_SET,
+    NO_INDENT,
 };
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -546,4 +552,253 @@ fn letter_spacing_fold(value: Fold<LetterSpacing>) -> (FieldReading, Option<Fiel
         Fold::Mixed => (FieldReading::Mixed, None),
         Fold::Unset => (FieldReading::Unset, None),
     }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// The drawing
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// The numeric field rows of the Typography section.
+///
+/// The rows the reference draws in its font and paragraph blocks, in its
+/// order: the size, the line height with the letter spacing, the paragraph
+/// spacing with the indent, the list spacing with the line limit, the
+/// decoration's thickness and offset, and where text starts along a path. A
+/// row whose property does not apply to the selection is not drawn, exactly as
+/// the reference hides it.
+pub fn fields<T: TypographyHost>(
+    model: &TypographyModel,
+    state: &Rc<RefCell<TypographyPanelState>>,
+    cx: &mut Context<T>,
+) -> Div {
+    let mut column = div().flex().flex_col().gap_2();
+    column = column.child(property_row(&[(FieldId::FontSize, None)], model, state, cx));
+    column = column.child(property_row(
+        &[(FieldId::LineHeight, None), (FieldId::LetterSpacing, None)],
+        model,
+        state,
+        cx,
+    ));
+    column = column.child(property_row(
+        &[
+            (FieldId::ParagraphSpacing, None),
+            (FieldId::ParagraphIndent, indent_reason(model)),
+        ],
+        model,
+        state,
+        cx,
+    ));
+    let mut list = vec![(FieldId::ListSpacing, None)];
+    if truncating(model) {
+        list.push((FieldId::MaxLines, None));
+    }
+    column = column.child(property_row(&list, model, state, cx));
+    if let Some(decoration) = decoration_fields(model) {
+        column = column.child(property_row(&decoration, model, state, cx));
+    }
+    if model.on_path.value() == Some(true) {
+        column = column.child(property_row(
+            &[(FieldId::PathStart, None)],
+            model,
+            state,
+            cx,
+        ));
+    }
+    column
+}
+
+/// Why a paragraph indent cannot be set on this text, if it cannot.
+///
+/// The indent hangs off the aligned edge, so a centred or justified line has
+/// no edge to hang it from; the field stays visible but off, as it does in the
+/// reference.
+fn indent_reason(model: &TypographyModel) -> Option<&'static str> {
+    match model.text_align.value() {
+        Some(TextAlignH::Center | TextAlignH::Justified) => Some(NO_INDENT),
+        _ => None,
+    }
+}
+
+/// Whether the text is cut to a line limit, so the limit field applies.
+fn truncating(model: &TypographyModel) -> bool {
+    matches!(
+        model.text_auto_resize.value(),
+        Some(TextAutoResize::Truncate)
+    )
+}
+
+/// The decoration fields that apply to the shown decoration.
+fn decoration_fields(model: &TypographyModel) -> Option<Vec<(FieldId, Option<&'static str>)>> {
+    match model.decoration.value()? {
+        TextDecoration::Underline => Some(vec![
+            (FieldId::DecorationThickness, None),
+            (FieldId::DecorationOffset, None),
+        ]),
+        TextDecoration::Strikethrough => Some(vec![(FieldId::DecorationThickness, None)]),
+        TextDecoration::None => None,
+    }
+}
+
+/// One row of field columns.
+fn property_row<T: TypographyHost>(
+    fields: &[(FieldId, Option<&'static str>)],
+    model: &TypographyModel,
+    state: &Rc<RefCell<TypographyPanelState>>,
+    cx: &mut Context<T>,
+) -> Div {
+    let mut row = div().flex().flex_row().gap_2().items_start();
+    for (id, reason) in fields {
+        row = row.child(field_column(*id, *reason, model, state, cx));
+    }
+    row
+}
+
+/// One field: its label, the field itself, and why it is off if it is.
+fn field_column<T: TypographyHost>(
+    id: FieldId,
+    reason: Option<&'static str>,
+    model: &TypographyModel,
+    state: &Rc<RefCell<TypographyPanelState>>,
+    cx: &mut Context<T>,
+) -> Div {
+    let field = Field::read(id, model);
+    let mut column = div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .flex_1()
+        .child(field_label(&field))
+        .child(field_box(&field, reason, model, state, cx));
+    if let Some(reason) = reason {
+        column = column.child(
+            div()
+                .text_size(px(10.0))
+                .text_color(rgb(theme::TEXT_MUTED))
+                .child(SharedString::from(reason)),
+        );
+    }
+    column
+}
+
+/// The field's label, in the panel's small secondary text.
+fn field_label(field: &Field) -> Div {
+    div()
+        .text_size(px(10.0))
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .child(SharedString::from(field.spec.label))
+}
+
+/// The field's box: the value, its suffix, and the step buttons.
+///
+/// Clicking the value opens the panel's draft with the text selected; a field
+/// with a reason is shown muted and opens nothing.
+fn field_box<T: TypographyHost>(
+    field: &Field,
+    reason: Option<&'static str>,
+    model: &TypographyModel,
+    state: &Rc<RefCell<TypographyPanelState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let draft_text = {
+        let state = state.borrow();
+        state
+            .draft
+            .as_ref()
+            .filter(|draft| FieldId::of_draft(&draft.field) == field.id)
+            .map(|draft| draft.text.clone())
+    };
+    let active = draft_text.is_some();
+    let shown = draft_text.unwrap_or_else(|| field.text());
+    let enabled = reason.is_none();
+
+    let field_box = div()
+        .id(field.id.key())
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_1()
+        .h(px(24.0))
+        .px(px(6.0))
+        .rounded_md()
+        .border_1()
+        .border_color(rgb(if active { theme::ACCENT } else { theme::BORDER }))
+        .bg(rgb(if active {
+            theme::ACCENT_WASH
+        } else {
+            theme::SURFACE
+        }))
+        .text_size(px(11.0))
+        .text_color(rgb(if enabled {
+            theme::TEXT
+        } else {
+            theme::TEXT_MUTED
+        }))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .flex_1()
+                .child(SharedString::from(shown))
+                .child(
+                    div()
+                        .text_color(rgb(theme::TEXT_MUTED))
+                        .child(SharedString::from(field.suffix())),
+                ),
+        )
+        .child(stepper(field, -1, "−", model, cx))
+        .child(stepper(field, 1, "+", model, cx));
+
+    if !enabled {
+        return field_box.into_any_element();
+    }
+    let field = field.clone();
+    let target = model.target();
+    let state = state.clone();
+    field_box
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .on_click(cx.listener(move |_this, _event, _window, cx| {
+            if let Some(draft) = field.draft(&target) {
+                state.borrow_mut().draft = Some(draft);
+                cx.notify();
+            }
+        }))
+        .into_any_element()
+}
+
+/// One step button: the field's value moved by one step, clamped.
+fn stepper<T: TypographyHost>(
+    field: &Field,
+    delta: i32,
+    glyph: &'static str,
+    model: &TypographyModel,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let field = field.clone();
+    let target = model.target();
+    let id = SharedString::from(format!("ty-step-{}-{delta}", field.id.key()));
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(14.0))
+        .h(px(14.0))
+        .rounded_md()
+        .text_color(rgb(theme::TEXT_MUTED))
+        .cursor_pointer()
+        .hover(|style| {
+            style
+                .bg(rgb(theme::SURFACE_HOVER))
+                .text_color(rgb(theme::TEXT))
+        })
+        .child(glyph)
+        .on_click(cx.listener(move |this, _event, _window, cx| {
+            if let Some(action) = field.stepped(delta, &target) {
+                this.run_typography_action(action, cx);
+            }
+        }))
 }
