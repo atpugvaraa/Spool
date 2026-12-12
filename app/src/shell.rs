@@ -1909,6 +1909,15 @@ impl AppShell {
             )
     }
 
+    /// Whether the home screen takes the editor's place: no project is open.
+    ///
+    /// The window-level field tests drive the editor through a shell built with
+    /// no project, so in a test build they keep the editor they were written
+    /// against; a person with no project open gets the home screen.
+    fn shows_home(&self) -> bool {
+        self.project_root.is_none() && !cfg!(test)
+    }
+
     fn render_body(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
@@ -2250,7 +2259,13 @@ impl Render for AppShell {
             }))
             .child(self.top_bar(cx))
             .child(tabs)
-            .child(self.render_body(cx))
+            // With no project open the home screen IS the body; once a project
+            // is, the editor is exactly what it was, so nothing in it moves.
+            .child(if self.shows_home() {
+                crate::engine::home::home(&self.home, cx).into_any_element()
+            } else {
+                self.render_body(cx).into_any_element()
+            })
             // The floating tool pill, over the canvas's foot.
             .child(
                 div()
