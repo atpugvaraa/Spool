@@ -3340,3 +3340,175 @@ mod inspector_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod sound_tests {
+    use super::{Keyframe, Playback, SoundEvent, SoundMarker, SoundMarkerKind, SoundTrack, Track};
+
+    /// A sound's end is exclusive, so two sounds meeting at a time sound once there, from the
+    /// one that starts.
+    #[test]
+    fn a_boundary_between_sounds_belongs_to_the_one_that_starts_there() {
+        let sounds = SoundTrack::from_events([
+            SoundEvent::new("first", 100, 200),
+            SoundEvent::new("second", 300, 200),
+        ]);
+        assert!(sounds.events()[0].is_active_at(299.999));
+        assert!(
+            !sounds.events()[0].is_active_at(300.0),
+            "its end is exclusive"
+        );
+        assert!(sounds.events()[1].is_active_at(300.0));
+        let at_boundary: Vec<&str> = sounds
+            .active_at(300.0)
+            .map(|(event, _)| event.source.as_str())
+            .collect();
+        assert_eq!(at_boundary, ["second"]);
+    }
+
+    /// The reference's `a_track_sounds_only_over_its_span_at_its_volume`: a trimmed, quiet
+    /// event is heard only across its span, at its volume, mapped into its file.
+    #[test]
+    fn a_sound_sounds_only_over_its_span_at_its_volume() {
+        let mut event = SoundEvent::new("a", 10, 50);
+        event.trim_out_ms = 20;
+        event.set_volume(0.5);
+        assert_eq!(event.span_ms(), (10, 30));
+        assert_eq!(event.source_ms(9.0), None, "quiet before its start");
+        assert_eq!(event.source_ms(10.0), Some(0.0));
+        assert_eq!(event.source_ms(29.0), Some(19.0));
+        assert_eq!(event.source_ms(30.0), None, "quiet after its trimmed end");
+        assert_eq!(event.gain_at(19.0), 0.5, "at half volume over its span");
+        assert_eq!(event.gain_at(9.0), 0.0);
+    }
+
+    /// A muted sound keeps its place, its level and its markers, and adds nothing to the level.
+    #[test]
+    fn a_muted_sound_is_silent_but_keeps_its_markers() {
+        let mut sounds = SoundTrack::from_events([SoundEvent::new("a", 0, 100)]);
+        sounds.set_volume(0, 0.8);
+        assert_eq!(sounds.level_at(50.0), 0.8);
+        sounds.set_enabled(0, false);
+        assert_eq!(sounds.level_at(50.0), 0.0);
+        assert_eq!(
+            sounds.markers(),
+            [
+                SoundMarker {
+                    time_ms: 0,
+                    kind: SoundMarkerKind::Start,
+                },
+                SoundMarker {
+                    time_ms: 100,
+                    kind: SoundMarkerKind::End,
+                },
+            ]
+        );
+        assert_eq!(sounds.events()[0].volume, 0.8, "the level is kept");
+    }
+
+    /// Overlapping sounds add up, kept within full scale (the reference's
+    /// `tracks_add_up_without_clipping_past_full_scale`).
+    #[test]
+    fn overlapping_sounds_add_up_without_clipping_past_full_scale() {
+        let sounds = SoundTrack::from_events([
+            SoundEvent::new("a", 0, 100).with_volume(0.7),
+            SoundEvent::new("b", 0, 100).with_volume(0.7),
+        ]);
+        assert_eq!(sounds.level_at(50.0), 1.0);
+        assert_eq!(sounds.level_at(150.0), 0.0);
+    }
+
+    /// A level stays within full scale whatever it is set to.
+    #[test]
+    fn a_level_is_kept_within_full_scale() {
+        let mut event = SoundEvent::new("a", 0, 10);
+        event.set_volume(2.5);
+        assert_eq!(event.volume, 1.0);
+        event.set_volume(-1.0);
+        assert_eq!(event.volume, 0.0);
+        event.set_volume(f32::NAN);
+        assert_eq!(event.volume, 0.0);
+    }
+
+    /// Sounds scheduled over a track's segments meet at its keyframes: each covers exactly its
+    /// segment, and one sounds at a boundary, not two.
+    #[test]
+    fn sounds_over_a_tracks_segments_meet_at_its_boundaries() {
+        let track = Track::from_keys([
+            Keyframe::new(100, 0.0),
+            Keyframe::new(300, 0.0),
+            Keyframe::new(600, 0.0),
+        ]);
+        let sounds =
+            SoundTrack::from_events(track.segments().map(|s| SoundEvent::over_segment(&s, "a")));
+        assert_eq!(
+            sounds
+                .events()
+                .iter()
+                .map(SoundEvent::span_ms)
+                .collect::<Vec<_>>(),
+            [(100, 300), (300, 600)]
+        );
+        assert_eq!(sounds.active_at(100.0).count(), 1);
+        assert_eq!(sounds.active_at(299.0).count(), 1);
+        assert_eq!(sounds.active_at(300.0).count(), 1, "the second one");
+        assert_eq!(sounds.active_at(600.0).count(), 0, "past the last segment");
+    }
+
+    /// The playhead picks the sounds under it as it moves, and the end of a sound is exclusive.
+    #[test]
+    fn the_playhead_picks_the_sounds_under_it() {
+        let sounds = SoundTrack::from_events([SoundEvent::new("a", 100, 100)]);
+        let mut playback = Playback::new(300);
+        playback.seek(99.0);
+        assert_eq!(sounds.active_at_playhead(&playback).count(), 0);
+        playback.seek(100.0);
+        assert_eq!(
+            sounds
+                .active_at_playhead(&playback)
+                .map(|(_, at)| at)
+                .collect::<Vec<_>>(),
+            [0.0]
+        );
+        playback.play();
+        playback.advance(100.0);
+        assert_eq!(playback.time_ms(), 200.0);
+        assert_eq!(
+            sounds.active_at_playhead(&playback).count(),
+            0,
+            "its end is exclusive"
+        );
+    }
+
+    /// Markers mark every sound's start and end once, in timeline order, a start before an end
+    /// at the same time.
+    #[test]
+    fn markers_from_a_track_mark_every_sound_boundary() {
+        let sounds = SoundTrack::from_events([
+            SoundEvent::new("a", 100, 200),
+            SoundEvent::new("b", 300, 100),
+            SoundEvent::new("c", 300, 100),
+        ]);
+        assert_eq!(
+            sounds.markers(),
+            [
+                SoundMarker {
+                    time_ms: 100,
+                    kind: SoundMarkerKind::Start,
+                },
+                SoundMarker {
+                    time_ms: 300,
+                    kind: SoundMarkerKind::Start,
+                },
+                SoundMarker {
+                    time_ms: 300,
+                    kind: SoundMarkerKind::End,
+                },
+                SoundMarker {
+                    time_ms: 400,
+                    kind: SoundMarkerKind::End,
+                },
+            ]
+        );
+    }
+}
