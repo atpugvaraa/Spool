@@ -2200,7 +2200,19 @@ fn render_html(
     for removal in outermost_only(removes.into_iter().flatten()) {
         // Taking an element out also takes the line it was on. Leaving the
         // indentation behind would leave a line of spaces where the element was.
-        let start = line_start_with_indent(original, removal.range.start);
+        //
+        // Only when the element starts its line, though: markup is not always
+        // one element per line, and cutting back to the line start when a
+        // parent or a sibling precedes it on the same line deletes them too.
+        let line_start = line_start_with_indent(original, removal.range.start);
+        let start = if original[line_start..removal.range.start]
+            .trim()
+            .is_empty()
+        {
+            line_start
+        } else {
+            removal.range.start
+        };
         replacements.push((start..removal.range.end, String::new()));
     }
     apply_replacements(original, replacements)
@@ -2507,6 +2519,25 @@ mod tests {
     // partial-write test refuses a write without touching any editor code.
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn removing_an_element_from_single_line_markup_keeps_its_parent_and_siblings() {
+        // Markup is not always one element per line. Extending a removal to the
+        // start of the line unconditionally cut away the parent's opening tag
+        // and the sibling before it, leaving `></div></body>`.
+        let original = r#"<body><div data-spool-id="a"></div><div data-spool-id="b"></div></body>"#;
+        let removal = r#"<div data-spool-id="b"></div>"#;
+        let start = original.find(removal).expect("b is there");
+        let removals = vec![PlannedRemoval {
+            range: start..start + removal.len(),
+            node: NodeId::new("2").expect("a valid id"),
+        }];
+        let out = render_html(original, &BTreeMap::new(), None, Some(&removals));
+        assert_eq!(
+            out, r#"<body><div data-spool-id="a"></div></body>"#,
+            "the parent and the sibling survive"
+        );
+    }
 
     /// Copy a fixture so a save never touches the committed files.
     fn scratch(fixture: &str) -> PathBuf {
