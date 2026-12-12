@@ -19,13 +19,13 @@
 
 use std::collections::HashMap;
 
+use figcraft_engine::keymap::{display, Platform};
 use figcraft_engine::ToolId;
-use figcraft_engine::keymap::{Platform, display};
 use gpui::{
-    ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Svg, Window, div, px, rgb, svg,
+    div, px, rgb, svg, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Render,
+    SharedString, StatefulInteractiveElement, Styled, Svg, Window,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::theme;
 
@@ -1057,5 +1057,286 @@ impl Render for Toolbar {
         pill = pill.child(self.actions_button(actions_open, cx));
         pill = pill.child(self.mode_switcher(mode, cx));
         pill
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keys(groups: &[Group]) -> Vec<&'static str> {
+        groups.iter().map(|g| g.key).collect()
+    }
+
+    #[test]
+    fn group_order_is_figcrafts() {
+        assert_eq!(
+            keys(GROUPS),
+            ["move", "frame", "shape", "pen", "text", "comment"]
+        );
+        // Developer Mode is the design file's toolbar plus Annotation at the end.
+        assert_eq!(
+            keys(DEV_GROUPS),
+            [
+                "move",
+                "frame",
+                "shape",
+                "pen",
+                "text",
+                "comment",
+                "annotation"
+            ]
+        );
+        // Draw mode puts Pen and Pencil standing right after Move.
+        assert_eq!(
+            keys(DRAW_GROUPS),
+            [
+                "move",
+                "draw_pen",
+                "draw_pencil",
+                "frame",
+                "shape",
+                "text",
+                "comment"
+            ]
+        );
+        assert_eq!(
+            keys(BOARD_GROUPS),
+            [
+                "bmove",
+                "ink",
+                "sticky",
+                "bshape",
+                "connector",
+                "btext",
+                "section",
+                "stamp",
+                "tape",
+                "comment"
+            ]
+        );
+        // The same group appears in several toolbars, and every key in one toolbar is unique.
+        for groups in [GROUPS, DEV_GROUPS, DRAW_GROUPS, BOARD_GROUPS] {
+            let mut seen = keys(groups);
+            seen.sort_unstable();
+            seen.dedup();
+            assert_eq!(seen.len(), groups.len(), "duplicate group key");
+        }
+    }
+
+    #[test]
+    fn the_active_tool_is_shown_in_its_group() {
+        let mut state = ToolbarState::default();
+        // The active tool wins when it belongs to the group.
+        assert_eq!(state.shown(&MOVE, ToolId::Hand), ToolId::Hand);
+        // Otherwise the group shows its first tool...
+        assert_eq!(state.shown(&MOVE, ToolId::Rectangle), ToolId::Move);
+        // ...or the one last picked from its flyout.
+        state.remember(&MOVE, ToolId::Scale);
+        assert_eq!(state.shown(&MOVE, ToolId::Rectangle), ToolId::Scale);
+        // The active tool still wins over the remembered one.
+        assert_eq!(state.shown(&MOVE, ToolId::Hand), ToolId::Hand);
+        // A tool the group doesn't have is not remembered.
+        state.remember(&MOVE, ToolId::Star);
+        assert_eq!(state.remembered(&MOVE), ToolId::Scale);
+    }
+
+    #[test]
+    fn one_command_per_button() {
+        for groups in [GROUPS, DEV_GROUPS, DRAW_GROUPS, BOARD_GROUPS] {
+            let mut seen = Vec::new();
+            for group in groups {
+                for &tool in group.tools {
+                    let (id, params) = tool_command(tool);
+                    assert_eq!(id, "tool.set");
+                    assert_eq!(params, json!({ "tool": tool.id() }));
+                    // Each tool is one button in one group: a toolbar never draws it twice.
+                    assert!(!seen.contains(&tool), "{tool:?} drawn twice in one toolbar");
+                    seen.push(tool);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn board_tools_are_disabled_in_a_design_file() {
+        // A board tool has no place in a design file...
+        assert!(!tool_enabled(ToolId::Marker, ToolbarContext::DESIGN));
+        assert!(!tool_enabled(ToolId::Sticky, ToolbarContext::DESIGN));
+        // ...and a design tool none on a board.
+        assert!(!tool_enabled(ToolId::Rectangle, ToolbarContext::BOARD));
+        assert!(!tool_enabled(ToolId::Frame, ToolbarContext::BOARD));
+        // Each is enabled where its toolbar offers it.
+        assert!(tool_enabled(ToolId::Marker, ToolbarContext::BOARD));
+        assert!(tool_enabled(ToolId::Rectangle, ToolbarContext::DESIGN));
+        // Tools both toolbars have stay enabled on both.
+        for tool in [ToolId::Move, ToolId::Hand, ToolId::Text, ToolId::Section] {
+            assert!(tool_enabled(tool, ToolbarContext::DESIGN), "{tool:?}");
+            assert!(tool_enabled(tool, ToolbarContext::BOARD), "{tool:?}");
+        }
+        // Developer Mode is still a design file: it shows Annotation and keeps the design tools.
+        let dev = ToolbarContext {
+            dev_mode: true,
+            ..ToolbarContext::DESIGN
+        };
+        assert_eq!(keys(groups_for(dev)), keys(DEV_GROUPS));
+        assert!(tool_enabled(ToolId::Annotation, dev));
+        assert!(tool_enabled(ToolId::Rectangle, dev));
+        // Draw mode swaps the groups for the drawing toolbar.
+        let draw = ToolbarContext {
+            draw_mode: true,
+            ..ToolbarContext::DESIGN
+        };
+        assert_eq!(keys(groups_for(draw)), keys(DRAW_GROUPS));
+        assert!(tool_enabled(ToolId::Pencil, draw));
+        assert_eq!(
+            keys(groups_for(ToolbarContext::BOARD)),
+            keys(BOARD_GROUPS),
+            "a board shows the board groups"
+        );
+        assert_eq!(keys(groups_for(ToolbarContext::DESIGN)), keys(GROUPS));
+    }
+
+    #[test]
+    fn flyouts_open_close_and_remember() {
+        let mut state = ToolbarState::default();
+        assert!(!state.is_open("pen"));
+        state.toggle_group("pen");
+        assert!(state.is_open("pen"));
+        // Opening another closes the first: one flyout at a time.
+        state.toggle_group("shape");
+        assert!(!state.is_open("pen"));
+        assert!(state.is_open("shape"));
+        state.toggle_group("shape");
+        assert!(!state.is_open("shape"));
+        state.toggle_group("text");
+        state.close_group();
+        assert_eq!(state.open, None);
+    }
+
+    #[test]
+    fn a_group_collapses_when_it_has_more_than_one_tool_or_options() {
+        // One tool, no options: a plain button.
+        assert!(!COMMENT.has_flyout());
+        // More than one tool: a caret and a flyout.
+        assert!(MOVE.has_flyout());
+        assert!(PEN.has_flyout());
+        // One tool with options still opens a flyout (a board's colours, shapes, stamps, tape).
+        let sticky = BOARD_GROUPS
+            .iter()
+            .find(|g| g.key == "sticky")
+            .expect("a board has its sticky tool");
+        assert_eq!(sticky.tools.len(), 1);
+        assert_eq!(sticky.options, Options::Colors);
+        assert!(sticky.has_flyout());
+    }
+
+    #[test]
+    fn every_engine_tool_has_a_mark() {
+        for tool in ToolId::ALL {
+            let mark = ToolMark::of(tool);
+            assert_ne!(mark, ToolMark::Blank, "{tool:?} has no mark");
+            assert!(!mark.body().is_empty(), "{tool:?} draws nothing");
+            let svg = mark.svg();
+            assert!(
+                svg.starts_with("<svg") && svg.ends_with("</svg>"),
+                "{tool:?}"
+            );
+        }
+        // The marks the chrome draws are real too.
+        for mark in [
+            ToolMark::Chevron,
+            ToolMark::Check,
+            ToolMark::Actions,
+            ToolMark::Prototype,
+            ToolMark::Timer,
+            ToolMark::Panels,
+        ] {
+            assert!(!mark.body().is_empty(), "{mark:?} draws nothing");
+        }
+    }
+
+    #[test]
+    fn the_mode_switcher_reads_draw_design_prototype_animation_inspect() {
+        let labels: Vec<&str> = Mode::ALL.iter().map(|m| m.label()).collect();
+        assert_eq!(
+            labels,
+            ["Draw", "Design", "Prototype", "Animation", "Inspect"]
+        );
+        assert_eq!(mode_mark(Mode::Draw), ToolMark::Pencil);
+        assert_eq!(mode_mark(Mode::Inspect), ToolMark::Code);
+    }
+
+    #[test]
+    fn a_tooltip_names_the_tool_and_its_shortcut() {
+        let tip = tooltip(ToolId::Move);
+        assert!(tip.starts_with("Move"), "{tip}");
+        // The shortcut comes from the engine's keymap; when it has one it is appended.
+        let shortcut = ToolId::Move.shortcut();
+        if !shortcut.is_empty() {
+            assert!(tip.ends_with(&pretty_shortcut(shortcut)), "{tip}");
+        }
+        assert_eq!(tooltip(ToolId::Hand).split("  ").next(), Some("Hand tool"));
+    }
+
+    /// A host over a plain struct, so the trait's contract is exercised without a window.
+    struct TestHost {
+        context: ToolbarContext,
+        active: ToolId,
+        chosen: Vec<ToolId>,
+        mode: Mode,
+        actions: bool,
+    }
+
+    impl ToolbarHost for TestHost {
+        fn context(&self) -> ToolbarContext {
+            self.context
+        }
+
+        fn active_tool(&self) -> ToolId {
+            self.active
+        }
+
+        fn set_tool(&mut self, tool: ToolId) {
+            self.active = tool;
+            self.chosen.push(tool);
+        }
+
+        fn mode(&self) -> Mode {
+            self.mode
+        }
+
+        fn set_mode(&mut self, mode: Mode) {
+            self.mode = mode;
+        }
+
+        fn actions_open(&self) -> bool {
+            self.actions
+        }
+
+        fn toggle_actions(&mut self) {
+            self.actions = !self.actions;
+        }
+    }
+
+    #[test]
+    fn the_host_round_trips_a_choice() {
+        let mut host = TestHost {
+            context: ToolbarContext::DESIGN,
+            active: ToolId::Move,
+            chosen: Vec::new(),
+            mode: Mode::Design,
+            actions: false,
+        };
+        let (_, params) = tool_command(ToolId::Pen);
+        let tool =
+            ToolId::from_id(params["tool"].as_str().expect("a tool id")).expect("a known tool");
+        host.set_tool(tool);
+        assert_eq!(host.active_tool(), ToolId::Pen);
+        assert_eq!(host.chosen, [ToolId::Pen]);
+        host.set_mode(Mode::Inspect);
+        assert_eq!(host.mode(), Mode::Inspect);
+        host.toggle_actions();
+        assert!(host.actions_open());
     }
 }
