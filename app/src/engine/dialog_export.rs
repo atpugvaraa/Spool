@@ -1273,3 +1273,7 @@ pub fn export_dialog<T: ExportHost>(
     }));
     card.into_any_element()
 }
+
+#[cfg(test)]
+#[path = "dialog_export_tests.rs"]
+mod tests;
