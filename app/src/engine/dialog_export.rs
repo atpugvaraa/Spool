@@ -31,11 +31,18 @@
 //! in a window without a platform dialog, and keeps the choice of file dialog
 //! outside the engine's operation surface.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use figcraft_doc::{Document, ExportFormat, ExportSetting, ExportSize, NodeId, PrintSettings};
 use figcraft_engine::board::is_board;
 use figcraft_engine::cmd::file::{export_jobs, exportable_layers, ExportJob};
 use figcraft_engine::Session;
+use gpui::prelude::*;
+use gpui::{div, px, rgb, AnyElement, Context, Div, FocusHandle, SharedString, Stateful};
 use serde_json::{json, Value};
+
+use crate::theme;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // The words
@@ -521,4 +528,748 @@ impl ExportRequest {
         }
         params
     }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// The dialog's own state
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Which draft has the keyboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportField {
+    /// The size of the selected preset.
+    Size,
+    /// The suffix of the selected preset.
+    Suffix,
+    /// The bleed of the PDF print options.
+    Bleed,
+}
+
+impl ExportField {
+    /// The focus slot of the field: one handle per field, made once.
+    fn slot(self) -> usize {
+        match self {
+            Self::Size => 0,
+            Self::Suffix => 1,
+            Self::Bleed => 2,
+        }
+    }
+}
+
+/// One checkbox of the PDF print options.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrintToggle {
+    /// Crop marks outside the bleed.
+    CropMarks,
+    /// Bleed marks outside the bleed.
+    BleedMarks,
+    /// CMYK colour instead of RGB.
+    Cmyk,
+    /// With CMYK: the profile as the file's output intent.
+    OutputIntent,
+}
+
+impl PrintToggle {
+    /// The toggles every PDF export offers.
+    pub const ALL: [Self; 3] = [Self::CropMarks, Self::BleedMarks, Self::Cmyk];
+
+    /// The row's label, figcraft's word for word.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::CropMarks => "Crop marks",
+            Self::BleedMarks => "Bleed marks",
+            Self::Cmyk => "CMYK colour",
+            Self::OutputIntent => "Embed CMYK profile",
+        }
+    }
+
+    /// The debug selector's name for the row.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::CropMarks => "crop-marks",
+            Self::BleedMarks => "bleed-marks",
+            Self::Cmyk => "cmyk",
+            Self::OutputIntent => "output-intent",
+        }
+    }
+
+    /// Whether the print settings have it on.
+    pub fn value(self, print: &PrintSettings) -> bool {
+        match self {
+            Self::CropMarks => print.crop_marks,
+            Self::BleedMarks => print.bleed_marks,
+            Self::Cmyk => print.cmyk,
+            Self::OutputIntent => print.output_intent,
+        }
+    }
+
+    /// Flip it. Turning CMYK off drops its output intent with it, because a
+    /// profile of a conversion that is not happening is nothing.
+    pub fn flip(self, print: &mut PrintSettings) {
+        match self {
+            Self::CropMarks => print.crop_marks = !print.crop_marks,
+            Self::BleedMarks => print.bleed_marks = !print.bleed_marks,
+            Self::Cmyk => {
+                print.cmyk = !print.cmyk;
+                if !print.cmyk {
+                    print.output_intent = false;
+                }
+            }
+            Self::OutputIntent => print.output_intent = !print.output_intent,
+        }
+    }
+}
+
+/// The dialog's presentation state: the model, which draft is open, the
+/// bleed being typed, and the keyboard focus of each field, made once.
+///
+/// Presentation only, never in the document: the print options are a one-off
+/// export's, not a layer's setting, so they live here rather than in the model
+/// of the document.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExportDialogState {
+    /// What the dialog shows.
+    pub model: ExportDialogModel,
+    /// Which draft has the keyboard, if any.
+    pub field: Option<ExportField>,
+    /// The bleed as typed, before Enter parses it into the print settings.
+    pub bleed: String,
+    /// Whether the next typed character replaces the draft, as a freshly
+    /// opened field's does.
+    pub select_all: bool,
+    /// The focus handle of each field, made when it is first drawn.
+    focus: [Option<FocusHandle>; 3],
+}
+
+impl ExportDialogState {
+    /// The state a dialog starts in, over a model.
+    pub fn new(model: ExportDialogModel) -> Self {
+        Self {
+            model,
+            field: None,
+            bleed: String::new(),
+            select_all: false,
+            focus: [None, None, None],
+        }
+    }
+}
+
+/// The shared state a surface holds for the dialog.
+pub type ExportHandle = Rc<RefCell<ExportDialogState>>;
+
+/// What a surface hosting the Export dialog must be able to do.
+///
+/// The dialog draws and asks; the surface owns the engine and the file
+/// dialogs. It never touches the document itself, so the engine's command
+/// surface stays the one operation boundary.
+pub trait ExportHost: Sized + 'static {
+    /// Run one export: pick the file or folder the request names, then
+    /// execute its command.
+    fn run_export(&mut self, request: ExportRequest, cx: &mut Context<Self>);
+    /// Close the dialog.
+    fn close_export(&mut self, cx: &mut Context<Self>);
+}
+
+/// The keyboard focus of a draft field, made once.
+fn field_focus<T: ExportHost>(
+    state: &ExportHandle,
+    field: ExportField,
+    cx: &mut Context<T>,
+) -> Option<FocusHandle> {
+    let mut state = state.borrow_mut();
+    let slot = &mut state.focus[field.slot()];
+    if slot.is_none() {
+        *slot = Some(cx.focus_handle());
+    }
+    slot.clone()
+}
+
+/// The text a draft field edits.
+fn draft_text(state: &mut ExportDialogState, field: ExportField) -> &mut String {
+    match field {
+        ExportField::Size => &mut state.model.size,
+        ExportField::Suffix => &mut state.model.suffix,
+        ExportField::Bleed => &mut state.bleed,
+    }
+}
+
+/// What one key does to the open draft.
+///
+/// The grammar is the Inspector's, kept small: characters append (the first
+/// replaces the draft when the field was just opened), Backspace deletes,
+/// Enter commits - the bleed is parsed here, a size or suffix is already in
+/// the model - and Escape drops what was typed.
+fn draft_key<T: ExportHost>(
+    state: &ExportHandle,
+    field: ExportField,
+    key: &str,
+    typed: Option<&str>,
+    cx: &mut Context<T>,
+) {
+    {
+        let mut state = state.borrow_mut();
+        match key {
+            "enter" | "escape" => {
+                if field == ExportField::Bleed {
+                    let text = std::mem::take(&mut state.bleed);
+                    if key == "enter" {
+                        if let Some(pt) = PrintSettings::parse_length(&text) {
+                            state.model.print.bleed = pt.min(PrintSettings::MAX_BLEED);
+                        }
+                    }
+                    state.bleed = PrintSettings::length_label(state.model.print.bleed);
+                }
+                state.field = None;
+            }
+            "backspace" => {
+                draft_text(&mut state, field).pop();
+            }
+            _ => {
+                if let Some(typed) = typed.filter(|t| t.chars().count() == 1) {
+                    if state.select_all {
+                        draft_text(&mut state, field).clear();
+                        state.select_all = false;
+                    }
+                    draft_text(&mut state, field).push_str(typed);
+                }
+            }
+        }
+    }
+    cx.notify();
+}
+
+/// The character a key produced, when it is text and not a chord.
+///
+/// The platform says which character it was; a key that is one character and
+/// carries none is that character, because the named keys all have longer
+/// names.
+fn typed_char(event: &gpui::KeyDownEvent) -> Option<String> {
+    if event.keystroke.modifiers.control || event.keystroke.modifiers.platform {
+        return None;
+    }
+    event.keystroke.key_char.clone().or_else(|| {
+        let key = event.keystroke.key.as_str();
+        if key.chars().count() == 1 {
+            Some(key.to_owned())
+        } else {
+            None
+        }
+    })
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// The dialog
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// One line of small text under a group of rows.
+fn caption(text: String) -> Div {
+    div()
+        .px(px(10.0))
+        .py(px(2.0))
+        .text_xs()
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .child(text)
+}
+
+/// A muted line under a control.
+fn note(text: &str) -> Div {
+    div()
+        .px(px(10.0))
+        .text_xs()
+        .text_color(rgb(theme::TEXT_MUTED))
+        .child(text.to_owned())
+}
+
+/// A hairline between groups.
+fn divider() -> Div {
+    div().my(px(6.0)).h(px(1.0)).w_full().bg(rgb(theme::BORDER))
+}
+
+/// One row of a list: its label, and its note when it has one.
+fn choice_row<T: ExportHost>(
+    id: String,
+    label: String,
+    tip: Option<&'static str>,
+    selected: bool,
+    enabled: bool,
+    on_click: impl Fn(&mut T, &mut Context<T>) + 'static,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let debug = id.clone();
+    let mut row = div()
+        .id(SharedString::from(id))
+        .debug_selector(move || debug.clone())
+        .flex()
+        .flex_col()
+        .gap(px(1.0))
+        .px(px(10.0))
+        .py(px(5.0))
+        .rounded_md()
+        .text_xs()
+        .text_color(rgb(if enabled {
+            theme::TEXT
+        } else {
+            theme::TEXT_MUTED
+        }))
+        .child(label);
+    if let Some(tip) = tip {
+        row = row.child(
+            div()
+                .text_color(rgb(theme::TEXT_MUTED))
+                .child(tip.to_owned()),
+        );
+    }
+    if selected {
+        row = row.bg(rgb(theme::ACCENT_WASH));
+    }
+    if enabled {
+        row = row
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)));
+    }
+    row
+}
+
+/// A full-width outlined button; `enabled` decides whether it clicks.
+fn wide_button<T: ExportHost>(
+    id: &'static str,
+    label: String,
+    enabled: bool,
+    on_click: impl Fn(&mut T, &mut Context<T>) + 'static,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let mut button = div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .flex()
+        .items_center()
+        .justify_center()
+        .mx(px(10.0))
+        .my(px(2.0))
+        .h(px(24.0))
+        .rounded_md()
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+        .text_xs()
+        .text_color(rgb(if enabled {
+            theme::TEXT
+        } else {
+            theme::TEXT_MUTED
+        }))
+        .child(label);
+    if enabled {
+        button = button
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)));
+    }
+    button
+}
+
+/// One draft field: its label, its text (with a caret while it is open), and
+/// the keys it takes.
+fn draft_field<T: ExportHost>(
+    id: &'static str,
+    label: &'static str,
+    value: String,
+    field: ExportField,
+    state: &ExportHandle,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let focus = field_focus(state, field, cx);
+    let editing = state.borrow().field == Some(field);
+    let shared = Rc::clone(state);
+    let mut el = div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .flex()
+        .flex_1()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .px(px(8.0))
+        .py(px(4.0))
+        .rounded_md()
+        .bg(rgb(theme::WINDOW))
+        .border_1()
+        .border_color(rgb(if editing {
+            theme::ACCENT
+        } else {
+            theme::BORDER_SOFT
+        }))
+        .text_xs()
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .cursor_text()
+        .child(div().text_color(rgb(theme::TEXT_MUTED)).child(label))
+        .child(
+            div()
+                .id(SharedString::from(format!("{id}-value")))
+                .debug_selector(move || format!("{id}-value"))
+                .child(value),
+        );
+    if let Some(focus) = focus {
+        el = el.track_focus(&focus);
+        el = el.on_key_down(
+            cx.listener(move |_host, event: &gpui::KeyDownEvent, _window, cx| {
+                let key = event.keystroke.key.as_str();
+                let typed = typed_char(event);
+                draft_key(&shared, field, key, typed.as_deref(), cx);
+            }),
+        );
+    }
+    let shared = Rc::clone(state);
+    el.on_click(cx.listener(move |_host, _, _, cx| {
+        {
+            let mut state = shared.borrow_mut();
+            state.field = Some(field);
+            state.select_all = true;
+            if field == ExportField::Bleed {
+                state.bleed = PrintSettings::length_label(state.model.print.bleed);
+            }
+        }
+        cx.notify();
+    }))
+}
+
+/// One checkbox of the print options.
+fn print_toggle_row<T: ExportHost>(
+    toggle: PrintToggle,
+    print: &PrintSettings,
+    state: &ExportHandle,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let on = toggle.value(print);
+    let id = format!("export-print-{}", toggle.id());
+    let debug = id.clone();
+    let shared = Rc::clone(state);
+    div()
+        .id(SharedString::from(id))
+        .debug_selector(move || debug.clone())
+        .flex()
+        .items_center()
+        .gap_2()
+        .px(px(10.0))
+        .py(px(3.0))
+        .text_xs()
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .cursor_pointer()
+        .child(if on { "☑" } else { "☐" })
+        .child(toggle.label())
+        .on_click(cx.listener(move |_host, _, _, cx| {
+            toggle.flip(&mut shared.borrow_mut().model.print);
+            cx.notify();
+        }))
+}
+
+/// The Export dialog: the layers' own export settings, the one-off presets
+/// with their size, suffix and preview, the PDF print options, the app project
+/// layouts, the page's animation and the whole file.
+pub fn export_dialog<T: ExportHost>(
+    state: &ExportHandle,
+    session: &Rc<RefCell<Session>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    // The preview name follows the drafts and the layers' names.
+    if let Ok(doc) = session.borrow().doc() {
+        state.borrow_mut().model.refresh_preview(doc);
+    }
+    let (model, editing, bleed) = {
+        let state = state.borrow();
+        (state.model.clone(), state.field, state.bleed.clone())
+    };
+    let bleed_text = match editing {
+        Some(ExportField::Bleed) => bleed,
+        _ => PrintSettings::length_label(model.print.bleed),
+    };
+    let shown = |field: ExportField, value: &str| match editing {
+        Some(open) if open == field => format!("{value}|"),
+        _ => value.to_owned(),
+    };
+
+    let mut card = div()
+        .id("export-dialog")
+        .debug_selector(|| "export-dialog".to_owned())
+        .absolute()
+        .left(px(320.0))
+        .top(px(90.0))
+        .w(px(320.0))
+        .flex()
+        .flex_col()
+        .gap_1()
+        .p(px(10.0))
+        .rounded_md()
+        .bg(rgb(theme::WINDOW))
+        .border_1()
+        .border_color(rgb(theme::BORDER));
+
+    // ── The header ─────────────────────────────────────────────────────────
+    card = card.child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .px(px(10.0))
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(theme::TEXT))
+                    .child(TITLE),
+            )
+            .child(
+                div()
+                    .id("export-close")
+                    .debug_selector(|| "export-close".to_owned())
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT_MUTED))
+                    .cursor_pointer()
+                    .hover(|style| style.text_color(rgb(theme::TEXT)))
+                    .child("×")
+                    .on_click(cx.listener(|host, _, _, cx| host.close_export(cx))),
+            ),
+    );
+
+    // ── The layers' own export settings ────────────────────────────────────
+    if !model.jobs.is_empty() {
+        card = card.child(caption("With the layers' export settings".to_owned()));
+        for job in model.jobs.iter().take(JOBS_SHOWN) {
+            card = card.child(
+                div()
+                    .px(px(10.0))
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT))
+                    .child(job.file.clone()),
+            );
+        }
+        if model.jobs.len() > JOBS_SHOWN {
+            card = card.child(caption(format!(
+                "and {} more",
+                model.jobs.len() - JOBS_SHOWN
+            )));
+        }
+        let export_layers = {
+            let state = Rc::clone(state);
+            move |host: &mut T, cx: &mut Context<T>| {
+                if let Some(request) = state.borrow().model.layers_request() {
+                    host.run_export(request, cx);
+                }
+            }
+        };
+        card = card.child(wide_button(
+            "export-layers",
+            layers_label(model.job_layers()),
+            true,
+            export_layers,
+            cx,
+        ));
+        card = card.child(divider());
+    }
+
+    // ── One file with a preset ─────────────────────────────────────────────
+    card = card.child(caption(counted(
+        model.ids.len(),
+        "layer as one file",
+        "layers as one file",
+    )));
+    for (k, preset) in model.presets.iter().enumerate() {
+        let pick = {
+            let state = Rc::clone(state);
+            move |_: &mut T, cx: &mut Context<T>| {
+                state.borrow_mut().model.select_preset(k);
+                cx.notify();
+            }
+        };
+        card = card.child(choice_row(
+            format!("export-preset-{k}"),
+            preset.label(),
+            preset.tip(),
+            k == model.selected,
+            true,
+            pick,
+            cx,
+        ));
+    }
+    card = card.child(
+        div()
+            .flex()
+            .gap_2()
+            .px(px(10.0))
+            .child(draft_field(
+                "export-size-field",
+                "Size",
+                shown(ExportField::Size, &model.size),
+                ExportField::Size,
+                state,
+                cx,
+            ))
+            .child(draft_field(
+                "export-suffix-field",
+                "Suffix",
+                shown(ExportField::Suffix, &model.suffix),
+                ExportField::Suffix,
+                state,
+                cx,
+            )),
+    );
+    card = card.child(
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px(px(10.0))
+            .text_xs()
+            .child(div().text_color(rgb(theme::TEXT_MUTED)).child("Preview"))
+            .child(
+                div()
+                    .id("export-preview")
+                    .debug_selector(|| "export-preview".to_owned())
+                    .text_color(rgb(theme::TEXT))
+                    .child(model.preview.clone()),
+            ),
+    );
+    if model.ids.is_empty() {
+        card = card.child(note("Nothing to export"));
+    } else if model.drafted_size().is_none() {
+        card = card.child(note("Size: 2x, 512w or 512h"));
+    } else {
+        let export_one = {
+            let state = Rc::clone(state);
+            move |host: &mut T, cx: &mut Context<T>| {
+                if let Some(request) = state.borrow().model.one_file_request() {
+                    host.run_export(request, cx);
+                }
+            }
+        };
+        card = card.child(wide_button(
+            "export-one",
+            TITLE.to_owned(),
+            true,
+            export_one,
+            cx,
+        ));
+    }
+
+    // ── The PDF print options ─────────────────────────────────────────────
+    card = card.child(caption("PDF print options".to_owned()));
+    card = card.child(div().flex().gap_2().px(px(10.0)).child(draft_field(
+        "export-bleed-field",
+        "Bleed",
+        shown(ExportField::Bleed, &bleed_text),
+        ExportField::Bleed,
+        state,
+        cx,
+    )));
+    for toggle in PrintToggle::ALL {
+        card = card.child(print_toggle_row(toggle, &model.print, state, cx));
+    }
+    if model.print.cmyk {
+        card = card.child(print_toggle_row(
+            PrintToggle::OutputIntent,
+            &model.print,
+            state,
+            cx,
+        ));
+    }
+    if model.print.bleed_marks && model.print.bleed() <= 0.0 {
+        card = card.child(note("Bleed marks need a bleed"));
+    }
+
+    // ── App project layouts ────────────────────────────────────────────────
+    card = card.child(divider());
+    card = card.child(caption(counted(
+        model.ids.len(),
+        "layer as PNGs in an app project's folders",
+        "layers as PNGs in an app project's folders",
+    )));
+    for layout in APP_LAYOUTS {
+        let enabled = !model.ids.is_empty();
+        let on_click = {
+            let state = Rc::clone(state);
+            move |host: &mut T, cx: &mut Context<T>| {
+                if let Some(request) = state.borrow().model.layout_request(layout.id) {
+                    host.run_export(request, cx);
+                }
+            }
+        };
+        card = card.child(choice_row(
+            format!("export-layout-{}", layout.id),
+            layout.label.to_owned(),
+            Some(layout.files),
+            false,
+            enabled,
+            on_click,
+            cx,
+        ));
+    }
+
+    // ── The page's animation ───────────────────────────────────────────────
+    if model.animated {
+        card = card.child(divider());
+        card = card.child(caption("This page's animation".to_owned()));
+        for (format, label, tip) in [
+            (
+                "json",
+                "Motion timeline as JSON",
+                "Every animated layer's keyframes, easing and clips, for developers",
+            ),
+            (
+                "webm",
+                "Motion timeline as WebM video",
+                "Every frame of the timeline at its frame rate, as a WebM video",
+            ),
+        ] {
+            let on_click = {
+                let state = Rc::clone(state);
+                move |host: &mut T, cx: &mut Context<T>| {
+                    host.run_export(state.borrow().model.motion_request(format), cx);
+                }
+            };
+            card = card.child(choice_row(
+                format!("export-motion-{format}"),
+                label.to_owned(),
+                Some(tip),
+                false,
+                true,
+                on_click,
+                cx,
+            ));
+        }
+    }
+
+    // ── The whole file ─────────────────────────────────────────────────────
+    card = card.child(divider());
+    card = card.child(caption("The whole file".to_owned()));
+    for format in if model.board {
+        &["fig", "jam"][..]
+    } else {
+        &["fig"][..]
+    } {
+        let label = format!(".{format} (experimental)");
+        let on_click = {
+            let state = Rc::clone(state);
+            let format: &'static str = match *format {
+                "jam" => "jam",
+                _ => "fig",
+            };
+            move |host: &mut T, cx: &mut Context<T>| {
+                host.run_export(state.borrow().model.whole_file_request(format), cx);
+            }
+        };
+        card = card.child(choice_row(
+            format!("export-whole-{format}"),
+            label,
+            None,
+            false,
+            true,
+            on_click,
+            cx,
+        ));
+    }
+    card = card.child(caption(if model.board {
+        "Other apps may not open every .jam file exported here.".to_owned()
+    } else {
+        "Other apps may not open every .fig file exported here.".to_owned()
+    }));
+    card.into_any_element()
 }
