@@ -130,7 +130,7 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 
 | unit | reference | state |
 |---|---|---|
-| home | `home.rs` | ⬜ |
+| home | `home.rs` | 🟡 `2ab305a`/`01c9aae`/`3db4db7` (5 tests); not mounted in the shell |
 | recents | `home/home_recents.rs` | ✅ `a3dbfea`/`5332491`/`9f8bae3`, 7 tests; not mounted in the shell |
 | projects | `home/home_projects.rs` | ✅ `5c200a5`/`6a3c22d`/`735030e` (10 tests); not mounted in the shell |
 | online / server files | `home/*` | ⬜ (need the deferred server) |
@@ -154,7 +154,8 @@ Reference: `present.rs` + `present/*`.
 
 - ✅ `layout`, `device` (`present_layout.rs`, `e991f06`/`c23c627`/`db7e74c`, 19 tests)
 - ✅ `chrome` (`present_chrome.rs`, `bb8bd99`)
-- ✅ `player` (`present_player.rs`, model `3943ef3`/`827ca0f`, drawing `92de893`, 8 tests); not mounted
+- ✅ `player` (`present_player.rs`, model `3943ef3`/`827ca0f`, drawing `92de893`, 8 tests), mounted through present mode `93b18f1`
+- ✅ `present.rs` base (presenter `20a6a81`/`0afa6a4`/`2bb42ed`, 8 tests), mounted in the shell `93b18f1`
 - ⬜ `actions`, `detail`, `draw`, `input`, `media`, `navigate`, `scroll`, `transition`
 
 ## H. Widgets and motion
