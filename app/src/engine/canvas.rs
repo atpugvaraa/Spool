@@ -2267,8 +2267,12 @@ impl EngineCanvas {
             return;
         }
         let mut session = self.session.borrow_mut();
+        // The engine's command modifier: Cmd on macOS, Control elsewhere. The
+        // physical platform modifier would mean Control chords were lost on
+        // Windows and Linux, and the Windows key acted as command. This is the
+        // same rule the pointer path above already follows.
         let used = session
-            .tool_key(name, m.shift, m.alt, m.cmd)
+            .tool_key(name, m.shift, m.alt, m.command())
             .unwrap_or(false);
         drop(session);
         if used {
