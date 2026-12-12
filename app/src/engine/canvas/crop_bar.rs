@@ -270,16 +270,16 @@ impl CropRect {
         let (left, right, top, bottom) = handle.sides();
         // The edges the handle moves follow the pointer; the others stay.
         let (mut x0, mut x1) = if left {
-            (to_x, self.x)
+            (to_x, self.right())
         } else if right {
-            (self.right(), to_x)
+            (self.x, to_x)
         } else {
             (self.x, self.right())
         };
         let (mut y0, mut y1) = if top {
-            (to_y, self.y)
+            (to_y, self.bottom())
         } else if bottom {
-            (self.bottom(), to_y)
+            (self.y, to_y)
         } else {
             (self.y, self.bottom())
         };
