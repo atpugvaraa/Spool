@@ -24,7 +24,7 @@
 //! out of and which the returned bare fraction accounts for.
 
 use gpui::{
-    checkerboard, point, px, rgb, Background, Bounds, Corners, Hsla, PaintQuad, Pixels, Window,
+    Background, Bounds, Corners, Hsla, PaintQuad, Pixels, Window, checkerboard, point, px, rgb,
 };
 
 use crate::theme;
@@ -172,4 +172,229 @@ fn hsla(hex: u32) -> Hsla {
 /// The area of `r`, in square logical pixels.
 fn area_of(r: Bounds<Pixels>) -> f32 {
     f32::from(r.size.width) * f32::from(r.size.height)
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use gpui::{point, px, size};
+
+    /// A 100 by 100 canvas at the origin.
+    fn canvas() -> Bounds<Pixels> {
+        Bounds::new(point(px(0.0), px(0.0)), size(px(100.0), px(100.0)))
+    }
+
+    /// A rect from two corners.
+    fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Bounds<Pixels> {
+        Bounds::from_corners(point(px(x0), px(y0)), point(px(x1), px(y1)))
+    }
+
+    /// The area of `r`, in square logical pixels.
+    fn area(r: Bounds<Pixels>) -> f32 {
+        f32::from(r.size.width) * f32::from(r.size.height)
+    }
+
+    /// A page colour at `alpha`.
+    fn page(alpha: f32) -> Hsla {
+        Hsla {
+            h: 0.0,
+            s: 1.0,
+            l: 0.5,
+            a: alpha,
+        }
+    }
+
+    /// The strips are inside the canvas, disjoint from each other and from what
+    /// is covered, and together they are exactly the uncovered area.
+    fn assert_partition(rendered: Option<Bounds<Pixels>>, surround: Option<Bounds<Pixels>>) {
+        let p = plan(canvas(), page(0.5), rendered, surround);
+        let covered = rendered
+            .map(|r| r.intersect(&canvas()))
+            .filter(|r| !r.is_empty());
+        let around = surround
+            .map(|r| r.intersect(&canvas()))
+            .filter(|r| !r.is_empty());
+        for (i, strip) in p.page.iter().enumerate() {
+            assert!(!strip.is_empty(), "a strip has an area: {strip:?}");
+            assert_eq!(
+                canvas().intersect(strip),
+                *strip,
+                "the strip is inside the canvas"
+            );
+            if let Some(c) = covered {
+                assert!(
+                    strip.intersect(&c).is_empty(),
+                    "no page colour under the render, which already has it"
+                );
+            }
+            if let Some(a) = around {
+                assert!(
+                    strip.intersect(&a).is_empty(),
+                    "no page colour under the coarse image"
+                );
+            }
+            for other in p.page.iter().skip(i + 1) {
+                assert!(strip.intersect(other).is_empty(), "strips do not overlap");
+            }
+        }
+        let strips: f32 = p.page.iter().copied().map(area).sum();
+        let union = covered.map_or(0.0, area) + around.map_or(0.0, area)
+            - covered
+                .zip(around)
+                .map_or(0.0, |(c, a)| area(c.intersect(&a)));
+        assert!(
+            (strips - (area(canvas()) - union)).abs() < 1e-3,
+            "no uncovered gaps: {strips} against {}",
+            area(canvas()) - union
+        );
+        assert!(
+            (p.bare - strips / area(canvas())).abs() < 1e-6,
+            "the bare fraction is the page colour's share"
+        );
+    }
+
+    #[test]
+    fn the_strips_partition_exactly_what_the_render_leaves() {
+        let renders = [
+            None,
+            Some(rect(20.0, 20.0, 80.0, 80.0)),
+            Some(rect(-20.0, 20.0, 80.0, 80.0)),
+            Some(rect(20.0, -20.0, 80.0, 80.0)),
+            Some(rect(20.0, 20.0, 120.0, 80.0)),
+            Some(rect(20.0, 20.0, 80.0, 120.0)),
+            Some(rect(-20.0, -20.0, 80.0, 80.0)),
+            Some(canvas()),
+            Some(rect(-20.0, -20.0, 120.0, 120.0)),
+            Some(rect(200.0, 200.0, 210.0, 210.0)),
+            Some(rect(-20.0, 20.0, 0.0, 80.0)),
+        ];
+        let surrounds = [
+            None,
+            Some(rect(10.0, 10.0, 90.0, 90.0)),
+            Some(canvas()),
+            Some(rect(200.0, 200.0, 210.0, 210.0)),
+        ];
+        for rendered in renders {
+            for surround in surrounds {
+                assert_partition(rendered, surround);
+            }
+        }
+    }
+
+    #[test]
+    fn a_translucent_pages_alpha_is_applied_once() {
+        let renders = [
+            rect(20.0, 20.0, 80.0, 80.0),
+            rect(-20.0, 20.0, 80.0, 80.0),
+            rect(20.0, 20.0, 120.0, 80.0),
+            canvas(),
+            rect(-20.0, -20.0, 120.0, 120.0),
+        ];
+        for alpha in [0.0, 128.0 / 255.0, 1.0] {
+            for rendered in renders {
+                let p = plan(canvas(), page(alpha), Some(rendered), None);
+                for strip in &p.page {
+                    assert!(
+                        strip.intersect(&rendered.intersect(&canvas())).is_empty(),
+                        "the page colour is never painted under the render"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_bare_fraction_is_the_page_colours_share() {
+        // The render covers the left half; the coarse image reaches 80 to the right.
+        let rendered = Some(rect(0.0, 0.0, 50.0, 100.0));
+        let at = Some(rect(-100.0, -100.0, 80.0, 200.0));
+        let p = plan(canvas(), page(1.0), rendered, at);
+        assert_eq!(
+            p.page,
+            [rect(80.0, 0.0, 100.0, 100.0)],
+            "the page colour only past both"
+        );
+        assert!((p.bare - 0.2).abs() < 1e-6, "a fifth: {}", p.bare);
+        let p = plan(canvas(), page(1.0), rendered, None);
+        assert!((p.bare - 0.5).abs() < 1e-6, "half: {}", p.bare);
+        let everywhere = Some(rect(-100.0, -100.0, 200.0, 200.0));
+        assert_eq!(plan(canvas(), page(1.0), rendered, everywhere).bare, 0.0);
+        assert_eq!(plan(canvas(), page(1.0), None, None).bare, 1.0);
+        assert_eq!(plan(canvas(), page(1.0), Some(canvas()), None).bare, 0.0);
+        let empty = Bounds::new(point(px(0.0), px(0.0)), size(px(0.0), px(0.0)));
+        assert_eq!(
+            plan(empty, page(1.0), None, None).bare,
+            0.0,
+            "an empty viewport has no share"
+        );
+    }
+
+    #[test]
+    fn only_a_translucent_page_shows_the_grid() {
+        assert!(
+            plan(canvas(), page(0.0), None, None).grid,
+            "a fully transparent page"
+        );
+        assert!(
+            plan(canvas(), page(0.5), None, None).grid,
+            "a half-transparent page"
+        );
+        assert!(
+            !plan(canvas(), page(1.0), None, None).grid,
+            "an opaque page hides the grid"
+        );
+    }
+
+    #[test]
+    fn outside_gives_at_most_four_disjoint_strips() {
+        // A covered rect in the middle leaves all four sides: above, below, left, right.
+        let strips: Vec<_> = outside(canvas(), Some(rect(20.0, 20.0, 80.0, 80.0))).collect();
+        assert_eq!(
+            strips,
+            [
+                rect(0.0, 0.0, 100.0, 20.0),
+                rect(0.0, 80.0, 100.0, 100.0),
+                rect(0.0, 20.0, 20.0, 80.0),
+                rect(80.0, 20.0, 100.0, 80.0),
+            ]
+        );
+        // Nothing covered is the rect itself; all covered is nothing.
+        assert_eq!(outside(canvas(), None).collect::<Vec<_>>(), [canvas()]);
+        assert!(outside(canvas(), Some(canvas())).next().is_none());
+        assert!(
+            outside(canvas(), Some(rect(-20.0, -20.0, 120.0, 120.0)))
+                .next()
+                .is_none()
+        );
+        // Offscreen and merely edge-touching covers change nothing.
+        assert_eq!(
+            outside(canvas(), Some(rect(200.0, 200.0, 210.0, 210.0))).collect::<Vec<_>>(),
+            [canvas()]
+        );
+        assert_eq!(
+            outside(canvas(), Some(rect(-20.0, 20.0, 0.0, 80.0))).collect::<Vec<_>>(),
+            [canvas()]
+        );
+    }
+
+    #[test]
+    fn the_strips_are_in_the_viewports_own_coordinates() {
+        let viewport = Bounds::new(point(px(10.0), px(20.0)), size(px(100.0), px(100.0)));
+        let rendered = rect(30.0, 40.0, 60.0, 80.0);
+        let strips: Vec<_> = outside(viewport, Some(rendered)).collect();
+        assert!(
+            strips.iter().all(|s| viewport.intersect(s) == *s),
+            "a strip never leaves the viewport"
+        );
+        let sum: f32 = strips.iter().copied().map(area).sum();
+        assert!(
+            (sum - (area(viewport) - area(rendered))).abs() < 1e-3,
+            "the strips are the rest of the viewport"
+        );
+    }
 }
