@@ -26,6 +26,13 @@
 
 #![allow(dead_code)] // The Typography panel mounts these in the next slice.
 
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{div, px, rgb, AnyElement, Context, Div, IntoElement, SharedString};
+
+use crate::theme;
+
 // ═══════════════════════════════════════════════════════════════════════════
 // The model
 // ═══════════════════════════════════════════════════════════════════════════
@@ -259,4 +266,201 @@ impl FeatureToggle {
             None => "–",
         }
     }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// The drawing
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// A run of text above the controls it labels.
+pub fn caption(text: &str) -> Div {
+    div()
+        .text_xs()
+        .text_color(rgb(theme::TEXT_MUTED))
+        .child(text.to_owned())
+}
+
+/// The lead glyph, drawn: a small hand-made mark for a typography field.
+///
+/// The lines are boxes one pixel tall (or wide) around a centred A, so the
+/// glyph keeps its shape at any text size the panel uses.
+pub fn lead_glyph(glyph: LeadGlyph, color: u32) -> impl IntoElement {
+    let mut mark = div()
+        .id(SharedString::from(glyph.id()))
+        .debug_selector(move || glyph.id().to_owned())
+        .relative()
+        .size(px(16.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(9.5))
+        .text_color(rgb(color));
+    let across = |width: f32| div().absolute().h(px(1.0)).w(px(width)).bg(rgb(color));
+    let down = |height: f32| div().absolute().w(px(1.0)).h(px(height)).bg(rgb(color));
+    mark = match glyph {
+        LeadGlyph::LineHeight => mark
+            .child(across(10.0).top(px(2.0)).left(px(3.0)))
+            .child(across(10.0).bottom(px(2.0)).left(px(3.0)))
+            .child("A"),
+        LeadGlyph::LetterSpacing => mark
+            .child(down(10.0).top(px(3.0)).left(px(2.0)))
+            .child(down(10.0).top(px(3.0)).right(px(2.0)))
+            .child("A"),
+        LeadGlyph::ParagraphSpacing => {
+            // Four lines, evenly spaced around the centre.
+            let mut mark = mark;
+            for top in [2.5, 5.0, 10.0, 12.5] {
+                mark = mark.child(across(10.0).top(px(top)).left(px(3.0)));
+            }
+            mark
+        }
+    };
+    mark
+}
+
+/// The small-caps sample, drawn: the capital at full size, the rest smaller.
+pub fn small_caps_sample(sample: &SmallCapsSample, color: u32) -> impl IntoElement {
+    let mut row = div()
+        .id(SharedString::from("glyph-small-caps"))
+        .debug_selector(|| "glyph-small-caps".to_owned())
+        .flex()
+        .items_end()
+        .text_color(rgb(color));
+    if let Some(first) = sample.first() {
+        row = row.child(div().text_size(px(11.5)).child(first.to_string()));
+    }
+    if !sample.rest().is_empty() {
+        row = row.child(div().text_size(px(8.5)).child(sample.rest().to_owned()));
+    }
+    row
+}
+
+/// The sample a cell draws: its label, in small caps or with the decoration its
+/// tip names.
+fn cell_sample(item: SegmentItem, color: u32) -> AnyElement {
+    match Sample::of(item.tip) {
+        Sample::Plain => div().child(item.label).into_any_element(),
+        Sample::SmallCaps => {
+            small_caps_sample(&SmallCapsSample::new(item.label), color).into_any_element()
+        }
+        Sample::Underline => div().underline().child(item.label).into_any_element(),
+        Sample::Strikethrough => div().line_through().child(item.label).into_any_element(),
+    }
+}
+
+/// A segmented control with short text labels (decoration, case, list…).
+///
+/// Each cell draws its sample; the cell that is on wears the accent, and no
+/// cell wears it when the styles disagree ([`TextSegments::active`] is `None`)
+/// or there are no cells at all. `action` runs with the index of the cell that
+/// is clicked.
+pub fn text_seg<T: 'static>(
+    salt: &'static str,
+    segments: TextSegments,
+    action: impl Fn(usize, &mut T, &mut Context<T>) + 'static,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let action: Rc<dyn Fn(usize, &mut T, &mut Context<T>)> = Rc::new(action);
+    let mut row = div()
+        .id(SharedString::from(format!("{salt}-seg")))
+        .debug_selector(move || format!("{salt}-seg"))
+        .flex()
+        .items_center()
+        .gap_1();
+    for (index, item) in segments.items.iter().enumerate() {
+        let active = segments.active == Some(index);
+        let color = if active {
+            theme::ACCENT
+        } else {
+            theme::TEXT_SECONDARY
+        };
+        let cell = div()
+            .id(SharedString::from(format!("{salt}-{index}")))
+            .debug_selector(move || format!("{salt}-{index}"))
+            .flex()
+            .items_center()
+            .justify_center()
+            .py(px(7.0))
+            .px(px(8.0))
+            .rounded_sm()
+            .bg(rgb(if active {
+                theme::ACCENT_WASH
+            } else {
+                theme::WINDOW
+            }))
+            .border_1()
+            .border_color(rgb(theme::BORDER_SOFT))
+            .text_xs()
+            .text_color(rgb(color))
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .child(cell_sample(*item, color));
+        let action = Rc::clone(&action);
+        row = row.child(cell.on_click(cx.listener(
+            move |host: &mut T, _: &gpui::ClickEvent, _, cx: &mut Context<T>| {
+                action(index, host, cx);
+            },
+        )));
+    }
+    row
+}
+
+/// One OpenType feature toggle row: a tri-state box, the feature's name and
+/// its tag.
+///
+/// A font without the feature shows its name dimmed; `action` runs with the
+/// state the click asks for: the opposite of the mark, or on when the selection
+/// disagrees.
+pub fn feature_row<T: 'static>(
+    feature: FeatureToggle,
+    action: impl Fn(bool, &mut T, &mut Context<T>) + 'static,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let color = if feature.support.is_supported() {
+        theme::TEXT_SECONDARY
+    } else {
+        theme::TEXT_MUTED
+    };
+    let action: Rc<dyn Fn(bool, &mut T, &mut Context<T>)> = Rc::new(action);
+    let next = !feature.checked();
+    div()
+        .id(SharedString::from(format!("glyph-feature-{}", feature.tag)))
+        .debug_selector(move || format!("glyph-feature-{}", feature.tag))
+        .flex()
+        .items_center()
+        .gap_2()
+        .py(px(3.0))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .child(
+            div()
+                .size(px(14.0))
+                .rounded_sm()
+                .border_1()
+                .border_color(rgb(theme::BORDER))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .text_color(rgb(theme::TEXT))
+                .child(feature.mark()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .text_xs()
+                .text_color(rgb(color))
+                .child(feature.label),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(theme::TEXT_MUTED))
+                .child(feature.tag),
+        )
+        .on_click(cx.listener(
+            move |host: &mut T, _: &gpui::ClickEvent, _, cx: &mut Context<T>| {
+                action(next, host, cx);
+            },
+        ))
 }
