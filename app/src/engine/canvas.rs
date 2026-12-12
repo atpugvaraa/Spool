@@ -1634,6 +1634,8 @@ pub struct EngineCanvas {
     handle_state: Rc<RefCell<handles::HandleState>>,
     /// What the measurement overlay remembers between frames.
     measure_state: Rc<RefCell<measure::MeasureState>>,
+    /// What the selection-spacing layer remembers between frames.
+    spacing_state: Rc<RefCell<selection_spacing::SpacingState>>,
     /// What the prototype editor overlay remembers between frames.
     proto_state: Rc<RefCell<crate::engine::panel_proto_editor::ProtoEditorState>>,
     /// What the cursor layer remembers between frames: where the canvas is, and what the
@@ -1675,6 +1677,7 @@ impl EngineCanvas {
             guide_state: Rc::new(RefCell::new(guides::GuideState::default())),
             handle_state: Rc::new(RefCell::new(handles::HandleState::default())),
             measure_state: Rc::new(RefCell::new(measure::MeasureState::default())),
+            spacing_state: Rc::new(RefCell::new(selection_spacing::SpacingState::default())),
             proto_state: Rc::new(RefCell::new(
                 crate::engine::panel_proto_editor::ProtoEditorState::default(),
             )),
@@ -3967,6 +3970,16 @@ impl Render for EngineCanvas {
             .child(
                 measure::MeasureLayer::with_state(self.session.clone(), self.measure_state.clone())
                     .element(),
+            )
+            // The selection spacing: the gaps between selected layers, on the
+            // Design tab only. Read-only until the drag slice.
+            .child(
+                selection_spacing::SelectionSpacingLayer::with_state(
+                    self.session.clone(),
+                    self.spacing_state.clone(),
+                )
+                .active(!self.prototype_mode && !self.dev_mode)
+                .element(),
             )
             // The prototype editor: the wires, their handles and gestures,
             // only while the Prototype tab is open.
