@@ -38,7 +38,7 @@ Reference: `canvas.rs` + `canvas/*`.
 | ruler guides | `canvas/guides.rs` | `canvas/guides.rs` | ✅ |
 | measurement overlay | `canvas/measure_overlay.rs` | `canvas/measure.rs` | ✅ mounted `9808e14` |
 | selection handles | `canvas/handles.rs` (+ padding/region/straight-line/character-fill) | `canvas/handles.rs` | ✅ mounted `8b42577` |
-| cursors | `canvas/cursors.rs` | `canvas/cursors.rs` | 🟡 ported `9084713`; mount needs dedup with `canvas.rs::paint_cursor` |
+| cursors | `canvas/cursors.rs` | `canvas/cursors.rs` | ✅ ported `9084713`, mounted `da0bb95` (old `paint_cursor` path removed) |
 | autopan | `canvas/autopan.rs` | | 🔧 audit |
 | background | `canvas/background.rs` | | 🔧 audit |
 | board bar / connect / facilitate / fit | `canvas/board_*.rs` | | ⬜ |
@@ -59,7 +59,7 @@ Reference: `canvas.rs` + `canvas/*`.
 | reflow | `canvas/reflow.rs` | | ⬜ |
 | render / render worker | `canvas/render*.rs` | `canvas_render.rs` | 🔧 audit |
 | rulers | `canvas/rulers.rs` | `canvas.rs::paint_rulers` | ✅ |
-| selection spacing | `canvas/selection_spacing.rs` | | ⬜ |
+| selection spacing | `canvas/selection_spacing.rs` | `canvas/selection_spacing.rs` | 🟡 model + hit geometry + 6 tests `3910a6c`; drawing layer not yet written |
 | stamp wheel | `canvas/stamp_wheel.rs` | | ⬜ |
 | variant add | `canvas/variant_add.rs` | | ⬜ |
 | widget bar | `canvas/widget_bar.rs` | | ⬜ |
@@ -82,15 +82,16 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 | markdown panel | `panels/markdown_panel.rs` | | ⬜ |
 | mind outline | `panels/mind_outline.rs` | | ⬜ |
 | proto media | `panels/proto_media.rs` | | ⬜ |
-| selection colors | `panels/selection_colors.rs` | | ⬜ |
+| selection colors | `panels/selection_colors.rs` | `panel_selection_colors.rs` | ✅ model `fc56b23`, drawing + 13 tests `136fae3`; not mounted |
 | usage chart | `panels/usage_chart.rs` | | ⬜ |
 | versions | `panels/versions.rs` | | ⬜ |
 | typography base | `panels/typography.rs` | `panel_typography.rs` | ✅ |
-| typography axes/fields/glyphs/picker/spacing | `panels/typography/*` | | ⬜ |
+| typography axes/fields/picker/spacing | `panels/typography/*` | | ⬜ |
+| typography glyphs | `panels/typography/glyphs.rs` | `typography_glyphs.rs` | ✅ `2bc62a8`/`0e2c5a4`/`638fe08`, 6 tests |
 | vector panel | `panels/vector_panel.rs` | `panel_vector.rs` | ✅ (read-only where source has no spelling) |
 | variables | `panels/variable_ui.rs`, `dialogs/variables_panel.rs` | `panel_variables.rs` | 🔧 audit |
 | frame presets | `panels/frame_presets.rs` | `panel_frame_presets.rs` | ✅ |
-| scale panel | `panels/scale_panel.rs` | `panel_scale.rs` | 🟡 ported `55a3976`/`1ee5d56`/`55e47cb`; mount pending |
+| scale panel | `panels/scale_panel.rs` | `panel_scale.rs` | ✅ `55a3976`/`1ee5d56`/`55e47cb`, mounted `c668d43` |
 | export panel | `panels/export_panel.rs` | `panel_export.rs` | ✅ |
 | assets | `panels/assets_panel.rs` | `panel_assets.rs` | ✅ |
 | components | `panels/component_panel.rs` | `panel_components.rs` | ✅ |
@@ -184,11 +185,11 @@ same row can run in parallel; rows are ordered by dependency.
 | unit | file to create | reference |
 |---|---|---|
 | canvas: autopan | `app/src/engine/canvas/autopan.rs` | `canvas/autopan.rs` |
-| canvas: selection spacing | `app/src/engine/canvas/selection_spacing.rs` | `canvas/selection_spacing.rs` |
+| canvas: selection spacing | `app/src/engine/canvas/selection_spacing.rs` | `canvas/selection_spacing.rs` (model done `3910a6c`; layer remains) |
 | canvas: frame labels + stats | `app/src/engine/canvas/frame_labels.rs` | `canvas/frame_labels.rs`, `frame_stats.rs` |
 | panels: design map | `app/src/engine/panel_design_map.rs` | `panels/design_map.rs` |
-| panels: selection colors | `app/src/engine/panel_selection_colors.rs` | `panels/selection_colors.rs` |
-| typography: glyphs | `app/src/engine/typography_glyphs.rs` | `panels/typography/glyphs.rs` |
+| panels: selection colors | `app/src/engine/panel_selection_colors.rs` | `panels/selection_colors.rs` (done `136fae3`) |
+| typography: glyphs | `app/src/engine/typography_glyphs.rs` | `panels/typography/glyphs.rs` (done `638fe08`) |
 | widgets: field wheel | `app/src/engine/widget_field_wheel.rs` | `widgets/field_wheel.rs` |
 | home: recents | `app/src/engine/home_recents.rs` | `home/home_recents.rs` |
 | dialogs: find | `app/src/engine/dialog_find.rs` | `dialogs/find.rs` |
