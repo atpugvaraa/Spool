@@ -24,7 +24,7 @@
 //! parameters, built once and executed by the surface that owns the engine.
 
 use figcraft_doc::{Document, NodeId, NodeKind, StrokeAlign, StrokeCap, StrokeJoin, StrokeProps};
-use gpui::{Context, SharedString, div, prelude::*, px, rgb};
+use gpui::{div, prelude::*, px, rgb, Context, SharedString};
 use serde_json::{Map, Value as JsonValue};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -90,7 +90,10 @@ impl StrokeModel {
             .iter()
             .map(|n| Some((n.stroke.miter_angle() * 100.0).round() / 100.0))
             .collect();
-        let dashes: Fold<Vec<f64>> = nodes.iter().map(|n| Some(n.stroke.dashes.clone())).collect();
+        let dashes: Fold<Vec<f64>> = nodes
+            .iter()
+            .map(|n| Some(n.stroke.dashes.clone()))
+            .collect();
         let dash_cap: Fold<Option<StrokeCap>> =
             nodes.iter().map(|n| Some(n.stroke.dash_cap)).collect();
         Self {
@@ -814,9 +817,8 @@ fn weight_row<T: StrokeHost>(
     state: Rc<RefCell<StrokePanelState>>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
-    let text = draft_text(&state, StrokeField::Weight).unwrap_or_else(|| {
-        one(&model.weight).map_or("Mixed".to_owned(), format_number)
-    });
+    let text = draft_text(&state, StrokeField::Weight)
+        .unwrap_or_else(|| one(&model.weight).map_or("Mixed".to_owned(), format_number));
     let start = model.weight_or_default();
     setting_row(
         "Weight",
@@ -902,8 +904,8 @@ fn sides_rows<T: StrokeHost>(
     if let Some(sides) = shown {
         for side in StrokeSide::ALL {
             let value = sides[side.index()];
-            let text = draft_text(&state, StrokeField::Side(side))
-                .unwrap_or_else(|| format_number(value));
+            let text =
+                draft_text(&state, StrokeField::Side(side)).unwrap_or_else(|| format_number(value));
             let beginning = state.clone();
             column = column.child(setting_row(
                 side.label(),
@@ -1001,16 +1003,12 @@ fn dash_row<T: StrokeHost>(
     };
     let pair = first_pair(&dashes);
     let linked = state.borrow().dash_gap_linked(pair);
-    for (i, (field_kind, label)) in [
-        (StrokeField::Dash, "Dash"),
-        (StrokeField::Gap, "Gap"),
-    ]
-    .into_iter()
-    .enumerate()
+    for (i, (field_kind, label)) in [(StrokeField::Dash, "Dash"), (StrokeField::Gap, "Gap")]
+        .into_iter()
+        .enumerate()
     {
         let value = pair[i];
-        let text =
-            draft_text(&state, field_kind).unwrap_or_else(|| format_number(value));
+        let text = draft_text(&state, field_kind).unwrap_or_else(|| format_number(value));
         let beginning = state.clone();
         column = column.child(setting_row(
             label,
@@ -1088,9 +1086,8 @@ fn miter_row<T: StrokeHost>(
     state: Rc<RefCell<StrokePanelState>>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
-    let text = draft_text(&state, StrokeField::MiterAngle).unwrap_or_else(|| {
-        one(&model.miter_angle).map_or("Mixed".to_owned(), format_number)
-    });
+    let text = draft_text(&state, StrokeField::MiterAngle)
+        .unwrap_or_else(|| one(&model.miter_angle).map_or("Mixed".to_owned(), format_number));
     let start = one(&model.miter_angle).unwrap_or_else(|| StrokeProps::default().miter_angle());
     setting_row(
         "Miter angle",
@@ -1353,4 +1350,629 @@ fn menu_item(selector: String, label: &str, active: bool) -> gpui::Stateful<gpui
         .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
         .cursor_pointer()
         .child(label.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{point, size, Entity, Render, TestAppContext, VisualTestContext, Window};
+    use serde_json::json;
+
+    /// A document with one rectangle with every stroke setting set.
+    fn document_with_stroke() -> (Document, NodeId) {
+        let mut doc = Document::new("test");
+        let page = doc.add_page("Page 1");
+        let id = doc
+            .create(
+                page,
+                NodeKind::Rectangle,
+                "Rectangle",
+                0.0,
+                0.0,
+                100.0,
+                100.0,
+            )
+            .expect("a rectangle");
+        doc.get_mut(id).expect("the layer").stroke = StrokeProps {
+            weight: 2.0,
+            align: StrokeAlign::Center,
+            sides: Some([1.0, 2.0, 3.0, 4.0]),
+            cap_start: StrokeCap::Round,
+            cap_end: StrokeCap::Square,
+            join: StrokeJoin::Bevel,
+            miter_limit: StrokeProps::miter_limit_for(30.0),
+            dashes: vec![6.0, 3.0],
+            dash_cap: Some(StrokeCap::Round),
+            ..StrokeProps::default()
+        };
+        (doc, id)
+    }
+
+    // ── The model ──────────────────────────────────────────────────────────
+
+    #[test]
+    fn the_model_reads_one_layer() {
+        let (doc, id) = document_with_stroke();
+        let model = StrokeModel::read(&doc, &[id]);
+        assert_eq!(model.ids, vec![id]);
+        assert_eq!(model.weight_value(), Some(2.0));
+        assert_eq!(one(&model.align), Some(StrokeAlign::Center));
+        assert_eq!(one(&model.cap_start), Some(StrokeCap::Round));
+        assert_eq!(one(&model.cap_end), Some(StrokeCap::Square));
+        assert_eq!(one(&model.join), Some(StrokeJoin::Bevel));
+        assert_eq!(model.dash_pattern(), Some(vec![6.0, 3.0]));
+        assert_eq!(model.first_pair(), [6.0, 3.0]);
+        assert_eq!(model.sides_shown(), Some([1.0, 2.0, 3.0, 4.0]));
+        assert!(model.sides_available, "a rectangle takes per-side weights");
+        assert!(!model.open_paths, "a rectangle is not an open path");
+        let angle = one(&model.miter_angle).expect("an angle");
+        assert!((angle - 30.0).abs() < 0.01, "{angle}");
+    }
+
+    #[test]
+    fn a_selection_that_agrees_folds_to_one() {
+        let (mut doc, id) = document_with_stroke();
+        let page = doc.page_of(id).expect("the page");
+        let stroke = doc.node(id).expect("the layer").stroke.clone();
+        let other = doc
+            .create(page, NodeKind::Rectangle, "Other", 0.0, 0.0, 10.0, 10.0)
+            .expect("a rectangle");
+        doc.get_mut(other).expect("the layer").stroke = stroke;
+        let model = StrokeModel::read(&doc, &[id, other]);
+        assert!(matches!(model.weight, Fold::One(_)));
+        assert_eq!(model.weight_value(), Some(2.0));
+    }
+
+    #[test]
+    fn a_selection_that_disagrees_reads_as_mixed() {
+        let (mut doc, id) = document_with_stroke();
+        let page = doc.page_of(id).expect("the page");
+        let stroke = doc.node(id).expect("the layer").stroke.clone();
+        let other = doc
+            .create(page, NodeKind::Rectangle, "Other", 0.0, 0.0, 10.0, 10.0)
+            .expect("a rectangle");
+        doc.get_mut(other).expect("the layer").stroke = StrokeProps {
+            weight: 5.0,
+            ..stroke
+        };
+        let model = StrokeModel::read(&doc, &[id, other]);
+        assert!(matches!(model.weight, Fold::Mixed));
+        assert_eq!(model.weight_value(), None);
+        assert_eq!(model.weight_or_default(), 1.0);
+        assert_eq!(
+            one(&model.align),
+            Some(StrokeAlign::Center),
+            "each setting folds on its own"
+        );
+    }
+
+    #[test]
+    fn no_layer_reads_as_unset() {
+        let doc = Document::new("test");
+        let model = StrokeModel::read(&doc, &[NodeId(9)]);
+        assert!(matches!(model.weight, Fold::Unset));
+        assert!(!model.sides_available);
+        assert!(!model.open_paths);
+    }
+
+    #[test]
+    fn a_stale_id_is_skipped_rather_than_read_as_default() {
+        let (doc, id) = document_with_stroke();
+        let model = StrokeModel::read(&doc, &[id, NodeId(999)]);
+        assert_eq!(
+            model.weight_value(),
+            Some(2.0),
+            "a missing layer is not a disagreement"
+        );
+    }
+
+    #[test]
+    fn per_side_settings_need_a_rectangle_or_frame() {
+        let (mut doc, id) = document_with_stroke();
+        let page = doc.page_of(id).expect("the page");
+        let ellipse = doc
+            .create(
+                page,
+                NodeKind::Ellipse {
+                    start: 0.0,
+                    sweep: std::f64::consts::TAU,
+                    inner: 0.0,
+                },
+                "Ellipse",
+                0.0,
+                0.0,
+                10.0,
+                10.0,
+            )
+            .expect("an ellipse");
+        assert!(
+            !StrokeModel::read(&doc, &[ellipse]).sides_available,
+            "only rectangles and frames take per-side weights"
+        );
+        let frame = doc
+            .create(page, NodeKind::Frame, "Frame", 0.0, 0.0, 10.0, 10.0)
+            .expect("a frame");
+        assert!(StrokeModel::read(&doc, &[frame]).sides_available);
+    }
+
+    #[test]
+    fn open_paths_gate_the_end_points() {
+        let (mut doc, id) = document_with_stroke();
+        let page = doc.page_of(id).expect("the page");
+        assert!(
+            !StrokeModel::read(&doc, &[id]).open_paths,
+            "a rectangle has no end points"
+        );
+        let line = doc
+            .create(page, NodeKind::Line, "Line", 0.0, 0.0, 10.0, 0.0)
+            .expect("a line");
+        assert!(
+            StrokeModel::read(&doc, &[line]).open_paths,
+            "a line has end points"
+        );
+    }
+
+    // ── The commands ───────────────────────────────────────────────────────
+
+    #[test]
+    fn a_weight_change_names_the_engines_prop() {
+        let (command, params) = StrokeAction::SetWeight {
+            ids: vec![NodeId(3)],
+            weight: 4.0,
+        }
+        .command();
+        assert_eq!(command, "node.set");
+        assert_eq!(params["ids"], json!([3]));
+        assert_eq!(params["props"]["strokeWeight"], json!(4.0));
+    }
+
+    #[test]
+    fn align_join_and_caps_use_the_engines_names() {
+        let (_, params) = StrokeAction::SetAlign {
+            ids: vec![NodeId(1)],
+            align: StrokeAlign::Outside,
+        }
+        .command();
+        assert_eq!(params["props"]["strokeAlign"], json!("outside"));
+
+        let (_, params) = StrokeAction::SetJoin {
+            ids: vec![NodeId(1)],
+            join: StrokeJoin::Round,
+        }
+        .command();
+        assert_eq!(params["props"]["strokeJoin"], json!("round"));
+
+        let (_, params) = StrokeAction::SetCap {
+            ids: vec![NodeId(1)],
+            key: CapKey::Start,
+            cap: Some(StrokeCap::ReversedTriangle),
+        }
+        .command();
+        assert_eq!(params["props"]["startCap"], json!("reversedTriangle"));
+
+        let (_, params) = StrokeAction::SetCap {
+            ids: vec![NodeId(1)],
+            key: CapKey::Dash,
+            cap: None,
+        }
+        .command();
+        assert_eq!(
+            params["props"]["dashCap"],
+            JsonValue::Null,
+            "a dash cap can be auto"
+        );
+    }
+
+    #[test]
+    fn side_weights_are_four_numbers_or_null() {
+        let (_, params) = StrokeAction::SetSides {
+            ids: vec![NodeId(1)],
+            sides: Some([1.0, 2.0, 3.0, 4.0]),
+        }
+        .command();
+        assert_eq!(params["props"]["strokeSides"], json!([1.0, 2.0, 3.0, 4.0]));
+
+        let (_, params) = StrokeAction::SetSides {
+            ids: vec![NodeId(1)],
+            sides: None,
+        }
+        .command();
+        assert_eq!(params["props"]["strokeSides"], JsonValue::Null);
+
+        let (_, params) = StrokeAction::SetSideWeight {
+            ids: vec![NodeId(1)],
+            side: StrokeSide::Left,
+            weight: 3.0,
+        }
+        .command();
+        assert_eq!(params["props"]["strokeLeftWeight"], json!(3.0));
+    }
+
+    #[test]
+    fn miter_angle_and_dashes_are_numbers() {
+        let (_, params) = StrokeAction::SetMiterAngle {
+            ids: vec![NodeId(1)],
+            angle: 30.0,
+        }
+        .command();
+        assert_eq!(params["props"]["miterAngle"], json!(30.0));
+
+        let (_, params) = StrokeAction::SetDashes {
+            ids: vec![NodeId(1)],
+            dashes: vec![6.0, 3.0],
+        }
+        .command();
+        assert_eq!(params["props"]["dashes"], json!([6.0, 3.0]));
+    }
+
+    // ── The engine accepts them ───────────────────────────────────────────
+
+    #[test]
+    fn the_engine_sets_the_stroke_props() {
+        let (doc, id) = document_with_stroke();
+        let mut session = figcraft_engine::Session::with_document(doc);
+        for action in [
+            StrokeAction::SetWeight {
+                ids: vec![id],
+                weight: 5.0,
+            },
+            StrokeAction::SetAlign {
+                ids: vec![id],
+                align: StrokeAlign::Outside,
+            },
+            StrokeAction::SetJoin {
+                ids: vec![id],
+                join: StrokeJoin::Round,
+            },
+            StrokeAction::SetMiterAngle {
+                ids: vec![id],
+                angle: 30.0,
+            },
+            StrokeAction::SetCap {
+                ids: vec![id],
+                key: CapKey::Start,
+                cap: Some(StrokeCap::Square),
+            },
+            StrokeAction::SetDashes {
+                ids: vec![id],
+                dashes: vec![10.0, 5.0],
+            },
+        ] {
+            let (command, params) = action.command();
+            session
+                .execute(&command, &params)
+                .expect("the engine accepts the stroke change");
+        }
+        let node = session
+            .doc()
+            .expect("a document")
+            .node(id)
+            .expect("the layer");
+        assert_eq!(node.stroke.weight, 5.0);
+        assert_eq!(node.stroke.align, StrokeAlign::Outside);
+        assert_eq!(node.stroke.join, StrokeJoin::Round);
+        assert!((node.stroke.miter_angle() - 30.0).abs() < 0.01);
+        assert_eq!(node.stroke.cap_start, StrokeCap::Square);
+        assert_eq!(node.stroke.dashes, vec![10.0, 5.0]);
+    }
+
+    #[test]
+    fn the_engine_turns_individual_sides_on_and_off() {
+        let (doc, id) = document_with_stroke();
+        let mut session = figcraft_engine::Session::with_document(doc);
+
+        let (command, params) = StrokeAction::SetSides {
+            ids: vec![id],
+            sides: Some([1.0, 2.0, 3.0, 4.0]),
+        }
+        .command();
+        session
+            .execute(&command, &params)
+            .expect("the engine sets the sides");
+        assert_eq!(
+            session
+                .doc()
+                .expect("a document")
+                .node(id)
+                .expect("the layer")
+                .stroke
+                .sides,
+            Some([1.0, 2.0, 3.0, 4.0])
+        );
+
+        let (command, params) = StrokeAction::SetSideWeight {
+            ids: vec![id],
+            side: StrokeSide::Top,
+            weight: 9.0,
+        }
+        .command();
+        session
+            .execute(&command, &params)
+            .expect("the engine sets one side");
+        assert_eq!(
+            session
+                .doc()
+                .expect("a document")
+                .node(id)
+                .expect("the layer")
+                .stroke
+                .sides,
+            Some([9.0, 2.0, 3.0, 4.0])
+        );
+
+        let (command, params) = StrokeAction::SetSides {
+            ids: vec![id],
+            sides: None,
+        }
+        .command();
+        session
+            .execute(&command, &params)
+            .expect("the engine turns the sides off");
+        assert_eq!(
+            session
+                .doc()
+                .expect("a document")
+                .node(id)
+                .expect("the layer")
+                .stroke
+                .sides,
+            None
+        );
+    }
+
+    // ── Dashes ────────────────────────────────────────────────────────────
+
+    #[test]
+    fn linked_dash_and_gap_take_the_same_value() {
+        assert_eq!(set_dash(&[4.0, 4.0], 0, 10.0, true), vec![10.0, 10.0]);
+        assert_eq!(set_dash(&[4.0, 2.0], 1, 7.0, true), vec![7.0, 7.0]);
+        // A lone value is written out as a pair first; a negative value is 0.
+        assert_eq!(set_dash(&[5.0], 1, -3.0, true), vec![0.0, 0.0]);
+        assert_eq!(set_dash(&[], 0, 6.0, true), vec![6.0, 6.0]);
+    }
+
+    #[test]
+    fn unlinked_dash_and_gap_change_one_at_a_time() {
+        assert_eq!(set_dash(&[4.0, 4.0], 0, 10.0, false), vec![10.0, 4.0]);
+        assert_eq!(set_dash(&[4.0, 4.0], 1, 2.0, false), vec![4.0, 2.0]);
+        assert_eq!(set_dash(&[5.0], 1, 1.0, false), vec![5.0, 1.0]);
+    }
+
+    #[test]
+    fn dash_and_gap_link_when_equal_until_the_selection_sets_it() {
+        assert!(
+            dash_gap_linked(None, [4.0, 4.0]),
+            "equal: linked by default"
+        );
+        assert!(!dash_gap_linked(None, [10.0, 5.0]), "different: unlinked");
+        assert!(
+            !dash_gap_linked(Some(false), [4.0, 4.0]),
+            "unlinked by the button"
+        );
+        assert!(
+            dash_gap_linked(Some(true), [10.0, 5.0]),
+            "linked by the button"
+        );
+    }
+
+    #[test]
+    fn a_lone_dash_is_its_own_gap() {
+        assert_eq!(first_pair(&[5.0]), [5.0, 5.0]);
+        assert_eq!(first_pair(&[6.0, 3.0]), [6.0, 3.0]);
+        assert_eq!(first_pair(&[]), [4.0, 4.0]);
+    }
+
+    #[test]
+    fn the_dash_style_reads_the_pattern() {
+        assert_eq!(DashStyle::read(None, false), None, "mixed");
+        assert_eq!(DashStyle::read(Some(&[]), false), Some(DashStyle::Solid));
+        assert_eq!(
+            DashStyle::read(Some(&[4.0, 4.0]), false),
+            Some(DashStyle::Dash)
+        );
+        assert_eq!(
+            DashStyle::read(Some(&[4.0, 4.0]), true),
+            Some(DashStyle::Custom),
+            "chosen"
+        );
+        assert_eq!(
+            DashStyle::read(Some(&[6.0, 2.0, 6.0, 2.0]), false),
+            Some(DashStyle::Custom),
+            "a longer list"
+        );
+    }
+
+    #[test]
+    fn a_dash_style_sets_its_pattern() {
+        assert_eq!(DashStyle::Solid.pattern(2.0), Some(Vec::new()));
+        assert_eq!(DashStyle::Dash.pattern(2.0), Some(vec![8.0, 8.0]));
+        assert_eq!(
+            DashStyle::Custom.pattern(2.0),
+            None,
+            "custom keeps the selection's list"
+        );
+    }
+
+    // ── The state ─────────────────────────────────────────────────────────
+
+    #[test]
+    fn a_menu_toggles_open_and_closed() {
+        let mut state = StrokePanelState::new();
+        state.toggle(StrokeMenu::Align);
+        assert_eq!(state.open, Some(StrokeMenu::Align));
+        state.toggle(StrokeMenu::Join);
+        assert_eq!(state.open, Some(StrokeMenu::Join), "one menu at a time");
+        state.toggle(StrokeMenu::Join);
+        assert_eq!(state.open, None);
+    }
+
+    #[test]
+    fn opening_a_menu_gives_up_the_draft() {
+        let mut state = StrokePanelState::new();
+        state.begin(StrokeField::Weight, 2.0);
+        assert!(state.is_busy());
+        state.toggle(StrokeMenu::Align);
+        assert!(!state.is_busy());
+    }
+
+    #[test]
+    fn a_typed_weight_is_one_change() {
+        let (doc, id) = document_with_stroke();
+        let model = StrokeModel::read(&doc, &[id]);
+        let mut state = StrokePanelState::new();
+        state.begin(StrokeField::Weight, 2.0);
+        assert_eq!(
+            state.draft.as_ref().map(|draft| draft.text.as_str()),
+            Some("2"),
+            "the field starts on the layer's own value, selected"
+        );
+        // The first key replaces the selection.
+        let _ = state.handle_key("7", &model);
+        let _ = state.handle_key("5", &model);
+        assert_eq!(
+            state.draft.as_ref().map(|draft| draft.text.as_str()),
+            Some("75")
+        );
+        let action = state
+            .handle_key("enter", &model)
+            .expect("Enter commits the number");
+        match action {
+            StrokeAction::SetWeight { ids, weight } => {
+                assert_eq!(ids, vec![id]);
+                assert_eq!(weight, 75.0);
+            }
+            other => panic!("unexpected action: {other:?}"),
+        }
+        assert!(state.draft.is_none(), "the draft is done");
+    }
+
+    #[test]
+    fn escape_abandons_the_weight_without_a_change() {
+        let (doc, id) = document_with_stroke();
+        let model = StrokeModel::read(&doc, &[id]);
+        let mut state = StrokePanelState::new();
+        state.begin(StrokeField::Weight, 2.0);
+        assert_eq!(state.handle_key("escape", &model), None);
+        assert!(state.draft.is_none());
+        assert!(!state.is_busy());
+    }
+
+    #[test]
+    fn a_field_that_is_not_a_number_commits_nothing() {
+        let (doc, id) = document_with_stroke();
+        let model = StrokeModel::read(&doc, &[id]);
+        let mut state = StrokePanelState::new();
+        state.begin(StrokeField::Weight, 2.0);
+        let _ = state.handle_key("-", &model);
+        let _ = state.handle_key("x", &model);
+        assert_eq!(state.handle_key("enter", &model), None);
+    }
+
+    #[test]
+    fn the_link_toggles_from_the_pair() {
+        let mut state = StrokePanelState::new();
+        assert!(state.dash_gap_linked([4.0, 4.0]), "equal: linked");
+        assert!(!state.dash_gap_linked([4.0, 2.0]), "different: unlinked");
+        state.toggle_dash_link([4.0, 2.0]);
+        assert!(state.dash_gap_linked([4.0, 2.0]), "chosen: linked");
+        state.toggle_dash_link([4.0, 2.0]);
+        assert!(!state.dash_gap_linked([4.0, 4.0]), "chosen: unlinked");
+    }
+
+    // ── The panel, in a real window ───────────────────────────────────────
+
+    /// A host that records what the panel asked for.
+    struct TestHost {
+        model: StrokeModel,
+        state: Rc<RefCell<StrokePanelState>>,
+        commands: Vec<(String, JsonValue)>,
+    }
+
+    impl StrokeHost for TestHost {
+        fn run_stroke_action(&mut self, action: StrokeAction, cx: &mut Context<Self>) {
+            self.commands.push(action.command());
+            cx.notify();
+        }
+    }
+
+    impl Render for TestHost {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            section(&self.model, self.state.clone(), cx)
+        }
+    }
+
+    /// Draw the panel into a real window and hand back the window.
+    fn draw_panel(
+        cx: &mut TestAppContext,
+        model: StrokeModel,
+        state: StrokePanelState,
+    ) -> (Entity<TestHost>, &mut VisualTestContext) {
+        let state = Rc::new(RefCell::new(state));
+        let (host, window) = cx.add_window_view(move |_, _| TestHost {
+            model,
+            state,
+            commands: Vec::new(),
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(280.0), px(600.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        (host, window)
+    }
+
+    #[gpui::test]
+    fn the_stroke_panel_lays_out_its_rows(cx: &mut TestAppContext) {
+        let (doc, id) = document_with_stroke();
+        let model = StrokeModel::read(&doc, &[id]);
+        let (_host, window) = draw_panel(cx, model, StrokePanelState::new());
+        for selector in [
+            "stroke-settings-toggle",
+            "stroke-weight",
+            "stroke-align",
+            "stroke-sides",
+            "stroke-side-top",
+        ] {
+            assert!(
+                window.debug_bounds(selector).is_some(),
+                "{selector} is laid out"
+            );
+        }
+        assert!(
+            window.debug_bounds("stroke-dash-style").is_none(),
+            "the settings start closed"
+        );
+    }
+
+    #[gpui::test]
+    fn the_settings_block_and_menus_draw_when_open(cx: &mut TestAppContext) {
+        let (doc, id) = document_with_stroke();
+        let model = StrokeModel::read(&doc, &[id]);
+        let state = StrokePanelState {
+            open: Some(StrokeMenu::Align),
+            settings_open: true,
+            ..StrokePanelState::new()
+        };
+        let (_host, window) = draw_panel(cx, model, state);
+        for selector in [
+            "stroke-align-inside",
+            "stroke-dash-style",
+            "stroke-dash-cap",
+            "stroke-join",
+        ] {
+            assert!(
+                window.debug_bounds(selector).is_some(),
+                "{selector} is laid out"
+            );
+        }
+        assert!(
+            window.debug_bounds("stroke-start-cap").is_none(),
+            "a rectangle has no end points"
+        );
+        assert!(
+            window.debug_bounds("stroke-miter").is_none(),
+            "a bevel join has no miter angle"
+        );
+    }
 }
