@@ -286,3 +286,196 @@ impl VariantAddLayer {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use gpui::{Context, Modifiers, MouseButton, Render, TestAppContext, VisualTestContext};
+
+    /// Three 24 × 24 icon variants (`name=globe`, `card`, `box`) in a set, the last one selected,
+    /// in a 1200 × 900 view whose origin is the page's origin at the window's centre.
+    fn session_with_variants() -> (Rc<RefCell<Session>>, Vec<NodeId>) {
+        let doc = Document::new("Project");
+        let session = Rc::new(RefCell::new(Session::with_document(doc)));
+        let mut variants = Vec::new();
+        {
+            let mut session = session.borrow_mut();
+            for (i, name) in ["globe", "card", "box"].iter().enumerate() {
+                let frame = session
+                    .execute(
+                        "frame.create",
+                        &json!({
+                            "x": 100.0 + i as f64 * 44.0,
+                            "y": 100.0,
+                            "width": 24.0,
+                            "height": 24.0,
+                        }),
+                    )
+                    .expect("a frame")["id"]
+                    .as_u64()
+                    .expect("an id");
+                session
+                    .execute(
+                        "node.set",
+                        &json!({ "ids": [frame], "props": { "name": format!("name={name}") } }),
+                    )
+                    .expect("a name");
+                let component = session
+                    .execute("component.create", &json!({ "ids": [frame] }))
+                    .expect("a component")["id"]
+                    .as_u64()
+                    .expect("an id");
+                variants.push(NodeId(component));
+            }
+            session
+                .execute("component.combineVariants", &json!({ "ids": &variants }))
+                .expect("a set");
+            session
+                .execute("select.set", &json!({ "ids": [variants[2]] }))
+                .expect("a selection");
+            let ds = session.ds_mut().expect("a document");
+            ds.view.vw = 1200.0;
+            ds.view.vh = 900.0;
+            ds.view.zoom = 1.0;
+            ds.view.cx = 0.0;
+            ds.view.cy = 0.0;
+        }
+        (session, variants)
+    }
+
+    // --- the model ---------------------------------------------------------
+
+    #[test]
+    fn only_a_single_selected_variant_has_the_button() {
+        let (session, variants) = session_with_variants();
+        let session = session.borrow();
+        let ds = session.ds().expect("a document");
+        assert_eq!(
+            target(&ds.doc, &ds.selection),
+            Some(variants[2]),
+            "the selected variant is the target"
+        );
+        assert_eq!(
+            target(&ds.doc, &[variants[0], variants[2]]),
+            None,
+            "two selected layers have no single variant"
+        );
+        let page = ds.page;
+        assert_eq!(target(&ds.doc, &[page]), None, "a page is not a variant");
+    }
+
+    #[test]
+    fn the_button_is_centred_under_the_selection_and_hidden_off_canvas() {
+        let selection = Area::new(point(0.0, 0.0), point(100.0, 50.0));
+        let canvas = Area::new(point(0.0, 0.0), point(1200.0, 900.0));
+        let at = place(selection, canvas).expect("the button fits");
+        assert_eq!(
+            at,
+            point(42.0, 81.0),
+            "16 wide under the middle, 31 below the selection"
+        );
+        let canvas = Area::new(point(0.0, 0.0), point(1200.0, 80.0));
+        assert_eq!(
+            place(selection, canvas),
+            None,
+            "scrolled out of view, the button would float over the rest of the window"
+        );
+    }
+
+    #[test]
+    fn adding_beside_a_variant_names_it_in_the_params() {
+        let params = params(NodeId(7));
+        assert_eq!(params["id"], json!(7));
+        assert_eq!(params["beside"], json!(true));
+    }
+
+    // --- the layer, in a real window ---------------------------------------
+
+    /// The window the layer is drawn in.
+    const WINDOW: (f32, f32) = (1200.0, 900.0);
+
+    /// The layer on its own, in a window.
+    struct LayerView {
+        session: Rc<RefCell<Session>>,
+        state: Rc<RefCell<VariantAddState>>,
+    }
+
+    impl Render for LayerView {
+        fn render(
+            &mut self,
+            _window: &mut gpui::Window,
+            _cx: &mut Context<Self>,
+        ) -> impl IntoElement {
+            div()
+                .w(px(WINDOW.0))
+                .h(px(WINDOW.1))
+                .child(VariantAddLayer::new(self.session.clone(), self.state.clone()).element())
+        }
+    }
+
+    /// The layer, drawn in a window of its own.
+    fn open_layer(
+        cx: &mut TestAppContext,
+        session: Rc<RefCell<Session>>,
+    ) -> (Rc<RefCell<VariantAddState>>, &mut VisualTestContext) {
+        let state = Rc::new(RefCell::new(VariantAddState::default()));
+        let (view, window) = cx.add_window_view({
+            let session = session.clone();
+            let state = state.clone();
+            move |_, _| LayerView { session, state }
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            gpui::size(px(WINDOW.0), px(WINDOW.1)),
+            |_, _| view.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        (state, window)
+    }
+
+    #[gpui::test]
+    fn the_plus_under_a_variant_adds_a_copy_beside_it_to_type_a_name_for(cx: &mut TestAppContext) {
+        let (session, variants) = session_with_variants();
+        let (state, window) = open_layer(cx, session.clone());
+        let bounds = window
+            .debug_bounds("variant-add")
+            .expect("the button is laid out under the variant");
+        // The last variant is at page (188, 100)-(212, 124): the page's origin sits at the
+        // window's centre (600, 450), so on the window it is (788, 550)-(812, 574).
+        assert_eq!(
+            bounds.origin,
+            point(px(792.0), px(605.0)),
+            "the button is centred under the selection, 31 below it"
+        );
+        let at = point(px(800.0), px(613.0));
+        window.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        window.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        window.run_until_parked();
+        let (copy, name) = {
+            let session = session.borrow();
+            let ds = session.ds().expect("a document");
+            assert_eq!(ds.selection.len(), 1, "the copy is the only selection");
+            let copy = ds.selection[0];
+            assert_ne!(copy, variants[2], "the copy is selected, not the original");
+            let name = ds
+                .doc
+                .node(copy)
+                .map(|n| n.name.clone())
+                .unwrap_or_default();
+            (copy, name)
+        };
+        assert_eq!(
+            name, "name=box copy",
+            "named after its first value with \" copy\""
+        );
+        assert_eq!(
+            state.borrow().variant_value_edit,
+            Some((copy, false)),
+            "its value is open for typing"
+        );
+    }
+}
