@@ -2622,23 +2622,41 @@ impl EngineCanvas {
         let m = Mods::of(&event.modifiers);
         let at = f32_point(event.position);
         let (dx, dy) = wheel_pixels(event.delta);
+        let mouse = input::is_mouse_wheel(event.delta);
         let mut session = self.session.borrow_mut();
-        // Preferences ▸ Invert zoom direction: the zoom factor is the reciprocal.
-        let invert = session.prefs.invert_zoom;
+        let (wheel_zoom, invert) = (session.prefs.scroll_wheel_zoom, session.prefs.invert_zoom);
         let Ok(ds) = session.ds_mut() else { return };
-        // Cmd/Ctrl + wheel zooms about the pointer; a plain wheel pans. figcraft's rule.
-        if m.cmd || m.ctrl {
-            if dy != 0.0 {
-                let anchor = screen_to_page(&ds.view, self.viewport, at);
-                let mut factor = (1.0 - f64::from(dy) / 400.0).clamp(0.05, 20.0);
-                if invert {
-                    factor = f64::from(input::invert_zoom_factor(factor as f32));
-                }
-                ds.view
-                    .set_zoom_at(ds.view.zoom * factor, (anchor.x, anchor.y));
-            }
-        } else if dx != 0.0 || dy != 0.0 {
-            ds.view.scroll(f64::from(dx), f64::from(dy), m.shift);
+        // egui hands its widget a zoom factor for Cmd/Ctrl+wheel and the wheel separately;
+        // GPUI gives the modifiers and the delta, so the pair is rebuilt before the same rule.
+        const SPEED: f32 = 1.0 / 200.0;
+        let command = m.cmd || m.ctrl;
+        let carried = if command {
+            (SPEED * (dx + dy)).exp()
+        } else {
+            1.0
+        };
+        let wheel = if command { (0.0, 0.0) } else { (dx, dy) };
+        // Preferences ▸ Scroll wheel zoom: a mouse wheel zooms and Cmd/Ctrl+wheel scrolls;
+        // off, a wheel scrolls and Cmd/Ctrl+wheel zooms. Shift+wheel stays a sideways scroll.
+        let (scroll, zoom) = if wheel_zoom && mouse {
+            input::swap_wheel(wheel, carried, m.shift, SPEED)
+        } else {
+            (wheel, carried)
+        };
+        // Preferences ▸ Invert zoom direction.
+        let zoom = if invert {
+            input::invert_zoom_factor(zoom)
+        } else {
+            zoom
+        };
+        if (zoom - 1.0).abs() > 1e-6 {
+            let anchor = screen_to_page(&ds.view, self.viewport, at);
+            let factor = f64::from(zoom).clamp(0.05, 20.0);
+            ds.view
+                .set_zoom_at(ds.view.zoom * factor, (anchor.x, anchor.y));
+        } else if scroll.0 != 0.0 || scroll.1 != 0.0 {
+            ds.view
+                .scroll(f64::from(scroll.0), f64::from(scroll.1), m.shift);
         } else {
             return;
         }

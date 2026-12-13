@@ -352,6 +352,34 @@ fn engine_undo_len(shell: &Entity<AppShell>, window: &mut VisualTestContext) -> 
     })
 }
 
+/// The view's zoom and centre.
+fn engine_view(shell: &Entity<AppShell>, window: &mut VisualTestContext) -> (f64, f64, f64) {
+    window.update(|_, cx| {
+        shell.read_with(cx, |shell, cx| {
+            shell.engine_canvas().read(cx).with_session(|session| {
+                let ds = session.ds().expect("a document");
+                (ds.view.zoom, ds.view.cx, ds.view.cy)
+            })
+        })
+    })
+}
+
+/// One wheel notch over `at`, in lines.
+fn wheel(
+    window: &mut VisualTestContext,
+    at: gpui::Point<gpui::Pixels>,
+    dy: f32,
+    modifiers: Modifiers,
+) {
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: at,
+        delta: gpui::ScrollDelta::Lines(gpui::point(0.0, dy)),
+        modifiers,
+        touch_phase: gpui::TouchPhase::Moved,
+    });
+    window.run_until_parked();
+}
+
 /// A shell in a real window, already rendered, ready to receive events.
 ///
 /// Takes the context and returns the shell plus a reborrowable handle, because
@@ -1315,6 +1343,44 @@ fn escape_closes_the_branch_review(cx: &mut TestAppContext) {
         !window.update(|_, cx| shell.read_with(cx, |shell, _| shell.test_branch_review_open())),
         "Escape closed the review"
     );
+}
+
+/// Preferences ▸ Scroll wheel zoom swaps what a mouse wheel and Cmd/Ctrl+wheel do.
+#[gpui::test]
+fn the_scroll_wheel_preference_swaps_zoom_and_scroll(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    let at = window
+        .debug_bounds("engine-canvas")
+        .expect("the canvas is laid out")
+        .center();
+    let command = Modifiers {
+        platform: true,
+        ..Modifiers::none()
+    };
+    // Off (the default): a wheel scrolls, Cmd+wheel zooms.
+    let (zoom0, ..) = engine_view(&shell, window);
+    wheel(window, at, 3.0, Modifiers::none());
+    let (zoom1, ..) = engine_view(&shell, window);
+    assert_eq!(zoom1, zoom0, "a plain wheel does not zoom");
+    wheel(window, at, 3.0, command);
+    let (zoom2, ..) = engine_view(&shell, window);
+    assert_ne!(zoom2, zoom1, "Cmd+wheel zooms");
+    // On: a wheel zooms, Cmd+wheel scrolls.
+    window.update(|_, cx| {
+        shell.read_with(cx, |shell, cx| {
+            let session = shell.engine_canvas().read(cx).session_handle();
+            session
+                .borrow_mut()
+                .execute("pref.scrollWheelZoom", &serde_json::json!({"on": true}))
+                .expect("the preference command");
+        });
+    });
+    wheel(window, at, 3.0, Modifiers::none());
+    let (zoom3, ..) = engine_view(&shell, window);
+    assert_ne!(zoom3, zoom2, "with the preference on, the wheel zooms");
+    wheel(window, at, 3.0, command);
+    let (zoom4, ..) = engine_view(&shell, window);
+    assert_eq!(zoom4, zoom3, "and Cmd+wheel no longer zooms");
 }
 
 /// The engine's id for the node with this name.
