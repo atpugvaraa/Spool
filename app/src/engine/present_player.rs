@@ -1030,6 +1030,20 @@ fn paint(
         ppp: f64::from(window.scale_factor()),
     });
     let origin = point(f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+    // What the Inspect panel shows: the top-most layer under the pointer, while it is over
+    // the screen.
+    if let Some(presenter) = presenter {
+        if let Ok(mut presenter) = presenter.try_borrow_mut() {
+            let pointer = window.mouse_position();
+            let q = Point::new(f64::from(pointer.x), f64::from(pointer.y));
+            if layout.clip.contains(q) {
+                let page = layout.place.page(q);
+                if let Some(id) = super::present::layer_at(doc, frame, &layout.place, page) {
+                    presenter.inspected = Some(id);
+                }
+            }
+        }
+    }
     layout.paint_body(origin, window);
     if let Some(pixmap) = figcraft_render::render_node_at(doc, frame, layout.scale, live) {
         if let Some(image) = crate::canvas_render::to_render_image(&pixmap) {

@@ -36,14 +36,20 @@ use std::sync::Arc;
 
 use figcraft_doc::proto::{Easing, OverlayAnchor, OverlayPosition, PrototypeSettings, Transition};
 use figcraft_doc::{Document, NodeId, NodeKind};
-use figcraft_geom::{Rect, Vec2};
+use figcraft_geom::{Point, Rect, Vec2};
+use gpui::{
+    div, px, rgb, rgba, AnyElement, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled,
+};
 use gpui::{FocusHandle, RenderImage};
+
+use crate::theme;
 
 use super::present_chrome::{
     BarAction, BarState, ChromeAction, DeviceChoice, NavAction, NavMenu, Position,
 };
 use super::present_detail::{Answer, Ask, Asked, DetailWorker};
-use super::present_layout::{OverlayPlacement, PresentScale, PresentView};
+use super::present_layout::{OverlayPlacement, Place, PresentScale, PresentView};
 use super::present_media::Media;
 use super::present_player::{OverlayAction, PresentPlayer, PresentPlayerLayer};
 
@@ -382,6 +388,8 @@ pub struct Presenter {
     pub(crate) overlays: Vec<OverlayState>,
     /// Overlays animating out: when they started and their state.
     pub(crate) closing: Vec<(f64, OverlayState)>,
+    /// The layer under the pointer, shown by the Inspect panel.
+    pub(crate) inspected: Option<NodeId>,
     /// When the presented frame arrived on screen.
     pub(crate) arrived: f64,
     /// A revision, bumped when an action changes what shows.
@@ -419,6 +427,7 @@ impl Presenter {
             wheel: None,
             overlays: Vec::new(),
             closing: Vec::new(),
+            inspected: None,
             arrived: now,
             rev: 0,
         };
@@ -959,6 +968,66 @@ impl Presenter {
         bars
     }
 
+    // -- the Inspect panel ---------------------------------------------------
+
+    /// The Inspect panel: the layer under the pointer's properties, and the videos on show.
+    pub fn inspect_element(&self) -> AnyElement {
+        let mut column = div()
+            .id("present-inspect")
+            .debug_selector(|| "present-inspect".to_owned())
+            .absolute()
+            .right(px(0.0))
+            .top(px(40.0))
+            .bottom(px(0.0))
+            .w(px(240.0))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p(px(12.0))
+            .overflow_y_scroll()
+            .bg(rgb(theme::SURFACE))
+            .border_l_1()
+            .border_color(rgb(theme::BORDER));
+        let doc = self.player.borrow().doc().cloned();
+        match (self.inspected, doc) {
+            (Some(id), Some(doc)) if doc.node(id).is_some() => {
+                let name = doc
+                    .node(id)
+                    .map(|node| node.name.clone())
+                    .unwrap_or_default();
+                column = column.child(present_title(&name));
+                for section in figcraft_engine::devinspect::properties(&doc, id) {
+                    column = column.child(present_title(section.title));
+                    for row in section.rows {
+                        column = column.child(present_prop(&row));
+                    }
+                }
+            }
+            _ => column = column.child(present_hint("Hover a layer to see its properties")),
+        }
+        column = column.child(
+            div()
+                .id("present-inspect-videos")
+                .debug_selector(|| "present-inspect-videos".to_owned())
+                .child(present_title("Videos")),
+        );
+        let videos = self.media_json();
+        if videos.as_array().is_none_or(|list| list.is_empty()) {
+            column = column.child(present_hint("No videos on this screen."));
+        }
+        for video in videos.as_array().into_iter().flatten() {
+            let id = video["id"].as_u64().unwrap_or(0);
+            let fill = video["fill"].as_u64().unwrap_or(0);
+            let time = video["time"].as_f64().unwrap_or(0.0);
+            let playing = video["playing"].as_bool().unwrap_or(false);
+            column = column.child(present_hint(&format!(
+                "Layer {id} · fill {fill} · {time:.2}s{}",
+                if playing { " (playing)" } else { "" }
+            )));
+        }
+        column.into_any_element()
+    }
+
     // -- interior -----------------------------------------------------------
 
     /// Step to the frame before (`-1`) or after (`1`) the presented one in the
@@ -1125,7 +1194,14 @@ pub fn present_element(
             presenter.borrow_mut().key(key, now);
         }
     };
-    PresentPlayerLayer::new(player, focus, bars)
+    let inspect = {
+        let presenter = presenter.borrow();
+        presenter
+            .panels()
+            .inspect
+            .then(|| presenter.inspect_element())
+    };
+    let layer = PresentPlayerLayer::new(player, focus, bars)
         .view(view)
         .pan(pan)
         .overlays(overlays, closing, now)
@@ -1134,7 +1210,8 @@ pub fn present_element(
         .presenter(Some(Rc::clone(&presenter)))
         .on_chrome(on_chrome)
         .on_key(on_key)
-        .element()
+        .element();
+    div().child(layer).children(inspect).into_any_element()
 }
 
 // ---------------------------------------------------------------------------
@@ -1153,6 +1230,26 @@ fn page_settings(doc: &Document, id: NodeId) -> PrototypeSettings {
         .unwrap_or_default()
 }
 
+/// The top-most visible layer of `root` (it included) under the screen point `q`.
+pub fn layer_at(doc: &Document, root: NodeId, place: &Place, q: Point) -> Option<NodeId> {
+    let mut hidden: std::collections::HashSet<NodeId> = std::collections::HashSet::new();
+    let mut hit = None;
+    for id in doc.subtree(root) {
+        let Some(n) = doc.node(id) else { continue };
+        if !n.visible || n.parent.is_some_and(|p| hidden.contains(&p)) {
+            hidden.insert(id);
+            continue;
+        }
+        if doc
+            .world_bounds(id)
+            .is_some_and(|b| place.rect(b).contains(q))
+        {
+            hit = Some(id);
+        }
+    }
+    hit
+}
+
 /// The top-level frames of the page holding `frame`, in reading order.
 fn page_frames(doc: &Document, frame: NodeId) -> Vec<NodeId> {
     let Some(page) = doc.page_of(frame).and_then(|page| doc.node(page)) else {
@@ -1166,6 +1263,50 @@ fn page_frames(doc: &Document, frame: NodeId) -> Vec<NodeId> {
                 .is_some_and(|node| matches!(&node.kind, NodeKind::Frame))
         })
         .collect()
+}
+
+// ---------------------------------------------------------------------------
+// The Inspect panel's parts
+// ---------------------------------------------------------------------------
+
+/// A panel heading.
+fn present_title(text: &str) -> AnyElement {
+    div()
+        .text_xs()
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(rgb(theme::TEXT))
+        .child(text.to_owned())
+        .into_any_element()
+}
+
+/// A muted line.
+fn present_hint(text: &str) -> AnyElement {
+    div()
+        .text_xs()
+        .text_color(rgb(theme::TEXT_MUTED))
+        .child(text.to_owned())
+        .into_any_element()
+}
+
+/// One Inspect property: its swatch when it has a colour, then its label and value.
+fn present_prop(row: &figcraft_engine::devinspect::Prop) -> AnyElement {
+    let mut line = div().flex().items_center().gap_1().text_xs();
+    if let Some([r, g, b, a]) = row
+        .color
+        .as_deref()
+        .and_then(figcraft_doc::color::Color::from_hex)
+        .map(|color| color.to_rgba8())
+    {
+        line = line.child(div().w(px(10.0)).h(px(10.0)).rounded_sm().bg(rgba(
+            (u32::from(r) << 24) | (u32::from(g) << 16) | (u32::from(b) << 8) | u32::from(a),
+        )));
+    }
+    line.child(
+        div()
+            .text_color(rgb(theme::TEXT_SECONDARY))
+            .child(format!("{}: {}", row.label, row.value)),
+    )
+    .into_any_element()
 }
 
 // ---------------------------------------------------------------------------
@@ -1351,6 +1492,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_layer_under_the_pointer_is_the_top_most_one() {
+        let mut doc = Document::new("layers");
+        let page = doc.pages[0];
+        let frame = doc
+            .create(page, NodeKind::Frame, "Frame", 0.0, 0.0, 100.0, 100.0)
+            .expect("a frame");
+        let child = doc
+            .create(frame, NodeKind::Rectangle, "Child", 10.0, 10.0, 20.0, 20.0)
+            .expect("a layer");
+        let place = Place::centered(
+            doc.world_bounds(frame).expect("the frame"),
+            Point::new(200.0, 150.0),
+            1.0,
+        );
+        let at = |x: f64, y: f64| layer_at(&doc, frame, &place, Point::new(x, y));
+        // The frame's screen box is (150, 100) to (250, 200).
+        assert_eq!(
+            at(155.0, 105.0),
+            Some(frame),
+            "the frame where nothing covers it"
+        );
+        assert_eq!(at(165.0, 115.0), Some(child), "the child over the frame");
+        assert_eq!(at(10.0, 10.0), None, "outside the frame is nothing");
+    }
+
     #[gpui::test]
     fn the_window_mounts_the_player_and_its_bars(cx: &mut TestAppContext) {
         let (_session, doc, a, _b) = two_frames();
@@ -1378,6 +1545,33 @@ mod tests {
         ] {
             assert!(window.debug_bounds(id).is_some(), "{id} is drawn");
         }
+    }
+
+    #[gpui::test]
+    fn the_inspect_panel_draws_beside_the_prototype(cx: &mut TestAppContext) {
+        let (_session, doc, a, _b) = two_frames();
+        let host = Rc::new(TestHost::default());
+        let mut presenter = Presenter::start(&doc, a, 0.0, host);
+        presenter.toggle_inspect();
+        let presenter = presenter.shared();
+        let (view, window) = cx.add_window_view(move |_, cx| WindowView {
+            presenter,
+            focus: cx.focus_handle(),
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(1200.0), px(900.0)),
+            |_, _| view.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        assert!(
+            window.debug_bounds("present-inspect").is_some(),
+            "the Inspect panel is beside the prototype"
+        );
+        assert!(
+            window.debug_bounds("present-inspect-videos").is_some(),
+            "it shows the videos section"
+        );
     }
 
     #[gpui::test]
