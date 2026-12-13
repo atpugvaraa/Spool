@@ -172,6 +172,14 @@ pub struct DesignObject {
     pub sizing_v: Sizing,
     /// Whether resizing one side moves the other (`constrainProportions`).
     pub constrain_proportions: bool,
+    /// The smallest width the parent layout gives it (`minWidth`).
+    pub min_w: Option<f32>,
+    /// The largest width (`maxWidth`).
+    pub max_w: Option<f32>,
+    /// The smallest height (`minHeight`).
+    pub min_h: Option<f32>,
+    /// The largest height (`maxHeight`).
+    pub max_h: Option<f32>,
 }
 
 /// A change to a layer's paint or its typography.
@@ -487,6 +495,14 @@ pub enum LayoutEdit {
     SizingV(Sizing),
     /// Whether resizing one side moves the other.
     ConstrainProportions(bool),
+    /// The smallest width the parent layout gives it (`None` removes it).
+    MinWidth(Option<f32>),
+    /// The largest width (`None` removes it).
+    MaxWidth(Option<f32>),
+    /// The smallest height (`None` removes it).
+    MinHeight(Option<f32>),
+    /// The largest height (`None` removes it).
+    MaxHeight(Option<f32>),
 }
 
 // ── Reading ──────────────────────────────────────────────────────────────────
@@ -521,6 +537,10 @@ pub fn object(doc: &Document, id: NodeId) -> Option<DesignObject> {
         sizing_h: node.child_layout.sizing_h,
         sizing_v: node.child_layout.sizing_v,
         constrain_proportions: node.constrain_proportions,
+        min_w: node.child_layout.min_w.map(|v| v as f32),
+        max_w: node.child_layout.max_w.map(|v| v as f32),
+        min_h: node.child_layout.min_h.map(|v| v as f32),
+        max_h: node.child_layout.max_h.map(|v| v as f32),
     })
 }
 
@@ -710,6 +730,10 @@ pub fn layout_command(edit: &LayoutEdit, ids: &[NodeId]) -> (String, Value) {
             vec![("sizingV", Value::String(sizing_word(*sizing).to_owned()))]
         }
         LayoutEdit::ConstrainProportions(on) => vec![("constrainProportions", Value::Bool(*on))],
+        LayoutEdit::MinWidth(limit) => vec![("minWidth", limit_value(*limit))],
+        LayoutEdit::MaxWidth(limit) => vec![("maxWidth", limit_value(*limit))],
+        LayoutEdit::MinHeight(limit) => vec![("minHeight", limit_value(*limit))],
+        LayoutEdit::MaxHeight(limit) => vec![("maxHeight", limit_value(*limit))],
     };
     (
         "node.set".to_owned(),
@@ -724,6 +748,11 @@ pub fn sizing_word(sizing: Sizing) -> &'static str {
         Sizing::Hug => "hug",
         Sizing::Fill => "fill",
     }
+}
+
+/// A limit as `node.set` takes it: the number, or `null` to remove it.
+fn limit_value(limit: Option<f32>) -> Value {
+    limit.map_or(Value::Null, |limit| number(limit))
 }
 
 /// The name of the engine's gesture for a property of the box.
@@ -1087,6 +1116,17 @@ mod tests {
             doc.node(id).expect("the frame").child_layout.sizing_h,
             Sizing::Hug,
             "the engine's document holds the sizing the panel wrote"
+        );
+
+        let (command, params) = layout_command(&LayoutEdit::MinWidth(Some(120.0)), &[id]);
+        session
+            .execute(&command, &params)
+            .expect("the engine accepts a min width");
+        let doc = session.doc().expect("a document");
+        assert_eq!(
+            doc.node(id).expect("the frame").child_layout.min_w,
+            Some(120.0),
+            "the engine's document holds the limit the panel wrote"
         );
     }
 

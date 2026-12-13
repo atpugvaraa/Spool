@@ -646,6 +646,14 @@ pub enum Property {
     GridColumns,
     /// The number of rows in a grid auto layout.
     GridRows,
+    /// The smallest width the parent layout gives the layer.
+    MinWidth,
+    /// The largest width.
+    MaxWidth,
+    /// The smallest height.
+    MinHeight,
+    /// The largest height.
+    MaxHeight,
 }
 
 impl Property {
@@ -674,6 +682,10 @@ impl Property {
             Self::PaddingVertical => "Pad V",
             Self::GridColumns => "Columns",
             Self::GridRows => "Rows",
+            Self::MinWidth => "Min W",
+            Self::MaxWidth => "Max W",
+            Self::MinHeight => "Min H",
+            Self::MaxHeight => "Max H",
         }
     }
 
@@ -684,6 +696,10 @@ impl Property {
             Self::Y => "y",
             Self::Width => "width",
             Self::Height => "height",
+            Self::MinWidth => "min-width",
+            Self::MaxWidth => "max-width",
+            Self::MinHeight => "min-height",
+            Self::MaxHeight => "max-height",
             Self::BorderRadius => "radius",
             Self::Opacity => "opacity",
             Self::StrokeWidth => "stroke-width",
@@ -736,7 +752,11 @@ impl Property {
             | Self::PaddingHorizontal
             | Self::PaddingVertical
             | Self::GridColumns
-            | Self::GridRows => None,
+            | Self::GridRows
+            | Self::MinWidth
+            | Self::MaxWidth
+            | Self::MinHeight
+            | Self::MaxHeight => None,
         }
     }
 
@@ -791,6 +811,10 @@ impl Property {
                 .and_then(|layout| agreeing(layout.padding[0], layout.padding[2])),
             Self::GridColumns => object.auto_layout.map(|layout| layout.grid_columns as f32),
             Self::GridRows => object.auto_layout.map(|layout| layout.grid_rows as f32),
+            Self::MinWidth => object.min_w,
+            Self::MaxWidth => object.max_w,
+            Self::MinHeight => object.min_h,
+            Self::MaxHeight => object.max_h,
         }
     }
 
@@ -821,7 +845,11 @@ impl Property {
             | Self::PaddingHorizontal
             | Self::PaddingVertical
             | Self::GridColumns
-            | Self::GridRows => 0.0,
+            | Self::GridRows
+            | Self::MinWidth
+            | Self::MaxWidth
+            | Self::MinHeight
+            | Self::MaxHeight => 0.0,
         }
     }
 
@@ -850,7 +878,11 @@ impl Property {
             | Self::PaddingHorizontal
             | Self::PaddingVertical
             | Self::GridColumns
-            | Self::GridRows => {}
+            | Self::GridRows
+            | Self::MinWidth
+            | Self::MaxWidth
+            | Self::MinHeight
+            | Self::MaxHeight => {}
         }
         next
     }
@@ -875,7 +907,11 @@ impl Property {
             | Self::PaddingHorizontal
             | Self::PaddingVertical
             | Self::GridColumns
-            | Self::GridRows => return None,
+            | Self::GridRows
+            | Self::MinWidth
+            | Self::MaxWidth
+            | Self::MinHeight
+            | Self::MaxHeight => return None,
         })
     }
 
@@ -889,6 +925,10 @@ impl Property {
             Self::PaddingVertical => model::LayoutEdit::PaddingVertical(value),
             Self::GridColumns => model::LayoutEdit::GridColumns(value),
             Self::GridRows => model::LayoutEdit::GridRows(value),
+            Self::MinWidth => model::LayoutEdit::MinWidth(Some(value)),
+            Self::MaxWidth => model::LayoutEdit::MaxWidth(Some(value)),
+            Self::MinHeight => model::LayoutEdit::MinHeight(Some(value)),
+            Self::MaxHeight => model::LayoutEdit::MaxHeight(Some(value)),
             // Everything else commits a box command or a style edit, so it has
             // no layout edit. `None` is the real answer rather than a
             // fallthrough: naming the rest is what makes a seventh layout
@@ -916,9 +956,14 @@ impl Property {
             Self::FontSize => NumberSpec::length(Some(1.0)),
             Self::Opacity => NumberSpec::percent(),
             // A gap or a padding is a distance and cannot be negative.
-            Self::Gap | Self::CrossGap | Self::PaddingHorizontal | Self::PaddingVertical => {
-                NumberSpec::length(Some(0.0))
-            }
+            Self::Gap
+            | Self::CrossGap
+            | Self::PaddingHorizontal
+            | Self::PaddingVertical
+            | Self::MinWidth
+            | Self::MaxWidth
+            | Self::MinHeight
+            | Self::MaxHeight => NumberSpec::length(Some(0.0)),
             // A count of tracks is a whole number of things.
             Self::GridColumns | Self::GridRows => NumberSpec::count(),
         }
@@ -1111,6 +1156,10 @@ struct LayoutState {
     sizing_h: Fold<figcraft_doc::Sizing>,
     sizing_v: Fold<figcraft_doc::Sizing>,
     constrain: Fold<bool>,
+    min_w: Fold<f32>,
+    max_w: Fold<f32>,
+    min_h: Fold<f32>,
+    max_h: Fold<f32>,
 }
 
 impl LayoutState {
@@ -1185,6 +1234,10 @@ impl LayoutState {
                     .iter()
                     .map(|object| Some(object.constrain_proportions)),
             ),
+            min_w: Fold::from_iter(selected.iter().map(|object| object.min_w)),
+            max_w: Fold::from_iter(selected.iter().map(|object| object.max_w)),
+            min_h: Fold::from_iter(selected.iter().map(|object| object.min_h)),
+            max_h: Fold::from_iter(selected.iter().map(|object| object.max_h)),
         }
     }
 
@@ -3605,7 +3658,7 @@ impl Inspector {
             Fold::One(true) => "Auto layout",
             _ => "Layout",
         };
-        let body = self.layout_body(&state, availability, cx);
+        let body = self.layout_body(&state, availability, selected, cx);
         let action = self.layout_action(&state, frames, cx);
         self.inspector_section_with(title, SectionSlot::LAYOUT, action, body, cx)
     }
@@ -3669,6 +3722,7 @@ impl Inspector {
         &self,
         state: &LayoutState,
         availability: Availability,
+        selected: &[model::DesignObject],
         cx: &mut Context<Self>,
     ) -> Div {
         let mut body = section_body();
@@ -3681,7 +3735,7 @@ impl Inspector {
         // The reference shows sizing for auto layout frames (and their children): a
         // selection without a layout has no sizing row, so the panel keeps its height.
         if state.present == Fold::One(true) {
-            body = body.child(self.layout_sizing(state, availability, cx));
+            body = body.child(self.layout_sizing(state, availability, selected, cx));
         }
         body = body.child(self.layout_alignment(state, availability, cx));
         body = body.child(self.layout_spacing(state, availability, cx));
@@ -3770,12 +3824,13 @@ impl Inspector {
         &self,
         state: &LayoutState,
         availability: Availability,
+        selected: &[model::DesignObject],
         cx: &mut Context<Self>,
     ) -> Div {
         let enabled = availability.is_editable();
         // One row, as the reference has W, H and the proportion link on one: a row
         // per axis pushes the rest of the panel below the fold.
-        div()
+        let row = div()
             .flex()
             .items_center()
             .gap_2()
@@ -3795,7 +3850,20 @@ impl Inspector {
                 enabled,
                 cx,
             ))
-            .child(self.layout_link(state, enabled, cx))
+            .child(self.layout_link(state, enabled, cx));
+        let object = selected.first().map(|object| object.id);
+        let count = selected.len();
+        column()
+            .gap_1()
+            .child(row)
+            .child(field_pair(
+                self.panel_number_field(Property::MinWidth, object, state.min_w, count, cx),
+                self.panel_number_field(Property::MaxWidth, object, state.max_w, count, cx),
+            ))
+            .child(field_pair(
+                self.panel_number_field(Property::MinHeight, object, state.min_h, count, cx),
+                self.panel_number_field(Property::MaxHeight, object, state.max_h, count, cx),
+            ))
     }
 
     /// The proportion lock: with it on, resizing one side moves the other.
@@ -5020,6 +5088,10 @@ mod tests {
             sizing_h: figcraft_doc::Sizing::Fixed,
             sizing_v: figcraft_doc::Sizing::Fixed,
             constrain_proportions: false,
+            min_w: None,
+            max_w: None,
+            min_h: None,
+            max_h: None,
         }
     }
 
@@ -6076,6 +6148,62 @@ mod tests {
                 .expect("the layer")
                 .constrain_proportions,
             "the lock reached the engine"
+        );
+    }
+
+    #[gpui::test]
+    fn a_limit_typed_into_the_layout_section_reaches_the_engine(cx: &mut gpui::TestAppContext) {
+        let (root, window, session, id) = open_panel_with_a_frame(cx);
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(900.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let selector: &'static str =
+            Box::leak(format!("inspector-{id}-min-width").into_boxed_str());
+        let field = window
+            .debug_bounds(selector)
+            .expect("the layout section shows the min width");
+        let at = field.center();
+        window.simulate_event(gpui::MouseDownEvent {
+            position: at,
+            modifiers: gpui::Modifiers::none(),
+            button: gpui::MouseButton::Left,
+            click_count: 2,
+            first_mouse: false,
+        });
+        window.simulate_event(gpui::MouseUpEvent {
+            position: at,
+            modifiers: gpui::Modifiers::none(),
+            button: gpui::MouseButton::Left,
+            click_count: 2,
+        });
+        window.run_until_parked();
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(900.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        for key in ["1", "2", "0", "enter"] {
+            window.update(|_, cx| {
+                root.read_with(cx, |panel, _| panel.0.clone())
+                    .update(cx, |inspector, cx| {
+                        inspector.handle_key(key, gpui::Modifiers::none(), cx);
+                    });
+            });
+        }
+        window.run_until_parked();
+        let session = session.borrow();
+        let doc = session.doc().expect("a document");
+        assert_eq!(
+            doc.node(model::EngineObjectId(id))
+                .expect("the layer")
+                .child_layout
+                .min_w,
+            Some(120.0),
+            "the engine's document holds the limit the panel committed"
         );
     }
 
