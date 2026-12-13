@@ -3136,6 +3136,8 @@ impl EngineCanvas {
         let Some(ve) = s.vector_edit.as_ref() else {
             return;
         };
+        // The selected and hovered regions hatched under the segments and points.
+        builder::region_hatch(&self.session.borrow(), ov);
         // The Variable width tool shows width points in place of the path's; its own overlay is
         // not ported, so it draws the path's points like every other vector edit.
         let points = ve.tool != figcraft_engine::vectoredit::VTool::Width;
@@ -3257,33 +3259,9 @@ impl EngineCanvas {
         let Some(arr) = s.builder.as_ref() else {
             return;
         };
-        let pal = self.palette;
-        for r in &arr.regions {
-            for poly in &r.polys {
-                let pts: Vec<GPoint<f32>> = poly.iter().map(|p| ov.at(p.x, p.y)).collect();
-                // Edges read on any fill: a light halo under a thin accent line.
-                ov.stroke_poly(&pts, 2.5, Palette::fade(pal.white, 0.6), true);
-                ov.stroke_poly(&pts, LINE_PX, pal.accent, true);
-            }
-        }
-        let col = if s.overlay.builder_remove {
-            pal.danger
-        } else {
-            pal.accent
-        };
-        for r in s
-            .overlay
-            .builder_regions
-            .iter()
-            .filter_map(|i| arr.regions.get(*i))
-        {
-            let polys: Vec<Vec<GPoint<f32>>> = r
-                .polys
-                .iter()
-                .map(|poly| poly.iter().map(|p| ov.at(p.x, p.y)).collect())
-                .collect();
-            self.paint_hatched(ov, &polys, col);
-        }
+        // The ported overlay: it cleans each contour and draws it segment by
+        // segment, so a hairpin sliver can't spike across the canvas.
+        builder::builder_overlay(ov, &s.overlay, arr);
     }
 
     /// Guides, the measured box, then the marquee.
