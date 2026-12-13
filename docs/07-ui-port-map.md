@@ -51,11 +51,11 @@ Reference: `canvas.rs` + `canvas/*`.
 | board bar / connect / facilitate / fit | `canvas/board_*.rs` | `canvas/board_bar.rs` | ✅ board bar `6cf0cd3` (13 tests); connect/facilitate/fit ⬜ |
 | shape builder | `canvas/builder.rs` | | 🔧 audit |
 | comments | `canvas/comments.rs` | `panel_comments.rs` | ✅ `683dd05` |
-| crop bar | `canvas/crop_bar.rs` | `canvas/crop_bar.rs` | 🟡 `53b5bcf`/`eaeafac`/`6ede770` (9 tests), drag fix `5cf16e5`; not mounted |
+| crop bar | `canvas/crop_bar.rs` | `canvas/crop_bar.rs` | 🟡 `53b5bcf`/`eaeafac`/`6ede770` (9 tests), drag fix `5cf16e5`; not mounted: it needs crop mode first (the image's bounds, its layer and fill index, a `CropModel`), and the canvas has no crop mode yet |
 | drag sprite | `canvas/drag_sprite.rs` | `canvas/drag_sprite.rs` | ✅ `d91ca5c`/`fed548e`/`c664dec` (5 tests), mounted in `canvas.rs` `fcc6d41`; the port draws a vector ghost where the reference renders the dragged layers into a texture (the module says why) |
 | frame add / labels / stats | `canvas/frame_*.rs` | `canvas/frame_labels.rs` | ✅ labels `539823a`/`294623f`/`a498e26` (21 tests), mounted `9402815`; frame add/stats ⬜ |
 | grid clip | `canvas/grid_clip.rs` | `canvas/grid_clip.rs` | ✅ mounted in `canvas.rs` `6bc5e4b` (`all_layout_grids` cuts each frame's grids to its clipping ancestors); model and tests were already there |
-| ink bar | `canvas/ink_bar.rs` | `canvas/ink_bar.rs` | 🟡 `ea5668d` (12 tests); not mounted |
+| ink bar | `canvas/ink_bar.rs` | `canvas/ink_bar.rs` | ✅ `ea5668d` (12 tests), mounted in `canvas.rs` `cdaa524` |
 | input routing | `canvas/input.rs` | `canvas.rs` pointer/key paths | 🔧 audit |
 | live text | `canvas/live_text.rs` | `canvas.rs` text edit | 🔧 audit |
 | mind handles | `canvas/mind_handles.rs` | `canvas/mind_handles.rs` | 🟡 model `7a829d5`, drawing `a8d2ca0`; tests open |
@@ -67,9 +67,9 @@ Reference: `canvas.rs` + `canvas/*`.
 | render / render worker | `canvas/render*.rs` | `canvas_render.rs` | ✅ `6861cd2` |
 | rulers | `canvas/rulers.rs` | `canvas.rs::paint_rulers` | ✅ |
 | selection spacing | `canvas/selection_spacing.rs` | `canvas/selection_spacing.rs` | ✅ model `3910a6c`, layer `0b31e15`/`47bf0ea` (9 tests), mounted `d2c2d59`; gap drag not ported |
-| stamp wheel | `canvas/stamp_wheel.rs` | `canvas/stamp_wheel.rs` | 🟡 `dbb9375`/`b7a6a3e`/`18c16ea`/`ab96063` (11 tests); not mounted |
+| stamp wheel | `canvas/stamp_wheel.rs` | `canvas/stamp_wheel.rs` | ✅ `dbb9375`/`b7a6a3e`/`18c16ea`/`ab96063` (11 tests), mounted in `canvas.rs` `cdaa524` (the layer and its keys) |
 | variant add | `canvas/variant_add.rs` | `variant_add.rs` | ⬜ |
-| widget bar | `canvas/widget_bar.rs` | `canvas/widget_bar.rs` | 🟡 `c005639`/`da87058`/`42371cb` (10 tests); not mounted |
+| widget bar | `canvas/widget_bar.rs` | `canvas/widget_bar.rs` | ✅ `c005639`/`da87058`/`42371cb` (10 tests), mounted in `canvas.rs` `cdaa524` |
 
 ## B. Inspector and panels
 
@@ -137,8 +137,8 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 | unit | reference | state |
 |---|---|---|
 | home | `home.rs` | ✅ `2ab305a`/`01c9aae`/`3db4db7` (5 tests), mounted `8f78440`/`41f9aff` (routing has a `cfg!(test)` seam, see the shell) |
-| recents | `home/home_recents.rs` | 🟡 `a3dbfea`/`5332491`/`9f8bae3`, 7 tests; not mounted in the shell |
-| projects | `home/home_projects.rs` | 🟡 `5c200a5`/`6a3c22d`/`735030e` (10 tests); not mounted in the shell |
+| recents | `home/home_recents.rs` | ✅ `a3dbfea`/`5332491`/`9f8bae3` (7 tests), mounted in the home `01c9aae` with the shell's `RecentsHost` `8f78440` |
+| projects | `home/home_projects.rs` | ✅ `5c200a5`/`6a3c22d`/`735030e` (10 tests), mounted in the home `01c9aae` with the shell's `ProjectsHost` `8f78440` |
 | online / server files | `home/*` | ⬜ (need the deferred server) |
 
 ## F. Dialogs
