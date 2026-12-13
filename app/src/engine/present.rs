@@ -195,6 +195,33 @@ impl Anim {
     }
 }
 
+/// What a wheel or drag scrolls: a frame with overflow (offsets in page units),
+/// or the whole view when the prototype is bigger than the window (offsets in
+/// screen points).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scroller {
+    /// A frame's contents.
+    Frame(NodeId),
+    /// The whole view.
+    View,
+}
+
+/// Scrolling that keeps going after the wheel or the pointer let go, slowing
+/// down; past the end of the range (only after a drag, `bounce`) it springs back.
+#[derive(Clone, Copy, Debug)]
+pub struct Fling {
+    /// What scrolls.
+    pub target: Scroller,
+    /// Units per second.
+    pub vel: (f64, f64),
+    /// How quickly it slows down (1/s).
+    pub decay: f64,
+    /// Whether it bounces back past the end.
+    pub bounce: bool,
+    /// When it last moved (UI clock, seconds).
+    pub at: f64,
+}
+
 /// One overlay open over the presented frame.
 ///
 /// The subset the media clock needs: which layer, when it opened and how long its
@@ -259,6 +286,12 @@ pub struct Presenter {
     pub(crate) last_view: Option<(Rect, f64)>,
     /// When the hotspot flash ends, on the UI clock.
     pub(crate) flash_until: f64,
+    /// The scroll a drag is moving: what, and the offset it started from.
+    pub(crate) drag_scroll: Option<(Scroller, (f64, f64))>,
+    /// The scroll still running after the pointer let go.
+    pub(crate) fling: Option<Fling>,
+    /// The wheel's scroll for this frame.
+    pub(crate) wheel: Option<(Scroller, (f64, f64))>,
     /// The overlays open over the frame, in opening order.
     pub(crate) overlays: Vec<OverlayState>,
     /// Overlays animating out: when they started and their state.
@@ -292,6 +325,9 @@ impl Presenter {
             render_ms: 0.0,
             last_view: None,
             flash_until: 0.0,
+            drag_scroll: None,
+            fling: None,
+            wheel: None,
             overlays: Vec::new(),
             closing: Vec::new(),
             arrived: now,
@@ -961,6 +997,18 @@ mod tests {
         );
         assert!(!presenter.media_seen.contains_key(&(inside, 0)));
         assert!(presenter.media_seen.contains_key(&(outside, 0)));
+    }
+
+    #[test]
+    fn a_presentation_starts_with_nothing_playing() {
+        let doc = Arc::new(Document::new("present"));
+        let presenter = Presenter::start(&doc, doc.pages[0], 5.0, Rc::new(TestHost::default()));
+        assert!(presenter.anim.is_none());
+        assert!(presenter.fling.is_none());
+        assert!(presenter.drag_scroll.is_none());
+        assert!(presenter.wheel.is_none());
+        assert!(presenter.last_view.is_none());
+        assert!(!presenter.flashing(5.0));
     }
 
     #[test]
