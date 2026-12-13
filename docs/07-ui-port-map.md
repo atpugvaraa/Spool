@@ -186,7 +186,7 @@ Reference: `present.rs` + `present/*`.
 | colour picker | `widgets/colorpicker.rs` | ✅ `panel_colorpicker.rs` |
 | style picker | `widgets/style_picker.rs` | ✅ `panel_styles.rs` (audit) |
 | board picker | `widgets/board_picker.rs` | `widget_board_picker.rs` | ✅ `35b7ad6` (6 tests), mounted in the toolbar `f41b30b` (a column under the pill; a card runs `board.template`/`board.table` through the shell's toolbar host) |
-| field math / field wheel | `widgets/field_math.rs`, `widgets/field_wheel.rs` | 🔧 field wheel ✅ `e1bb7f3`/`a6eefcc`; field math audit remains (Spool's `inspect` fields exist) |
+| field math / field wheel | `widgets/field_math.rs`, `widgets/field_wheel.rs` | ✅ field wheel `e1bb7f3`/`a6eefcc`; field math `df80a59` (`inspector/field_math.rs`: the arithmetic and relative-edit grammar, wired into the Inspector's number-field commit, with the reference's parser table, eval cases and junk sweep) |
 | font preview | `widgets/font_preview.rs` | ⬜ |
 | plugin tile | `widgets/plugin_tile.rs` | ⛔ plugin sandbox deferred |
 | video fill | `widgets/video_fill.rs` | 🟡 `widget_video_fill.rs`: model `cdb03c4`, controls `508ee14` (play/pause, segmented scrub, readout) with 2 window tests; not mounted in the picker |
