@@ -52,6 +52,9 @@ use crate::engine::dialog_branch::{branch_review_dialog, BranchHandle, BranchHos
 use crate::engine::dialog_check_designs::{
     check_designs_dialog, CheckDesignsHandle, CheckDesignsHost,
 };
+use crate::engine::dialog_color_profile::{
+    color_profile_dialog, ColorProfileHandle, ColorProfileHost,
+};
 use crate::engine::dialog_credits::{credits_dialog, CreditsHandle, CreditsHost};
 use crate::engine::dialog_export::{export_dialog, ExportHandle, ExportHost};
 use crate::engine::dialog_find::{find_dialog, FindHandle, FindHost};
@@ -103,11 +106,13 @@ pub enum Dialog {
     BranchReview,
     /// Two versions compared, drawn by [`crate::engine::dialog_version_compare`].
     VersionCompare,
+    /// The file's colour profile, drawn by [`crate::engine::dialog_color_profile`].
+    ColorProfile,
 }
 
 impl Dialog {
     /// Every dialog, in the order the reference's `show` draws them.
-    pub const ALL: [Dialog; 11] = [
+    pub const ALL: [Dialog; 12] = [
         Dialog::Find,
         Dialog::Credits,
         Dialog::Export,
@@ -119,6 +124,7 @@ impl Dialog {
         Dialog::ImportReport,
         Dialog::BranchReview,
         Dialog::VersionCompare,
+        Dialog::ColorProfile,
     ];
 
     /// The dialog's stable id, for a registry key, a test or a control message.
@@ -135,6 +141,7 @@ impl Dialog {
             Dialog::ImportReport => "import-report",
             Dialog::BranchReview => "branch-review",
             Dialog::VersionCompare => "version-compare",
+            Dialog::ColorProfile => "color-profile",
         }
     }
 
@@ -157,6 +164,7 @@ impl Dialog {
             Dialog::ImportReport => "Import report",
             Dialog::BranchReview => "Review and merge",
             Dialog::VersionCompare => "Compare versions",
+            Dialog::ColorProfile => "Color profile",
         }
     }
 }
@@ -390,6 +398,7 @@ pub trait DialogsHost:
     + ImportReportHost
     + BranchHost
     + VersionCompareHost
+    + ColorProfileHost
 {
     /// The engine session the dialogs read and act on.
     fn session(&self) -> &Rc<RefCell<Session>>;
@@ -415,6 +424,8 @@ pub trait DialogsHost:
     fn branch_review(&self) -> &BranchHandle;
     /// The version comparison's state.
     fn version_compare(&self) -> &VersionCompareHandle;
+    /// The colour profile dialog's state.
+    fn color_profile(&self) -> &ColorProfileHandle;
 }
 
 /// Draw the front-most open dialog, from the module that owns it.
@@ -446,6 +457,7 @@ pub fn show<T: DialogsHost>(
         Dialog::ImportReport => import_report_dialog(host.import_report(), cx),
         Dialog::BranchReview => branch_review_dialog(host.branch_review(), cx),
         Dialog::VersionCompare => version_compare_dialog(host.version_compare(), cx),
+        Dialog::ColorProfile => color_profile_dialog(host.color_profile(), host.session(), cx),
     };
     div()
         .id(SharedString::from(format!("dialog-open-{}", dialog.id())))
@@ -458,6 +470,7 @@ pub fn show<T: DialogsHost>(
 mod tests {
     use super::*;
 
+    use figcraft_doc::color::ColorProfile;
     use figcraft_doc::NodeId;
     use gpui::{point, size, Entity, Render, TestAppContext, VisualTestContext};
     use serde_json::Value;
@@ -465,6 +478,7 @@ mod tests {
     use crate::engine::dialog_batch_rename::BatchRenameState;
     use crate::engine::dialog_branch::ReviewView;
     use crate::engine::dialog_check_designs::Shown;
+    use crate::engine::dialog_color_profile::ColorProfileState;
     use crate::engine::dialog_credits::CreditsState;
     use crate::engine::dialog_export::{ExportDialogModel, ExportDialogState, ExportRequest};
     use crate::engine::dialog_find::FindState;
@@ -600,6 +614,7 @@ mod tests {
         import_report: ImportReportHandle,
         branch_review: BranchHandle,
         version_compare: VersionCompareHandle,
+        color_profile: ColorProfileHandle,
     }
 
     impl Surface {
@@ -635,6 +650,7 @@ mod tests {
                 ))),
                 branch_review: Rc::new(RefCell::new(ReviewView::new(1, "b1".to_owned()))),
                 version_compare: Rc::new(RefCell::new(CompareView::new(None, None))),
+                color_profile: Rc::new(RefCell::new(ColorProfileState::new(ColorProfile::Srgb))),
             }
         }
     }
@@ -661,6 +677,10 @@ mod tests {
     impl BatchRenameHost for Surface {
         fn close_batch_rename(&mut self, _cx: &mut Context<Self>) {}
         fn run_batch_rename(&mut self, _params: Value, _cx: &mut Context<Self>) {}
+    }
+
+    impl ColorProfileHost for Surface {
+        fn close_color_profile(&mut self, _cx: &mut Context<Self>) {}
     }
 
     impl VersionCompareHost for Surface {
@@ -745,6 +765,9 @@ mod tests {
         fn version_compare(&self) -> &VersionCompareHandle {
             &self.version_compare
         }
+        fn color_profile(&self) -> &ColorProfileHandle {
+            &self.color_profile
+        }
     }
 
     impl Render for Surface {
@@ -772,6 +795,7 @@ mod tests {
             Dialog::ImportReport => "dialog-open-import-report",
             Dialog::BranchReview => "dialog-open-branch-review",
             Dialog::VersionCompare => "dialog-open-version-compare",
+            Dialog::ColorProfile => "dialog-open-color-profile",
         }
     }
 
