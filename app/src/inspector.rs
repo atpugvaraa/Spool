@@ -1110,6 +1110,7 @@ struct LayoutState {
     grid_rows: Fold<f32>,
     sizing_h: Fold<figcraft_doc::Sizing>,
     sizing_v: Fold<figcraft_doc::Sizing>,
+    constrain: Fold<bool>,
 }
 
 impl LayoutState {
@@ -1179,6 +1180,11 @@ impl LayoutState {
             grid_rows: numbers(|layout| layout.grid_rows as f32),
             sizing_h: Fold::from_iter(selected.iter().map(|object| Some(object.sizing_h))),
             sizing_v: Fold::from_iter(selected.iter().map(|object| Some(object.sizing_v))),
+            constrain: Fold::from_iter(
+                selected
+                    .iter()
+                    .map(|object| Some(object.constrain_proportions)),
+            ),
         }
     }
 
@@ -3789,9 +3795,50 @@ impl Inspector {
                 enabled,
                 cx,
             ))
+            .child(self.layout_link(state, enabled, cx))
     }
 
-    /// One axis's sizing: its letter and the three choices.
+    /// The proportion lock: with it on, resizing one side moves the other.
+    fn layout_link(
+        &self,
+        state: &LayoutState,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let locked = state.constrain == Fold::One(true);
+        let word = state.constrain.is_mixed().then_some(MIXED);
+        let mut chip = div()
+            .id("inspector-layout-link")
+            .debug_selector(|| "inspector-layout-link".to_owned())
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(22.0))
+            .h(px(22.0))
+            .rounded_sm()
+            .bg(rgb(if locked {
+                theme::ACCENT_WASH
+            } else {
+                theme::WINDOW
+            }))
+            .text_xs()
+            .text_color(rgb(if locked {
+                theme::ACCENT
+            } else {
+                theme::TEXT_MUTED
+            }))
+            .child(word.unwrap_or("⛓"));
+        if enabled {
+            chip = chip
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.commit_layout(model::LayoutEdit::ConstrainProportions(!locked), cx);
+                }));
+        }
+        chip
+    }
+
+    /// One axis's sizing: its letter, the mode it is in, and a click for the next.
     fn sizing_axis(
         &self,
         axis: &'static str,
@@ -3800,44 +3847,47 @@ impl Inspector {
         edit: fn(figcraft_doc::Sizing) -> model::LayoutEdit,
         enabled: bool,
         cx: &mut Context<Self>,
-    ) -> Div {
-        let selected = match sizing {
-            Fold::One(sizing) => Some(match sizing {
-                figcraft_doc::Sizing::Fixed => 0,
-                figcraft_doc::Sizing::Hug => 1,
-                figcraft_doc::Sizing::Fill => 2,
-            }),
+    ) -> Stateful<Div> {
+        let current = match sizing {
+            Fold::One(sizing) => Some(sizing),
             _ => None,
         };
-        let word = sizing.is_mixed().then_some(MIXED);
-        div()
+        let word = match current {
+            Some(figcraft_doc::Sizing::Fixed) => "Fixed",
+            Some(figcraft_doc::Sizing::Hug) => "Hug",
+            Some(figcraft_doc::Sizing::Fill) => "Fill",
+            None => MIXED,
+        };
+        // The three modes are one control that cycles: the row is too narrow for
+        // two segmented controls and the lock beside them.
+        let next = match current {
+            Some(figcraft_doc::Sizing::Fixed) => figcraft_doc::Sizing::Hug,
+            Some(figcraft_doc::Sizing::Hug) => figcraft_doc::Sizing::Fill,
+            _ => figcraft_doc::Sizing::Fixed,
+        };
+        let mut chip = div()
+            .id(SharedString::from(selector))
+            .debug_selector(move || selector.to_owned())
             .flex()
-            .flex_1()
             .items_center()
-            .gap_1()
-            .child(
-                div()
-                    .w(px(12.0))
-                    .text_xs()
-                    .text_color(rgb(theme::TEXT_SECONDARY))
-                    .child(axis),
-            )
-            .child(segmented(
-                selector,
-                &[("Fixed", enabled), ("Hug", enabled), ("Fill", enabled)],
-                selected,
-                word,
-                false,
-                move |index, this: &mut Inspector, cx: &mut Context<Inspector>| {
-                    let sizing = match index {
-                        0 => figcraft_doc::Sizing::Fixed,
-                        1 => figcraft_doc::Sizing::Hug,
-                        _ => figcraft_doc::Sizing::Fill,
-                    };
-                    this.commit_layout(edit(sizing), cx);
-                },
-                cx,
-            ))
+            .justify_center()
+            .h(px(24.0))
+            .px(px(6.0))
+            .rounded_sm()
+            .bg(rgb(theme::WINDOW))
+            .border_1()
+            .border_color(rgb(theme::BORDER_SOFT))
+            .text_xs()
+            .text_color(rgb(theme::TEXT_SECONDARY))
+            .child(SharedString::from(format!("{axis} {word}")));
+        if enabled {
+            chip = chip
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.commit_layout(edit(next), cx);
+                }));
+        }
+        chip
     }
     /// The alignment of the items, and the gap between them.
     fn layout_alignment(
@@ -4969,6 +5019,7 @@ mod tests {
             frame_like: false,
             sizing_h: figcraft_doc::Sizing::Fixed,
             sizing_v: figcraft_doc::Sizing::Fixed,
+            constrain_proportions: false,
         }
     }
 
@@ -5997,19 +6048,34 @@ mod tests {
         );
         window.run_until_parked();
         let hug = window
-            .debug_bounds("inspector-layout-sizing-w-1")
-            .expect("the W sizing offers Hug");
+            .debug_bounds("inspector-layout-sizing-w")
+            .expect("the W sizing control");
         window.simulate_click(hug.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        {
+            let session = session.borrow();
+            let doc = session.doc().expect("a document");
+            assert_eq!(
+                doc.node(model::EngineObjectId(id))
+                    .expect("the layer")
+                    .child_layout
+                    .sizing_h,
+                figcraft_doc::Sizing::Hug,
+                "the engine's document holds the sizing the panel committed"
+            );
+        }
+        let link = window
+            .debug_bounds("inspector-layout-link")
+            .expect("the proportion lock is on the sizing row");
+        window.simulate_click(link.center(), gpui::Modifiers::none());
         window.run_until_parked();
         let session = session.borrow();
         let doc = session.doc().expect("a document");
-        assert_eq!(
+        assert!(
             doc.node(model::EngineObjectId(id))
                 .expect("the layer")
-                .child_layout
-                .sizing_h,
-            figcraft_doc::Sizing::Hug,
-            "the engine's document holds the sizing the panel committed"
+                .constrain_proportions,
+            "the lock reached the engine"
         );
     }
 

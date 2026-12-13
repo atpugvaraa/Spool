@@ -170,6 +170,8 @@ pub struct DesignObject {
     pub sizing_h: Sizing,
     /// How the layer is sized along the vertical axis (the engine's `sizingV`).
     pub sizing_v: Sizing,
+    /// Whether resizing one side moves the other (`constrainProportions`).
+    pub constrain_proportions: bool,
 }
 
 /// A change to a layer's paint or its typography.
@@ -483,6 +485,8 @@ pub enum LayoutEdit {
     SizingH(Sizing),
     /// How the layer is sized along the vertical axis.
     SizingV(Sizing),
+    /// Whether resizing one side moves the other.
+    ConstrainProportions(bool),
 }
 
 // ── Reading ──────────────────────────────────────────────────────────────────
@@ -516,6 +520,7 @@ pub fn object(doc: &Document, id: NodeId) -> Option<DesignObject> {
         frame_like: node.kind.is_frame_like(),
         sizing_h: node.child_layout.sizing_h,
         sizing_v: node.child_layout.sizing_v,
+        constrain_proportions: node.constrain_proportions,
     })
 }
 
@@ -704,6 +709,7 @@ pub fn layout_command(edit: &LayoutEdit, ids: &[NodeId]) -> (String, Value) {
         LayoutEdit::SizingV(sizing) => {
             vec![("sizingV", Value::String(sizing_word(*sizing).to_owned()))]
         }
+        LayoutEdit::ConstrainProportions(on) => vec![("constrainProportions", Value::Bool(*on))],
     };
     (
         "node.set".to_owned(),
