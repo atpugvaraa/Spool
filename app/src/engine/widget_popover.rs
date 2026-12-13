@@ -5,7 +5,15 @@
 //! The drawing - the card, its header, the X, the header drag - has no Spool surface yet; this is
 //! the arithmetic it sits on, kept pure so it can be tested without a window.
 
+use std::rc::Rc;
+
 use figcraft_geom::{Point, Rect};
+use gpui::{
+    div, prelude::*, px, rgb, AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Window,
+};
+
+use crate::theme;
 
 /// The default width: the colour picker's, and the one every detached panel shares.
 pub const WIDTH: f64 = 240.0;
@@ -54,6 +62,127 @@ pub fn beside_panel(panel: (f64, f64), width: f64, gap: f64, mirrored: bool) -> 
         panel.1 + gap
     } else {
         panel.0 - gap - width
+    }
+}
+
+/// The card's corner radius, as drawn.
+const RADIUS: f32 = 13.0;
+
+/// A floating card: a header (the title and a close X), a hairline under it, and one slot.
+///
+/// The placement is [`open_pos`] then [`clamp`]; the press-catching layer under it closes it on a
+/// press outside the card. The header drag and the rects held out (the button that opened it) are
+/// not built yet.
+pub struct PopoverCard {
+    title: String,
+    anchor: Point,
+    screen: Rect,
+    width: f64,
+}
+
+impl PopoverCard {
+    /// A card titled `title`, opening against `anchor` on `screen`.
+    pub fn new(title: &str, anchor: Point, screen: Rect) -> Self {
+        Self {
+            title: title.to_owned(),
+            anchor,
+            screen,
+            width: WIDTH,
+        }
+    }
+
+    /// `width` points wide instead of [`WIDTH`].
+    pub fn width(mut self, width: f64) -> Self {
+        self.width = width.max(1.0);
+        self
+    }
+
+    /// The card and the layer under it that closes it on a press outside. `content` is the slot;
+    /// `on_close` runs for the X and for that press.
+    pub fn element<T: 'static>(
+        self,
+        content: impl IntoElement,
+        on_close: impl Fn(&mut T, &mut Window, &mut Context<T>) + Clone + 'static,
+        cx: &mut Context<T>,
+    ) -> AnyElement {
+        // The height is not known before layout, so the first frame opens from the anchor's top
+        // and the clamp only keeps the width on screen (the lift waits for a measured height).
+        let at = clamp(
+            open_pos(self.anchor, (self.width, 0.0), self.screen),
+            (self.width, 0.0),
+            self.screen,
+        );
+        let outside = on_close.clone();
+        let layer = div()
+            .id("popover-layer")
+            .debug_selector(|| "popover-layer".to_owned())
+            .absolute()
+            .top(px(0.0))
+            .left(px(0.0))
+            .size_full()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |host, _, window, cx| outside(host, window, cx)),
+            );
+        let close = Rc::new(on_close);
+        let x = Rc::clone(&close);
+        let header = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .h(px(HEADER_H as f32))
+            .pl(px(16.0))
+            .pr(px(8.0))
+            .border_b_1()
+            .border_color(rgb(theme::BORDER_SOFT))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(theme::TEXT))
+                    .child(SharedString::from(self.title)),
+            )
+            .child(
+                div()
+                    .id("popover-close")
+                    .debug_selector(|| "popover-close".to_owned())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(24.0))
+                    .h(px(24.0))
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .child("×")
+                    .on_click(cx.listener(move |host, _, window, cx| x(host, window, cx))),
+            );
+        div()
+            .absolute()
+            .top(px(0.0))
+            .left(px(0.0))
+            .size_full()
+            .child(layer)
+            .child(
+                div()
+                    .id("popover-card")
+                    .debug_selector(|| "popover-card".to_owned())
+                    .absolute()
+                    .left(px(at.x as f32))
+                    .top(px(at.y as f32))
+                    .w(px(self.width as f32))
+                    .flex()
+                    .flex_col()
+                    .rounded(px(RADIUS))
+                    .bg(rgb(theme::SURFACE_RAISED))
+                    .border_1()
+                    .border_color(rgb(theme::BORDER))
+                    .shadow_lg()
+                    .child(header)
+                    .child(div().p(px(16.0)).child(content)),
+            )
+            .into_any_element()
     }
 }
 
@@ -110,5 +239,67 @@ mod tests {
         let panel = (600.0, 1000.0);
         assert_eq!(beside_panel(panel, 240.0, 8.0, false), 600.0 - 8.0 - 240.0);
         assert_eq!(beside_panel(panel, 240.0, 8.0, true), 1008.0);
+    }
+
+    #[gpui::test]
+    fn the_card_closes_on_its_x_and_on_a_press_outside(cx: &mut gpui::TestAppContext) {
+        use std::cell::Cell;
+
+        use gpui::{point, px, size, Modifiers, Render, TestAppContext};
+
+        struct Host {
+            closed: Rc<Cell<bool>>,
+        }
+
+        impl Render for Host {
+            fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let closed = Rc::clone(&self.closed);
+                div().relative().size_full().child(
+                    PopoverCard::new(
+                        "Options",
+                        Point::new(500.0, 100.0),
+                        Rect::new(0.0, 0.0, 800.0, 600.0),
+                    )
+                    .element(
+                        div().child("content"),
+                        move |_: &mut Host, _: &mut Window, _: &mut Context<Host>| {
+                            closed.set(true);
+                        },
+                        cx,
+                    ),
+                )
+            }
+        }
+
+        let closed = Rc::new(Cell::new(false));
+        let shown = Rc::clone(&closed);
+        let (view, window) = cx.add_window_view(move |_, _| Host { closed: shown });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(800.0), px(600.0)),
+            |_, _| view.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let card = window
+            .debug_bounds("popover-card")
+            .expect("the card is drawn");
+        assert!(
+            (f32::from(card.right()) - 500.0).abs() < 1.0,
+            "its right edge is on the anchor: {card:?}"
+        );
+        window.simulate_mouse_down(
+            point(px(10.0), px(10.0)),
+            gpui::MouseButton::Left,
+            Modifiers::none(),
+        );
+        window.run_until_parked();
+        assert!(closed.get(), "a press outside closes it");
+        closed.set(false);
+        let x = window
+            .debug_bounds("popover-close")
+            .expect("the X is drawn");
+        window.simulate_click(x.center(), Modifiers::none());
+        window.run_until_parked();
+        assert!(closed.get(), "the X closes it too");
     }
 }
