@@ -17,8 +17,8 @@ use std::rc::Rc;
 use figcraft_engine::icons::sketch::SketchError;
 use figcraft_engine::icons::{self, Library};
 use gpui::{
-    div, px, rgb, AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    div, px, rgb, AnyElement, AppContext, Context, FocusHandle, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled,
 };
 use serde_json::{json, Value};
 
@@ -158,6 +158,183 @@ pub fn tile_grid(width: f32, count: usize) -> (usize, f32, usize) {
 
 /// The Icons panel's width when nothing tells it otherwise: the Inspector's column.
 const PANEL_W: f32 = 264.0;
+
+/// What a finished drawing finds: the ranked icon names, or why it couldn't compare.
+///
+/// `None` while there is nothing to rank: not sketching, nothing drawn, or a
+/// stroke still being drawn.
+pub fn sketch_hits(lib: &'static Library, choice: &Choice) -> Option<Result<Vec<String>, String>> {
+    if !choice.sketching || choice.strokes.is_empty() || choice.drawing {
+        return None;
+    }
+    Some(match icons::sketch::sketch_shape(&choice.strokes) {
+        Err(e) => Err(sketch_problem(e).to_owned()),
+        Ok(shape) => match icons::sketch::shapes_ready(lib, &choice.variant) {
+            None => Err("Getting the icons ready to compare with your drawing…".to_owned()),
+            Some(shapes) if shapes.is_empty() => {
+                Err("None of these icons could be compared with a drawing. Search them by name instead.".to_owned())
+            }
+            Some(shapes) => Ok(icons::sketch::rank(&shape, &shapes, &choice.query)
+                .into_iter()
+                .map(|(name, _)| name.to_string())
+                .collect()),
+        },
+    })
+}
+
+/// A drag's own preview: the sketch pad draws no ghost, so it is empty.
+struct SketchGhost;
+
+impl gpui::Render for SketchGhost {
+    fn render(&mut self, _window: &mut gpui::Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// The drawing area: drag in it to sketch an icon's shape.
+///
+/// A GPUI drag carries the element's bounds, which is what turns the pointer's
+/// window position into points from the pad's top-left.
+fn sketch_pad<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> AnyElement {
+    let ghost = cx.new(|_| SketchGhost);
+    let pad_state = Rc::clone(state);
+    let panel = cx.entity();
+    div()
+        .id("icon-sketch-pad")
+        .debug_selector(|| "icon-sketch-pad".to_owned())
+        .relative()
+        .mx(px(PAD))
+        .h(px(SKETCH_H))
+        .rounded_md()
+        .bg(rgb(theme::WINDOW))
+        .border_1()
+        .border_color(rgb(theme::BORDER_SOFT))
+        .cursor_crosshair()
+        .on_mouse_up(gpui::MouseButton::Left, {
+            let up_state = Rc::clone(&pad_state);
+            cx.listener(move |_host, _, _, cx| {
+                up_state.borrow_mut().choice.drawing = false;
+                cx.notify();
+            })
+        })
+        .on_drag((), move |_, _, _, _| ghost.clone())
+        .on_drag_move::<()>(move |event, _window, app| {
+            let bounds = event.bounds;
+            let position = event.event.position;
+            let point = (
+                f64::from(f32::from(position.x - bounds.origin.x)),
+                f64::from(f32::from(position.y - bounds.origin.y)),
+            );
+            let mut panel_state = pad_state.borrow_mut();
+            if panel_state.choice.drawing {
+                panel_state.choice.drawing = extend_stroke(&mut panel_state.choice.strokes, point);
+            } else {
+                panel_state.choice.drawing =
+                    add_point(&mut panel_state.choice.strokes, point, true);
+            }
+            drop(panel_state);
+            panel.update(app, |_, cx| cx.notify());
+        })
+        .into_any_element()
+}
+
+/// The sketch controls: Find by drawing, Clear drawing, the pad and why a drawing
+/// could not be ranked.
+fn sketch_controls<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> AnyElement {
+    let (sketching, drawn) = {
+        let state = state.borrow();
+        (state.choice.sketching, !state.choice.strokes.is_empty())
+    };
+    let toggle = {
+        let state = Rc::clone(state);
+        div()
+            .id("icon-sketch-toggle")
+            .debug_selector(|| "icon-sketch-toggle".to_owned())
+            .h(px(20.0))
+            .px(px(6.0))
+            .rounded_md()
+            .flex()
+            .items_center()
+            .text_xs()
+            .text_color(rgb(if sketching {
+                theme::TEXT
+            } else {
+                theme::TEXT_MUTED
+            }))
+            .bg(rgb(if sketching {
+                theme::ACCENT_WASH
+            } else {
+                theme::SURFACE_RAISED
+            }))
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .child("Find by drawing")
+            .on_click(cx.listener(move |_host, _, _, cx| {
+                let mut panel_state = state.borrow_mut();
+                panel_state.choice.sketching = !panel_state.choice.sketching;
+                panel_state.choice.drawing = false;
+                cx.notify();
+            }))
+    };
+    let clear = {
+        let state = Rc::clone(state);
+        div()
+            .id("icon-sketch-clear")
+            .debug_selector(|| "icon-sketch-clear".to_owned())
+            .h(px(20.0))
+            .px(px(6.0))
+            .rounded_md()
+            .flex()
+            .items_center()
+            .text_xs()
+            .text_color(rgb(theme::TEXT_MUTED))
+            .bg(rgb(theme::SURFACE_RAISED))
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .child("Clear drawing")
+            .on_click(cx.listener(move |_host, _, _, cx| {
+                let mut panel_state = state.borrow_mut();
+                panel_state.choice.strokes.clear();
+                panel_state.choice.drawing = false;
+                cx.notify();
+            }))
+    };
+    let why = {
+        let state = state.borrow();
+        match icons::LIBRARIES
+            .iter()
+            .find(|lib| lib.id == state.choice.library)
+        {
+            Some(lib) => match sketch_hits(lib, &state.choice) {
+                Some(Err(why)) => Some(why),
+                _ => None,
+            },
+            None => None,
+        }
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px(px(PAD))
+                .child(toggle)
+                .children(drawn.then_some(clear)),
+        )
+        .children(sketching.then(|| sketch_pad(state, cx)))
+        .children(why.map(|why| {
+            div()
+                .px(px(PAD))
+                .text_xs()
+                .text_color(rgb(theme::TEXT_MUTED))
+                .child(why)
+        }))
+        .into_any_element()
+}
 
 /// What a surface hosting the Icons panel must be able to do.
 pub trait IconsHost: Sized + 'static {
@@ -588,6 +765,7 @@ pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
             .child(size_field)
             .child(color_row)
             .child(downloads)
+            .child(sketch_controls(state, cx))
             .child(
                 div()
                     .p(px(PAD))
@@ -617,7 +795,17 @@ pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
         )
     };
     let names = icons::names(lib, &variant);
-    let found = icons::search(&names, &query);
+    // A finished drawing ranks the icons; a search or an unrankable drawing lists them.
+    let found: Vec<String> = match {
+        let state = state.borrow();
+        sketch_hits(lib, &state.choice)
+    } {
+        Some(Ok(hits)) => hits,
+        _ => icons::search(&names, &query)
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+    };
     let (_, tile, _) = tile_grid(PANEL_W, found.len());
     let mut grid = div()
         .id("icon-tiles")
@@ -628,11 +816,11 @@ pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
         .px(px(PAD))
         .py(px(8.0));
     for name in found {
-        let svg = icons::svg(lib, &variant, name, color).unwrap_or_default();
+        let svg = icons::svg(lib, &variant, &name, color).unwrap_or_default();
         let insert_state = Rc::clone(state);
-        let (insert_variant, insert_name) = (variant.clone(), name.to_owned());
+        let (insert_variant, insert_name) = (variant.clone(), name.clone());
         let lib_id = lib.id;
-        let debug_name = name.to_owned();
+        let debug_name = name.clone();
         grid = grid.child(
             div()
                 .id(SharedString::from(format!("icon-tile-{name}")))
@@ -669,6 +857,7 @@ pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
         .child(size_field)
         .child(color_row)
         .child(downloads)
+        .child(sketch_controls(state, cx))
         .child(library_picker(state, &installed, cx))
         .child(variant_picker(state, lib, cx))
         .child(grid)
@@ -790,6 +979,33 @@ mod tests {
             50.0,
             "the field writes the size it shows"
         );
+    }
+
+    #[gpui::test]
+    fn the_sketch_toggle_opens_and_closes_the_pad(cx: &mut gpui::TestAppContext) {
+        let (root, window) = cx.add_window_view(|_, _| Host {
+            state: Rc::new(RefCell::new(IconsPanelState::default())),
+        });
+        draw(&root, window);
+        assert!(window.debug_bounds("icon-sketch-pad").is_none());
+        click(window, "icon-sketch-toggle");
+        draw(&root, window);
+        assert!(window.debug_bounds("icon-sketch-pad").is_some());
+        click(window, "icon-sketch-toggle");
+        draw(&root, window);
+        assert!(window.debug_bounds("icon-sketch-pad").is_none());
+    }
+
+    #[test]
+    fn a_drawing_is_ranked_only_when_it_is_finished() {
+        let lib = &icons::LIBRARIES[0];
+        let mut choice = Choice::default();
+        assert_eq!(sketch_hits(lib, &choice), None, "not sketching");
+        choice.sketching = true;
+        assert_eq!(sketch_hits(lib, &choice), None, "nothing drawn");
+        choice.strokes.push(vec![(0.0, 0.0), (10.0, 10.0)]);
+        choice.drawing = true;
+        assert_eq!(sketch_hits(lib, &choice), None, "still drawing");
     }
 
     #[gpui::test]
