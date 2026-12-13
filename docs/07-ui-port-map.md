@@ -155,7 +155,8 @@ Reference: `dialogs.rs` + `dialogs/*`.
 - ⛔ `plugins_ui` (the wasm plugin sandbox is deferred)
 - ✅ `sampled_color` (`dialog_sampled_color.rs`: model `9bdaf1f`, window `0ac4853` with 2 window tests, mounted in `dialogs.rs` `106b459`)
 - ✅ `menu_input` (`dialog_menu_input.rs`: model `267e6a0`, window `0fdb60f` with 5 window tests, mounted in `dialogs.rs` `a2b8c98`)
-- ⬜ `branch_ui`, `color_profile`, `import_report`, `updates_ui`, `variables_panel`, `version_compare`
+- 🟡 `import_report` (`dialog_import_report.rs` model `b8c3d8e`: report from import/export results, note text, caps; the window and the retry queue are not drawn)
+- ⬜ `branch_ui`, `color_profile`, `updates_ui`, `variables_panel`, `version_compare`
 
 ## G. Present mode
 
