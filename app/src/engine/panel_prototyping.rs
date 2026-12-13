@@ -106,8 +106,8 @@ use figcraft_doc::proto::{
 use figcraft_doc::{Document, Node, NodeId, NodeKind};
 use figcraft_engine::ViewState;
 use gpui::{
-    div, prelude::*, px, rgb, rgba, AnyElement, Bounds, Context, Div, Hsla, PathBuilder, Pixels,
-    Point as GPoint, SharedString, Stateful, Window,
+    canvas, div, point, prelude::*, px, rgb, rgba, size, AnyElement, Bounds, Context, Corners, Div,
+    Edges, Hsla, PaintQuad, PathBuilder, Pixels, Point as GPoint, SharedString, Stateful, Window,
 };
 use serde_json::{json, Value};
 
@@ -1208,6 +1208,8 @@ pub struct ProtoPanelState {
     /// interaction: when the selection moves to another layer, the editor
     /// closes rather than showing that layer's interaction of the same index.
     pub editing: Option<(NodeId, usize)>,
+    /// When the easing curve preview of an interaction started playing, and for which.
+    pub curve: Option<(usize, std::time::Instant)>,
 }
 
 impl ProtoPanelState {
@@ -2169,9 +2171,123 @@ fn interaction_editor<T: ProtoHost>(
             state,
             cx,
         ));
+        block = block.child(easing_curve(
+            index,
+            interaction.easing,
+            interaction.duration_ms,
+            state,
+            cx,
+        ));
     }
 
     block.into_any_element()
+}
+
+/// The height of the easing curve preview, in points.
+const CURVE_H: f32 = 72.0;
+/// The curve's inset inside its box.
+const CURVE_PAD: GPoint<f32> = point(10.0, 12.0);
+/// How many segments the curve is drawn with.
+const CURVE_STEPS: u32 = 48;
+/// The dot rests at the end this long each time round (seconds).
+const CURVE_HOLD: f64 = 0.6;
+
+/// The easing curve, with a dot running along it while the pointer is over it
+/// (it rests at the end otherwise, so an idle panel draws no frames).
+fn easing_curve<T: ProtoHost>(
+    index: usize,
+    easing: Easing,
+    duration_ms: u32,
+    state: &Rc<RefCell<ProtoPanelState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let hover_state = Rc::clone(state);
+    let paint_state = Rc::clone(state);
+    let selector = format!("proto-interaction-curve-{index}");
+    div()
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || selector.clone())
+        .w_full()
+        .h(px(CURVE_H))
+        .on_hover(cx.listener(move |_host, hovered: &bool, _window, cx| {
+            let mut state = hover_state.borrow_mut();
+            state.curve = hovered.then(|| (index, std::time::Instant::now()));
+            cx.notify();
+        }))
+        .child(
+            canvas(
+                |bounds, _window, _app| bounds,
+                move |bounds, _prepainted, window, _app| {
+                    let elapsed = paint_state
+                        .borrow()
+                        .curve
+                        .filter(|(i, _)| *i == index)
+                        .map(|(_, at)| at.elapsed().as_secs_f64());
+                    let period = easing.seconds(duration_ms).max(0.05) + CURVE_HOLD;
+                    let phase = match elapsed {
+                        Some(elapsed) => {
+                            window.request_animation_frame();
+                            ((elapsed % period) / (period - CURVE_HOLD)).min(1.0)
+                        }
+                        None => 1.0,
+                    };
+                    paint_easing_curve(bounds, easing, phase, window);
+                },
+            )
+            .absolute()
+            .size_full(),
+        )
+        .into_any_element()
+}
+
+/// Draw `easing`'s curve in `bounds` (x = time, y = progress, up), a dot at `phase`.
+fn paint_easing_curve(bounds: Bounds<Pixels>, easing: Easing, phase: f64, window: &mut Window) {
+    let accent = Hsla::from(rgb(theme::ACCENT));
+    window.paint_quad(PaintQuad {
+        bounds,
+        corner_radii: Corners::all(px(5.0)),
+        background: Hsla::from(rgb(theme::WINDOW)).into(),
+        border_widths: Edges::all(px(0.0)),
+        border_color: Hsla::transparent_black(),
+        border_style: Default::default(),
+    });
+    let inner = Bounds::new(
+        point(
+            bounds.origin.x + px(CURVE_PAD.x),
+            bounds.origin.y + px(CURVE_PAD.y),
+        ),
+        size(
+            bounds.size.width - px(2.0 * CURVE_PAD.x),
+            bounds.size.height - px(2.0 * CURVE_PAD.y),
+        ),
+    );
+    let at = |x: f64| {
+        let y = easing.eval(x) as f32;
+        point(
+            px(f32::from(inner.origin.x) + f32::from(inner.size.width) * x as f32),
+            px(f32::from(inner.origin.y) + f32::from(inner.size.height) * (1.0 - y)),
+        )
+    };
+    let mut path = PathBuilder::stroke(px(1.5));
+    path.move_to(at(0.0));
+    for i in 1..=CURVE_STEPS {
+        path.line_to(at(f64::from(i) / f64::from(CURVE_STEPS)));
+    }
+    if let Ok(path) = path.build() {
+        window.paint_path(path, accent);
+    }
+    let dot = at(phase.clamp(0.0, 1.0));
+    window.paint_quad(PaintQuad {
+        bounds: Bounds::new(
+            point(dot.x - px(3.0), dot.y - px(3.0)),
+            size(px(6.0), px(6.0)),
+        ),
+        corner_radii: Corners::all(px(3.0)),
+        background: accent.into(),
+        border_widths: Edges::all(px(0.0)),
+        border_color: Hsla::transparent_black(),
+        border_style: Default::default(),
+    });
 }
 
 /// The action kinds the picker offers, in figcraft's order.
@@ -4000,6 +4116,33 @@ mod tests {
         assert!(
             row.origin.y >= panel.origin.y && row.bottom() <= panel.bottom(),
             "the row is drawn inside the panel: row {row:?} panel {panel:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn the_interaction_editors_easing_curve_draws(cx: &mut TestAppContext) {
+        let mut fixture = fixture();
+        fixture.with_navigation().with_flow();
+        let doc = fixture.doc();
+        let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
+        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        window.update(|_, app| {
+            host.update(app, |host, _| {
+                host.state.borrow_mut().editing = Some((fixture.button, 0));
+            });
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(720.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let curve = window
+            .debug_bounds("proto-interaction-curve-0")
+            .expect("the easing curve draws in the interaction editor");
+        assert!(
+            curve.size.height > px(0.0),
+            "the curve has no height: {curve:?}"
         );
     }
 
