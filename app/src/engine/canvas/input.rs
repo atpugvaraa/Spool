@@ -4,6 +4,8 @@
 //! The pointer and key routing itself is inline in [`super::EngineCanvas`]; these are the
 //! wheel rules it reads, kept pure so they can be tested without a window.
 
+use std::time::Instant;
+
 use gpui::ScrollDelta;
 
 /// The zoom factor for the opposite direction (Preferences ▸ Invert zoom direction): its
@@ -20,6 +22,21 @@ pub fn invert_zoom_factor(zoom: f32) -> f32 {
 /// pixels.
 pub fn is_mouse_wheel(delta: ScrollDelta) -> bool {
     matches!(delta, ScrollDelta::Lines(_))
+}
+
+/// How long a pending click waits before it settles: the platform's double-click time. GPUI
+/// exposes no option for it, so egui's default stands.
+pub const DOUBLE_CLICK_SECS: f64 = 0.3;
+
+/// The wait state after a frame of a pending click that started at `since` (if any) and is now
+/// at `now`: when it began (the first frame starts the clock) and whether the double-click time
+/// is over, so it may settle.
+pub fn wait_click(since: Option<Instant>, now: Instant) -> (Option<Instant>, bool) {
+    let since = since.unwrap_or(now);
+    (
+        Some(since),
+        now.saturating_duration_since(since).as_secs_f64() >= DOUBLE_CLICK_SECS,
+    )
 }
 
 /// Scroll wheel zoom on a mouse wheel's frame: Cmd/Ctrl+wheel (the `zoom` egui carries)
@@ -60,6 +77,18 @@ mod tests {
             px(0.0),
             px(3.0)
         ))));
+    }
+
+    #[test]
+    fn a_pending_click_waits_out_the_double_click_time() {
+        let start = Instant::now();
+        let (since, ready) = wait_click(None, start);
+        assert_eq!(since, Some(start), "the first frame starts the clock");
+        assert!(!ready);
+        let almost = start + std::time::Duration::from_secs_f64(DOUBLE_CLICK_SECS * 0.9);
+        assert_eq!(wait_click(since, almost), (Some(start), false));
+        let over = start + std::time::Duration::from_secs_f64(DOUBLE_CLICK_SECS);
+        assert_eq!(wait_click(since, over), (Some(start), true));
     }
 
     #[test]

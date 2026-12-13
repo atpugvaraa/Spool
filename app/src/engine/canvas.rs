@@ -1572,6 +1572,9 @@ pub struct CanvasState {
     /// The share of the canvas the last paint left to the page colour alone
     /// (no render covered it).
     pub uncovered: f32,
+    /// When a pending vector-edit click began waiting for the double-click
+    /// time (see [`EngineCanvas::settle_click`]).
+    pub click_pending_since: Option<Instant>,
 }
 
 impl Default for CanvasState {
@@ -1594,6 +1597,7 @@ impl Default for CanvasState {
             fault: None,
             paints: 0,
             uncovered: 0.0,
+            click_pending_since: None,
         }
     }
 }
@@ -2682,6 +2686,27 @@ impl EngineCanvas {
         cx.notify();
     }
 
+    /// A vector-edit click that added a point at a segment's midpoint waits out the
+    /// double-click time (a double-click there selects the island instead, adding nothing):
+    /// then the point is kept. Returns whether it is still waiting, so the caller asks for
+    /// another frame.
+    fn settle_click(&mut self) -> bool {
+        if !self.session.borrow().click_pending() {
+            self.state.click_pending_since = None;
+            return false;
+        }
+        let (since, ready) = input::wait_click(self.state.click_pending_since, Instant::now());
+        self.state.click_pending_since = since;
+        if !ready {
+            return true;
+        }
+        self.state.click_pending_since = None;
+        if let Err(error) = self.session.borrow_mut().settle_click() {
+            eprintln!("spool_settle_click_failed error={error}");
+        }
+        false
+    }
+
     // --- painting -----------------------------------------------------------
 
     /// One frame: measure, ask for pixels, then draw.
@@ -2702,6 +2727,10 @@ impl EngineCanvas {
         // and the blit. This is the half of a frame that is not the engine's
         // render, and it is what the pointer waits behind.
         let paint_started = crate::diagnostics::start();
+        // A click that added a vector point settles once the double-click time is over.
+        if self.settle_click() {
+            window.request_animation_frame();
+        }
         self.viewport = Viewport::new(bounds);
 
         // Honour a deferred fit, now that there is a viewport to fit into. The
