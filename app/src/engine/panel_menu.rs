@@ -607,6 +607,11 @@ fn item_row<T: MenuHost>(
             theme::TEXT_MUTED
         }))
         .id(id.clone());
+    // A test looks a row up by its menu and index. A no-op in a release build.
+    row = row.debug_selector({
+        let id = id.clone();
+        move || id.to_string()
+    });
     if lit && item.enabled {
         row = row.bg(rgb(theme::SURFACE_HOVER));
     } else if hover_index.is_none() {

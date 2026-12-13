@@ -91,7 +91,9 @@ use crate::engine::panel_effects::EffectsPanel;
 use crate::engine::panel_export::{
     self as panel_export, ExportAction, ExportHost, ExportModel, ExportPanelState,
 };
-use crate::engine::panel_menu::{menu_popup, Menu, MenuCommand, MenuHost, MenuState, Size};
+use crate::engine::panel_menu::{
+    menu_popup, Menu, MenuCommand, MenuHost, MenuState, Rect as MenuRect, Size,
+};
 use crate::engine::panel_paints::{
     self as panel_paints, PaintAction, PaintListModel, PaintSlot, PaintsHost, PaintsState,
 };
@@ -1254,6 +1256,8 @@ struct LayoutState {
     grid_row: Fold<f32>,
     strokes_included: Fold<bool>,
     reverse_z: Fold<bool>,
+    width: Fold<f32>,
+    height: Fold<f32>,
 }
 
 impl LayoutState {
@@ -1366,6 +1370,8 @@ impl LayoutState {
                     .iter()
                     .map(|object| object.auto_layout.map(|layout| layout.reverse_z)),
             ),
+            width: Fold::from_iter(selected.iter().map(|object| Some(object.size.width))),
+            height: Fold::from_iter(selected.iter().map(|object| Some(object.size.height))),
         }
     }
 
@@ -3980,20 +3986,25 @@ impl Inspector {
                 enabled,
                 cx,
             ))
-            .child(self.layout_link(state, enabled, cx));
+            .child(self.layout_link(state, enabled, cx))
+            .child(self.limit_menu(state, selected, enabled, cx));
         let object = selected.first().map(|object| object.id);
         let count = selected.len();
-        let mut rows = column()
-            .gap_1()
-            .child(row)
-            .child(field_pair(
+        let mut rows = column().gap_1().child(row);
+        // A limit's field shows once the limit exists, as the reference's does:
+        // the menu adds the first one.
+        if state.min_w.value().is_some() || state.max_w.value().is_some() {
+            rows = rows.child(field_pair(
                 self.panel_number_field(Property::MinWidth, object, state.min_w, count, cx),
                 self.panel_number_field(Property::MaxWidth, object, state.max_w, count, cx),
-            ))
-            .child(field_pair(
+            ));
+        }
+        if state.min_h.value().is_some() || state.max_h.value().is_some() {
+            rows = rows.child(field_pair(
                 self.panel_number_field(Property::MinHeight, object, state.min_h, count, cx),
                 self.panel_number_field(Property::MaxHeight, object, state.max_h, count, cx),
             ));
+        }
         // How many cells a grid item takes: a grid's own fact, so it shows only in one.
         if state.is_grid() {
             rows = rows.child(field_pair(
@@ -4368,6 +4379,99 @@ impl Inspector {
                 model::LayoutEdit::ReverseZ(!reverse),
                 cx,
             ))
+    }
+
+    /// The limits menu: add a min or max for an axis from the layer's size, or remove
+    /// both. It opens the panel's one menu (`inspector-menu`).
+    fn limit_menu(
+        &self,
+        state: &LayoutState,
+        selected: &[model::DesignObject],
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let ids: Vec<u64> = selected.iter().map(|object| object.id.0).collect();
+        let width = state.width.value().unwrap_or(0.0);
+        let height = state.height.value().unwrap_or(0.0);
+        let has = |limit: Fold<f32>| limit.value().is_some();
+        let (min_w, max_w) = (has(state.min_w), has(state.max_w));
+        let (min_h, max_h) = (has(state.min_h), has(state.max_h));
+        let set = |props: serde_json::Value| {
+            MenuCommand::new(
+                "node.set",
+                serde_json::json!({ "ids": &ids, "props": props }),
+            )
+        };
+        let mut menu = Menu::new();
+        if !min_w {
+            menu = menu.item(
+                "Add min width",
+                set(serde_json::json!({ "minWidth": width })),
+            );
+        }
+        if !max_w {
+            menu = menu.item(
+                "Add max width",
+                set(serde_json::json!({ "maxWidth": width })),
+            );
+        }
+        if !min_h {
+            menu = menu.item(
+                "Add min height",
+                set(serde_json::json!({ "minHeight": height })),
+            );
+        }
+        if !max_h {
+            menu = menu.item(
+                "Add max height",
+                set(serde_json::json!({ "maxHeight": height })),
+            );
+        }
+        if min_w || max_w || min_h || max_h {
+            menu = menu.separator();
+            if min_w || max_w {
+                menu = menu.item(
+                    "Remove width limits",
+                    set(serde_json::json!({ "minWidth": null, "maxWidth": null })),
+                );
+            }
+            if min_h || max_h {
+                menu = menu.item(
+                    "Remove height limits",
+                    set(serde_json::json!({ "minHeight": null, "maxHeight": null })),
+                );
+            }
+        }
+        let mut chip = div()
+            .id("inspector-layout-limits")
+            .debug_selector(|| "inspector-layout-limits".to_owned())
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(24.0))
+            .px(px(6.0))
+            .rounded_sm()
+            .bg(rgb(theme::WINDOW))
+            .border_1()
+            .border_color(rgb(theme::BORDER_SOFT))
+            .text_xs()
+            .text_color(rgb(theme::TEXT_SECONDARY))
+            .child("Limits");
+        if enabled && !menu.is_empty() {
+            let menu = menu.clone();
+            chip = chip.cursor_pointer().on_click(cx.listener(
+                move |this, event: &gpui::ClickEvent, _, cx| {
+                    let at = event.position();
+                    this.menu = Some(menu.clone());
+                    this.menu_state.borrow_mut().open(
+                        "inspector-menu",
+                        MenuRect::new(f32::from(at.x), f32::from(at.y), 0.0, 0.0),
+                    );
+                    cx.notify();
+                },
+            ));
+        }
+        chip
     }
 
     /// One layout setting: its name, lit when on, and a click that turns it over.
@@ -6620,47 +6724,15 @@ mod tests {
     #[gpui::test]
     fn a_limit_typed_into_the_layout_section_reaches_the_engine(cx: &mut gpui::TestAppContext) {
         let (root, window, session, id) = open_panel_with_a_frame(cx);
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(300.0), px(900.0)),
-            |_, _| root.clone().into_any_element(),
-        );
-        window.run_until_parked();
+        draw(&root, window);
+        // The limits menu adds the first limit; its field then shows.
+        click(window, "inspector-layout-limits");
+        draw(&root, window);
+        click(window, "inspector-menu-0");
+        draw(&root, window);
         let selector: &'static str =
             Box::leak(format!("inspector-{id}-min-width").into_boxed_str());
-        let field = window
-            .debug_bounds(selector)
-            .expect("the layout section shows the min width");
-        let at = field.center();
-        window.simulate_event(gpui::MouseDownEvent {
-            position: at,
-            modifiers: gpui::Modifiers::none(),
-            button: gpui::MouseButton::Left,
-            click_count: 2,
-            first_mouse: false,
-        });
-        window.simulate_event(gpui::MouseUpEvent {
-            position: at,
-            modifiers: gpui::Modifiers::none(),
-            button: gpui::MouseButton::Left,
-            click_count: 2,
-        });
-        window.run_until_parked();
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(300.0), px(900.0)),
-            |_, _| root.clone().into_any_element(),
-        );
-        window.run_until_parked();
-        for key in ["1", "2", "0", "enter"] {
-            window.update(|_, cx| {
-                root.read_with(cx, |panel, _| panel.0.clone())
-                    .update(cx, |inspector, cx| {
-                        inspector.handle_key(key, gpui::Modifiers::none(), cx);
-                    });
-            });
-        }
-        window.run_until_parked();
+        type_into(&root, window, selector, &["1", "2", "0", "enter"]);
         let session = session.borrow();
         let doc = session.doc().expect("a document");
         assert_eq!(
@@ -6671,6 +6743,25 @@ mod tests {
             Some(120.0),
             "the engine's document holds the limit the panel committed"
         );
+    }
+
+    /// Draw the panel in its window and settle.
+    fn draw(root: &Entity<Panel>, window: &mut gpui::VisualTestContext) {
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(900.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+    }
+
+    /// Click the element `selector`.
+    fn click(window: &mut gpui::VisualTestContext, selector: &'static str) {
+        let bounds = window
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("the panel shows {selector}"));
+        window.simulate_click(bounds.center(), gpui::Modifiers::none());
+        window.run_until_parked();
     }
 
     /// Double-click the field `selector` and type `keys` into it.
