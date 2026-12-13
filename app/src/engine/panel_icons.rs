@@ -11,8 +11,18 @@
 //! while it holds a drawing, the tiles are the icons most like it first
 //! (`icons::sketch`, as `icons.sketch`), still narrowed by the search words.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use figcraft_engine::icons::sketch::SketchError;
 use figcraft_engine::icons::{self, Library};
+use gpui::{
+    div, px, rgb, AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled,
+};
+use serde_json::{json, Value};
+
+use crate::theme;
 
 /// The padding around the panel's contents (points).
 const PAD: f32 = 16.0;
@@ -144,6 +154,114 @@ pub fn tile_grid(width: f32, count: usize) -> (usize, f32, usize) {
     let cols = (((width - PAD * 2.0 + GAP) / (TILE + GAP)).floor() as usize).max(1);
     let tile = ((width - PAD * 2.0 - GAP * (cols - 1) as f32) / cols as f32).max(TILE);
     (cols, tile, count.div_ceil(cols))
+}
+
+/// The Icons panel's width when nothing tells it otherwise: the Inspector's column.
+const PANEL_W: f32 = 264.0;
+
+/// What a surface hosting the Icons panel must be able to do.
+pub trait IconsHost: Sized + 'static {
+    /// Place an icon in the middle of the view (`icons.insert`).
+    fn insert_icon(&mut self, params: Value, cx: &mut Context<Self>);
+}
+
+/// The panel's own state: the controls.
+#[derive(Default)]
+pub struct IconsPanelState {
+    /// The controls above the tiles.
+    pub choice: Choice,
+}
+
+/// The shared state a surface holds for the panel.
+pub type IconsHandle = Rc<RefCell<IconsPanelState>>;
+
+/// The Icons panel: the tiles of the chosen library and variant, and the
+/// download note when none is installed.
+///
+/// The controls (library, variant, search, size, colour), the sketch pad and
+/// the download offer are not drawn yet; the tiles are the reference's grid,
+/// glyphs and insert.
+pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> AnyElement {
+    let installed: Vec<&'static Library> = icons::LIBRARIES
+        .iter()
+        .filter(|lib| icons::installed(lib))
+        .collect();
+    let Some(lib) = installed
+        .iter()
+        .find(|lib| lib.id == state.borrow().choice.library)
+        .or(installed.first())
+        .copied()
+    else {
+        return div()
+            .p(px(PAD))
+            .text_xs()
+            .text_color(rgb(theme::TEXT_MUTED))
+            .child("Download an icon library to search its icons and place them in your design.")
+            .into_any_element();
+    };
+    let variant = {
+        let mut state = state.borrow_mut();
+        let choice = &mut state.choice;
+        choice.library = lib.id;
+        if !lib.variants.contains(&choice.variant.as_str()) {
+            choice.variant = lib.variants[0].to_owned();
+        }
+        choice.variant.clone()
+    };
+    let (query, color, size) = {
+        let state = state.borrow();
+        (
+            state.choice.query.clone(),
+            state.choice.color,
+            state.choice.size,
+        )
+    };
+    let names = icons::names(lib, &variant);
+    let found = icons::search(&names, &query);
+    let (_, tile, _) = tile_grid(PANEL_W, found.len());
+    let mut grid = div()
+        .id("icon-tiles")
+        .debug_selector(|| "icon-tiles".to_owned())
+        .flex()
+        .flex_wrap()
+        .gap(px(GAP))
+        .px(px(PAD))
+        .py(px(8.0));
+    for name in found {
+        let svg = icons::svg(lib, &variant, name, color).unwrap_or_default();
+        let insert_state = Rc::clone(state);
+        let (insert_variant, insert_name) = (variant.clone(), name.to_owned());
+        let lib_id = lib.id;
+        let debug_name = name.to_owned();
+        grid = grid.child(
+            div()
+                .id(SharedString::from(format!("icon-tile-{name}")))
+                .debug_selector(move || format!("icon-tile-{debug_name}"))
+                .w(px(tile))
+                .h(px(tile))
+                .rounded_md()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .child(gpui::svg().data(svg.as_bytes()).w(px(GLYPH)).h(px(GLYPH)))
+                .on_click(cx.listener(move |host: &mut T, _, _, cx| {
+                    let color = insert_state.borrow().choice.color.to_css_hex();
+                    host.insert_icon(
+                        json!({
+                            "library": lib_id,
+                            "variant": insert_variant,
+                            "name": insert_name,
+                            "size": size,
+                            "color": color,
+                        }),
+                        cx,
+                    );
+                })),
+        );
+    }
+    grid.into_any_element()
 }
 
 #[cfg(test)]
