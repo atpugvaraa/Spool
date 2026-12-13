@@ -70,6 +70,42 @@ pub fn media_of(media: &BTreeMap<NodeId, Media>, img: &ImagePaint, id: NodeId) -
     (playhead, m.and_then(|m| m.muted).unwrap_or(img.video.muted))
 }
 
+/// The playhead a video action leaves, from where the video is: `at` seconds in, whether it
+/// plays, whether it ended, the seconds a skip takes, its length and the presenter's clock.
+/// `None` for a mute, which leaves the playhead alone.
+fn action_playhead(
+    op: VideoOp,
+    at: f64,
+    playing: bool,
+    ended: bool,
+    n: f64,
+    total: f64,
+    t: f64,
+) -> Option<Playhead> {
+    let n = secs(n);
+    let seek = |to: f64| to.clamp(0.0, total);
+    let (pos, play) = match op {
+        VideoOp::PlayPause => (at, !playing),
+        VideoOp::Play => (at, true),
+        // An ended video stays ended (Play starts it over), not held just before its end.
+        VideoOp::Pause => (if ended { total } else { at }, false),
+        VideoOp::SkipForward => (seek(at + n), playing),
+        VideoOp::SkipBackward => (seek(at - n), playing),
+        VideoOp::SkipTo => (seek(n), playing),
+        VideoOp::MuteUnmute | VideoOp::Mute | VideoOp::Unmute => return None,
+    };
+    // Played again, a video that stopped at its end starts over; a skip goes where it says.
+    let pos = if play && ended && matches!(op, VideoOp::Play | VideoOp::PlayPause) {
+        0.0
+    } else {
+        pos
+    };
+    Some(Playhead {
+        offset: if play { pos - t } else { pos },
+        playing: play,
+    })
+}
+
 impl Presenter {
     /// Seconds since layer `id` showed: since its overlay opened (the topmost overlay holding
     /// it; one animating out keeps its clock), else since the screen did. Videos and animated
@@ -142,17 +178,10 @@ impl Presenter {
             return false;
         };
         let at = at.rem_euclid(total);
-        let n = secs(n);
-        let seek = |to: f64| to.clamp(0.0, total);
-        let (pos, play) = match op {
-            VideoOp::PlayPause => (at, !playing),
-            VideoOp::Play => (at, true),
-            // An ended video stays ended (Play starts it over), not held just before its end.
-            VideoOp::Pause => (if ended { total } else { at }, false),
-            VideoOp::SkipForward => (seek(at + n), playing),
-            VideoOp::SkipBackward => (seek(at - n), playing),
-            VideoOp::SkipTo => (seek(n), playing),
-            VideoOp::MuteUnmute | VideoOp::Mute | VideoOp::Unmute => {
+        match action_playhead(op, at, playing, ended, n, total, t) {
+            Some(playhead) => m.playhead = Some(playhead),
+            None => {
+                // A mute leaves the playhead alone.
                 m.muted = Some(match op {
                     VideoOp::Mute => true,
                     VideoOp::Unmute => false,
@@ -161,17 +190,7 @@ impl Presenter {
                 self.media.insert(dest, m);
                 return true;
             }
-        };
-        // Played again, a video that stopped at its end starts over; a skip goes where it says.
-        let pos = if play && ended && matches!(op, VideoOp::Play | VideoOp::PlayPause) {
-            0.0
-        } else {
-            pos
-        };
-        m.playhead = Some(Playhead {
-            offset: if play { pos - t } else { pos },
-            playing: play,
-        });
+        }
         self.media.insert(dest, m);
         // Where the action took it counts as seen: a skip past a trigger's time doesn't fire it.
         if let Some(node) = doc.node(dest) {
@@ -343,6 +362,46 @@ mod tests {
             .overlays
             .push(OverlayState::new(overlay, 0.0, 0.0));
         assert_eq!(presenter.media_roots(), vec![page, overlay]);
+    }
+
+    #[test]
+    fn an_action_moves_the_playhead_the_way_the_video_is() {
+        let head = |op, at, playing, ended| {
+            action_playhead(op, at, playing, ended, 1.0, 10.0, 20.0).map(|p| (p.offset, p.playing))
+        };
+        // Play keeps the position and starts the clock from now.
+        assert_eq!(head(VideoOp::Play, 3.0, false, false), Some((-17.0, true)));
+        // Pause pins the position.
+        assert_eq!(head(VideoOp::Pause, 3.0, true, false), Some((3.0, false)));
+        // An ended video pauses at its end.
+        assert_eq!(head(VideoOp::Pause, 9.5, true, true), Some((10.0, false)));
+        // Played again from the end, it starts over.
+        assert_eq!(head(VideoOp::Play, 9.5, false, true), Some((-20.0, true)));
+        // Play/pause toggles.
+        assert_eq!(
+            head(VideoOp::PlayPause, 4.0, true, false),
+            Some((4.0, false))
+        );
+        assert_eq!(
+            head(VideoOp::PlayPause, 4.0, false, false),
+            Some((-16.0, true))
+        );
+        // Skips stay within the clip, keep playing as it was and land on the time asked.
+        assert_eq!(
+            head(VideoOp::SkipForward, 9.5, true, false),
+            Some((-10.0, true))
+        );
+        assert_eq!(
+            head(VideoOp::SkipBackward, 0.5, false, false),
+            Some((0.0, false))
+        );
+        assert_eq!(head(VideoOp::SkipTo, 1.0, true, false), Some((-19.0, true)));
+        assert_eq!(
+            head(VideoOp::SkipForward, 3.0, false, false),
+            Some((4.0, false))
+        );
+        // A mute leaves the playhead alone.
+        assert_eq!(head(VideoOp::Mute, 3.0, true, false), None);
     }
 
     #[test]
