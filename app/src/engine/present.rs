@@ -223,14 +223,21 @@ pub struct Fling {
 }
 
 /// One overlay open over the presented frame.
-///
-/// The subset the media clock needs: which layer, when it opened and how long its
-/// transition takes. The rest of the overlay system (position, anchor, background,
-/// transition, easing) comes with the overlay unit.
 #[derive(Clone, Debug)]
 pub struct OverlayState {
     /// The overlay's layer.
     pub id: NodeId,
+    /// Where on the screen it sits.
+    pub position: OverlayPosition,
+    /// A click outside it closes it.
+    pub close_on_outside: bool,
+    /// The layer that opened it, in page units of the presented frame (so it
+    /// follows the frame when the window resizes or the view pans).
+    pub anchor: Option<Rect>,
+    /// Manual position: the overlay's top-left from the anchor's (page units).
+    pub offset: Option<Vec2>,
+    /// What it anchors to: the screen, or the layer that opened it.
+    pub anchor_to: OverlayAnchor,
     /// The UI clock when it opened.
     pub opened: f64,
     /// How long its opening transition takes.
@@ -248,6 +255,11 @@ impl OverlayState {
     pub fn new(id: NodeId, opened: f64, dur: f64) -> Self {
         Self {
             id,
+            position: OverlayPosition::Center,
+            close_on_outside: true,
+            anchor: None,
+            offset: None,
+            anchor_to: OverlayAnchor::Screen,
             opened,
             dur,
             transition: Transition::Dissolve,
@@ -458,6 +470,27 @@ impl Presenter {
             overlays.insert(0, (overlay.closing_progress(*at, now), overlay.clone()));
         }
         overlays
+    }
+
+    /// Close the top overlay: whether one was open. One closed mid-opening
+    /// reverses from where it got to; an instant one just goes.
+    pub fn close_overlay(&mut self, now: f64) -> bool {
+        let Some(overlay) = self.overlays.pop() else {
+            return false;
+        };
+        if !matches!(overlay.transition, Transition::Instant) && overlay.dur > 0.0 {
+            let shown = ((now - overlay.opened) / overlay.dur).clamp(0.0, 1.0);
+            self.closing
+                .push((now - (1.0 - shown) * overlay.dur, overlay));
+        }
+        true
+    }
+
+    /// Drop the closing animations that have finished at `now`. They are kept
+    /// until after the frame that ends them is drawn, so they stay paired with
+    /// the layout.
+    pub fn prune_closing(&mut self, now: f64) {
+        self.closing.retain(|(at, overlay)| now - at < overlay.dur);
     }
 
     /// The detail view changed since the last frame: its visible page area or pixel scale
@@ -1144,6 +1177,39 @@ mod tests {
             1,
             "a finished closing is gone"
         );
+    }
+
+    #[test]
+    fn closing_an_overlay_mid_opening_reverses_from_where_it_got_to() {
+        let doc = Arc::new(Document::new("close"));
+        let mut presenter = Presenter::start(&doc, doc.pages[0], 0.0, Rc::new(TestHost::default()));
+        presenter
+            .overlays
+            .push(OverlayState::new(NodeId(2), 10.0, 2.0));
+        // Halfway through opening at 11, closing it starts the reverse from there.
+        assert!(presenter.close_overlay(11.0));
+        assert!(presenter.overlays.is_empty());
+        let (at, _) = presenter.closing[0];
+        assert!(
+            (at - 10.0).abs() < 1e-9,
+            "the reverse starts at the opening"
+        );
+        let at = presenter.overlays_at(11.5);
+        assert!((at[0].0 - 0.25).abs() < 1e-9, "a quarter left showing");
+        presenter.prune_closing(12.0);
+        assert!(presenter.closing.is_empty(), "the finished close is gone");
+        assert!(!presenter.close_overlay(13.0), "nothing left to close");
+    }
+
+    #[test]
+    fn an_instant_overlay_does_not_animate_out() {
+        let doc = Arc::new(Document::new("instant"));
+        let mut presenter = Presenter::start(&doc, doc.pages[0], 0.0, Rc::new(TestHost::default()));
+        let mut overlay = OverlayState::new(NodeId(2), 10.0, 2.0);
+        overlay.transition = Transition::Instant;
+        presenter.overlays.push(overlay);
+        assert!(presenter.close_overlay(10.5));
+        assert!(presenter.closing.is_empty(), "an instant overlay just goes");
     }
 
     #[test]
