@@ -9,7 +9,7 @@ the work splits into.
 | | files | lines |
 |---|---|---|
 | egui reference (`vendor/figcraft/crates/ui-egui/src`, production files only) | 181 | 96,462 |
-| Spool frontend (`app/src/**/*.rs`) | 205 | 92,818 |
+| Spool frontend (`app/src/**/*.rs`) | 145 | 173,074 |
 
 Parity is a multi-month effort, not a batch of patches. The point of the map is
 that it is parallelizable: each unit below is one file-and-a-half of reference
@@ -61,7 +61,7 @@ Reference: `canvas.rs` + `canvas/*`.
 | mind handles | `canvas/mind_handles.rs` | `canvas/mind_handles.rs` | 🟡 model `7a829d5`, drawing `a8d2ca0`; tests open |
 | outline | `canvas/outline.rs` | `canvas/outline.rs` | 🟡 model `4e64dbb`, drawing `0dc7117`, style/tolerance tests `7e4cc8a`, mounted in `canvas.rs` `a868bb3` (the local copy is gone); the drawing tests are open |
 | overlays | `canvas/overlays.rs` | `canvas.rs::Overlays`, `canvas/overlays.rs` | 🔧 audited by function list: layout grids are in `grid_clip` (mounted `6bc5e4b`), view outlines are inline (`canvas.rs:2860`), and caret, pieces, crosshair, edge handles and constraints are in `overlays.rs`; the pen, arc and connector attach-point overlays wait on those tools (no `ToolId::Connector` in the canvas yet) |
-| place queue | `canvas/place_queue.rs` | `canvas/place_queue.rs` | 🟡 model `bd5839a`; drawing agent running |
+| place queue | `canvas/place_queue.rs` | `canvas/place_queue.rs` | 🟡 model `bd5839a`; drawing not ported |
 | proto canvas + ghost | `canvas/proto_canvas.rs` | `panel_proto_editor.rs` | ✅ `ba327a3` |
 | reflow | `canvas/reflow.rs` | `canvas/reflow.rs` | 🟡 `fb5d887`/`4eb87ab`/`0cc1961` (13 tests); not mounted |
 | render / render worker | `canvas/render*.rs` | `canvas_render.rs` | ✅ `6861cd2` |
@@ -124,7 +124,7 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 
 | unit | reference | state |
 |---|---|---|
-| app shell + frame/files/commands/control/clipboard/ime | `app.rs`, `app/*` | ⬜ (Spool's `shell.rs` is its own shell; audit what already exists) |
+| app shell + frame/files/commands/control/clipboard/ime | `app.rs`, `app/*` | 🔧 audit (Spool's `shell.rs` is its own shell; it now hosts the dialogs base: `DialogsHost` on `AppShell`, `3b4e037`) |
 | tabs | `tabs.rs` | ✅ `d3423ad`/`4e1bfe7`/`592df0d` (6 tests), mounted `1efc195` |
 | toolbar | `toolbar.rs` | ✅ `83ed9a8`/`3db96ab`/`051c43b` (15 tests), mounted `bf7cbda` |
 | windows / open / restore / pending open | `windows.rs`, `open.rs`, `restore.rs`, `pending_open.rs` | 🔧 audit; pending open model ✅ `9dd5b5d` (queue words, canvas placement, import target; the read future, card and opened callback are the shell's) |
