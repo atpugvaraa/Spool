@@ -84,7 +84,7 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 | section header / shared row | `panels/section_panel.rs` | `panel_section.rs` | ✅ `f718810` (audited against `inspector_section`) |
 | layout panel | `panels/layout_panel.rs` | `inspector.rs` layout section | 🔧 audit |
 | design map | `panels/design_map.rs` | `panel_design_map.rs` | 🟡 `dd1e52e`/`f4c0f2b`/`d50ebc7` (9 tests); not mounted |
-| icons panel | `panels/icons_panel.rs` | `panel_icons.rs` | 🟡 `3579815` model, tile grid `a7f6b23`; the tiles, controls and sketch pad are not drawn |
+| icons panel | `panels/icons_panel.rs` | `panel_icons.rs` | 🟡 `3579815` model, tile grid `a7f6b23`, tiles element `e1de816` (grid, glyphs and insert; no window test yet - it needs an installed library); the controls, sketch pad and downloads are not drawn |
 | list drag | `panels/list_drag.rs` | `panel_list_drag.rs` | ✅ `f33be80` (11 tests) |
 | markdown panel | `panels/markdown_panel.rs` | `panel_markdown.rs` | ✅ `e95e88b` (8 tests, 2 ignored on the blur-commit path) |
 | mind outline | `panels/mind_outline.rs` | `panel_mind_outline.rs` | ✅ `c8a74b6` |
