@@ -175,6 +175,8 @@ pub struct IconsPanelState {
     size_focus: Option<FocusHandle>,
     /// The text of an open size edit, before it parses back into the model.
     size_text: Option<String>,
+    /// The colour field's keyboard focus, made once.
+    color_focus: Option<FocusHandle>,
 }
 
 impl Default for IconsPanelState {
@@ -184,6 +186,7 @@ impl Default for IconsPanelState {
             focus: None,
             size_focus: None,
             size_text: None,
+            color_focus: None,
         }
     }
 }
@@ -248,6 +251,33 @@ fn edit_size<T: IconsHost>(
         state.choice.size = value.clamp(1.0, 4096.0);
     }
     state.size_text = Some(buffer);
+    cx.notify();
+}
+
+/// Type into or delete from the colour field; text that names a colour sets it, and
+/// unreadable text is kept so it can be finished.
+fn edit_color<T: IconsHost>(
+    state: &IconsHandle,
+    key: &str,
+    typed: Option<&str>,
+    cx: &mut Context<T>,
+) {
+    let mut state = state.borrow_mut();
+    match key {
+        "backspace" => {
+            state.choice.color_text.pop();
+        }
+        "escape" => {
+            state.choice.color_text = state.choice.color.to_hex();
+        }
+        _ => match typed.filter(|typed| typed.chars().count() == 1) {
+            Some(typed) => state.choice.color_text.push_str(typed),
+            None => return,
+        },
+    }
+    if let Some(color) = figcraft_doc::color::Color::from_hex_or_name(&state.choice.color_text) {
+        state.choice.color = color.with_alpha(1.0);
+    }
     cx.notify();
 }
 
@@ -442,6 +472,35 @@ pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
         move |_host, key, typed, cx| edit_size(&size_state, key, typed, cx),
         cx,
     );
+    let color_focus = {
+        let mut state = state.borrow_mut();
+        state
+            .color_focus
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone()
+    };
+    let (color, color_text) = {
+        let state = state.borrow();
+        (state.choice.color, state.choice.color_text.clone())
+    };
+    let color_state = Rc::clone(state);
+    let color_field = text_field(
+        "icon-color",
+        &color_focus,
+        &color_text,
+        "#000000",
+        move |_host, key, typed, cx| edit_color(&color_state, key, typed, cx),
+        cx,
+    );
+    let color_row = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .pl(px(PAD))
+        .child(div().w(px(16.0)).h(px(16.0)).rounded_sm().bg(rgb(
+            u32::from_str_radix(color.to_hex().trim_start_matches('#'), 16).unwrap_or(0),
+        )))
+        .child(color_field);
     let installed: Vec<&'static Library> = icons::LIBRARIES
         .iter()
         .filter(|lib| icons::installed(lib))
@@ -458,6 +517,7 @@ pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
             .gap_1()
             .child(search)
             .child(size_field)
+            .child(color_row)
             .child(
                 div()
                     .p(px(PAD))
@@ -537,6 +597,7 @@ pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
         .gap_1()
         .child(search)
         .child(size_field)
+        .child(color_row)
         .child(library_picker(state, &installed, cx))
         .child(variant_picker(state, lib, cx))
         .child(grid)
@@ -656,5 +717,22 @@ mod tests {
             50.0,
             "the field writes the size it shows"
         );
+    }
+
+    #[gpui::test]
+    fn the_color_field_sets_the_color(cx: &mut gpui::TestAppContext) {
+        let (root, window) = cx.add_window_view(|_, _| Host {
+            state: Rc::new(RefCell::new(IconsPanelState::default())),
+        });
+        draw(&root, window);
+        click(window, "icon-color");
+        for _ in 0..6 {
+            press(window, "backspace");
+        }
+        for key in ["f", "f", "f", "f", "0", "0"] {
+            press(window, key);
+        }
+        let color = root.read_with(cx, |host, _| host.state.borrow().choice.color.to_hex());
+        assert_eq!(color.to_lowercase(), "ffff00");
     }
 }
