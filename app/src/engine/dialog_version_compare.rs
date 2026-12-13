@@ -395,12 +395,18 @@ fn pane(shot: &Shot, label: &str, side: &'static str) -> AnyElement {
 }
 
 /// The two versions over each other: `to` whole, `from` left of the split, a line between.
-fn overlay(from: &Shot, to: &Shot, split: f32) -> AnyElement {
+fn overlay<T: VersionCompareHost>(
+    from: &Shot,
+    to: &Shot,
+    split: f32,
+    state: &VersionCompareHandle,
+    cx: &mut Context<T>,
+) -> AnyElement {
     let (w, h) = to.size();
     let scale = (480.0 / w).min(360.0 / h).min(2.0);
     let (w, h) = (w * scale, h * scale);
     let split = split.clamp(0.0, 1.0);
-    div()
+    let stack = div()
         .id("version-compare-overlay")
         .debug_selector(|| "version-compare-overlay".to_owned())
         .relative()
@@ -425,7 +431,45 @@ fn overlay(from: &Shot, to: &Shot, split: f32) -> AnyElement {
                 .w(px(1.0))
                 .h(px(h))
                 .bg(rgb(theme::ACCENT)),
-        )
+        );
+    // The split, in tenths: a segmented rail until a shared slider widget exists.
+    let mut rail = div()
+        .id("version-compare-split")
+        .debug_selector(|| "version-compare-split".to_owned())
+        .flex()
+        .items_center()
+        .gap(px(1.0))
+        .w(px(w))
+        .h(px(10.0));
+    for i in 0..=10 {
+        let at = i as f32 / 10.0;
+        let chosen = (at - split).abs() < 0.05;
+        let state = Rc::clone(state);
+        rail = rail.child(
+            div()
+                .id(SharedString::from(format!("version-compare-split-{i}")))
+                .debug_selector(move || format!("version-compare-split-{i}"))
+                .flex_1()
+                .h(px(6.0))
+                .rounded_full()
+                .bg(rgb(if chosen {
+                    theme::ACCENT
+                } else {
+                    theme::BORDER_SOFT
+                }))
+                .cursor_pointer()
+                .on_click(cx.listener(move |_: &mut T, _, _, cx| {
+                    state.borrow_mut().split = at;
+                    cx.notify();
+                })),
+        );
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(stack)
+        .child(rail)
         .into_any_element()
 }
 
@@ -667,7 +711,7 @@ pub fn version_compare_dialog<T: VersionCompareHost>(
         )
         .child(match view.shots.as_ref() {
             Some((_, Some(from), Some(to))) if view.mode == Mode::Overlay => {
-                overlay(from, to, view.split)
+                overlay(from, to, view.split, state, cx)
             }
             Some((_, Some(from), Some(to))) => div()
                 .flex()
@@ -907,6 +951,11 @@ mod tests {
         assert!(
             window.debug_bounds("version-compare-overlay").is_some(),
             "both versions are drawn in one place"
+        );
+        click(window, "version-compare-split-3");
+        assert!(
+            (root.read_with(cx, |host, _| host.state.borrow().split) - 0.3).abs() < 1e-6,
+            "a segment sets the split"
         );
     }
 
