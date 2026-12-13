@@ -7,14 +7,31 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::engine::dialog_batch_rename::{BatchRenameHandle, BatchRenameHost, BatchRenameState};
 use crate::engine::dialog_branch::{
     branch_banner, branch_review_dialog, Banner, BranchHandle, BranchHost, ReviewView,
 };
-use crate::engine::dialog_credits::{
-    self as dialog_credits, CreditsHandle, CreditsHost, CreditsState,
+use crate::engine::dialog_check_designs::{CheckDesignsHandle, CheckDesignsHost, Shown};
+use crate::engine::dialog_color_profile::{
+    ColorProfileHandle, ColorProfileHost, ColorProfileState,
 };
-use crate::engine::dialog_find::{self as dialog_find, FindHandle, FindHost, FindState};
-use crate::engine::dialogs::{Dialog, DialogRegistry};
+use crate::engine::dialog_credits::{CreditsHandle, CreditsHost, CreditsState};
+use crate::engine::dialog_export::{
+    ExportDialogModel, ExportDialogState, ExportHandle, ExportHost, ExportRequest,
+};
+use crate::engine::dialog_find::{FindHandle, FindHost, FindState};
+use crate::engine::dialog_import_report::{ImportReportHandle, ImportReportHost};
+use crate::engine::dialog_menu_input::{MenuInput, MenuInputHandle, MenuInputHost, MenuInputState};
+use crate::engine::dialog_missing_fonts::{
+    MissingFontsHandle, MissingFontsHost, MissingFontsState,
+};
+use crate::engine::dialog_sampled_color::{
+    SampledColor, SampledColorHandle, SampledColorHost, SampledColorState,
+};
+use crate::engine::dialog_version_compare::{
+    CompareView, VersionCompareHandle, VersionCompareHost,
+};
+use crate::engine::dialogs::{Dialog, DialogRegistry, DialogsHost};
 use crate::engine::home::{HomeHost, HomeModel, Section};
 use crate::engine::home_projects::{Favorite, Page, ProjectsHost, Toggle, View};
 use crate::engine::home_recents::{RecentsHost, Sort};
@@ -409,6 +426,26 @@ pub struct AppShell {
     credits: CreditsHandle,
     /// The branch review's state.
     branch_review: BranchHandle,
+    /// The engine session, shared with the canvas: the dialogs read and act on it.
+    session: Rc<RefCell<figcraft_engine::Session>>,
+    /// Export's state.
+    export: ExportHandle,
+    /// Missing fonts' state.
+    missing_fonts: MissingFontsHandle,
+    /// Batch rename's state.
+    batch_rename: BatchRenameHandle,
+    /// Check designs' state.
+    check_designs: CheckDesignsHandle,
+    /// Create from color's state.
+    sampled_color: SampledColorHandle,
+    /// A menu command's value being collected.
+    menu_input: MenuInputHandle,
+    /// What an import or export left out.
+    import_report: ImportReportHandle,
+    /// Two versions compared.
+    version_compare: VersionCompareHandle,
+    /// The file's colour profile.
+    color_profile: ColorProfileHandle,
     /// The editor's tab strip: hover, drag, rename and the overflow list.
     tabs: Rc<RefCell<TabsState>>,
     /// The floating tool pill over the canvas.
@@ -468,7 +505,22 @@ impl AppShell {
         // empty space and a correctly compiled project opens to a black canvas.
         engine_canvas.update(cx, |canvas, _| canvas.fit_on_next_paint());
         let session = engine_canvas.update(cx, |canvas, _| canvas.session_handle());
-        let engine_layers = cx.new(|cx| crate::engine::layers::LayersPanel::new(session, cx));
+        let engine_layers =
+            cx.new(|cx| crate::engine::layers::LayersPanel::new(Rc::clone(&session), cx));
+        // The export dialog starts from the open document; the shell always has one.
+        let export = {
+            let session = session.borrow();
+            match (session.doc(), session.page()) {
+                (Ok(doc), Ok(page)) => {
+                    ExportDialogState::new(ExportDialogModel::from_document(doc, page, &[]))
+                }
+                _ => ExportDialogState::new(ExportDialogModel::from_document(
+                    &figcraft_doc::Document::new("Untitled"),
+                    figcraft_doc::NodeId(0),
+                    &[],
+                )),
+            }
+        };
 
         // The floating toolbar. Its host is a plain object over the SAME
         // session, so a tool change is the engine's own `tool.set`; the
@@ -559,6 +611,26 @@ impl AppShell {
             find_toast: None,
             credits: Rc::new(RefCell::new(CreditsState::new())),
             branch_review: Rc::new(RefCell::new(ReviewView::new(0, String::new()))),
+            session: Rc::clone(&session),
+            export: Rc::new(RefCell::new(export)),
+            missing_fonts: Rc::new(RefCell::new(MissingFontsState::default())),
+            batch_rename: Rc::new(RefCell::new(BatchRenameState::default())),
+            check_designs: Rc::new(RefCell::new(Shown::default())),
+            sampled_color: Rc::new(RefCell::new(SampledColorState::new(SampledColor {
+                uid: 0,
+                color: "#000000".to_owned(),
+                variable: false,
+                name: String::new(),
+                collection: None,
+            }))),
+            menu_input: Rc::new(RefCell::new(MenuInputState::new(MenuInput::Link(
+                String::new(),
+            )))),
+            import_report: Rc::new(RefCell::new(None)),
+            version_compare: Rc::new(RefCell::new(CompareView::new(None, None))),
+            color_profile: Rc::new(RefCell::new(ColorProfileState::new(
+                figcraft_doc::color::ColorProfile::Srgb,
+            ))),
             tabs: Rc::new(RefCell::new(TabsState::default())),
             toolbar,
             present: None,
@@ -1940,6 +2012,172 @@ impl AppShell {
     }
 }
 
+impl ExportHost for AppShell {
+    fn run_export(&mut self, request: ExportRequest, cx: &mut Context<Self>) {
+        let _ = self
+            .session
+            .borrow_mut()
+            .execute(request.command, &request.params);
+        self.dialogs.close(Dialog::Export);
+        cx.notify();
+    }
+
+    fn close_export(&mut self, cx: &mut Context<Self>) {
+        self.dialogs.close(Dialog::Export);
+        cx.notify();
+    }
+}
+
+impl MissingFontsHost for AppShell {
+    fn close_missing_fonts(&mut self, cx: &mut Context<Self>) {
+        self.dialogs.close(Dialog::MissingFonts);
+        cx.notify();
+    }
+
+    fn toast_missing_fonts(&mut self, message: &str, cx: &mut Context<Self>) {
+        self.save_status = Some((SharedString::from(message.to_owned()), false));
+        cx.notify();
+    }
+}
+
+impl BatchRenameHost for AppShell {
+    fn close_batch_rename(&mut self, cx: &mut Context<Self>) {
+        self.dialogs.close(Dialog::BatchRename);
+        cx.notify();
+    }
+
+    fn run_batch_rename(&mut self, params: serde_json::Value, cx: &mut Context<Self>) {
+        let _ = self
+            .session
+            .borrow_mut()
+            .execute("object.batchRename", &params);
+        cx.notify();
+    }
+}
+
+impl CheckDesignsHost for AppShell {
+    fn close_check_designs(&mut self, cx: &mut Context<Self>) {
+        self.dialogs.close(Dialog::CheckDesigns);
+        cx.notify();
+    }
+
+    fn toast_check_designs(&mut self, message: &str, cx: &mut Context<Self>) {
+        self.save_status = Some((SharedString::from(message.to_owned()), false));
+        cx.notify();
+    }
+
+    fn reveal_layer(&mut self, layer: figcraft_doc::NodeId, cx: &mut Context<Self>) {
+        let _ = self
+            .session
+            .borrow_mut()
+            .execute("select.set", &serde_json::json!({ "ids": [layer] }));
+        cx.notify();
+    }
+}
+
+impl SampledColorHost for AppShell {
+    fn close_sampled_color(&mut self, cx: &mut Context<Self>) {
+        self.dialogs.close(Dialog::SampledColor);
+        cx.notify();
+    }
+
+    fn run_sampled_color(
+        &mut self,
+        command: &'static str,
+        params: serde_json::Value,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let made = self.session.borrow_mut().execute(command, &params).is_ok();
+        if made {
+            self.dialogs.close(Dialog::SampledColor);
+        }
+        cx.notify();
+        made
+    }
+}
+
+impl MenuInputHost for AppShell {
+    fn close_menu_input(&mut self, cx: &mut Context<Self>) {
+        self.dialogs.close(Dialog::MenuInput);
+        cx.notify();
+    }
+
+    fn run_menu_input(
+        &mut self,
+        command: &'static str,
+        params: serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
+        let _ = self.session.borrow_mut().execute(command, &params);
+        self.dialogs.close(Dialog::MenuInput);
+        cx.notify();
+    }
+}
+
+impl ImportReportHost for AppShell {
+    fn close_import_report(&mut self, cx: &mut Context<Self>) {
+        *self.import_report.borrow_mut() = None;
+        self.dialogs.close(Dialog::ImportReport);
+        cx.notify();
+    }
+}
+
+impl VersionCompareHost for AppShell {
+    fn close_version_compare(&mut self, cx: &mut Context<Self>) {
+        self.dialogs.close(Dialog::VersionCompare);
+        cx.notify();
+    }
+}
+
+impl ColorProfileHost for AppShell {
+    fn close_color_profile(&mut self, cx: &mut Context<Self>) {
+        self.dialogs.close(Dialog::ColorProfile);
+        cx.notify();
+    }
+}
+
+impl DialogsHost for AppShell {
+    fn session(&self) -> &Rc<RefCell<figcraft_engine::Session>> {
+        &self.session
+    }
+    fn find(&self) -> &FindHandle {
+        &self.find_state
+    }
+    fn credits(&self) -> &CreditsHandle {
+        &self.credits
+    }
+    fn export(&self) -> &ExportHandle {
+        &self.export
+    }
+    fn missing_fonts(&self) -> &MissingFontsHandle {
+        &self.missing_fonts
+    }
+    fn batch_rename(&self) -> &BatchRenameHandle {
+        &self.batch_rename
+    }
+    fn check_designs(&self) -> &CheckDesignsHandle {
+        &self.check_designs
+    }
+    fn sampled_color(&self) -> &SampledColorHandle {
+        &self.sampled_color
+    }
+    fn menu_input(&self) -> &MenuInputHandle {
+        &self.menu_input
+    }
+    fn branch_review(&self) -> &BranchHandle {
+        &self.branch_review
+    }
+    fn import_report(&self) -> &ImportReportHandle {
+        &self.import_report
+    }
+    fn version_compare(&self) -> &VersionCompareHandle {
+        &self.version_compare
+    }
+    fn color_profile(&self) -> &ColorProfileHandle {
+        &self.color_profile
+    }
+}
+
 impl BranchHost for AppShell {
     /// Close the review.
     fn close_branch_review(&mut self, cx: &mut Context<Self>) {
@@ -2355,9 +2593,13 @@ impl Render for AppShell {
             } else {
                 div().into_any_element()
             })
-            // The Find dialog, over the canvas while it is open.
-            .child(if self.dialogs.is_open(Dialog::Find) {
-                let session = self.engine_canvas.read(cx).session_handle();
+            // Every open dialog, from the one base that owns them.
+            .child({
+                // The registry moves out for the call so the host can be borrowed
+                // mutably, and goes back before the element is returned.
+                let registry = std::mem::take(&mut self.dialogs);
+                let shown = crate::engine::dialogs::show(&registry, self, window, cx);
+                self.dialogs = registry;
                 div()
                     .absolute()
                     .top(px(72.0))
@@ -2367,7 +2609,7 @@ impl Render for AppShell {
                     .flex_col()
                     .items_center()
                     .gap_2()
-                    .child(dialog_find::find_dialog(&self.find_state, &session, cx))
+                    .child(shown)
                     .child(match &self.find_toast {
                         Some(message) => div()
                             .px(px(10.0))
@@ -2380,23 +2622,6 @@ impl Render for AppShell {
                             .into_any_element(),
                         None => div().into_any_element(),
                     })
-                    .into_any_element()
-            } else {
-                div().into_any_element()
-            })
-            // The Credits dialog, over everything while it is open.
-            .child(if self.dialogs.is_open(Dialog::Credits) {
-                div()
-                    .absolute()
-                    .top(px(72.0))
-                    .left(px(0.0))
-                    .right(px(0.0))
-                    .flex()
-                    .justify_center()
-                    .child(dialog_credits::credits_dialog(&self.credits, window, cx))
-                    .into_any_element()
-            } else {
-                div().into_any_element()
             })
             // The branch-tab banner, over the canvas while a branch tab shows.
             .children(self.branch_banner_over(cx))
