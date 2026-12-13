@@ -6,8 +6,11 @@
 //! itself waits for the presenter's animation and overlay state in Spool's
 //! present mode.
 
+use std::sync::Arc;
+
 use figcraft_doc::proto::Transition;
 use figcraft_geom::{Point, Rect, Vec2};
+use gpui::{img, px, AnyElement, IntoElement, ParentElement, RenderImage, Styled};
 
 /// Milliseconds a smart-animate frame may take to build and render, so the
 /// transition plays at close to the display's rate with room left for the rest
@@ -112,6 +115,32 @@ pub fn transition_draws(
         out.push(to);
     }
     out
+}
+
+/// The frames a transition draws as image elements: the outgoing frame from
+/// `from`, the incoming one from `to`, each at its rectangle and opacity. A
+/// frame with no image is left out.
+pub fn frame_elements(
+    draws: &[FrameDraw],
+    from: Option<&Arc<RenderImage>>,
+    to: Option<&Arc<RenderImage>>,
+) -> Vec<AnyElement> {
+    draws
+        .iter()
+        .filter_map(|draw| {
+            let image = if draw.from { from } else { to }?;
+            let mut element = img(Arc::clone(image))
+                .absolute()
+                .left(px(draw.rect.x0 as f32))
+                .top(px(draw.rect.y0 as f32))
+                .w(px(draw.rect.width() as f32))
+                .h(px(draw.rect.height() as f32));
+            if draw.alpha < 1.0 {
+                element = element.opacity(draw.alpha);
+            }
+            Some(element.into_any_element())
+        })
+        .collect()
 }
 
 /// The parts of `clip` outside `hole` (up to four disjoint rectangles; `clip`
@@ -351,6 +380,38 @@ mod tests {
         assert_eq!(draws.len(), 1);
         assert!(!draws[0].from);
         assert_eq!(draws[0].alpha, 1.0);
+    }
+
+    /// A one-pixel image, the smallest texture a frame can draw.
+    fn image() -> Arc<RenderImage> {
+        let buffer = image::RgbaImage::from_raw(1, 1, vec![0, 0, 0, 0]).expect("one pixel");
+        Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]))
+    }
+
+    #[test]
+    fn a_transition_hands_each_frame_its_own_image() {
+        let r = Rect::new(0.0, 0.0, 10.0, 10.0);
+        let draws = [
+            FrameDraw {
+                rect: r,
+                alpha: 1.0,
+                from: true,
+            },
+            FrameDraw {
+                rect: r,
+                alpha: 1.0,
+                from: false,
+            },
+        ];
+        let image = image();
+        assert_eq!(
+            frame_elements(&draws, Some(&image), None).len(),
+            1,
+            "the incoming frame has no image"
+        );
+        assert_eq!(frame_elements(&draws, None, Some(&image)).len(), 1);
+        assert_eq!(frame_elements(&draws, Some(&image), Some(&image)).len(), 2);
+        assert!(frame_elements(&draws, None, None).is_empty());
     }
 
     #[test]
