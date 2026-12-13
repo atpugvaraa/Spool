@@ -50,7 +50,7 @@ Reference: `canvas.rs` + `canvas/*`.
 | background | `canvas/background.rs` | `canvas/background.rs` | ✅ `94e8bf6`/`7f506c9`/`46e85d7` (6 tests); not mounted |
 | board bar / connect / facilitate / fit | `canvas/board_*.rs` | `canvas/board_bar.rs` | ✅ board bar `6cf0cd3` (13 tests); connect/facilitate/fit ⬜ |
 | shape builder | `canvas/builder.rs` | | 🔧 audit |
-| comments | `canvas/comments.rs` | `panel_comments.rs` | 🔧 audit |
+| comments | `canvas/comments.rs` | `panel_comments.rs` | ✅ `683dd05` |
 | crop bar | `canvas/crop_bar.rs` | `canvas/crop_bar.rs` | ✅ `53b5bcf`/`eaeafac`/`6ede770` (9 tests), drag fix `5cf16e5`; not mounted |
 | drag sprite | `canvas/drag_sprite.rs` | `canvas/drag_sprite.rs` | ✅ `d91ca5c`/`fed548e`/`c664dec` (5 tests); not mounted |
 | frame add / labels / stats | `canvas/frame_*.rs` | `canvas/frame_labels.rs` | ✅ labels `539823a`/`294623f`/`a498e26` (21 tests), mounted `9402815`; frame add/stats ⬜ |
@@ -62,13 +62,13 @@ Reference: `canvas.rs` + `canvas/*`.
 | outline | `canvas/outline.rs` | `canvas/outline.rs` | 🟡 model `4e64dbb`, drawing `0dc7117`; tests open |
 | overlays | `canvas/overlays.rs` | `canvas.rs::Overlays` | 🔧 audit |
 | place queue | `canvas/place_queue.rs` | `canvas/place_queue.rs` | 🟡 model `bd5839a`; drawing agent running |
-| proto canvas + ghost | `canvas/proto_canvas.rs` | `panel_proto_editor.rs` | 🔧 audit |
+| proto canvas + ghost | `canvas/proto_canvas.rs` | `panel_proto_editor.rs` | ✅ `ba327a3` |
 | reflow | `canvas/reflow.rs` | `canvas/reflow.rs` | ✅ `fb5d887`/`4eb87ab`/`0cc1961` (13 tests); not mounted |
-| render / render worker | `canvas/render*.rs` | `canvas_render.rs` | 🔧 audit |
+| render / render worker | `canvas/render*.rs` | `canvas_render.rs` | ✅ `6861cd2` |
 | rulers | `canvas/rulers.rs` | `canvas.rs::paint_rulers` | ✅ |
 | selection spacing | `canvas/selection_spacing.rs` | `canvas/selection_spacing.rs` | ✅ model `3910a6c`, layer `0b31e15`/`47bf0ea` (9 tests), mounted `d2c2d59`; gap drag not ported |
 | stamp wheel | `canvas/stamp_wheel.rs` | `canvas/stamp_wheel.rs` | ✅ `dbb9375`/`b7a6a3e`/`18c16ea`/`ab96063` (11 tests); not mounted |
-| variant add | `canvas/variant_add.rs` | `variant_add.rs` | 🔄 |
+| variant add | `canvas/variant_add.rs` | `variant_add.rs` | ⬜ |
 | widget bar | `canvas/widget_bar.rs` | `canvas/widget_bar.rs` | ✅ `c005639`/`da87058`/`42371cb` (10 tests); not mounted |
 
 ## B. Inspector and panels
@@ -81,14 +81,14 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 | effects | `right/effects.rs` | `panel_effects.rs` | ✅ |
 | paints / stroke / menu | `right/paints.rs`, `right/stroke.rs`, `right/menu.rs` | `panel_paints.rs`, `panel_stroke.rs`, `panel_menu.rs` | ✅ paints `a0a335d`/`ef36981`/`e813682` (28 tests), stroke `983739d`/`d5d8db3`/`013cea4` (27), menu `0062c01`/`17a5248`/`71dfe9d` (12); mounted `067a1af`, menu `eae3a80` with no trigger |
 | arrange | part of `right.rs` | `panel_arrange.rs` | ✅ mounted `7d746b2` after Appearance (the old 7 field-test failures were layout: the section pushed the colour trigger out of the window) |
-| section header / shared row | `panels/section_panel.rs` | `inspector_section` in `inspector.rs` | 🔧 audit |
+| section header / shared row | `panels/section_panel.rs` | `panel_section.rs` | ✅ `f718810` (audited against `inspector_section`) |
 | layout panel | `panels/layout_panel.rs` | `inspector.rs` layout section | 🔧 audit |
 | design map | `panels/design_map.rs` | `panel_design_map.rs` | ✅ `dd1e52e`/`f4c0f2b`/`d50ebc7` (9 tests); not mounted |
 | icons panel | `panels/icons_panel.rs` | `panel_icons.rs` | 🟡 `3579815`: model only |
 | list drag | `panels/list_drag.rs` | `panel_list_drag.rs` | ✅ `f33be80` (11 tests) |
 | markdown panel | `panels/markdown_panel.rs` | `panel_markdown.rs` | ✅ `e95e88b` (8 tests, 2 ignored on the blur-commit path) |
-| mind outline | `panels/mind_outline.rs` | `panel_mind_outline.rs` | 🔄 |
-| proto media | `panels/proto_media.rs` | `panel_proto_media.rs` | 🔄 |
+| mind outline | `panels/mind_outline.rs` | `panel_mind_outline.rs` | ✅ `c8a74b6` |
+| proto media | `panels/proto_media.rs` | `panel_proto_media.rs` | ✅ `9c31222` |
 | selection colors | `panels/selection_colors.rs` | `panel_selection_colors.rs` | ✅ model `fc56b23`, drawing + 13 tests `136fae3`, mounted `2904a1e` (picker actions not wired) |
 | usage chart | `panels/usage_chart.rs` | `panel_usage_chart.rs` | ✅ `f9ab2c2`/`a1570b0`/`b086a65` (13 tests); not mounted |
 | versions | `panels/versions.rs` | `panel_versions.rs` | ✅ `31951e7`/`84c3519` (22 tests), mounted `8165891` |
@@ -129,7 +129,7 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 | toolbar | `toolbar.rs` | ✅ `83ed9a8`/`3db96ab`/`051c43b` (15 tests), mounted `bf7cbda` |
 | windows / open / restore / pending open | `windows.rs`, `open.rs`, `restore.rs`, `pending_open.rs` | ⬜ audit |
 | state, services, notices, packed, view-only | `state.rs`, `services.rs`, `notices.rs`, `packed.rs`, `view_only.rs` | ⬜ audit |
-| theme / ui scale / i18n / bidi / cjk / icons / clock / timer | `theme.rs`, `ui_scale.rs`, `i18n.rs`, `bidi.rs`, `cjk.rs`, `icons.rs`, `clock.rs`, `timer_music.rs` | 🔧 audit (Spool has `theme.rs`); ui scale ✅ `61f955b`/`a723fd8` (5 tests), cjk ✅ `e886316`/`7d5099e` (9), icons ✅ `70ccc37`/`c69eb38` (3); bidi, clock 🔄 |
+| theme / ui scale / i18n / bidi / cjk / icons / clock / timer | `theme.rs`, `ui_scale.rs`, `i18n.rs`, `bidi.rs`, `cjk.rs`, `icons.rs`, `clock.rs`, `timer_music.rs` | 🔧 audit (Spool has `theme.rs`); ui scale ✅ `61f955b`/`a723fd8` (5 tests), cjk ✅ `e886316`/`7d5099e` (9), icons ✅ `70ccc37`/`c69eb38` (3), bidi ✅ `8e85730`; clock ⬜ |
 | framework, channel, control | `framework.rs`, `channel.rs`, `control.rs` | ⬜ |
 
 ## E. Home and project management
@@ -153,8 +153,7 @@ Reference: `dialogs.rs` + `dialogs/*`.
 - ✅ `missing_fonts` (`dialog_missing_fonts.rs`, model `051aa47`, drawing + 8 tests)
 - ✅ the dialogs base (`dialogs.rs`, registry + shared chrome + dispatch, `197b2f4`/`4842716`/`89d4946`, 6 tests); the shell still draws Find and Credits individually
 - ⛔ `plugins_ui` (the wasm plugin sandbox is deferred)
-- 🔄 `branch_ui`, `import_report`, `menu_input`, `sampled_color`, `updates_ui`, `variables_panel`, `version_compare` (agents running)
-- ⬜ `color_profile`
+- ⬜ `branch_ui`, `color_profile`, `import_report`, `menu_input`, `sampled_color`, `updates_ui`, `variables_panel`, `version_compare`
 
 ## G. Present mode
 
@@ -164,8 +163,8 @@ Reference: `present.rs` + `present/*`.
 - ✅ `chrome` (`present_chrome.rs`, `bb8bd99`)
 - ✅ `player` (`present_player.rs`, model `3943ef3`/`827ca0f`, drawing `92de893`, 8 tests), mounted through present mode `93b18f1`
 - ✅ `present.rs` base (presenter `20a6a81`/`0afa6a4`/`2bb42ed`, 8 tests), mounted in the shell `93b18f1`
-- ✅ `transition` (`present_transition.rs`, `483620e`/`1a580d6`, 8 tests)
-- 🔄 `actions`, `detail`, `draw`, `input`, `media`, `navigate`, `scroll` (agents running)
+- ✅ `transition` (`present_transition.rs`, `483620e`/`1a580d6`, 8 tests), `actions` (`3648295`), `input` (`afc0b39`), `navigate` (`67135bb`), `scroll` (`78b74ac`)
+- ⬜ `detail`, `draw`, `media`
 
 ## H. Widgets and motion
 
