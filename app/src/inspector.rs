@@ -2181,6 +2181,22 @@ impl Inspector {
         if key == "escape" {
             return false;
         }
+        // A HIGHLIGHTED ROW TAKES COPY AND PASTE.
+        //
+        // The chord is not a character, but it is the row's: the shell asks the
+        // Inspector before the editor's table runs, so answering here is what
+        // keeps ⌘C from copying the layers instead.
+        if (modifiers.platform || modifiers.control) && !modifiers.alt {
+            match key {
+                "c" if self.property_row.is_some() => {
+                    return self.property_key("edit.copy", cx);
+                }
+                "v" if self.property_copy.is_some() => {
+                    return self.property_key("edit.paste", cx);
+                }
+                _ => {}
+            }
+        }
         // A CHORD IS NOT A CHARACTER.
         //
         // `⌘Z` is undo and `⌘B` is bold: they are editor chords, and a field
@@ -7121,14 +7137,18 @@ mod tests {
             .expect("the frame has a fill row");
         window.simulate_click(row.center(), gpui::Modifiers::none());
         window.run_until_parked();
+        let command = gpui::Modifiers {
+            platform: true,
+            ..gpui::Modifiers::none()
+        };
         let mut copied = false;
         window.update(|_, cx| {
             root.read_with(cx, |panel, _| panel.0.clone())
                 .update(cx, |inspector, cx| {
-                    copied = inspector.property_key("edit.copy", cx);
+                    copied = inspector.handle_key("c", command, cx);
                 });
         });
-        assert!(copied, "the highlighted row took the copy");
+        assert!(copied, "the chord reached the highlighted row");
         {
             let session = session.borrow();
             assert!(
@@ -7140,7 +7160,7 @@ mod tests {
         window.update(|_, cx| {
             root.read_with(cx, |panel, _| panel.0.clone())
                 .update(cx, |inspector, cx| {
-                    pasted = inspector.property_key("edit.paste", cx);
+                    pasted = inspector.handle_key("v", command, cx);
                 });
         });
         assert!(pasted, "the paste ran on the selection");
