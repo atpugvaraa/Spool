@@ -16,6 +16,7 @@ use gpui::{
 use serde_json::{json, Value};
 
 use super::i18n::{tr, trn, try_tr};
+use super::pending_open::{ImportTarget, PendingOpen};
 use crate::theme;
 
 /// A report stays small even when a damaged input produces many or very long notes.
@@ -201,6 +202,66 @@ fn sentence(text: &str) -> String {
     })
 }
 
+/// A higher-limits retry waiting for the viewer's answer.
+#[derive(Clone, Debug)]
+pub struct FigRetry {
+    /// What would be opened again.
+    pub pending: PendingOpen,
+    /// Some layers of the first import were left out (else it did not open at all).
+    pub partial: bool,
+}
+
+/// The retry to offer for a `command` that hit the import limit, or `None` when it is not one
+/// to retry: another command, an already higher-limits request, or no source to name.
+///
+/// `target` is the document and page an import went into, when it went into one.
+pub fn retry_for(
+    command: &'static str,
+    params: &Value,
+    partial: bool,
+    target: Option<ImportTarget>,
+) -> Option<FigRetry> {
+    if !matches!(command, "file.open" | "file.openRecent" | "file.import") {
+        return None;
+    }
+    if params.get("higherFigLimits").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    let source = params
+        .get("path")
+        .or_else(|| params.get("name"))
+        .and_then(Value::as_str)?;
+    let label = std::path::Path::new(source)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(source)
+        .chars()
+        .take(MAX_NAME_CHARS)
+        .collect();
+    let mut params = params.clone();
+    let (command, target) = if command == "file.import" && !partial {
+        (command, Some(target?))
+    } else {
+        // A new tab keeps the existing partial result, including any edits and appended pages.
+        params = if params.get("path").is_some() {
+            json!({"path": params["path"].take()})
+        } else {
+            json!({"name": params["name"].take(), "data": params["data"].take()})
+        };
+        ("file.open", None)
+    };
+    params["higherFigLimits"] = json!(true);
+    Some(FigRetry {
+        pending: PendingOpen {
+            label,
+            params,
+            command,
+            target,
+        },
+        partial,
+    })
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // The window
 // ═══════════════════════════════════════════════════════════════════════════
@@ -377,6 +438,7 @@ pub fn import_report_dialog<T: ImportReportHost>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use figcraft_doc::NodeId;
 
     #[test]
     fn only_a_file_command_makes_a_report() {
@@ -614,5 +676,91 @@ mod tests {
         let (root, window) = cx.add_window_view(|_, _| Host::new(None));
         draw(&root, window);
         assert!(window.debug_bounds("import-report-window").is_none());
+    }
+
+    // ── The retry ───────────────────────────────────────────────────────────
+
+    fn target() -> ImportTarget {
+        ImportTarget {
+            uid: 7,
+            page: NodeId(3),
+            name: "Board.fig".to_owned(),
+        }
+    }
+
+    #[test]
+    fn only_a_file_command_is_retried() {
+        assert!(retry_for("object.rename", &json!({"path": "a.fig"}), false, None).is_none());
+        assert!(retry_for("file.open", &json!({"path": "a.fig"}), false, None).is_some());
+    }
+
+    #[test]
+    fn an_already_higher_limits_request_is_not_retried() {
+        assert!(retry_for(
+            "file.open",
+            &json!({"path": "a.fig", "higherFigLimits": true}),
+            false,
+            None
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn a_retry_needs_a_source() {
+        assert!(retry_for("file.open", &json!({}), false, None).is_none());
+    }
+
+    #[test]
+    fn an_import_that_opened_into_a_page_retries_into_it() {
+        let retry = retry_for(
+            "file.import",
+            &json!({"path": "a.fig", "x": 1.0}),
+            false,
+            Some(target()),
+        )
+        .expect("a retry");
+        assert_eq!(retry.pending.command, "file.import");
+        assert_eq!(retry.pending.target, Some(target()));
+        assert_eq!(retry.pending.params["higherFigLimits"], json!(true));
+        assert_eq!(retry.pending.params["path"], "a.fig");
+        assert!(!retry.partial);
+    }
+
+    #[test]
+    fn an_import_without_a_target_is_not_retried() {
+        assert!(
+            retry_for("file.import", &json!({"path": "a.fig"}), false, None).is_none(),
+            "there is nowhere to import it"
+        );
+    }
+
+    #[test]
+    fn a_partial_import_retries_as_a_new_tab_with_what_it_had() {
+        let retry = retry_for(
+            "file.import",
+            &json!({"name": "a.fig", "data": "AAAA"}),
+            true,
+            Some(target()),
+        )
+        .expect("a retry");
+        assert_eq!(retry.pending.command, "file.open");
+        assert_eq!(
+            retry.pending.target, None,
+            "a new tab is not tied to the page"
+        );
+        assert_eq!(retry.pending.params["name"], "a.fig");
+        assert_eq!(retry.pending.params["data"], "AAAA");
+        assert!(retry.partial);
+    }
+
+    #[test]
+    fn a_recent_file_retries_by_path() {
+        let retry =
+            retry_for("file.openRecent", &json!({"path": "a.fig"}), false, None).expect("a retry");
+        assert_eq!(retry.pending.command, "file.open");
+        assert_eq!(
+            retry.pending.params,
+            json!({"path": "a.fig", "higherFigLimits": true})
+        );
     }
 }
