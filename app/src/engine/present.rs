@@ -493,6 +493,51 @@ impl Presenter {
         self.closing.retain(|(at, overlay)| now - at < overlay.dur);
     }
 
+    /// Open `overlay` over the presented frame: whether the document still has its
+    /// layer. Its video starts over. (The vendor also drops delays aimed at the
+    /// layer; the delay queue is not ported.)
+    pub fn open_overlay(&mut self, doc: &Document, overlay: OverlayState) -> bool {
+        if !doc.contains(overlay.id) {
+            return false;
+        }
+        self.reset_media_in(doc, overlay.id);
+        self.overlays.push(overlay);
+        true
+    }
+
+    /// Swap the top overlay's layer for `dest` (opening one when none is), its
+    /// transition restarting at `now`: whether the document has `dest`.
+    pub fn swap_overlay(
+        &mut self,
+        doc: &Document,
+        dest: NodeId,
+        now: f64,
+        transition: Transition,
+        dur: f64,
+        easing: Easing,
+    ) -> bool {
+        if !doc.contains(dest) {
+            return false;
+        }
+        self.reset_media_in(doc, dest);
+        match self.overlays.last_mut() {
+            Some(overlay) => {
+                overlay.id = dest;
+                overlay.opened = now;
+                overlay.transition = transition;
+                overlay.dur = dur;
+                overlay.easing = easing;
+            }
+            None => {
+                let mut overlay = OverlayState::new(dest, now, dur);
+                overlay.transition = transition;
+                overlay.easing = easing;
+                self.overlays.push(overlay);
+            }
+        }
+        true
+    }
+
     /// The detail view changed since the last frame: its visible page area or pixel scale
     /// moved. Records the new one.
     pub fn detail_view_changed(&mut self, visible: Rect, px: f64) -> bool {
@@ -1210,6 +1255,78 @@ mod tests {
         presenter.overlays.push(overlay);
         assert!(presenter.close_overlay(10.5));
         assert!(presenter.closing.is_empty(), "an instant overlay just goes");
+    }
+
+    #[test]
+    fn opening_an_overlay_starts_its_media_over() {
+        use figcraft_doc::proto::Direction;
+
+        let mut doc = Document::new("open");
+        let page = doc.first_page().unwrap();
+        let overlay = doc
+            .create(page, NodeKind::Frame, "Overlay", 0.0, 0.0, 100.0, 100.0)
+            .unwrap();
+        let inside = doc
+            .create(overlay, NodeKind::Rectangle, "Inside", 0.0, 0.0, 10.0, 10.0)
+            .unwrap();
+        let doc = Arc::new(doc);
+        let mut presenter = Presenter::start(&doc, overlay, 0.0, Rc::new(TestHost::default()));
+        presenter.media.insert(inside, Media::default());
+        let mut state = OverlayState::new(overlay, 5.0, 1.0);
+        state.transition = Transition::MoveIn {
+            direction: Direction::Left,
+        };
+        assert!(presenter.open_overlay(&doc, state));
+        assert_eq!(presenter.overlays.len(), 1);
+        assert_eq!(
+            presenter.overlays[0].transition,
+            Transition::MoveIn {
+                direction: Direction::Left
+            }
+        );
+        assert!(
+            !presenter.media.contains_key(&inside),
+            "the overlay's video starts over"
+        );
+        assert!(
+            !presenter.open_overlay(&doc, OverlayState::new(NodeId(999), 0.0, 1.0)),
+            "a layer the document lost does not open"
+        );
+        assert_eq!(presenter.overlays.len(), 1);
+    }
+
+    #[test]
+    fn swapping_an_overlay_replaces_the_top_one() {
+        let mut doc = Document::new("swap");
+        let page = doc.first_page().unwrap();
+        let one = doc
+            .create(page, NodeKind::Rectangle, "One", 0.0, 0.0, 10.0, 10.0)
+            .unwrap();
+        let two = doc
+            .create(page, NodeKind::Rectangle, "Two", 0.0, 0.0, 10.0, 10.0)
+            .unwrap();
+        let doc = Arc::new(doc);
+        let mut presenter = Presenter::start(&doc, page, 0.0, Rc::new(TestHost::default()));
+        assert!(presenter.swap_overlay(&doc, one, 4.0, Transition::Dissolve, 2.0, Easing::EaseOut));
+        assert_eq!(presenter.overlays[0].id, one, "with none open it opens one");
+        assert_eq!(presenter.overlays[0].opened, 4.0);
+        assert!(presenter.swap_overlay(&doc, two, 6.0, Transition::Instant, 1.0, Easing::Linear));
+        assert_eq!(presenter.overlays.len(), 1, "the top one is replaced");
+        assert_eq!(presenter.overlays[0].id, two);
+        assert_eq!(presenter.overlays[0].opened, 6.0);
+        assert_eq!(presenter.overlays[0].transition, Transition::Instant);
+        assert!(!presenter.swap_overlay(
+            &doc,
+            NodeId(999),
+            7.0,
+            Transition::Dissolve,
+            1.0,
+            Easing::Linear
+        ));
+        assert_eq!(
+            presenter.overlays[0].id, two,
+            "a lost layer changes nothing"
+        );
     }
 
     #[test]
