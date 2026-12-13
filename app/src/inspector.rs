@@ -658,6 +658,12 @@ pub enum Property {
     GridColumnSpan,
     /// How many grid rows it spans.
     GridRowSpan,
+    /// One grid track: its axis and index, and the sizing its field edits.
+    Track {
+        axis: model::TrackAxis,
+        index: usize,
+        sizing: model::TrackSizing,
+    },
 }
 
 impl Property {
@@ -692,6 +698,7 @@ impl Property {
             Self::MaxHeight => "Max H",
             Self::GridColumnSpan => "Col span",
             Self::GridRowSpan => "Row span",
+            Self::Track { .. } => "Track",
         }
     }
 
@@ -708,6 +715,7 @@ impl Property {
             Self::MaxHeight => "max-height",
             Self::GridColumnSpan => "grid-column-span",
             Self::GridRowSpan => "grid-row-span",
+            Self::Track { .. } => "track",
             Self::BorderRadius => "radius",
             Self::Opacity => "opacity",
             Self::StrokeWidth => "stroke-width",
@@ -730,7 +738,14 @@ impl Property {
         SharedString::from(format!(
             "inspector-{}",
             match object {
-                Some(object) => format!("{}-{}", object.0, self.slug()),
+                // A track is one of many on its axis, so the axis and index are
+                // part of its name.
+                Some(object) => match self {
+                    Self::Track { axis, index, .. } => {
+                        format!("{}-track-{}-{index}", object.0, axis.key())
+                    }
+                    _ => format!("{}-{}", object.0, self.slug()),
+                },
                 None => format!("selection-{}", self.slug()),
             }
         ))
@@ -766,7 +781,8 @@ impl Property {
             | Self::MinHeight
             | Self::MaxHeight
             | Self::GridColumnSpan
-            | Self::GridRowSpan => None,
+            | Self::GridRowSpan
+            | Self::Track { .. } => None,
         }
     }
 
@@ -827,6 +843,11 @@ impl Property {
             Self::MaxHeight => object.max_h,
             Self::GridColumnSpan => Some(object.column_span),
             Self::GridRowSpan => Some(object.row_span),
+            Self::Track { axis, index, .. } => match axis {
+                model::TrackAxis::Columns => object.column_tracks.get(index),
+                model::TrackAxis::Rows => object.row_tracks.get(index),
+            }
+            .map(|track| track.value as f32),
         }
     }
 
@@ -863,7 +884,8 @@ impl Property {
             | Self::MinHeight
             | Self::MaxHeight
             | Self::GridColumnSpan
-            | Self::GridRowSpan => 0.0,
+            | Self::GridRowSpan
+            | Self::Track { .. } => 0.0,
         }
     }
 
@@ -898,7 +920,8 @@ impl Property {
             | Self::MinHeight
             | Self::MaxHeight
             | Self::GridColumnSpan
-            | Self::GridRowSpan => {}
+            | Self::GridRowSpan
+            | Self::Track { .. } => {}
         }
         next
     }
@@ -929,7 +952,8 @@ impl Property {
             | Self::MinHeight
             | Self::MaxHeight
             | Self::GridColumnSpan
-            | Self::GridRowSpan => return None,
+            | Self::GridRowSpan
+            | Self::Track { .. } => return None,
         })
     }
 
@@ -949,6 +973,16 @@ impl Property {
             Self::MaxHeight => model::LayoutEdit::MaxHeight(Some(value)),
             Self::GridColumnSpan => model::LayoutEdit::GridColumnSpan(value),
             Self::GridRowSpan => model::LayoutEdit::GridRowSpan(value),
+            Self::Track {
+                axis,
+                index,
+                sizing,
+            } => model::LayoutEdit::Track {
+                axis,
+                index,
+                sizing: sizing.0,
+                value: Some(value),
+            },
             // Everything else commits a box command or a style edit, so it has
             // no layout edit. `None` is the real answer rather than a
             // fallthrough: naming the rest is what makes a seventh layout
@@ -983,7 +1017,8 @@ impl Property {
             | Self::MinWidth
             | Self::MaxWidth
             | Self::MinHeight
-            | Self::MaxHeight => NumberSpec::length(Some(0.0)),
+            | Self::MaxHeight
+            | Self::Track { .. } => NumberSpec::length(Some(0.0)),
             // A count of tracks is a whole number of things.
             Self::GridColumns | Self::GridRows | Self::GridColumnSpan | Self::GridRowSpan => {
                 NumberSpec::count()
@@ -1160,7 +1195,7 @@ const MIXED_AUTO_LAYOUT: &str = "Mixed selection has no agreed auto layout";
 /// The three states come from the engine's model rather than from a flag the
 /// panel keeps: a frame with no auto layout has no gap, no padding and no
 /// alignment at all, which is not the same as a gap of zero.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct LayoutState {
     /// Whether the selected layers have an auto layout.
     present: Fold<bool>,
@@ -1186,6 +1221,8 @@ struct LayoutState {
     row_span: Fold<f32>,
     align_h: Fold<figcraft_doc::CellAlign>,
     align_v: Fold<figcraft_doc::CellAlign>,
+    column_tracks: Vec<figcraft_doc::GridTrack>,
+    row_tracks: Vec<figcraft_doc::GridTrack>,
 }
 
 impl LayoutState {
@@ -1268,6 +1305,16 @@ impl LayoutState {
             row_span: Fold::from_iter(selected.iter().map(|object| Some(object.row_span))),
             align_h: Fold::from_iter(selected.iter().map(|object| object.grid_align_h)),
             align_v: Fold::from_iter(selected.iter().map(|object| object.grid_align_v)),
+            // The tracks are the grid frame's own, and the panel edits the one
+            // the fields are read from.
+            column_tracks: selected
+                .first()
+                .map(|object| object.column_tracks.clone())
+                .unwrap_or_default(),
+            row_tracks: selected
+                .first()
+                .map(|object| object.row_tracks.clone())
+                .unwrap_or_default(),
         }
     }
 
@@ -3931,8 +3978,113 @@ impl Inspector {
                         cx,
                     )),
             );
+            // Each track's size and sizing: the columns, then the rows. As many
+            // rows as the layout has tracks (a track with no spec yet is the
+            // engine's default).
+            for (axis, tracks, count_of) in [
+                (
+                    model::TrackAxis::Columns,
+                    state.column_tracks.clone(),
+                    state.grid_columns,
+                ),
+                (
+                    model::TrackAxis::Rows,
+                    state.row_tracks.clone(),
+                    state.grid_rows,
+                ),
+            ] {
+                let n = (count_of.value().unwrap_or(0.0) as usize).max(tracks.len());
+                for index in 0..n {
+                    let track = tracks.get(index).copied().unwrap_or_default();
+                    let letter = if axis == model::TrackAxis::Columns {
+                        "C"
+                    } else {
+                        "R"
+                    };
+                    rows = rows.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .w(px(24.0))
+                                    .text_xs()
+                                    .text_color(rgb(theme::TEXT_SECONDARY))
+                                    .child(SharedString::from(format!("{letter}{}", index + 1))),
+                            )
+                            .child(div().flex_1().child(self.panel_number_field(
+                                Property::Track {
+                                    axis,
+                                    index,
+                                    sizing: model::TrackSizing(track.sizing),
+                                },
+                                object,
+                                Fold::One(track.value as f32),
+                                count,
+                                cx,
+                            )))
+                            .child(self.track_sizing(axis, index, track.sizing, enabled, cx)),
+                    );
+                }
+            }
         }
         rows
+    }
+
+    /// One grid track's sizing: its word, and a click for the next.
+    fn track_sizing(
+        &self,
+        axis: model::TrackAxis,
+        index: usize,
+        sizing: figcraft_doc::Sizing,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let next = match sizing {
+            figcraft_doc::Sizing::Fixed => figcraft_doc::Sizing::Hug,
+            figcraft_doc::Sizing::Hug => figcraft_doc::Sizing::Fill,
+            figcraft_doc::Sizing::Fill => figcraft_doc::Sizing::Fixed,
+        };
+        let word = match sizing {
+            figcraft_doc::Sizing::Fixed => "Fixed",
+            figcraft_doc::Sizing::Hug => "Hug",
+            figcraft_doc::Sizing::Fill => "Fill",
+        };
+        let mut chip = div()
+            .id(SharedString::from(format!(
+                "inspector-track-{}-{index}",
+                axis.key()
+            )))
+            .debug_selector(move || format!("inspector-track-{}-{index}", axis.key()))
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(24.0))
+            .px(px(6.0))
+            .rounded_sm()
+            .bg(rgb(theme::WINDOW))
+            .border_1()
+            .border_color(rgb(theme::BORDER_SOFT))
+            .text_xs()
+            .text_color(rgb(theme::TEXT_SECONDARY))
+            .child(word);
+        if enabled {
+            chip = chip
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.commit_layout(
+                        model::LayoutEdit::Track {
+                            axis,
+                            index,
+                            sizing: next,
+                            value: None,
+                        },
+                        cx,
+                    );
+                }));
+        }
+        chip
     }
 
     /// One axis's alignment in a grid cell: its letter, the setting, and a click for the next.
@@ -6400,15 +6552,37 @@ mod tests {
             .expect("the grid shows the horizontal alignment");
         window.simulate_click(align.center(), gpui::Modifiers::none());
         window.run_until_parked();
+        {
+            let session = session.borrow();
+            let doc = session.doc().expect("a document");
+            assert_eq!(
+                doc.node(model::EngineObjectId(id))
+                    .expect("the layer")
+                    .child_layout
+                    .grid_align_h,
+                Some(figcraft_doc::CellAlign::Min),
+                "the alignment reached the engine"
+            );
+        }
+        // A track's sizing chip cycles it and the engine takes the track edit.
+        let chip = window
+            .debug_bounds("inspector-track-columns-0")
+            .expect("the first column track");
+        window.simulate_click(chip.center(), gpui::Modifiers::none());
+        window.run_until_parked();
         let session = session.borrow();
         let doc = session.doc().expect("a document");
+        let tracks = &doc
+            .node(model::EngineObjectId(id))
+            .expect("the layer")
+            .layout
+            .as_ref()
+            .expect("the frame has a layout")
+            .column_tracks;
         assert_eq!(
-            doc.node(model::EngineObjectId(id))
-                .expect("the layer")
-                .child_layout
-                .grid_align_h,
-            Some(figcraft_doc::CellAlign::Min),
-            "the alignment reached the engine"
+            tracks.first().map(|track| track.sizing),
+            Some(figcraft_doc::Sizing::Fixed),
+            "the track sizing reached the engine"
         );
     }
 

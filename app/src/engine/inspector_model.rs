@@ -256,7 +256,7 @@ pub enum LayoutMode {
 }
 
 /// Which axis a grid track runs along.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TrackAxis {
     Columns,
     Rows,
@@ -269,6 +269,21 @@ impl TrackAxis {
             Self::Columns => "columns",
             Self::Rows => "rows",
         }
+    }
+}
+
+/// A track's sizing, hashable so it can sit in a property.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrackSizing(pub Sizing);
+
+impl std::hash::Hash for TrackSizing {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        match self.0 {
+            Sizing::Fixed => 0u8,
+            Sizing::Hug => 1,
+            Sizing::Fill => 2,
+        }
+        .hash(state);
     }
 }
 
