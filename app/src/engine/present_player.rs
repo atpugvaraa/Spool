@@ -593,6 +593,7 @@ mod tests {
 }
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use figcraft_doc::proto::PrototypeSettings;
@@ -610,6 +611,7 @@ use super::present_draw::overlay_draw;
 use super::present_layout::{
     Chrome, OverlayPlace, OverlayPlacement, PresentInput, PresentLayout, PresentView,
 };
+use super::present_media::{apply_media, Media};
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
@@ -649,6 +651,8 @@ pub struct PresentPlayerLayer {
     closing: Vec<(f64, OverlayState)>,
     /// The presenter's clock, for the overlays' progress.
     now: f64,
+    /// The video playheads the presenter's actions set, applied to the drawn copy.
+    media: BTreeMap<NodeId, Media>,
     /// What a bar control asked for.
     on_chrome: Rc<dyn Fn(ChromeAction)>,
     /// What a key press was, in the prototype's key names (`ArrowRight`, `Space`, `K`).
@@ -667,6 +671,7 @@ impl PresentPlayerLayer {
             overlays: Vec::new(),
             closing: Vec::new(),
             now: 0.0,
+            media: BTreeMap::new(),
             on_chrome: Rc::new(|_| ()),
             on_key: Rc::new(|_| ()),
         }
@@ -697,6 +702,12 @@ impl PresentPlayerLayer {
         self
     }
 
+    /// Sets the video playheads to apply to the drawn copy.
+    pub fn media(mut self, media: BTreeMap<NodeId, Media>) -> Self {
+        self.media = media;
+        self
+    }
+
     /// Sets what a bar control asks for.
     pub fn on_chrome(mut self, sink: impl Fn(ChromeAction) + 'static) -> Self {
         self.on_chrome = Rc::new(sink);
@@ -723,6 +734,7 @@ impl PresentPlayerLayer {
             overlays,
             closing,
             now,
+            media,
             on_chrome,
             on_key,
         } = self;
@@ -756,6 +768,7 @@ impl PresentPlayerLayer {
                             top,
                             &overlays,
                             &closing,
+                            &media,
                             now,
                             bounds,
                             window,
@@ -797,6 +810,7 @@ fn paint(
     top: f32,
     overlays: &[OverlayState],
     closing: &[(f64, OverlayState)],
+    media: &BTreeMap<NodeId, Media>,
     now: f64,
     bounds: Bounds<Pixels>,
     window: &mut Window,
@@ -805,6 +819,15 @@ fn paint(
         return;
     };
     let Some(doc) = player.doc() else { return };
+    // The playheads the actions set are drawn, not written back: the player's
+    // document stays the design's.
+    let mut display = doc.clone();
+    apply_media(media, &mut display);
+    let doc = &display;
+    let live = figcraft_render::Live {
+        time: now,
+        pointer: None,
+    };
     let frame = player.current;
     let Some(frame_bounds) = doc.world_bounds(frame) else {
         return;
@@ -827,9 +850,7 @@ fn paint(
     });
     let origin = point(f32::from(bounds.origin.x), f32::from(bounds.origin.y));
     layout.paint_body(origin, window);
-    if let Some(pixmap) =
-        figcraft_render::render_node_at(doc, frame, layout.scale, figcraft_render::Live::default())
-    {
+    if let Some(pixmap) = figcraft_render::render_node_at(doc, frame, layout.scale, live) {
         if let Some(image) = crate::canvas_render::to_render_image(&pixmap) {
             // The picture starts at the export bounds' top-left, which effects can push past
             // the frame's own box; placing those bounds keeps the pixels on the frame.
@@ -896,7 +917,10 @@ fn paint_overlays(
             doc,
             place.id,
             layout.scale * ppp,
-            figcraft_render::Live::default(),
+            figcraft_render::Live {
+                time: now,
+                pointer: None,
+            },
         ) else {
             continue;
         };
@@ -1108,6 +1132,7 @@ mod layer_tests {
         focus: FocusHandle,
         bars: BarState,
         overlays: Rc<RefCell<Vec<OverlayState>>>,
+        media: BTreeMap<NodeId, Media>,
     }
 
     impl Render for OverlayView {
@@ -1119,6 +1144,7 @@ mod layer_tests {
                     self.bars.clone(),
                 )
                 .overlays(self.overlays.borrow().clone(), Vec::new(), 1.0)
+                .media(self.media.clone())
                 .element(),
             )
         }
@@ -1145,6 +1171,7 @@ mod layer_tests {
             focus: cx.focus_handle(),
             bars,
             overlays: shown,
+            media: BTreeMap::new(),
         });
         window.draw(
             point(px(0.0), px(0.0)),
@@ -1169,6 +1196,67 @@ mod layer_tests {
         assert!(
             window.debug_bounds("present-overlays").is_some(),
             "the overlay layer is mounted over the player"
+        );
+    }
+
+    #[gpui::test]
+    fn a_media_playhead_is_drawn_without_writing_back(cx: &mut TestAppContext) {
+        use figcraft_doc::color::{ImageScaleMode, Paint, Playhead};
+
+        let session = Session::new();
+        let mut doc = Document::clone(&session.docs[session.active].doc);
+        let page = doc.first_page().unwrap();
+        let frame = doc
+            .create(page, NodeKind::Frame, "Home", 0.0, 0.0, 400.0, 800.0)
+            .unwrap();
+        let layer = doc
+            .create(frame, NodeKind::Rectangle, "Video", 0.0, 0.0, 100.0, 100.0)
+            .unwrap();
+        doc.images.insert(
+            "img".to_owned(),
+            figcraft_doc::ImageData::new(Arc::new(Vec::new()), 1, 1),
+        );
+        doc.get_mut(layer).unwrap().fills = vec![Paint::image("img", ImageScaleMode::Fill)];
+        let doc = Arc::new(doc);
+        let player = Rc::new(RefCell::new(PresentPlayer::new(&doc, frame, 0.0)));
+        let drawn = Rc::clone(&player);
+        let bars = BarState::new(&[frame], frame, PrototypeSettings::default());
+        let media = BTreeMap::from([(
+            layer,
+            Media {
+                playhead: Some(Playhead {
+                    offset: 1.0,
+                    playing: true,
+                }),
+                muted: None,
+            },
+        )]);
+        let (view, window) = cx.add_window_view(move |_, cx| OverlayView {
+            player,
+            focus: cx.focus_handle(),
+            bars,
+            overlays: Rc::new(RefCell::new(Vec::new())),
+            media,
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(1200.0), px(900.0)),
+            |_, _| view.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        assert!(
+            window.debug_bounds("present-player").is_some(),
+            "the player draws with a media playhead"
+        );
+        let player = drawn.borrow();
+        let doc = player.doc().expect("the player's copy");
+        let fill = match &doc.node(layer).expect("the layer").fills[0].kind {
+            figcraft_doc::color::PaintKind::Image(img) => img,
+            _ => panic!("the fill is an image"),
+        };
+        assert_eq!(
+            fill.video.playhead, None,
+            "the drawn playhead is not written back"
         );
     }
 

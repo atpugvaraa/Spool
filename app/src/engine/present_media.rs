@@ -106,6 +106,24 @@ fn action_playhead(
     })
 }
 
+/// The playheads the actions set, onto `doc`'s video fills (a layer only muted keeps each fill
+/// playing by its own options).
+pub fn apply_media(media: &BTreeMap<NodeId, Media>, doc: &mut Document) {
+    for (id, playhead) in media
+        .iter()
+        .filter_map(|(id, media)| Some((id, media.playhead?)))
+    {
+        let Ok(node) = doc.get_mut(*id) else {
+            continue;
+        };
+        for paint in &mut node.fills {
+            if let PaintKind::Image(img) = &mut paint.kind {
+                img.video.playhead = Some(playhead);
+            }
+        }
+    }
+}
+
 impl Presenter {
     /// Seconds since layer `id` showed: since its overlay opened (the topmost overlay holding
     /// it; one animating out keeps its clock), else since the screen did. Videos and animated
@@ -402,6 +420,53 @@ mod tests {
         );
         // A mute leaves the playhead alone.
         assert_eq!(head(VideoOp::Mute, 3.0, true, false), None);
+    }
+
+    #[test]
+    fn a_playhead_is_applied_to_the_drawn_copy_only() {
+        use figcraft_doc::color::{ImageScaleMode, Paint, Playhead};
+        use figcraft_doc::{ImageData, NodeKind};
+
+        let mut doc = Document::new("media");
+        let page = doc.pages[0];
+        let layer = doc
+            .create(page, NodeKind::Rectangle, "Video", 0.0, 0.0, 10.0, 10.0)
+            .expect("a layer");
+        doc.images
+            .insert("img".to_owned(), ImageData::new(Arc::new(Vec::new()), 1, 1));
+        doc.get_mut(layer).expect("the layer").fills =
+            vec![Paint::image("img", ImageScaleMode::Fill)];
+        let playhead = Playhead {
+            offset: 2.0,
+            playing: true,
+        };
+        let media = BTreeMap::from([(
+            layer,
+            Media {
+                playhead: Some(playhead),
+                muted: Some(true),
+            },
+        )]);
+        let mut shown = doc.clone();
+        apply_media(&media, &mut shown);
+        let fill = match &shown.node(layer).expect("the layer").fills[0].kind {
+            PaintKind::Image(img) => img,
+            _ => panic!("the fill is an image"),
+        };
+        assert_eq!(fill.video.playhead, Some(playhead));
+        assert_eq!(
+            media_of(&media, fill, layer),
+            (playhead, true),
+            "the action's mute is read too"
+        );
+        let source = match &doc.node(layer).expect("the layer").fills[0].kind {
+            PaintKind::Image(img) => img,
+            _ => panic!("the fill is an image"),
+        };
+        assert_eq!(
+            source.video.playhead, None,
+            "the source document keeps its own playback"
+        );
     }
 
     #[test]

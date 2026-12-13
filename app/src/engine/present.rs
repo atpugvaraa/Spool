@@ -605,20 +605,7 @@ impl Presenter {
     /// The playheads the actions set, onto the display copy's video fills (a layer only muted
     /// keeps each fill playing by its own options).
     pub fn apply_media(&self, doc: &mut Document) {
-        for (id, playhead) in self
-            .media
-            .iter()
-            .filter_map(|(id, media)| Some((id, media.playhead?)))
-        {
-            let Ok(node) = doc.get_mut(*id) else {
-                continue;
-            };
-            for paint in &mut node.fills {
-                if let figcraft_doc::color::PaintKind::Image(img) = &mut paint.kind {
-                    img.video.playhead = Some(playhead);
-                }
-            }
-        }
+        super::present_media::apply_media(&self.media, doc);
     }
 
     /// Follow the editor's document: the player copies it again when it
@@ -873,7 +860,7 @@ pub fn present_element(
     presenter: Rc<RefCell<Presenter>>,
     focus: FocusHandle,
 ) -> impl gpui::IntoElement {
-    let (player, bars, view, pan, overlays, closing, now) = {
+    let (player, bars, view, pan, overlays, closing, media, now) = {
         let presenter = presenter.borrow();
         (
             Rc::clone(&presenter.player),
@@ -882,6 +869,7 @@ pub fn present_element(
             presenter.pan,
             presenter.overlays.clone(),
             presenter.closing.clone(),
+            presenter.media.clone(),
             presenter.clock,
         )
     };
@@ -903,6 +891,7 @@ pub fn present_element(
         .view(view)
         .pan(pan)
         .overlays(overlays, closing, now)
+        .media(media)
         .on_chrome(on_chrome)
         .on_key(on_key)
         .element()

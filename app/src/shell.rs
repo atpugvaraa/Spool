@@ -2881,6 +2881,9 @@ impl Render for AppShell {
             })
             // The presentation, over everything while it is open.
             .child(if let Some(present) = &self.present {
+                // The presenter's clock moves with the window's frames: its
+                // overlays, videos and transition progress read it.
+                present.borrow_mut().tick(now_seconds());
                 div()
                     .id("present-overlay")
                     .absolute()
