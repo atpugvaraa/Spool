@@ -156,7 +156,7 @@ Reference: `dialogs.rs` + `dialogs/*`.
 - ✅ `sampled_color` (`dialog_sampled_color.rs`: model `9bdaf1f`, window `0ac4853` with 2 window tests, mounted in `dialogs.rs` `106b459`)
 - ✅ `menu_input` (`dialog_menu_input.rs`: model `267e6a0`, window `0fdb60f` with 5 window tests, mounted in `dialogs.rs` `a2b8c98`)
 - ✅ `import_report` (`dialog_import_report.rs`: model `b8c3d8e`, window `e7ff65e` with 2 window tests, mounted in `dialogs.rs` `8b9f69d`; the higher-limits retry queue waits for pending-open state)
-- 🟡 `branch_ui` (`dialog_branch.rs`: model `139b4f8`, review window `ffe510e` with 2 window tests, mounted `848e867`, compare images `290a5aa` with 1 window test; the branch-tab banner remains)
+- 🟡 `branch_ui` (`dialog_branch.rs`: model `139b4f8`, review window `ffe510e` with 2 window tests, mounted `848e867`, compare images `290a5aa` with 1 window test, branch-tab banner element `564d60a` (not yet mounted over the canvas))
 - 🟡 `version_compare` (`dialog_version_compare.rs`: model `7787b01`, window `9bc2b87`, images `a62c88` with the now-public `Shot` (`0bc282`), overlay and layer outlines `8d3ea35`, split set by a segmented rail `66c093e` (a continuous drag waits for a shared slider widget), mounted `e607f43`)
 - ✅ `color_profile` (`dialog_color_profile.rs`, 8 tests, mounted in `dialogs.rs` `bc9ba87`)
 - ⬜ `updates_ui`, `variables_panel`
