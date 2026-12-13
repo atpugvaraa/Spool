@@ -163,6 +163,9 @@ const PANEL_W: f32 = 264.0;
 pub trait IconsHost: Sized + 'static {
     /// Place an icon in the middle of the view (`icons.insert`).
     fn insert_icon(&mut self, params: Value, cx: &mut Context<Self>);
+    /// Download a library's icons (`icons.download`), allowing downloads first: it is the
+    /// user's own click. An error is the surface's to show.
+    fn download_icon_library(&mut self, library: &'static str, cx: &mut Context<Self>);
 }
 
 /// The panel's own state: the controls and the search field's focus.
@@ -505,6 +508,72 @@ pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
         .iter()
         .filter(|lib| icons::installed(lib))
         .collect();
+    // The download offer: each library not on this computer, with its progress or button.
+    let mut downloads = div().flex().flex_col().gap_1().px(px(PAD)).py(px(4.0));
+    let mut missing = 0;
+    for lib in icons::LIBRARIES.iter() {
+        if icons::installed(lib) {
+            continue;
+        }
+        missing += 1;
+        let download = icons::download_state(lib);
+        let id = lib.id;
+        let label = format!("{} ({})", lib.name, lib.licence);
+        let action = match &download {
+            Some(figcraft_engine::fonts::Download::Running { done, total }) => {
+                let percent = (done * 100).checked_div(*total).unwrap_or(0);
+                div()
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .child(format!("Downloading\u{2026} {percent}%"))
+                    .into_any_element()
+            }
+            _ => {
+                let again = matches!(download, Some(figcraft_engine::fonts::Download::Failed(_)));
+                div()
+                    .id(SharedString::from(format!("icon-download-{id}")))
+                    .debug_selector(move || format!("icon-download-{id}"))
+                    .h(px(20.0))
+                    .px(px(6.0))
+                    .rounded_md()
+                    .flex()
+                    .items_center()
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT))
+                    .bg(rgb(theme::SURFACE_RAISED))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .child(if again { "Try again" } else { "Download" })
+                    .on_click(
+                        cx.listener(move |host: &mut T, _, _, cx| {
+                            host.download_icon_library(id, cx)
+                        }),
+                    )
+                    .into_any_element()
+            }
+        };
+        downloads = downloads.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(div().text_xs().text_color(rgb(theme::TEXT)).child(label))
+                .child(action),
+        );
+        if let Some(figcraft_engine::fonts::Download::Failed(error)) = &download {
+            downloads = downloads.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT_MUTED))
+                    .child(error.clone()),
+            );
+        }
+    }
+    if missing > 0 {
+        downloads = downloads.child(div().text_xs().text_color(rgb(theme::TEXT_MUTED)).child(
+            "Each library downloads once from the npm registry and stays on this computer.",
+        ));
+    }
     let Some(lib) = installed
         .iter()
         .find(|lib| lib.id == state.borrow().choice.library)
@@ -518,6 +587,7 @@ pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
             .child(search)
             .child(size_field)
             .child(color_row)
+            .child(downloads)
             .child(
                 div()
                     .p(px(PAD))
@@ -598,6 +668,7 @@ pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
         .child(search)
         .child(size_field)
         .child(color_row)
+        .child(downloads)
         .child(library_picker(state, &installed, cx))
         .child(variant_picker(state, lib, cx))
         .child(grid)
@@ -650,6 +721,8 @@ mod tests {
 
     impl IconsHost for Host {
         fn insert_icon(&mut self, _params: Value, _cx: &mut Context<Self>) {}
+
+        fn download_icon_library(&mut self, _library: &'static str, _cx: &mut Context<Self>) {}
     }
 
     impl Render for Host {
