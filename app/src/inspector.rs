@@ -123,6 +123,7 @@ use crate::engine::panel_versions::{
     self as panel_versions, VersionCommand, VersionsHost, VersionsModel, VersionsPanelState,
 };
 use crate::engine::widget_field_math;
+use crate::engine::widget_property_rows::{Copied, Highlight, PropertyKind};
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
@@ -1618,6 +1619,10 @@ pub struct Inspector {
     /// The assets section's state: which image is being edited and what is
     /// being typed into it.
     assets_state: Rc<RefCell<AssetsPanelState>>,
+    /// The fill or stroke row highlighted for copy and paste.
+    property_row: Option<Highlight>,
+    /// The paint copied from its row, while it is the last thing copied.
+    property_copy: Option<Copied>,
     /// The Comments section's state: which menu is open, what the list is
     /// filtered by, and what is being typed into the search field.
     comments_state: Rc<RefCell<CommentsPanelState>>,
@@ -1700,6 +1705,8 @@ impl Inspector {
             a11y_state: Rc::new(RefCell::new(A11yPanelState::default())),
             arrange_state: Rc::new(RefCell::new(ArrangePanelState::default())),
             assets_state: Rc::new(RefCell::new(AssetsPanelState::default())),
+            property_row: None,
+            property_copy: None,
             typography_state: Rc::new(RefCell::new(TypographyPanelState::default())),
             color_state: Rc::new(RefCell::new(ColorPickerState::default())),
             tab: 0,
@@ -2076,7 +2083,87 @@ impl Inspector {
                 return true;
             }
         }
+        // A highlighted property row goes, the selection stays.
+        if self.property_row.take().is_some() {
+            cx.notify();
+            return true;
+        }
         false
+    }
+
+    /// What copy and paste do when a property row is highlighted: `true` when
+    /// the row took the key, so the layers are not copied.
+    pub fn property_key(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        match id {
+            "edit.copy" => self.copy_property(cx),
+            "edit.paste" => self.paste_property(cx),
+            _ => false,
+        }
+    }
+
+    /// The highlighted row, while it still belongs to the selection shown.
+    fn current_property_row(&self, cx: &mut Context<Self>) -> Option<Highlight> {
+        let row = self.property_row.clone()?;
+        let belongs = self.engine.as_ref().is_some_and(|engine| {
+            engine.read(cx).with_session(|session| {
+                session
+                    .ds()
+                    .is_ok_and(|ds| ds.uid == row.doc && ds.selection == row.ids)
+            })
+        });
+        belongs.then_some(row)
+    }
+
+    /// Copy the highlighted paint, and remember it as the last thing copied.
+    fn copy_property(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(row) = self.current_property_row(cx) else {
+            return false;
+        };
+        let params = serde_json::json!({ "ids": row.ids, "index": row.index });
+        self.run(row.kind.copy_command(), params, cx);
+        let generation = self.engine.as_ref().map_or(0, |engine| {
+            engine
+                .read(cx)
+                .with_session(|session| session.clipboard.layers_generation)
+        });
+        self.property_copy = Some(Copied {
+            kind: row.kind,
+            layers_generation: generation,
+            mirror: None,
+        });
+        true
+    }
+
+    /// Paste the copied paint onto the selection while it is still the last
+    /// thing copied.
+    fn paste_property(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(copied) = self.property_copy.clone() else {
+            return false;
+        };
+        let still_last = self.engine.as_ref().is_some_and(|engine| {
+            engine.read(cx).with_session(|session| {
+                copied.layers_generation == session.clipboard.layers_generation
+                    && copied.kind.on_clipboard(&session.clipboard)
+            })
+        });
+        if !still_last {
+            return false;
+        }
+        let ids = self.selection(cx);
+        if ids.is_empty() {
+            // Nothing to paste onto: the layers copied before would be surprising.
+            return true;
+        }
+        let mut params = serde_json::json!({ "ids": ids });
+        if let Some(row) = self
+            .property_row
+            .as_ref()
+            .filter(|row| row.kind == copied.kind)
+        {
+            params["index"] = serde_json::json!(row.index);
+        }
+        self.run(copied.kind.paste_command(), params, cx);
+        true
     }
 
     /// Keys the Inspector claims before the editor's own shortcuts.
@@ -2573,7 +2660,17 @@ impl Inspector {
         let engine = self.engine.clone()?;
         engine.read(cx).with_session(|session| {
             let doc = session.doc().ok()?;
-            Some(PaintListModel::read(doc, &session.selection(), slot))
+            let mut model = PaintListModel::read(doc, &session.selection(), slot);
+            let kind = match slot {
+                PaintSlot::Fill => PropertyKind::Fill,
+                PaintSlot::Stroke => PropertyKind::Stroke,
+            };
+            model.highlight = self
+                .property_row
+                .as_ref()
+                .filter(|row| row.kind == kind && row.ids == session.selection())
+                .map(|row| row.index);
+            Some(model)
         })
     }
 
@@ -3269,6 +3366,35 @@ impl PaintsHost for Inspector {
         };
         self.palette = None;
         self.color_state.borrow_mut().toggle(target);
+        cx.notify();
+    }
+
+    /// Highlight a fill or stroke row: Cmd/Ctrl+C then copies it, not the layers.
+    fn highlight_paint(
+        &mut self,
+        slot: PaintSlot,
+        index: usize,
+        ids: &[model::EngineObjectId],
+        cx: &mut Context<Self>,
+    ) {
+        let kind = match slot {
+            PaintSlot::Fill => PropertyKind::Fill,
+            PaintSlot::Stroke => PropertyKind::Stroke,
+        };
+        let Some(doc) = self.engine.as_ref().and_then(|engine| {
+            engine
+                .read(cx)
+                .with_session(|session| session.ds().ok().map(|ds| ds.uid))
+        }) else {
+            return;
+        };
+        self.property_row = Some(Highlight {
+            kind,
+            index,
+            ids: ids.to_vec(),
+            doc,
+            rect: None,
+        });
         cx.notify();
     }
 }
@@ -6972,6 +7098,52 @@ mod tests {
             );
             assert_eq!(node.child_layout.grid_row, None, "and the row");
         }
+    }
+
+    #[gpui::test]
+    fn a_highlighted_paint_row_copies_and_pastes(cx: &mut gpui::TestAppContext) {
+        let (session, id) = session_with_a_selected_frame();
+        let fill = serde_json::to_value(figcraft_doc::color::Paint::solid(
+            figcraft_doc::color::Color::BLACK,
+        ))
+        .expect("a paint");
+        session
+            .borrow_mut()
+            .execute(
+                "node.set",
+                &serde_json::json!({ "ids": [id], "props": { "fills": [fill] } }),
+            )
+            .expect("the frame gets a fill");
+        let (root, window, session, _id) = open_panel_over(cx, session, id);
+        draw(&root, window);
+        let row = window
+            .debug_bounds("paint-fill-0")
+            .expect("the frame has a fill row");
+        window.simulate_click(row.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let mut copied = false;
+        window.update(|_, cx| {
+            root.read_with(cx, |panel, _| panel.0.clone())
+                .update(cx, |inspector, cx| {
+                    copied = inspector.property_key("edit.copy", cx);
+                });
+        });
+        assert!(copied, "the highlighted row took the copy");
+        {
+            let session = session.borrow();
+            assert!(
+                session.clipboard.paint.is_some(),
+                "the engine clipboard holds the paint"
+            );
+        }
+        let mut pasted = false;
+        window.update(|_, cx| {
+            root.read_with(cx, |panel, _| panel.0.clone())
+                .update(cx, |inspector, cx| {
+                    pasted = inspector.property_key("edit.paste", cx);
+                });
+        });
+        assert!(pasted, "the paste ran on the selection");
     }
 
     #[gpui::test]

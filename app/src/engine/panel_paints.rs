@@ -187,6 +187,8 @@ pub struct PaintListModel {
     /// The rows, topmost first: the last paint is on top, as the engine
     /// stacks it.
     pub rows: Vec<PaintRow>,
+    /// The row highlighted for copy and paste, when it is one of this list's.
+    pub highlight: Option<usize>,
 }
 
 impl PaintListModel {
@@ -215,6 +217,7 @@ impl PaintListModel {
             ids: ids.to_vec(),
             list,
             rows,
+            highlight: None,
         }
     }
 
@@ -624,6 +627,15 @@ pub trait PaintsHost: Sized + 'static {
     /// property, not a copy this panel keeps), so the panel asks and the
     /// Inspector toggles it.
     fn toggle_paint_picker(&mut self, slot: PaintSlot, cx: &mut Context<Self>);
+
+    /// Highlight row `index` of `slot`'s list, of the selection `ids`, for copy and paste.
+    fn highlight_paint(
+        &mut self,
+        slot: PaintSlot,
+        index: usize,
+        ids: &[NodeId],
+        cx: &mut Context<Self>,
+    );
 }
 
 /// The paints panel: the section header with its add button, then one row per
@@ -723,7 +735,18 @@ fn paint_row<T: PaintsHost>(
             "paint-{}-{}",
             slot.slug(),
             index
-        )));
+        )))
+        // A test looks a row up by its list and index. A no-op in a release build.
+        .debug_selector(move || format!("paint-{}-{}", slot.slug(), index));
+    if model.highlight == Some(index) {
+        element = element.bg(rgb(theme::ACCENT_WASH));
+    }
+    // A click on the row highlights it: the background around the controls,
+    // as the reference's row target does.
+    let row_ids = ids.clone();
+    element = element.on_click(cx.listener(move |host, _, _, cx| {
+        host.highlight_paint(slot, index, &row_ids, cx);
+    }));
 
     // The swatch: the colour control. It opens the Inspector's picker for
     // this paint list.
@@ -1385,6 +1408,7 @@ mod tests {
         state: Rc<RefCell<PaintsState>>,
         commands: Vec<(String, JsonValue)>,
         pickers: Vec<PaintSlot>,
+        highlighted: Vec<(PaintSlot, usize)>,
     }
 
     impl TestHost {
@@ -1394,6 +1418,7 @@ mod tests {
                 state: Rc::new(RefCell::new(PaintsState::new())),
                 commands: Vec::new(),
                 pickers: Vec::new(),
+                highlighted: Vec::new(),
             }
         }
     }
@@ -1406,6 +1431,17 @@ mod tests {
 
         fn toggle_paint_picker(&mut self, slot: PaintSlot, cx: &mut Context<Self>) {
             self.pickers.push(slot);
+            cx.notify();
+        }
+
+        fn highlight_paint(
+            &mut self,
+            slot: PaintSlot,
+            index: usize,
+            _ids: &[NodeId],
+            cx: &mut Context<Self>,
+        ) {
+            self.highlighted.push((slot, index));
             cx.notify();
         }
     }
