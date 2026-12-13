@@ -164,7 +164,8 @@ Reference: `present.rs` + `present/*`.
 - ✅ `player` (`present_player.rs`, model `3943ef3`/`827ca0f`, drawing `92de893`, 8 tests), mounted through present mode `93b18f1`
 - ✅ `present.rs` base (presenter `20a6a81`/`0afa6a4`/`2bb42ed`, 8 tests), mounted in the shell `93b18f1`
 - ✅ `transition` (`present_transition.rs`, `483620e`/`1a580d6`, 8 tests), `actions` (`3648295`), `input` (`afc0b39`), `navigate` (`67135bb`), `scroll` (`78b74ac`)
-- ⬜ `detail`, `draw`, `media`
+- ✅ `detail` (`present_detail.rs`, `000773c`)
+- ⬜ `draw`, `media`
 
 ## H. Widgets and motion
 
