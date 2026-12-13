@@ -158,7 +158,7 @@ Reference: `dialogs.rs` + `dialogs/*`.
 - ✅ `import_report` (`dialog_import_report.rs`: model `b8c3d8e`, window `e7ff65e` with 2 window tests, mounted in `dialogs.rs` `8b9f69d`, higher-limits retry decision `6473c21` (the card and queue are still the shell's))
 - 🟡 `branch_ui` (`dialog_branch.rs`: model `139b4f8`, review window `ffe510e` with 2 window tests, mounted `848e867`, compare images `290a5aa` with 1 window test, branch-tab banner `564d60a` mounted over the canvas in the shell `e5adb1e`, with the review window opening from it through `ReviewView::open`)
 - 🟡 `version_compare` (`dialog_version_compare.rs`: model `7787b01`, window `9bc2b87`, images `a62c88` with the now-public `Shot` (`0bc282`), overlay and layer outlines `8d3ea35`, split set by a segmented rail `66c093e` (a continuous drag waits for a shared slider widget), mounted `e607f43`)
-- ✅ `color_profile` (`dialog_color_profile.rs`, 8 tests, mounted in `dialogs.rs` `bc9ba87`)
+- ✅ `color_profile` (`dialog_color_profile.rs`, 8 tests, mounted in `dialogs.rs` `bc9ba87`; opened from the menu command `55bd4cb` and the Inspector's profile row `b2689ba`)
 - ⬜ `updates_ui`, `variables_panel`
 
 ## G. Present mode
