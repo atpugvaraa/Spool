@@ -112,7 +112,7 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 | shortcuts panel | `panels/shortcuts_panel.rs` | `panel_shortcuts.rs` | ✅ |
 | a11y | `a11y.rs` | `panel_a11y.rs` | ✅ |
 | proto editor | `panels/proto_editor.rs` | `panel_proto_editor.rs` | ✅ mounted `718d8c1` |
-| proto panel | `panels/proto_panel.rs` | `panel_prototyping.rs` | 🔧 audit (duplicate paint retired) |
+| proto panel | `panels/proto_panel.rs` | `panel_prototyping.rs` | 🔧 audit: the command surface matches the reference exactly (all ten `proto.*` ids), and the flows, device settings, interaction editor and action fields are present; the easing curve preview was the found gap and is ported `6365cf6` (a dot runs along the curve while hovered, rests otherwise, with a window test) |
 
 ## C. Layers and menus
 
