@@ -276,7 +276,7 @@ enum Side {
 
 impl Shot {
     /// Layer `id` of `doc` rendered, the layers `marks` outlined.
-    fn new(
+    pub fn new(
         doc: &Document,
         id: NodeId,
         marks: impl Iterator<Item = (NodeId, ChangeKind)>,
@@ -306,11 +306,26 @@ impl Shot {
     }
 
     /// Its size in page units.
-    fn size(&self) -> (f32, f32) {
+    pub fn size(&self) -> (f32, f32) {
         (
             (self.area.2 - self.area.0).abs().max(1e-6) as f32,
             (self.area.3 - self.area.1).abs().max(1e-6) as f32,
         )
+    }
+
+    /// The rendered image, when the engine could render it.
+    pub fn image(&self) -> Option<&Arc<gpui::RenderImage>> {
+        self.image.as_ref()
+    }
+
+    /// The page area it shows: x0, y0, x1, y1.
+    pub fn area(&self) -> (f64, f64, f64, f64) {
+        self.area
+    }
+
+    /// The listed layers: their id, the kind of change and their page bounds.
+    pub fn boxes(&self) -> &[(NodeId, ChangeKind, (f64, f64, f64, f64))] {
+        &self.boxes
     }
 }
 
