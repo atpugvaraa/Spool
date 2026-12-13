@@ -13,9 +13,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use figcraft_doc::{Document, NodeId};
-use figcraft_engine::branches::{BranchState, Review, Side};
+use figcraft_engine::branches::{BranchState, Review, Side, SideChanges};
+use figcraft_engine::devcompare::ChangeKind;
 use gpui::{
-    div, px, rgb, AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement,
+    div, img, px, rgb, AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement,
     SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
 };
 use serde_json::{json, Value};
@@ -40,6 +41,8 @@ pub struct ReviewView {
     cache: Option<Cached>,
     /// The review being shown, when one is open.
     pub review: Option<Review>,
+    /// The frame the images show, and the main file's and the branch's renderings of it.
+    shots: Option<(NodeId, Option<Shot>, Option<Shot>)>,
 }
 
 impl ReviewView {
@@ -55,6 +58,7 @@ impl ReviewView {
             hovered: None,
             cache: None,
             review: None,
+            shots: None,
         }
     }
 
@@ -77,8 +81,6 @@ struct Cached {
     /// branch made outside a live session shows what it adds under the ids merging gives it.
     shown: Option<(Arc<Document>, Arc<Document>)>,
     review: Result<Review, String>,
-    /// The frame the shots show, and the main file's and the branch's renderings of it.
-    shots: Option<(NodeId, Option<Shot>, Option<Shot>)>,
 }
 
 /// The top-level frame (a page's child) `id` is in, or `id` itself.
@@ -201,6 +203,72 @@ fn note(text: &str) -> AnyElement {
         .text_xs()
         .text_color(rgb(theme::TEXT_MUTED))
         .child(text.to_owned())
+        .into_any_element()
+}
+
+/// One version's image, fitted into a pane, with its label.
+fn pane(shot: &Shot, label: &str, side: &'static str) -> AnyElement {
+    let (w, h) = shot.size();
+    let scale = (240.0 / w).min(180.0 / h).min(2.0);
+    let content = match shot.image() {
+        Some(image) => img(Arc::clone(image))
+            .w(px(w * scale))
+            .h(px(h * scale))
+            .into_any_element(),
+        None => div()
+            .w(px(w * scale))
+            .h(px(h * scale))
+            .bg(rgb(theme::WINDOW))
+            .border_1()
+            .border_color(rgb(theme::BORDER_SOFT))
+            .into_any_element(),
+    };
+    div()
+        .id(SharedString::from(format!("branch-review-image-{side}")))
+        .debug_selector(move || format!("branch-review-image-{side}"))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_1()
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child(label.to_owned()),
+        )
+        .child(content)
+        .into_any_element()
+}
+
+/// A side with no rendering: its label and an empty box.
+fn missing_image(label: &str, side: &'static str) -> AnyElement {
+    div()
+        .id(SharedString::from(format!("branch-review-image-{side}")))
+        .debug_selector(move || format!("branch-review-image-{side}"))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_1()
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(theme::TEXT_MUTED))
+                .child(label.to_owned()),
+        )
+        .child(
+            div()
+                .w(px(240.0))
+                .h(px(180.0))
+                .bg(rgb(theme::WINDOW))
+                .border_1()
+                .border_color(rgb(theme::BORDER_SOFT))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .text_color(rgb(theme::TEXT_MUTED))
+                .child("No image"),
+        )
         .into_any_element()
 }
 
@@ -412,6 +480,28 @@ pub fn branch_review_dialog<T: BranchHost>(
                         .child(review.name.clone()),
                 ),
         )
+        .child(match view.shots.as_ref() {
+            Some((_, Some(main), Some(branch))) => div()
+                .flex()
+                .items_start()
+                .gap_4()
+                .child(pane(main, "Main", "main"))
+                .child(pane(branch, "Branch", "branch"))
+                .into_any_element(),
+            Some((_, main, branch)) if main.is_some() || branch.is_some() => {
+                let mut row = div().flex().items_start().gap_4();
+                match main {
+                    Some(shot) => row = row.child(pane(shot, "Main", "main")),
+                    None => row = row.child(missing_image("Main", "main")),
+                }
+                match branch {
+                    Some(shot) => row = row.child(pane(shot, "Branch", "branch")),
+                    None => row = row.child(missing_image("Branch", "branch")),
+                }
+                row.into_any_element()
+            }
+            _ => note("No layer changes to show."),
+        })
         .child(list)
         .child(
             div()
@@ -458,6 +548,57 @@ pub fn branch_review_dialog<T: BranchHost>(
                 ),
         )
         .into_any_element()
+}
+
+/// `doc`'s rendering of frame `frame`, the layers of `changes` in it outlined, and the
+/// conflicts as changed.
+fn shot(
+    doc: &Document,
+    frame: NodeId,
+    changes: &SideChanges,
+    conflicts: &[NodeId],
+) -> Option<Shot> {
+    doc.node(frame)?;
+    let marks = changes
+        .layers
+        .iter()
+        .map(|change| (change.id, change.change))
+        .chain(conflicts.iter().map(|id| (*id, ChangeKind::Changed)));
+    Shot::new(
+        doc,
+        frame,
+        marks.filter(|(id, _)| *id != frame && frame_of(doc, *id) == Some(frame)),
+    )
+}
+
+impl ReviewView {
+    /// Work out the frame the images show and render it in both versions: the chosen
+    /// layer's frame, else the first conflict's or change's.
+    pub fn shots_from(&mut self, head: &Arc<Document>, main: &Arc<Document>, review: &Review) {
+        let first = review
+            .conflicts
+            .iter()
+            .filter_map(|conflict| conflict.id)
+            .chain(
+                review
+                    .branch
+                    .layers
+                    .iter()
+                    .chain(&review.main.layers)
+                    .map(|change| change.id),
+            )
+            .next();
+        let target = self.selected.or(first);
+        let frame = target.and_then(|id| frame_of(main, id).or_else(|| frame_of(head, id)));
+        let conflicts: Vec<NodeId> = review.conflicts.iter().filter_map(|c| c.id).collect();
+        self.shots = frame.map(|frame| {
+            (
+                frame,
+                shot(main, frame, &review.main, &conflicts),
+                shot(head, frame, &review.branch, &conflicts),
+            )
+        });
+    }
 }
 
 #[cfg(test)]
@@ -621,6 +762,52 @@ mod tests {
             asked[0].1["resolutions"],
             json!({"k": "branch"}),
             "the chosen side is the resolution"
+        );
+    }
+
+    #[gpui::test]
+    fn the_review_images_render_both_versions(cx: &mut gpui::TestAppContext) {
+        let mut main = Document::new("main");
+        let mut head = Document::new("branch");
+        let mut pair: Option<(NodeId, NodeId)> = None;
+        for doc in [&mut main, &mut head] {
+            let page = doc.pages[0];
+            let frame = doc
+                .create(page, NodeKind::Frame, "Frame", 0.0, 0.0, 100.0, 100.0)
+                .expect("a frame");
+            let child = doc
+                .create(frame, NodeKind::Rectangle, "Rect", 10.0, 10.0, 10.0, 10.0)
+                .expect("a layer");
+            pair = Some((frame, child));
+        }
+        let (_, child) = pair.expect("a pair");
+        let mut review = review();
+        review.conflicts.push(ConflictRow {
+            key: "k".to_owned(),
+            id: Some(child),
+            name: "Rect".to_owned(),
+            property: "opacity".to_owned(),
+            branch: "0.5".to_owned(),
+            main: "1".to_owned(),
+            deleted_by: None,
+        });
+        let mut view = ReviewView::new(1, "b1".to_owned());
+        view.review = Some(review.clone());
+        view.shots_from(&Arc::new(head), &Arc::new(main), &review);
+        let host = Host {
+            state: Rc::new(RefCell::new(view)),
+            asked: Rc::new(RefCell::new(Vec::new())),
+            closed: Rc::new(RefCell::new(false)),
+        };
+        let (root, window) = cx.add_window_view(|_, _| host);
+        draw(&root, window);
+        assert!(
+            window.debug_bounds("branch-review-image-main").is_some(),
+            "the main file's rendering"
+        );
+        assert!(
+            window.debug_bounds("branch-review-image-branch").is_some(),
+            "the branch's rendering"
         );
     }
 }
