@@ -126,6 +126,7 @@ pub enum LayerIcon {
     Panels,
     Variables,
     Assets,
+    Icons,
     Dots,
     Logo,
 }
@@ -171,6 +172,7 @@ impl LayerIcon {
         LayerIcon::Panels,
         LayerIcon::Variables,
         LayerIcon::Assets,
+        LayerIcon::Icons,
         LayerIcon::Dots,
         LayerIcon::Logo,
     ];
@@ -337,6 +339,12 @@ impl LayerIcon {
                  <circle cx=\"11\" cy=\"5\" r=\"2.5\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\"/>\
                  <rect x=\"2.5\" y=\"9.5\" width=\"5\" height=\"4\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\"/>\
                  <polygon points=\"11,9 13.5,13.5 8.5,13.5\" fill=\"#000\"/>"
+            }
+            LayerIcon::Icons => {
+                "<rect x=\"2.5\" y=\"2.5\" width=\"4.5\" height=\"4.5\" rx=\"0.8\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\"/>\
+                 <rect x=\"9\" y=\"2.5\" width=\"4.5\" height=\"4.5\" rx=\"0.8\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\"/>\
+                 <rect x=\"2.5\" y=\"9\" width=\"4.5\" height=\"4.5\" rx=\"0.8\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\"/>\
+                 <rect x=\"9\" y=\"9\" width=\"4.5\" height=\"4.5\" rx=\"0.8\" stroke=\"#000\" stroke-width=\"1.1\" fill=\"none\"/>"
             }
             LayerIcon::Dots => {
                 "<circle cx=\"3.5\" cy=\"8\" r=\"1.25\" fill=\"#000\"/><circle cx=\"8\" cy=\"8\" r=\"1.25\" fill=\"#000\"/>\
@@ -1044,6 +1052,7 @@ impl TextField {
 pub enum LeftTab {
     File,
     Assets,
+    Icons,
     Variables,
 }
 
@@ -1171,6 +1180,8 @@ pub struct PanelState {
     pub hold_refresh: bool,
     /// What a context menu was opened on.
     pub context: Option<ContextTarget>,
+    /// The Icons tab's controls and search.
+    pub icons_panel: super::panel_icons::IconsHandle,
 }
 
 impl PanelState {
@@ -2507,20 +2518,30 @@ impl Render for LayersPanel {
         let hold = self.state.hold_refresh;
         self.state.hold_refresh = false;
 
-        let body = div()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .relative()
-            .child(self.render_file_header(cx))
-            .child(self.render_pages(page, cx))
-            .child(self.render_layers_header(cx))
-            .child(if self.state.layer_search {
-                self.render_search(cx)
-            } else {
-                div().into_any_element()
-            })
-            .child(self.render_layers(&doc, page, &rows, &selection, hover, band, cx));
+        let body = if self.state.left_tab == Some(LeftTab::Icons) {
+            div()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .relative()
+                .child(self.render_file_header(cx))
+                .child(super::panel_icons::icons_panel(&self.state.icons_panel, cx))
+        } else {
+            div()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .relative()
+                .child(self.render_file_header(cx))
+                .child(self.render_pages(page, cx))
+                .child(self.render_layers_header(cx))
+                .child(if self.state.layer_search {
+                    self.render_search(cx)
+                } else {
+                    div().into_any_element()
+                })
+                .child(self.render_layers(&doc, page, &rows, &selection, hover, band, cx))
+        };
 
         // The panel fills the box it is given.
         //
@@ -2599,6 +2620,18 @@ impl Render for LayersPanel {
     }
 }
 
+impl super::panel_icons::IconsHost for LayersPanel {
+    /// Place an icon through the engine's own command.
+    fn insert_icon(&mut self, params: Value, _cx: &mut Context<Self>) {
+        self.run("icons.insert", params);
+    }
+
+    /// Download a library's icons: the user's own click allows it.
+    fn download_icon_library(&mut self, library: &'static str, _cx: &mut Context<Self>) {
+        self.run("icons.download", json!({ "library": library }));
+    }
+}
+
 impl LayersPanel {
     /// The slim icon rail at the far left: main menu, File, Assets, Variables.
     fn render_rail(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -2634,6 +2667,7 @@ impl LayersPanel {
         let items = [
             (LayerIcon::Page, "File", Some(LeftTab::File)),
             (LayerIcon::Assets, "Assets", Some(LeftTab::Assets)),
+            (LayerIcon::Icons, "Icons", Some(LeftTab::Icons)),
             (LayerIcon::Variables, "Variables", Some(LeftTab::Variables)),
         ];
         for (icon, label, tab) in items {
@@ -2659,6 +2693,7 @@ impl LayersPanel {
             column = column.child(
                 div()
                     .id(SharedString::from(format!("rail-{label}")))
+                    .debug_selector(move || format!("rail-{label}"))
                     .w(px(RAIL_W))
                     .h(px(48.0))
                     .flex()
@@ -2686,8 +2721,11 @@ impl LayersPanel {
     /// Header: the file name (or "Assets"), and the collapse control.
     fn render_file_header(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let assets = self.state.left_tab == Some(LeftTab::Assets);
+        let icons = self.state.left_tab == Some(LeftTab::Icons);
         let name = if assets {
             "Assets".to_string()
+        } else if icons {
+            "Icons".to_string()
         } else {
             self.state
                 .file_rename
@@ -3479,7 +3517,7 @@ fn scroll_delta_y(delta: &ScrollDelta) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::point;
+    use gpui::{point, size, TestAppContext, VisualTestContext};
 
     /// A page with `n` rectangles on it, each named `Layer {i}`.
     fn doc_with(n: usize) -> (Document, NodeId, Vec<NodeId>) {
@@ -4584,5 +4622,42 @@ mod tests {
         assert!(Arc::ptr_eq(&rows, &cache.rows(&doc, page, &expanded, "")));
         let range = visible_window(rows.len(), 0.0, 400.0, PITCH);
         assert!(range.len() < 32, "{range:?}");
+    }
+
+    /// The panel in a window, drawn once.
+    fn draw_panel(cx: &mut TestAppContext) -> (gpui::Entity<LayersPanel>, &mut VisualTestContext) {
+        let session = Rc::new(RefCell::new(Session::new()));
+        let (view, window) = cx.add_window_view(|_, cx| LayersPanel::new(session, cx));
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(900.0), px(600.0)),
+            |_, _| view.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        (view, window)
+    }
+
+    #[gpui::test]
+    fn the_icons_tab_mounts_the_icons_panel(cx: &mut TestAppContext) {
+        let (_view, window) = draw_panel(cx);
+        assert!(
+            window.debug_bounds("icon-search").is_none(),
+            "the file tab shows no icons"
+        );
+        let tab = window
+            .debug_bounds("rail-Icons")
+            .expect("the rail offers the Icons tab");
+        window.simulate_click(tab.center(), Modifiers::none());
+        window.run_until_parked();
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(900.0), px(600.0)),
+            |_, _| _view.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        assert!(
+            window.debug_bounds("icon-search").is_some(),
+            "the Icons tab draws the panel's search field"
+        );
     }
 }
