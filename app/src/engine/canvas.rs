@@ -1545,6 +1545,9 @@ pub struct CanvasState {
     pub hovering: bool,
     /// Space is held: a drag pans.
     pub space_pan: bool,
+    /// Space held while layers are moved: they keep their parent (the engine reads it as the
+    /// pointer's `space`).
+    pub space_keep: bool,
     /// A middle-button pan in progress: where it started, and the camera centre at that moment.
     pub middle_pan: Option<(GPoint<f32>, f64, f64)>,
     /// The zoom tool (Z held): `Some(true)` is Alt, zooming out.
@@ -1587,6 +1590,7 @@ impl Default for CanvasState {
             last_pointer: None,
             hovering: false,
             space_pan: false,
+            space_keep: false,
             middle_pan: None,
             zoom_tool: None,
             zoom_drag: None,
@@ -2200,6 +2204,17 @@ impl EngineCanvas {
     // --- input --------------------------------------------------------------
 
     /// Send one pointer event to the engine. The only path into the gesture state machine.
+    /// Space held while layers are being moved keeps them in their parent rather than
+    /// panning: the engine reads it as the pointer's `space`.
+    fn note_space_keep(&mut self) {
+        let moves_layers = self.session.borrow().tool.moves_layers();
+        self.state.space_keep = input::space_role(input::SpaceInput {
+            down: self.state.space_pan,
+            dragging: self.state.dragging,
+            moves_layers,
+        }) == input::SpaceRole::Keep;
+    }
+
     fn forward(&mut self, kind: PointerKind, at: GPoint<f32>, m: Mods, pressure: Option<f32>) {
         // The engine's own gesture work, on the UI thread: the document preview
         // it builds for a drag is the whole cost of a pointer move, and it is
@@ -2220,7 +2235,7 @@ impl EngineCanvas {
                 // Control-click did not deep-select on Windows or Linux.
                 m.command(),
                 m.ctrl,
-                self.state.space_pan,
+                self.state.space_keep,
                 pressure,
             )
         };
@@ -2515,8 +2530,12 @@ impl EngineCanvas {
         // edge keeps panning.
         self.autopan.borrow_mut().pointer(at);
         // Middle-button or space panning is a UI modifier, not a tool: the engine has no tool for
-        // it, and figcraft does it in the UI too.
-        if self.state.middle_pan.is_some() || (self.state.space_pan && self.state.dragging) {
+        // it, and figcraft does it in the UI too. Space over a layer move keeps the layers in
+        // their parent instead, so that drag does not pan.
+        self.note_space_keep();
+        if self.state.middle_pan.is_some()
+            || (self.state.space_pan && self.state.dragging && !self.state.space_keep)
+        {
             self.pan_to(at, cx);
             return;
         }
@@ -2560,8 +2579,12 @@ impl EngineCanvas {
                     return;
                 }
                 if self.state.dragging || self.busy() {
+                    // Read while the drag is still moving: the release then tells the
+                    // engine whether Space kept the layers in their parent.
+                    self.note_space_keep();
                     self.state.dragging = false;
                     self.forward(PointerKind::Up, at, m, None);
+                    self.state.space_keep = false;
                     cx.notify();
                 }
             }

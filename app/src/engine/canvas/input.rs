@@ -39,6 +39,38 @@ pub fn wait_click(since: Option<Instant>, now: Instant) -> (Option<Instant>, boo
     )
 }
 
+/// What the pointer and Space are doing, for [`space_role`].
+#[derive(Clone, Copy, Debug)]
+pub struct SpaceInput {
+    /// Space is down.
+    pub down: bool,
+    /// A button is held on the canvas.
+    pub dragging: bool,
+    /// The gesture under way moves layers.
+    pub moves_layers: bool,
+}
+
+/// What Space means while the pointer is busy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpaceRole {
+    /// Space is not held.
+    Idle,
+    /// Space held with no layer move: the drag pans the view.
+    Pan,
+    /// Space held while layers are being moved: they stay in their parent.
+    Keep,
+}
+
+/// What Space means: a held Space pans, unless layers are being moved - then it keeps
+/// them in their parent instead.
+pub fn space_role(input: SpaceInput) -> SpaceRole {
+    match (input.down, input.dragging, input.moves_layers) {
+        (false, ..) => SpaceRole::Idle,
+        (true, true, true) => SpaceRole::Keep,
+        (true, ..) => SpaceRole::Pan,
+    }
+}
+
 /// Scroll wheel zoom on a mouse wheel's frame: Cmd/Ctrl+wheel (the `zoom` egui carries)
 /// becomes a scroll down, across with Shift, and a plain `wheel` becomes the zoom egui gives
 /// Cmd/Ctrl+wheel at `speed`. Shift+wheel is left a sideways scroll, and nothing at all is
@@ -89,6 +121,29 @@ mod tests {
         assert_eq!(wait_click(since, almost), (Some(start), false));
         let over = start + std::time::Duration::from_secs_f64(DOUBLE_CLICK_SECS);
         assert_eq!(wait_click(since, over), (Some(start), true));
+    }
+
+    #[test]
+    fn space_pans_unless_it_is_keeping_moved_layers() {
+        let role = |down, dragging, moves_layers| {
+            space_role(SpaceInput {
+                down,
+                dragging,
+                moves_layers,
+            })
+        };
+        assert_eq!(role(false, true, true), SpaceRole::Idle, "not held");
+        assert_eq!(role(true, false, false), SpaceRole::Pan, "held, no drag");
+        assert_eq!(
+            role(true, true, false),
+            SpaceRole::Pan,
+            "a resizing drag pans"
+        );
+        assert_eq!(
+            role(true, true, true),
+            SpaceRole::Keep,
+            "moving layers keeps them"
+        );
     }
 
     #[test]
