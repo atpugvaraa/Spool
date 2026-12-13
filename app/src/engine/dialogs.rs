@@ -65,6 +65,9 @@ use crate::engine::dialog_missing_fonts::{
 use crate::engine::dialog_sampled_color::{
     sampled_color_dialog, SampledColorHandle, SampledColorHost,
 };
+use crate::engine::dialog_version_compare::{
+    version_compare_dialog, VersionCompareHandle, VersionCompareHost,
+};
 use crate::theme;
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -98,11 +101,13 @@ pub enum Dialog {
     ImportReport,
     /// A branch's review, drawn by [`crate::engine::dialog_branch`].
     BranchReview,
+    /// Two versions compared, drawn by [`crate::engine::dialog_version_compare`].
+    VersionCompare,
 }
 
 impl Dialog {
     /// Every dialog, in the order the reference's `show` draws them.
-    pub const ALL: [Dialog; 10] = [
+    pub const ALL: [Dialog; 11] = [
         Dialog::Find,
         Dialog::Credits,
         Dialog::Export,
@@ -113,6 +118,7 @@ impl Dialog {
         Dialog::MenuInput,
         Dialog::ImportReport,
         Dialog::BranchReview,
+        Dialog::VersionCompare,
     ];
 
     /// The dialog's stable id, for a registry key, a test or a control message.
@@ -128,6 +134,7 @@ impl Dialog {
             Dialog::MenuInput => "menu-input",
             Dialog::ImportReport => "import-report",
             Dialog::BranchReview => "branch-review",
+            Dialog::VersionCompare => "version-compare",
         }
     }
 
@@ -149,6 +156,7 @@ impl Dialog {
             Dialog::MenuInput => "Menu input",
             Dialog::ImportReport => "Import report",
             Dialog::BranchReview => "Review and merge",
+            Dialog::VersionCompare => "Compare versions",
         }
     }
 }
@@ -381,6 +389,7 @@ pub trait DialogsHost:
     + MenuInputHost
     + ImportReportHost
     + BranchHost
+    + VersionCompareHost
 {
     /// The engine session the dialogs read and act on.
     fn session(&self) -> &Rc<RefCell<Session>>;
@@ -404,6 +413,8 @@ pub trait DialogsHost:
     fn import_report(&self) -> &ImportReportHandle;
     /// The branch review's state.
     fn branch_review(&self) -> &BranchHandle;
+    /// The version comparison's state.
+    fn version_compare(&self) -> &VersionCompareHandle;
 }
 
 /// Draw the front-most open dialog, from the module that owns it.
@@ -434,6 +445,7 @@ pub fn show<T: DialogsHost>(
         Dialog::MenuInput => menu_input_dialog(host.menu_input(), host.session(), window, cx),
         Dialog::ImportReport => import_report_dialog(host.import_report(), cx),
         Dialog::BranchReview => branch_review_dialog(host.branch_review(), cx),
+        Dialog::VersionCompare => version_compare_dialog(host.version_compare(), cx),
     };
     div()
         .id(SharedString::from(format!("dialog-open-{}", dialog.id())))
@@ -460,6 +472,7 @@ mod tests {
     use crate::engine::dialog_menu_input::{MenuInput, MenuInputState};
     use crate::engine::dialog_missing_fonts::MissingFontsState;
     use crate::engine::dialog_sampled_color::{SampledColor, SampledColorState};
+    use crate::engine::dialog_version_compare::CompareView;
 
     // ── The registry ────────────────────────────────────────────────────────
 
@@ -586,6 +599,7 @@ mod tests {
         menu_input: MenuInputHandle,
         import_report: ImportReportHandle,
         branch_review: BranchHandle,
+        version_compare: VersionCompareHandle,
     }
 
     impl Surface {
@@ -620,6 +634,7 @@ mod tests {
                         .expect("a report"),
                 ))),
                 branch_review: Rc::new(RefCell::new(ReviewView::new(1, "b1".to_owned()))),
+                version_compare: Rc::new(RefCell::new(CompareView::new(None, None))),
             }
         }
     }
@@ -646,6 +661,10 @@ mod tests {
     impl BatchRenameHost for Surface {
         fn close_batch_rename(&mut self, _cx: &mut Context<Self>) {}
         fn run_batch_rename(&mut self, _params: Value, _cx: &mut Context<Self>) {}
+    }
+
+    impl VersionCompareHost for Surface {
+        fn close_version_compare(&mut self, _cx: &mut Context<Self>) {}
     }
 
     impl BranchHost for Surface {
@@ -723,6 +742,9 @@ mod tests {
         fn branch_review(&self) -> &BranchHandle {
             &self.branch_review
         }
+        fn version_compare(&self) -> &VersionCompareHandle {
+            &self.version_compare
+        }
     }
 
     impl Render for Surface {
@@ -749,6 +771,7 @@ mod tests {
             Dialog::MenuInput => "dialog-open-menu-input",
             Dialog::ImportReport => "dialog-open-import-report",
             Dialog::BranchReview => "dialog-open-branch-review",
+            Dialog::VersionCompare => "dialog-open-version-compare",
         }
     }
 
