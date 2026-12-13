@@ -135,3 +135,50 @@ pub fn variant_label(v: &str) -> &'static str {
 pub fn library_label(lib: &Library) -> &'static str {
     lib.name
 }
+
+/// The tile grid a panel `width` points wide lays out for `count` icons: how many columns, the
+/// side of one tile (tiles grow to fill a row) and how many rows.
+///
+/// The reference's arithmetic, in one place so the drawing and a test agree on it.
+pub fn tile_grid(width: f32, count: usize) -> (usize, f32, usize) {
+    let cols = (((width - PAD * 2.0 + GAP) / (TILE + GAP)).floor() as usize).max(1);
+    let tile = ((width - PAD * 2.0 - GAP * (cols - 1) as f32) / cols as f32).max(TILE);
+    (cols, tile, count.div_ceil(cols))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wider_panel_holds_more_tiles() {
+        let (narrow, ..) = tile_grid(320.0, 10);
+        let (wide, ..) = tile_grid(900.0, 10);
+        assert!(wide > narrow, "{wide} columns at 900, {narrow} at 320");
+    }
+
+    #[test]
+    fn the_tiles_fill_the_row() {
+        let width = 500.0;
+        let (cols, tile, _) = tile_grid(width, 100);
+        let used = 2.0 * PAD + cols as f32 * tile + GAP * (cols - 1) as f32;
+        assert!((used - width).abs() < 1e-3, "{used} for {width}");
+    }
+
+    #[test]
+    fn a_narrow_panel_still_has_one_column_of_a_whole_tile() {
+        let (cols, tile, _) = tile_grid(20.0, 3);
+        assert_eq!(cols, 1);
+        assert_eq!(tile, TILE.max(20.0 - 2.0 * PAD));
+    }
+
+    #[test]
+    fn the_rows_hold_every_icon_and_no_more() {
+        for count in [0, 1, 7, 8, 9, 100] {
+            let (cols, _, rows) = tile_grid(400.0, count);
+            assert!(rows * cols >= count);
+            assert!(rows == 0 || (rows - 1) * cols < count);
+            assert_eq!(rows, count.div_ceil(cols));
+        }
+    }
+}
