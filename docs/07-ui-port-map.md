@@ -102,7 +102,7 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 | typography glyphs | `panels/typography/glyphs.rs` | `typography_glyphs.rs` | ✅ `2bc62a8`/`0e2c5a4`/`638fe08`, 6 tests |
 | vector panel | `panels/vector_panel.rs` | `panel_vector.rs` | ✅ (read-only where source has no spelling) |
 | variables | `panels/variable_ui.rs`, `dialogs/variables_panel.rs` | `panel_variables.rs` | 🔧 audit |
-| frame presets | `panels/frame_presets.rs` | `panel_frame_presets.rs` | 🟡 ported but not mounted - nothing outside its file uses it |
+| frame presets | `panels/frame_presets.rs` | `panel_frame_presets.rs` | ✅ mounted in the Inspector `14b1331` (the Design tab becomes the preset panel while the Frame tool is in hand, as the reference's right panel does; a window test chooses the tool and sees it) |
 | scale panel | `panels/scale_panel.rs` | `panel_scale.rs` | ✅ `55a3976`/`1ee5d56`/`55e47cb`, mounted `c668d43` |
 | export panel | `panels/export_panel.rs` | `panel_export.rs` | ✅ |
 | assets | `panels/assets_panel.rs` | `panel_assets.rs` | ✅ |
