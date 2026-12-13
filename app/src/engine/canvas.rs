@@ -3333,7 +3333,7 @@ impl EngineCanvas {
         width: f32,
         color: Hsla,
     ) {
-        match self.outline_polylines(ov, doc, id) {
+        match outline::outline_polylines(doc, id, &ov.view, ov.viewport) {
             Some(lines) => {
                 for l in lines {
                     ov.stroke_poly(&l, width, color, false);
@@ -3345,58 +3345,6 @@ impl EngineCanvas {
                 }
             }
         }
-    }
-
-    /// The outline of a shape layer, flattened and projected, or `None` for a box-shaped one.
-    fn outline_polylines(
-        &self,
-        ov: &Overlays<'_>,
-        doc: &Document,
-        id: NodeId,
-    ) -> Option<Vec<Vec<GPoint<f32>>>> {
-        let n = doc.node(id)?;
-        if !matches!(
-            n.kind,
-            NodeKind::Ellipse { .. }
-                | NodeKind::Vector { .. }
-                | NodeKind::Polygon { .. }
-                | NodeKind::Star { .. }
-                | NodeKind::BooleanOp { .. }
-        ) {
-            return None;
-        }
-        let (path, _) = figcraft_render::node_outline(doc, n)?;
-        let world = doc.world_transform(id);
-        let tol = 0.5 / ov.view.zoom.max(1e-9);
-        let mut out = Vec::new();
-        let mut cur: Vec<GPoint<f32>> = Vec::new();
-        figcraft_geom::kurbo::flatten(path.iter(), tol, |el| {
-            use figcraft_geom::kurbo::PathEl::*;
-            match el {
-                MoveTo(p) => {
-                    if cur.len() > 1 {
-                        out.push(std::mem::take(&mut cur));
-                    }
-                    cur.clear();
-                    let q = world * p;
-                    cur.push(ov.at(q.x, q.y));
-                }
-                LineTo(p) => {
-                    let q = world * p;
-                    cur.push(ov.at(q.x, q.y));
-                }
-                ClosePath => {
-                    if let Some(f) = cur.first().copied() {
-                        cur.push(f);
-                    }
-                }
-                _ => {}
-            }
-        });
-        if cur.len() > 1 {
-            out.push(cur);
-        }
-        Some(out)
     }
 
     /// A bezier handle from its anchor `v` to its end `e`.
