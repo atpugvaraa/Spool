@@ -235,12 +235,50 @@ pub struct OverlayState {
     pub opened: f64,
     /// How long its opening transition takes.
     pub dur: f64,
+    /// The transition it opens with.
+    pub transition: Transition,
+    /// Its easing.
+    pub easing: Easing,
+    /// The colour drawn behind it, when it has one.
+    pub background: Option<figcraft_doc::color::Color>,
 }
 
 impl OverlayState {
     /// An overlay of `id` opened at `opened`, its transition lasting `dur`.
     pub fn new(id: NodeId, opened: f64, dur: f64) -> Self {
-        Self { id, opened, dur }
+        Self {
+            id,
+            opened,
+            dur,
+            transition: Transition::Dissolve,
+            easing: Easing::Linear,
+            background: None,
+        }
+    }
+
+    /// The progress it shows at `now`: 1 when it has no duration.
+    pub fn progress(&self, now: f64) -> f64 {
+        if self.dur > 0.0 {
+            ((now - self.opened) / self.dur).clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
+    }
+
+    /// The progress it shows while closing, from when it started closing `at`.
+    pub fn closing_progress(&self, at: f64, now: f64) -> f64 {
+        1.0 - ((now - at) / self.dur.max(1e-3)).clamp(0.0, 1.0)
+    }
+
+    /// Where it draws at `now`: its transition eased by its own easing. An instant
+    /// overlay is the end of a dissolve.
+    pub fn placement(&self, now: f64) -> super::present_transition::FramePlacement {
+        let eased = super::present_transition::eased(self.easing, self.progress(now) as f32);
+        if matches!(self.transition, Transition::Instant) {
+            super::present_transition::transition_frames(Transition::Dissolve, 1.0)
+        } else {
+            super::present_transition::transition_frames(self.transition, eased)
+        }
     }
 }
 
@@ -404,6 +442,22 @@ impl Presenter {
     /// Whether the hotspot flash (after a click on nothing) still shows at `now`.
     pub fn flashing(&self, now: f64) -> bool {
         now < self.flash_until
+    }
+
+    /// The overlays to draw at `now`, closing ones first, with their progress.
+    pub fn overlays_at(&self, now: f64) -> Vec<(f64, OverlayState)> {
+        let mut overlays: Vec<(f64, OverlayState)> = self
+            .overlays
+            .iter()
+            .map(|overlay| (overlay.progress(now), overlay.clone()))
+            .collect();
+        for (at, overlay) in &self.closing {
+            if now - at >= overlay.dur {
+                continue;
+            }
+            overlays.insert(0, (overlay.closing_progress(*at, now), overlay.clone()));
+        }
+        overlays
     }
 
     /// Note how long a smart-animate frame took: lower the next frame's resolution to
@@ -1019,6 +1073,51 @@ mod tests {
         );
         assert!(!presenter.media_seen.contains_key(&(inside, 0)));
         assert!(presenter.media_seen.contains_key(&(outside, 0)));
+    }
+
+    #[test]
+    fn overlays_draw_in_order_with_closing_ones_first() {
+        let doc = Arc::new(Document::new("overlays"));
+        let mut presenter = Presenter::start(&doc, doc.pages[0], 0.0, Rc::new(TestHost::default()));
+        presenter
+            .overlays
+            .push(OverlayState::new(NodeId(2), 10.0, 2.0));
+        presenter
+            .closing
+            .push((12.0, OverlayState::new(NodeId(3), 10.0, 2.0)));
+        let at = presenter.overlays_at(12.5);
+        assert_eq!(at.len(), 2);
+        assert_eq!(at[0].1.id, NodeId(3), "the closing one draws first");
+        assert!((at[0].0 - 0.75).abs() < 1e-9, "closing runs backwards");
+        assert!(
+            (at[1].0 - 1.0).abs() < 1e-9,
+            "the open one has finished opening"
+        );
+        assert_eq!(
+            presenter.overlays_at(14.0).len(),
+            1,
+            "a finished closing is gone"
+        );
+    }
+
+    #[test]
+    fn an_overlay_places_by_its_transition_and_easing() {
+        let mut overlay = OverlayState::new(NodeId(1), 0.0, 2.0);
+        assert_eq!(overlay.placement(1.0).to_alpha, 0.5, "a dissolve fades in");
+        overlay.transition = Transition::Instant;
+        assert_eq!(
+            overlay.placement(0.0).to_alpha,
+            1.0,
+            "an instant overlay is the end of a dissolve"
+        );
+        overlay.transition = Transition::MoveIn {
+            direction: figcraft_doc::proto::Direction::Left,
+        };
+        assert_eq!(
+            overlay.placement(1.0).to_off,
+            (0.5, 0.0),
+            "half way in from the right"
+        );
     }
 
     #[test]
