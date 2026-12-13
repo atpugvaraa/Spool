@@ -220,14 +220,14 @@ mod tests {
                 pointer: None,
             },
         };
-        worker.submit(ask(1.0));
+        let _ = worker.submit(ask(1.0));
         assert_eq!(
             started.recv_timeout(Duration::from_secs(60)),
             Ok(1.0),
             "the first render is busy"
         );
         for t in [2.0, 3.0, 4.0] {
-            worker.submit(ask(t));
+            let _ = worker.submit(ask(t));
         }
         assert!(
             lock(&worker.slot)
