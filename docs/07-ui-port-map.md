@@ -129,7 +129,7 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 | toolbar | `toolbar.rs` | ✅ `83ed9a8`/`3db96ab`/`051c43b` (15 tests), mounted `bf7cbda` |
 | windows / open / restore / pending open | `windows.rs`, `open.rs`, `restore.rs`, `pending_open.rs` | ⬜ audit |
 | state, services, notices, packed, view-only | `state.rs`, `services.rs`, `notices.rs`, `packed.rs`, `view_only.rs` | ⬜ audit |
-| theme / ui scale / i18n / bidi / cjk / icons / clock / timer | `theme.rs`, `ui_scale.rs`, `i18n.rs`, `bidi.rs`, `cjk.rs`, `icons.rs`, `clock.rs`, `timer_music.rs` | 🔧 audit (Spool has `theme.rs`); ui scale ✅ `61f955b`/`a723fd8` (5 tests), cjk ✅ `e886316`/`7d5099e` (9), icons ✅ `70ccc37`/`c69eb38` (3), bidi ✅ `8e85730`; clock ⬜ |
+| theme / ui scale / i18n / bidi / cjk / icons / clock / timer | `theme.rs`, `ui_scale.rs`, `i18n.rs`, `bidi.rs`, `cjk.rs`, `icons.rs`, `clock.rs`, `timer_music.rs` | 🔧 audit (Spool has `theme.rs`); ui scale ✅ `61f955b`/`a723fd8` (5 tests), cjk ✅ `e886316`/`7d5099e` (9), icons ✅ `70ccc37`/`c69eb38` (3), bidi ✅ `8e85730`, clock ✅ `e89ce02` |
 | framework, channel, control | `framework.rs`, `channel.rs`, `control.rs` | ⬜ |
 
 ## E. Home and project management
