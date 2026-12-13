@@ -24,6 +24,7 @@ use figcraft_doc::proto::{Action, Trigger, MAX_ACTION_DEPTH};
 use figcraft_doc::NodeId;
 use figcraft_engine::doc_urls;
 use figcraft_engine::proto_run;
+use figcraft_geom::Rect;
 
 use super::present_player::{Anim, PresentPlayer, Step};
 
@@ -221,6 +222,23 @@ impl PresentPlayer {
     }
 }
 
+/// The largest texture the presenter renders, in pixels: 4096 × 4096.
+const MAX_TEXTURE_PIXELS: f64 = 16_777_216.0;
+
+/// The pixel scale to render `bounds` at `px`, capped so the texture fits `side` pixels a side
+/// and [`MAX_TEXTURE_PIXELS`] in all.
+pub fn texture_scale_for(bounds: Rect, px: f64, side: f64) -> f64 {
+    let (w, h) = (bounds.width().max(1.0), bounds.height().max(1.0));
+    let s = px
+        .min(side / w.max(h))
+        .min((MAX_TEXTURE_PIXELS / (w * h)).sqrt());
+    if s.is_finite() && s > 0.0 {
+        s
+    } else {
+        1e-3
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -231,6 +249,34 @@ mod tests {
     use figcraft_engine::Session;
 
     use super::*;
+
+    #[test]
+    fn a_pixel_scale_is_capped_by_the_gpu_and_by_the_total_pixels() {
+        let small = Rect::new(0.0, 0.0, 100.0, 50.0);
+        assert_eq!(
+            texture_scale_for(small, 2.0, 8192.0),
+            2.0,
+            "a small frame keeps its scale"
+        );
+        let wide = Rect::new(0.0, 0.0, 8192.0, 10.0);
+        assert_eq!(
+            texture_scale_for(wide, 4.0, 8192.0),
+            1.0,
+            "the longer side is capped"
+        );
+        let big = Rect::new(0.0, 0.0, 4096.0, 4096.0);
+        let s = texture_scale_for(big, 4.0, 8192.0);
+        assert!(s <= (MAX_TEXTURE_PIXELS / (4096.0 * 4096.0)).sqrt());
+        assert!(s > 0.0);
+        assert_eq!(texture_scale_for(small, 0.0, 8192.0), 1e-3);
+        assert_eq!(texture_scale_for(small, 2.0, 0.0), 1e-3);
+        let dot = Rect::new(0.0, 0.0, 0.0, 0.0);
+        assert_eq!(
+            texture_scale_for(dot, 2.0, 8192.0),
+            2.0,
+            "a zero-size frame counts as one pixel"
+        );
+    }
 
     /// A document with two sibling frames on its page.
     fn two_frames() -> (Arc<Document>, NodeId, NodeId) {
