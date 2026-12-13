@@ -54,6 +54,9 @@ use crate::engine::dialog_check_designs::{
 use crate::engine::dialog_credits::{credits_dialog, CreditsHandle, CreditsHost};
 use crate::engine::dialog_export::{export_dialog, ExportHandle, ExportHost};
 use crate::engine::dialog_find::{find_dialog, FindHandle, FindHost};
+use crate::engine::dialog_import_report::{
+    import_report_dialog, ImportReportHandle, ImportReportHost,
+};
 use crate::engine::dialog_menu_input::{menu_input_dialog, MenuInputHandle, MenuInputHost};
 use crate::engine::dialog_missing_fonts::{
     missing_fonts_dialog, MissingFontsHandle, MissingFontsHost,
@@ -90,11 +93,13 @@ pub enum Dialog {
     SampledColor,
     /// A menu command's value, drawn by [`crate::engine::dialog_menu_input`].
     MenuInput,
+    /// What an import or export left out, drawn by [`crate::engine::dialog_import_report`].
+    ImportReport,
 }
 
 impl Dialog {
     /// Every dialog, in the order the reference's `show` draws them.
-    pub const ALL: [Dialog; 8] = [
+    pub const ALL: [Dialog; 9] = [
         Dialog::Find,
         Dialog::Credits,
         Dialog::Export,
@@ -103,6 +108,7 @@ impl Dialog {
         Dialog::CheckDesigns,
         Dialog::SampledColor,
         Dialog::MenuInput,
+        Dialog::ImportReport,
     ];
 
     /// The dialog's stable id, for a registry key, a test or a control message.
@@ -116,6 +122,7 @@ impl Dialog {
             Dialog::CheckDesigns => "check-designs",
             Dialog::SampledColor => "sampled-color",
             Dialog::MenuInput => "menu-input",
+            Dialog::ImportReport => "import-report",
         }
     }
 
@@ -135,6 +142,7 @@ impl Dialog {
             Dialog::CheckDesigns => "Check designs",
             Dialog::SampledColor => "Create from color",
             Dialog::MenuInput => "Menu input",
+            Dialog::ImportReport => "Import report",
         }
     }
 }
@@ -365,6 +373,7 @@ pub trait DialogsHost:
     + CheckDesignsHost
     + SampledColorHost
     + MenuInputHost
+    + ImportReportHost
 {
     /// The engine session the dialogs read and act on.
     fn session(&self) -> &Rc<RefCell<Session>>;
@@ -384,6 +393,8 @@ pub trait DialogsHost:
     fn sampled_color(&self) -> &SampledColorHandle;
     /// Menu input's state.
     fn menu_input(&self) -> &MenuInputHandle;
+    /// Import report's state.
+    fn import_report(&self) -> &ImportReportHandle;
 }
 
 /// Draw the front-most open dialog, from the module that owns it.
@@ -412,6 +423,7 @@ pub fn show<T: DialogsHost>(
             sampled_color_dialog(host.sampled_color(), host.session(), window, cx)
         }
         Dialog::MenuInput => menu_input_dialog(host.menu_input(), host.session(), window, cx),
+        Dialog::ImportReport => import_report_dialog(host.import_report(), cx),
     };
     div()
         .id(SharedString::from(format!("dialog-open-{}", dialog.id())))
@@ -433,6 +445,7 @@ mod tests {
     use crate::engine::dialog_credits::CreditsState;
     use crate::engine::dialog_export::{ExportDialogModel, ExportDialogState, ExportRequest};
     use crate::engine::dialog_find::FindState;
+    use crate::engine::dialog_import_report::Report;
     use crate::engine::dialog_menu_input::{MenuInput, MenuInputState};
     use crate::engine::dialog_missing_fonts::MissingFontsState;
     use crate::engine::dialog_sampled_color::{SampledColor, SampledColorState};
@@ -560,6 +573,7 @@ mod tests {
         check_designs: CheckDesignsHandle,
         sampled_color: SampledColorHandle,
         menu_input: MenuInputHandle,
+        import_report: ImportReportHandle,
     }
 
     impl Surface {
@@ -589,6 +603,10 @@ mod tests {
                 menu_input: Rc::new(RefCell::new(MenuInputState::new(MenuInput::Link(
                     String::new(),
                 )))),
+                import_report: Rc::new(RefCell::new(Some(
+                    Report::from_export("a.fig", &serde_json::json!({"warnings": ["x"]}))
+                        .expect("a report"),
+                ))),
             }
         }
     }
@@ -615,6 +633,10 @@ mod tests {
     impl BatchRenameHost for Surface {
         fn close_batch_rename(&mut self, _cx: &mut Context<Self>) {}
         fn run_batch_rename(&mut self, _params: Value, _cx: &mut Context<Self>) {}
+    }
+
+    impl ImportReportHost for Surface {
+        fn close_import_report(&mut self, _cx: &mut Context<Self>) {}
     }
 
     impl MenuInputHost for Surface {
@@ -676,6 +698,9 @@ mod tests {
         fn menu_input(&self) -> &MenuInputHandle {
             &self.menu_input
         }
+        fn import_report(&self) -> &ImportReportHandle {
+            &self.import_report
+        }
     }
 
     impl Render for Surface {
@@ -700,6 +725,7 @@ mod tests {
             Dialog::CheckDesigns => "dialog-open-check-designs",
             Dialog::SampledColor => "dialog-open-sampled-color",
             Dialog::MenuInput => "dialog-open-menu-input",
+            Dialog::ImportReport => "dialog-open-import-report",
         }
     }
 
