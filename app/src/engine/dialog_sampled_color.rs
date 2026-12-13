@@ -374,7 +374,7 @@ fn collection_picker<T: SampledColorHost>(
             cx.notify();
         }
     };
-    let mut picker = div()
+    let picker = div()
         .id("sampled-collection")
         .debug_selector(|| "sampled-collection".to_owned())
         .flex()
