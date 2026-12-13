@@ -396,7 +396,7 @@ fn pane(shot: &Shot, label: &str, side: &'static str) -> AnyElement {
 }
 
 /// A drag's own preview: the split rail draws none, so it is empty.
-struct SplitGhost;
+pub(crate) struct SplitGhost;
 
 impl gpui::Render for SplitGhost {
     fn render(&mut self, _window: &mut gpui::Window, _cx: &mut Context<Self>) -> impl IntoElement {
@@ -405,8 +405,8 @@ impl gpui::Render for SplitGhost {
 }
 
 /// Where a pointer at `position` sets the split: its share of `bounds`' width, kept in
-/// `0..=1` (a rail with no width keeps the middle).
-fn split_at(bounds: Bounds<Pixels>, position: GPoint<Pixels>) -> f32 {
+/// `0..=1` (a rail with no width keeps the middle). Shared with the branch review's split.
+pub(crate) fn split_at(bounds: Bounds<Pixels>, position: GPoint<Pixels>) -> f32 {
     let width = f32::from(bounds.size.width);
     if width <= 0.0 {
         return 0.5;

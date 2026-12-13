@@ -22,6 +22,7 @@ use gpui::{
 };
 use serde_json::{json, Value};
 
+use super::dialog_version_compare::{split_at, SplitGhost};
 use super::i18n::{trf, trn};
 use super::panel_dev_compare::{Mode, Shot};
 use crate::theme;
@@ -348,6 +349,150 @@ fn status(review: &Review, picks: &BTreeMap<String, Side>) -> String {
     }
 }
 
+/// One version's image at `w` by `h`, with its side's selector.
+fn shot_image(shot: &Shot, side: &'static str, w: f32, h: f32) -> AnyElement {
+    let selector = format!("branch-review-image-{side}");
+    let content = match shot.image() {
+        Some(image) => img(Arc::clone(image)).w(px(w)).h(px(h)).into_any_element(),
+        None => div()
+            .w(px(w))
+            .h(px(h))
+            .bg(rgb(theme::WINDOW))
+            .border_1()
+            .border_color(rgb(theme::BORDER_SOFT))
+            .into_any_element(),
+    };
+    div()
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || selector.clone())
+        .child(content)
+        .into_any_element()
+}
+
+/// The switch between the two compare modes.
+fn mode_row<T: BranchHost>(state: &BranchHandle, cx: &mut Context<T>) -> AnyElement {
+    let mode = state.borrow().mode;
+    let mut row = div().flex().items_center().gap_2();
+    for m in [Mode::SideBySide, Mode::Overlay] {
+        let chosen = mode == m;
+        let next = Rc::clone(state);
+        let selector = format!("branch-mode-{}", m.label());
+        row = row.child(
+            div()
+                .id(SharedString::from(selector.clone()))
+                .debug_selector(move || selector.clone())
+                .px(px(8.0))
+                .py(px(3.0))
+                .rounded_md()
+                .text_xs()
+                .cursor_pointer()
+                .text_color(rgb(if chosen {
+                    theme::TEXT
+                } else {
+                    theme::TEXT_SECONDARY
+                }))
+                .bg(rgb(if chosen {
+                    theme::ACCENT_WASH
+                } else {
+                    theme::SURFACE_RAISED
+                }))
+                .child(m.label())
+                .on_click(cx.listener(move |_host, _, _, cx| {
+                    next.borrow_mut().mode = m;
+                    cx.notify();
+                })),
+        );
+    }
+    row.into_any_element()
+}
+
+/// The two versions over each other: the branch whole, the main left of the split, a line
+/// between, and a rail that sets it.
+fn overlay_panes<T: BranchHost>(
+    main: &Shot,
+    branch: &Shot,
+    split: f32,
+    state: &BranchHandle,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let (w, h) = branch.size();
+    let scale = (480.0 / w).min(360.0 / h).min(2.0);
+    let (w, h) = (w * scale, h * scale);
+    let split = split.clamp(0.0, 1.0);
+    let stack = div()
+        .id("branch-review-overlay")
+        .debug_selector(|| "branch-review-overlay".to_owned())
+        .relative()
+        .w(px(w))
+        .h(px(h))
+        .child(shot_image(branch, "branch", w, h))
+        .child(
+            div()
+                .absolute()
+                .left(px(0.0))
+                .top(px(0.0))
+                .w(px(w * split))
+                .h(px(h))
+                .overflow_hidden()
+                .child(shot_image(main, "main", w, h)),
+        )
+        .child(
+            div()
+                .absolute()
+                .left(px(w * split))
+                .top(px(0.0))
+                .w(px(1.0))
+                .h(px(h))
+                .bg(rgb(theme::ACCENT)),
+        );
+    let drag_state = Rc::clone(state);
+    let drag_entity = cx.entity();
+    let drag_ghost = cx.new(|_| SplitGhost);
+    let mut rail = div()
+        .id("branch-review-split")
+        .debug_selector(|| "branch-review-split".to_owned())
+        .flex()
+        .items_center()
+        .gap(px(1.0))
+        .w(px(w))
+        .h(px(10.0))
+        .on_drag((), move |_, _, _, _| drag_ghost.clone())
+        .on_drag_move::<()>(move |event, _window, app| {
+            drag_state.borrow_mut().split = split_at(event.bounds, event.event.position);
+            drag_entity.update(app, |_, cx| cx.notify());
+        });
+    for i in 0..=10 {
+        let at = i as f32 / 10.0;
+        let chosen = (at - split).abs() < 0.05;
+        let state = Rc::clone(state);
+        rail = rail.child(
+            div()
+                .id(SharedString::from(format!("branch-split-{i}")))
+                .debug_selector(move || format!("branch-split-{i}"))
+                .flex_1()
+                .h(px(6.0))
+                .rounded_full()
+                .bg(rgb(if chosen {
+                    theme::ACCENT
+                } else {
+                    theme::BORDER_SOFT
+                }))
+                .cursor_pointer()
+                .on_click(cx.listener(move |_: &mut T, _, _, cx| {
+                    state.borrow_mut().split = at;
+                    cx.notify();
+                })),
+        );
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(stack)
+        .child(rail)
+        .into_any_element()
+}
+
 /// The review window: conflicts with their choice, each side's changes, the
 /// status and Update from main / Merge / Close.
 ///
@@ -568,7 +713,11 @@ pub fn branch_review_dialog<T: BranchHost>(
                         .child(review.name.clone()),
                 ),
         )
+        .child(mode_row(state, cx))
         .child(match view.shots.as_ref() {
+            Some((_, Some(main), Some(branch))) if view.mode == Mode::Overlay => {
+                overlay_panes(main, branch, view.split, state, cx)
+            }
             Some((_, Some(main), Some(branch))) => div()
                 .flex()
                 .items_start()
@@ -1098,6 +1247,24 @@ mod tests {
         assert!(
             window.debug_bounds("branch-review-image-branch").is_some(),
             "the branch's rendering"
+        );
+        // The overlay mode draws them over each other, with the split rail.
+        click(window, "branch-mode-Overlay");
+        draw(&root, window);
+        assert!(
+            window.debug_bounds("branch-review-overlay").is_some(),
+            "the two versions over each other"
+        );
+        assert!(
+            window.debug_bounds("branch-review-split").is_some(),
+            "the split rail is under it"
+        );
+        click(window, "branch-split-3");
+        let split =
+            window.update(|_, app| root.read_with(app, |host, _| host.state.borrow().split));
+        assert!(
+            (split - 0.3).abs() < 1e-6,
+            "a segment sets the split: {split}"
         );
     }
 
