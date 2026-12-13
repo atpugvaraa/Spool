@@ -38,6 +38,7 @@ use crate::engine::home::{HomeHost, HomeModel, Section};
 use crate::engine::home_projects::{Favorite, Page, ProjectsHost, Toggle, View};
 use crate::engine::home_recents::{RecentsHost, Sort};
 use crate::engine::panel_shortcuts::ShortcutsState;
+use crate::engine::pending_open::{beside, PendingOpens};
 use crate::engine::present::{present_element, Host, Presenter};
 use crate::engine::tabs::{TabCommand, TabsHost, TabsModel, TabsState};
 use crate::engine::toolbar::{Mode, Toolbar, ToolbarContext, ToolbarHost};
@@ -430,6 +431,8 @@ pub struct AppShell {
     branch_review: BranchHandle,
     /// The engine session, shared with the canvas: the dialogs read and act on it.
     session: Rc<RefCell<figcraft_engine::Session>>,
+    /// Files dropped to open or import, waiting behind the card.
+    pending_opens: PendingOpens,
     /// Export's state.
     export: ExportHandle,
     /// Missing fonts' state.
@@ -484,6 +487,39 @@ pub struct AppShell {
 }
 
 impl AppShell {
+    /// Open the files the card has shown long enough, side by side on the canvas.
+    fn open_pending(&mut self, cx: &mut Context<Self>) {
+        if !self.pending_opens.ready() {
+            return;
+        }
+        let mut next_x = None;
+        for mut pending in self.pending_opens.take() {
+            let canvas = pending.on_canvas();
+            if canvas {
+                if let Some(x) = next_x {
+                    pending.params["x"] = serde_json::json!(x);
+                }
+            }
+            let result = self
+                .session
+                .borrow_mut()
+                .execute(pending.command, &pending.params)
+                .ok();
+            if canvas {
+                let right = result
+                    .as_ref()
+                    .and_then(|result| result.get("id")?.as_u64())
+                    .and_then(|id| {
+                        let session = self.session.borrow();
+                        let doc = session.doc().ok()?;
+                        doc.world_bounds(figcraft_doc::NodeId(id)).map(|b| b.x1)
+                    });
+                next_x = beside(right).or(next_x);
+            }
+        }
+        cx.notify();
+    }
+
     /// Open the project named on the command line.
     ///
     /// `requested` is the path from the process arguments. `None` — a launch with
@@ -614,6 +650,7 @@ impl AppShell {
             credits: Rc::new(RefCell::new(CreditsState::new())),
             branch_review: Rc::new(RefCell::new(ReviewView::new(0, String::new()))),
             session: Rc::clone(&session),
+            pending_opens: PendingOpens::default(),
             export: Rc::new(RefCell::new(export)),
             missing_fonts: Rc::new(RefCell::new(MissingFontsState::default())),
             batch_rename: Rc::new(RefCell::new(BatchRenameState::default())),
@@ -2441,6 +2478,7 @@ impl Render for AppShell {
                 self.dialogs.open(Dialog::ColorProfile);
             }
         }
+        self.open_pending(cx);
         // The right panel is fitted to the window: it gives way before the canvas
         // does. The left panel joins when its width is a fitted value too.
         let avail = f32::from(window.viewport_size().width);
@@ -2749,6 +2787,52 @@ impl Render for AppShell {
             })
             // The branch-tab banner, over the canvas while a branch tab shows.
             .children(self.branch_banner_over(cx))
+            // The card the files wait behind, before they open.
+            .child(if self.pending_opens.is_empty() {
+                div().into_any_element()
+            } else {
+                let doc_name = self
+                    .session
+                    .borrow()
+                    .doc()
+                    .map(|doc| doc.name.clone())
+                    .unwrap_or_default();
+                div()
+                    .absolute()
+                    .top(px(72.0))
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div()
+                            .id("pending-open-card")
+                            .debug_selector(|| "pending-open-card".to_owned())
+                            .w(px(480.0))
+                            .p(px(16.0))
+                            .rounded_lg()
+                            .bg(rgb(theme::SURFACE))
+                            .border_1()
+                            .border_color(rgb(theme::BORDER))
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(rgb(theme::TEXT))
+                                    .child(self.pending_opens.title(&doc_name)),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(theme::TEXT_SECONDARY))
+                                    .child("Opening the file…"),
+                            ),
+                    )
+                    .into_any_element()
+            })
             // The branch review, over everything while it is open.
             .child(if self.branch_review.borrow().review.is_some() {
                 div()
