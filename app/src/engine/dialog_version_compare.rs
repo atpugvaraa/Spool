@@ -286,26 +286,93 @@ fn side_name(versions: &[VersionRow], side: Option<&str>) -> String {
         )
 }
 
-/// One version's image, fitted into a pane, with its label.
-fn pane(shot: &Shot, label: &str, selector: &'static str) -> AnyElement {
-    let (w, h) = shot.size();
-    let scale = (240.0 / w).min(180.0 / h).min(2.0);
-    let content = match shot.image() {
-        Some(image) => img(Arc::clone(image))
-            .w(px(w * scale))
-            .h(px(h * scale))
-            .into_any_element(),
+/// Where a version is drawn: its top-left and the screen points per page unit.
+#[derive(Clone, Copy)]
+struct Place {
+    /// Top-left, in the image area's coordinates.
+    min: (f32, f32),
+    /// Screen points per page unit.
+    scale: f32,
+}
+
+impl Place {
+    /// A `size` (page units) fitted and centred in `r` (x, y, width, height), at most 200%.
+    fn fit(r: (f32, f32, f32, f32), size: (f32, f32)) -> Self {
+        let scale = (r.2 / size.0).min(r.3 / size.1).clamp(1e-3, 2.0);
+        let w = size.0 * scale;
+        let h = size.1 * scale;
+        Self {
+            min: (r.0 + (r.2 - w) / 2.0, r.1 + (r.3 - h) / 2.0),
+            scale,
+        }
+    }
+
+    /// Page point → screen, for `shot`.
+    fn at(self, shot: &Shot, x: f64, y: f64) -> (f32, f32) {
+        let (x0, y0, ..) = shot.area();
+        (
+            self.min.0 + (x - x0) as f32 * self.scale,
+            self.min.1 + (y - y0) as f32 * self.scale,
+        )
+    }
+}
+
+/// The shot's image, or an empty box of its size when it has none.
+fn image_element(shot: &Shot, w: f32, h: f32) -> AnyElement {
+    match shot.image() {
+        Some(image) => img(Arc::clone(image)).w(px(w)).h(px(h)).into_any_element(),
         None => div()
-            .w(px(w * scale))
-            .h(px(h * scale))
+            .w(px(w))
+            .h(px(h))
             .bg(rgb(theme::WINDOW))
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .into_any_element(),
-    };
+    }
+}
+
+/// The changed layers of `shot`, outlined where they are on the image.
+fn outlines(shot: &Shot, place: Place, side: &'static str) -> AnyElement {
+    let mut out = div()
+        .id(SharedString::from(format!(
+            "version-compare-outlines-{side}"
+        )))
+        .debug_selector(move || format!("version-compare-outlines-{side}"))
+        .absolute()
+        .left(px(0.0))
+        .top(px(0.0))
+        .size_full();
+    for (id, kind, b) in shot.boxes() {
+        let a = place.at(shot, b.0, b.1);
+        let z = place.at(shot, b.2, b.3);
+        out = out.child(
+            div()
+                .id(SharedString::from(format!(
+                    "version-outline-{side}-{}",
+                    id.0
+                )))
+                .debug_selector(move || format!("version-outline-{side}-{}", id.0))
+                .absolute()
+                .left(px(a.0.min(z.0)))
+                .top(px(a.1.min(z.1)))
+                .w(px((a.0 - z.0).abs()))
+                .h(px((a.1 - z.1).abs()))
+                .border_1()
+                .border_color(rgb(kind_color(*kind))),
+        );
+    }
+    out.into_any_element()
+}
+
+/// One version's image, fitted into a pane, with its label and its outlined layers.
+fn pane(shot: &Shot, label: &str, side: &'static str) -> AnyElement {
+    let (w, h) = shot.size();
+    let scale = (240.0 / w).min(180.0 / h).min(2.0);
+    let (w, h) = (w * scale, h * scale);
+    let place = Place::fit((0.0, 0.0, w, h), shot.size());
     div()
-        .id(selector)
-        .debug_selector(move || selector.to_owned())
+        .id(SharedString::from(format!("version-compare-image-{side}")))
+        .debug_selector(move || format!("version-compare-image-{side}"))
         .flex()
         .flex_col()
         .items_center()
@@ -316,7 +383,49 @@ fn pane(shot: &Shot, label: &str, selector: &'static str) -> AnyElement {
                 .text_color(rgb(theme::TEXT_SECONDARY))
                 .child(label.to_owned()),
         )
-        .child(content)
+        .child(
+            div()
+                .relative()
+                .w(px(w))
+                .h(px(h))
+                .child(image_element(shot, w, h))
+                .child(outlines(shot, place, side)),
+        )
+        .into_any_element()
+}
+
+/// The two versions over each other: `to` whole, `from` left of the split, a line between.
+fn overlay(from: &Shot, to: &Shot, split: f32) -> AnyElement {
+    let (w, h) = to.size();
+    let scale = (480.0 / w).min(360.0 / h).min(2.0);
+    let (w, h) = (w * scale, h * scale);
+    let split = split.clamp(0.0, 1.0);
+    div()
+        .id("version-compare-overlay")
+        .debug_selector(|| "version-compare-overlay".to_owned())
+        .relative()
+        .w(px(w))
+        .h(px(h))
+        .child(image_element(to, w, h))
+        .child(
+            div()
+                .absolute()
+                .left(px(0.0))
+                .top(px(0.0))
+                .w(px(w * split))
+                .h(px(h))
+                .overflow_hidden()
+                .child(image_element(from, w, h)),
+        )
+        .child(
+            div()
+                .absolute()
+                .left(px(w * split))
+                .top(px(0.0))
+                .w(px(1.0))
+                .h(px(h))
+                .bg(rgb(theme::ACCENT)),
+        )
         .into_any_element()
 }
 
@@ -557,23 +666,24 @@ pub fn version_compare_dialog<T: VersionCompareHost>(
                 .child("Compare versions"),
         )
         .child(match view.shots.as_ref() {
+            Some((_, Some(from), Some(to))) if view.mode == Mode::Overlay => {
+                overlay(from, to, view.split)
+            }
             Some((_, Some(from), Some(to))) => div()
                 .flex()
                 .items_start()
                 .gap_4()
-                .child(pane(from, &from_name, "version-compare-image-from"))
-                .child(pane(to, &to_name, "version-compare-image-to"))
+                .child(pane(from, &from_name, "from"))
+                .child(pane(to, &to_name, "to"))
                 .into_any_element(),
             Some((_, from, to)) if from.is_some() || to.is_some() => {
                 let mut row = div().flex().items_start().gap_4();
                 match from {
-                    Some(shot) => {
-                        row = row.child(pane(shot, &from_name, "version-compare-image-from"))
-                    }
+                    Some(shot) => row = row.child(pane(shot, &from_name, "from")),
                     None => row = row.child(missing(&from_name, "version-compare-image-from")),
                 }
                 match to {
-                    Some(shot) => row = row.child(pane(shot, &to_name, "version-compare-image-to")),
+                    Some(shot) => row = row.child(pane(shot, &to_name, "to")),
                     None => row = row.child(missing(&to_name, "version-compare-image-to")),
                 }
                 row.into_any_element()
@@ -763,8 +873,41 @@ mod tests {
             window.debug_bounds("version-compare-image-from").is_some(),
             "the older version shows the missing side"
         );
+        assert!(
+            window.debug_bounds("version-compare-outlines-to").is_some(),
+            "the added layer is outlined in the newer version"
+        );
         click(window, "version-compare-close");
         assert!(root.read_with(cx, |host, _| *host.closed.borrow()));
+    }
+
+    /// Two documents with the same layer, renamed in the newer one: it exists on both sides.
+    fn changed_documents() -> (Document, Document) {
+        let mut a = Document::new("a");
+        let mut b = Document::new("b");
+        let page_a = a.pages[0];
+        a.create(page_a, NodeKind::Rectangle, "Rect", 0.0, 0.0, 10.0, 10.0)
+            .expect("a layer");
+        let page_b = b.pages[0];
+        let rect = b
+            .create(page_b, NodeKind::Rectangle, "Rect", 0.0, 0.0, 10.0, 10.0)
+            .expect("a layer");
+        b.node_mut(rect).expect("the layer").name = "Renamed".to_owned();
+        (a, b)
+    }
+
+    #[gpui::test]
+    fn the_overlay_mode_draws_both_versions_over_each_other(cx: &mut gpui::TestAppContext) {
+        let (a, b) = changed_documents();
+        let mut view = CompareView::new(None, None);
+        view.compared(&a, &b);
+        view.mode = Mode::Overlay;
+        let (root, window) = cx.add_window_view(|_, _| Host::new(view));
+        draw(&root, window);
+        assert!(
+            window.debug_bounds("version-compare-overlay").is_some(),
+            "both versions are drawn in one place"
+        );
     }
 
     #[gpui::test]
