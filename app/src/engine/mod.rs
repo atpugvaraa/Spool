@@ -139,5 +139,6 @@ pub mod typography_spacing;
 pub mod widget_board_picker;
 pub mod widget_field_math;
 pub mod widget_font_preview;
+pub mod widget_property_rows;
 pub mod widget_field_wheel;
 pub mod widget_video_fill;
