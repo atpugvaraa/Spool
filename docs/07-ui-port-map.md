@@ -180,7 +180,7 @@ Reference: `present.rs` + `present/*`.
 |---|---|---|
 | colour picker | `widgets/colorpicker.rs` | ✅ `panel_colorpicker.rs` |
 | style picker | `widgets/style_picker.rs` | ✅ `panel_styles.rs` (audit) |
-| board picker | `widgets/board_picker.rs` | 🟡 `35b7ad6` (6 tests); not mounted |
+| board picker | `widgets/board_picker.rs` | `widget_board_picker.rs` | ✅ `35b7ad6` (6 tests), mounted in the toolbar `f41b30b` (a column under the pill; a card runs `board.template`/`board.table` through the shell's toolbar host) |
 | field math / field wheel | `widgets/field_math.rs`, `widgets/field_wheel.rs` | 🔧 field wheel ✅ `e1bb7f3`/`a6eefcc`; field math audit remains (Spool's `inspect` fields exist) |
 | font preview | `widgets/font_preview.rs` | ⬜ |
 | plugin tile | `widgets/plugin_tile.rs` | ⛔ plugin sandbox deferred |
