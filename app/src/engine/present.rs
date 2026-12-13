@@ -894,8 +894,28 @@ pub fn present_element(
     presenter: Rc<RefCell<Presenter>>,
     focus: FocusHandle,
 ) -> impl gpui::IntoElement {
-    let (player, bars, view, pan, overlays, closing, media, now) = {
+    let (player, bars, view, pan, overlays, closing, media, smart, now) = {
         let presenter = presenter.borrow();
+        // While a smart animate plays, the screen drawn is the interpolation of
+        // the two documents, not the one it lands on.
+        let smart = presenter
+            .anim
+            .as_ref()
+            .filter(|anim| {
+                matches!(anim.transition, Transition::SmartAnimate)
+                    && anim.progress(presenter.clock) < 1.0
+            })
+            .and_then(|anim| {
+                let player = presenter.player.borrow();
+                let doc = player.doc()?;
+                Some(super::present_transition::smart_interpolate(
+                    &anim.from_doc,
+                    anim.from_frame,
+                    doc,
+                    player.current,
+                    f64::from(anim.eased(presenter.clock)),
+                ))
+            });
         (
             Rc::clone(&presenter.player),
             presenter.bars(),
@@ -904,6 +924,7 @@ pub fn present_element(
             presenter.overlays.clone(),
             presenter.closing.clone(),
             presenter.media.clone(),
+            smart,
             presenter.clock,
         )
     };
@@ -926,6 +947,7 @@ pub fn present_element(
         .pan(pan)
         .overlays(overlays, closing, now)
         .media(media)
+        .smart(smart)
         .on_chrome(on_chrome)
         .on_key(on_key)
         .element()
@@ -1172,6 +1194,41 @@ mod tests {
         ] {
             assert!(window.debug_bounds(id).is_some(), "{id} is drawn");
         }
+    }
+
+    #[gpui::test]
+    fn a_smart_animate_draws_its_interpolated_screen(cx: &mut TestAppContext) {
+        let (_session, doc, a, b) = two_frames();
+        let host = Rc::new(TestHost::default());
+        let mut presenter = Presenter::start(&doc, a, 0.0, host);
+        presenter.chrome(ChromeAction::Nav(NavAction::Next), 0.0);
+        assert_eq!(presenter.current(), b);
+        presenter.anim = Some(Anim {
+            from_doc: (*doc).clone(),
+            from_frame: a,
+            transition: Transition::SmartAnimate,
+            start: 0.0,
+            dur: 2.0,
+            easing: Easing::Linear,
+            follow: None,
+            shown: true,
+        });
+        presenter.tick(1.0);
+        let presenter = presenter.shared();
+        let (view, window) = cx.add_window_view(move |_, cx| WindowView {
+            presenter,
+            focus: cx.focus_handle(),
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(1200.0), px(900.0)),
+            |_, _| view.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        assert!(
+            window.debug_bounds("present-player").is_some(),
+            "the interpolated screen is painted"
+        );
     }
 
     #[test]

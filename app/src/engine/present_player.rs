@@ -681,6 +681,9 @@ pub struct PresentPlayerLayer {
     now: f64,
     /// The video playheads the presenter's actions set, applied to the drawn copy.
     media: BTreeMap<NodeId, Media>,
+    /// The smart animate's interpolated screen, while one plays: it is drawn instead of the
+    /// screen the player is on.
+    smart: Option<Document>,
     /// What a bar control asked for.
     on_chrome: Rc<dyn Fn(ChromeAction)>,
     /// What a key press was, in the prototype's key names (`ArrowRight`, `Space`, `K`).
@@ -700,6 +703,7 @@ impl PresentPlayerLayer {
             closing: Vec::new(),
             now: 0.0,
             media: BTreeMap::new(),
+            smart: None,
             on_chrome: Rc::new(|_| ()),
             on_key: Rc::new(|_| ()),
         }
@@ -736,6 +740,12 @@ impl PresentPlayerLayer {
         self
     }
 
+    /// Sets the smart animate's interpolated screen, while one plays.
+    pub fn smart(mut self, smart: Option<Document>) -> Self {
+        self.smart = smart;
+        self
+    }
+
     /// Sets what a bar control asks for.
     pub fn on_chrome(mut self, sink: impl Fn(ChromeAction) + 'static) -> Self {
         self.on_chrome = Rc::new(sink);
@@ -763,6 +773,7 @@ impl PresentPlayerLayer {
             closing,
             now,
             media,
+            smart,
             on_chrome,
             on_key,
         } = self;
@@ -797,6 +808,7 @@ impl PresentPlayerLayer {
                             &overlays,
                             &closing,
                             &media,
+                            smart.as_ref(),
                             now,
                             bounds,
                             window,
@@ -839,6 +851,7 @@ fn paint(
     overlays: &[OverlayState],
     closing: &[(f64, OverlayState)],
     media: &BTreeMap<NodeId, Media>,
+    smart: Option<&Document>,
     now: f64,
     bounds: Bounds<Pixels>,
     window: &mut Window,
@@ -848,10 +861,15 @@ fn paint(
     };
     let Some(doc) = player.doc() else { return };
     // The playheads the actions set are drawn, not written back: the player's
-    // document stays the design's.
+    // document stays the design's. A smart animate draws its interpolated
+    // screen instead of the one the player is on.
     let mut display = doc.clone();
     apply_media(media, &mut display);
-    let doc = &display;
+    let mut interpolated = smart.cloned();
+    if let Some(interpolated) = &mut interpolated {
+        apply_media(media, interpolated);
+    }
+    let doc = interpolated.as_ref().unwrap_or(&display);
     let live = figcraft_render::Live {
         time: now,
         pointer: None,
