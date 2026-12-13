@@ -261,6 +261,106 @@ fn text_field<T: IconsHost>(
         }))
 }
 
+/// The library picker: one button per library, the chosen one lit.
+fn library_picker<T: IconsHost>(
+    state: &IconsHandle,
+    libraries: &[&'static Library],
+    cx: &mut Context<T>,
+) -> Stateful<gpui::Div> {
+    let chosen = state.borrow().choice.library;
+    let mut row = div()
+        .id("icon-libraries")
+        .debug_selector(|| "icon-libraries".to_owned())
+        .flex()
+        .items_center()
+        .flex_wrap()
+        .gap_1()
+        .px(px(PAD));
+    for lib in libraries {
+        let (id, name) = (lib.id, lib.name);
+        let click_state = Rc::clone(state);
+        row = row.child(
+            div()
+                .id(SharedString::from(format!("icon-library-{id}")))
+                .debug_selector(move || format!("icon-library-{id}"))
+                .h(px(20.0))
+                .px(px(6.0))
+                .rounded_md()
+                .flex()
+                .items_center()
+                .text_xs()
+                .text_color(rgb(if chosen == id {
+                    theme::TEXT
+                } else {
+                    theme::TEXT_MUTED
+                }))
+                .bg(rgb(if chosen == id {
+                    theme::ACCENT_WASH
+                } else {
+                    theme::SURFACE_RAISED
+                }))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .child(name)
+                .on_click(cx.listener(move |_: &mut T, _, _, cx| {
+                    click_state.borrow_mut().choice.library = id;
+                    cx.notify();
+                })),
+        );
+    }
+    row
+}
+
+/// The variant picker: one button per variant of `lib`.
+fn variant_picker<T: IconsHost>(
+    state: &IconsHandle,
+    lib: &'static Library,
+    cx: &mut Context<T>,
+) -> Stateful<gpui::Div> {
+    let chosen = state.borrow().choice.variant.clone();
+    let mut row = div()
+        .id("icon-variants")
+        .debug_selector(|| "icon-variants".to_owned())
+        .flex()
+        .items_center()
+        .flex_wrap()
+        .gap_1()
+        .px(px(PAD));
+    for variant in lib.variants {
+        let variant = *variant;
+        let click_state = Rc::clone(state);
+        row = row.child(
+            div()
+                .id(SharedString::from(format!("icon-variant-{variant}")))
+                .debug_selector(move || format!("icon-variant-{variant}"))
+                .h(px(20.0))
+                .px(px(6.0))
+                .rounded_md()
+                .flex()
+                .items_center()
+                .text_xs()
+                .text_color(rgb(if chosen == variant {
+                    theme::TEXT
+                } else {
+                    theme::TEXT_MUTED
+                }))
+                .bg(rgb(if chosen == variant {
+                    theme::ACCENT_WASH
+                } else {
+                    theme::SURFACE_RAISED
+                }))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .child(variant_label(variant))
+                .on_click(cx.listener(move |_: &mut T, _, _, cx| {
+                    click_state.borrow_mut().choice.variant = variant.to_owned();
+                    cx.notify();
+                })),
+        );
+    }
+    row
+}
+
 /// The Icons panel: the tiles of the chosen library and variant, and the
 /// download note when none is installed.
 ///
@@ -372,6 +472,8 @@ pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
         .flex_col()
         .gap_1()
         .child(search)
+        .child(library_picker(state, &installed, cx))
+        .child(variant_picker(state, lib, cx))
         .child(grid)
         .into_any_element()
 }
