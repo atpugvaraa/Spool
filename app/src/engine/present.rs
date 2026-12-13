@@ -151,6 +151,28 @@ pub enum Escape {
 // The presenter
 // ---------------------------------------------------------------------------
 
+/// One overlay open over the presented frame.
+///
+/// The subset the media clock needs: which layer, when it opened and how long its
+/// transition takes. The rest of the overlay system (position, anchor, background,
+/// transition, easing) comes with the overlay unit.
+#[derive(Clone, Debug)]
+pub struct OverlayState {
+    /// The overlay's layer.
+    pub id: NodeId,
+    /// The UI clock when it opened.
+    pub opened: f64,
+    /// How long its opening transition takes.
+    pub dur: f64,
+}
+
+impl OverlayState {
+    /// An overlay of `id` opened at `opened`, its transition lasting `dur`.
+    pub fn new(id: NodeId, opened: f64, dur: f64) -> Self {
+        Self { id, opened, dur }
+    }
+}
+
 /// The presentation running in a window: its player, its options and what is
 /// open around it.
 ///
@@ -181,6 +203,14 @@ pub struct Presenter {
     media: BTreeMap<NodeId, Media>,
     /// How many times each video trigger had come round when last looked.
     media_seen: BTreeMap<(NodeId, usize), u64>,
+    /// The overlays open over the frame, in opening order.
+    pub(crate) overlays: Vec<OverlayState>,
+    /// Overlays animating out: when they started and their state.
+    pub(crate) closing: Vec<(f64, OverlayState)>,
+    /// When the presented frame arrived on screen.
+    pub(crate) arrived: f64,
+    /// A revision, bumped when an action changes what shows.
+    pub(crate) rev: u64,
 }
 
 impl Presenter {
@@ -200,6 +230,10 @@ impl Presenter {
             clock: now,
             media: BTreeMap::new(),
             media_seen: BTreeMap::new(),
+            overlays: Vec::new(),
+            closing: Vec::new(),
+            arrived: now,
+            rev: 0,
         };
         presenter.player.borrow_mut().view.hotspot_hints = presenter.options.hotspot_hints;
         presenter.refresh();

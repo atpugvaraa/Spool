@@ -13,6 +13,8 @@ use figcraft_doc::color::{ImagePaint, PaintKind, Playhead};
 use figcraft_doc::proto::MAX_VIDEO_SECS;
 use figcraft_doc::{Document, NodeId};
 
+use super::present::{OverlayState, Presenter};
+
 /// A video layer's playback after an action changed it. `playhead` is `None` until an action
 /// moves, plays or pauses the video, and `muted` until one mutes or unmutes it: until then each
 /// video fill keeps its own options for that.
@@ -66,6 +68,31 @@ pub fn media_of(media: &BTreeMap<NodeId, Media>, img: &ImagePaint, id: NodeId) -
     (playhead, m.and_then(|m| m.muted).unwrap_or(img.video.muted))
 }
 
+impl Presenter {
+    /// Seconds since layer `id` showed: since its overlay opened (the topmost overlay holding
+    /// it; one animating out keeps its clock), else since the screen did. Videos and animated
+    /// GIFs play on this clock. A display frame a little before the time asked for counts a
+    /// frame due within a few milliseconds as due.
+    pub fn media_clock(&self, doc: &Document, id: NodeId, now: f64) -> f64 {
+        let holds = |overlay: &&OverlayState| doc.is_ancestor(overlay.id, id);
+        let since = self
+            .overlays
+            .iter()
+            .rev()
+            .find(holds)
+            .or_else(|| self.closing.iter().rev().map(|(_, o)| o).find(holds))
+            .map_or(self.arrived, |overlay| overlay.opened);
+        (now - since).max(0.0) + 0.005
+    }
+
+    /// The roots shown: the screen and its open overlays.
+    pub fn media_roots(&self) -> Vec<NodeId> {
+        std::iter::once(self.current())
+            .chain(self.overlays.iter().map(|overlay| overlay.id))
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,5 +120,46 @@ mod tests {
         assert_eq!(Media::default().playhead, None);
         assert_eq!(Media::default().muted, None);
         assert!(media.is_empty());
+    }
+
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    struct NoHost;
+
+    impl crate::engine::present::Host for NoHost {
+        fn exit(&self) {}
+        fn open_link(&self, _url: &str) {}
+    }
+
+    #[test]
+    fn an_overlay_restarts_the_clock_of_its_layers() {
+        use figcraft_doc::NodeKind;
+
+        let mut doc = Document::new("media");
+        let page = doc.pages[0];
+        let root = doc
+            .create(page, NodeKind::Frame, "Overlay", 0.0, 0.0, 100.0, 100.0)
+            .expect("a frame");
+        let child = doc
+            .create(root, NodeKind::Rectangle, "Inside", 0.0, 0.0, 10.0, 10.0)
+            .expect("a layer");
+        let doc = Arc::new(doc);
+        let mut presenter = Presenter::start(&doc, root, 10.0, Rc::new(NoHost));
+        presenter.arrived = 10.0;
+        assert!((presenter.media_clock(&doc, child, 13.0) - 3.005).abs() < 1e-9);
+        presenter.overlays.push(OverlayState::new(root, 12.0, 0.2));
+        assert!(
+            (presenter.media_clock(&doc, child, 13.0) - 1.005).abs() < 1e-9,
+            "the overlay's clock wins over the screen's"
+        );
+        presenter.overlays.clear();
+        presenter
+            .closing
+            .push((12.5, OverlayState::new(root, 12.0, 0.2)));
+        assert!(
+            (presenter.media_clock(&doc, child, 13.0) - 1.005).abs() < 1e-9,
+            "a closing overlay keeps its clock"
+        );
     }
 }
