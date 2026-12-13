@@ -2567,6 +2567,26 @@ impl Render for AppShell {
                         });
                         return;
                     }
+                    // MENUS CANNOT PASS A VALUE THEMSELVES: the shell gathers it
+                    // in the menu input window, which then runs the command.
+                    let menu_value = match id.as_str() {
+                        "text.link" => Some(MenuInput::Link(String::new())),
+                        "vector.offset" => Some(MenuInput::Offset(0.0)),
+                        "vector.simplify" => Some(MenuInput::Simplify(
+                            crate::engine::dialog_menu_input::SIMPLIFY_DEFAULT,
+                        )),
+                        "object.moveToPage" => Some(MenuInput::MoveToPage),
+                        "motion.fromStates" => Some(MenuInput::MotionFromStates),
+                        _ => None,
+                    };
+                    if let Some(input) = menu_value {
+                        shell.update(cx, |shell, cx| {
+                            *shell.menu_input.borrow_mut() = MenuInputState::new(input);
+                            shell.dialogs.open(Dialog::MenuInput);
+                            cx.notify();
+                        });
+                        return;
+                    }
                     engine_canvas.update(cx, |canvas, cx| {
                         canvas.run_engine_command(&id, params, cx);
                     });
