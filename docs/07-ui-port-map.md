@@ -63,7 +63,7 @@ Reference: `canvas.rs` + `canvas/*`.
 | overlays | `canvas/overlays.rs` | `canvas.rs::Overlays`, `canvas/overlays.rs` | 🔧 audited by function list: layout grids are in `grid_clip` (mounted `6bc5e4b`), view outlines are inline (`canvas.rs:2860`), and caret, pieces, crosshair, edge handles and constraints are in `overlays.rs`; the pen, arc and connector attach-point overlays wait on those tools (no `ToolId::Connector` in the canvas yet) |
 | place queue | `canvas/place_queue.rs` | `canvas/place_queue.rs` | 🟡 model `bd5839a`; drawing not ported |
 | proto canvas + ghost | `canvas/proto_canvas.rs` | `panel_proto_editor.rs` | ✅ `ba327a3` |
-| reflow | `canvas/reflow.rs` | `canvas/reflow.rs` | 🟡 `fb5d887`/`4eb87ab`/`0cc1961` (13 tests); not mounted |
+| reflow | `canvas/reflow.rs` | `canvas/reflow.rs` | ✅ `fb5d887`/`4eb87ab`/`0cc1961` (13 tests), mounted in `canvas.rs` `d07cdb1` (each paint glides the drawn copy, the engine's document stays what is hit-tested and edited, and frames are asked for until it settles) |
 | render / render worker | `canvas/render*.rs` | `canvas_render.rs` | ✅ `6861cd2` |
 | rulers | `canvas/rulers.rs` | `canvas.rs::paint_rulers` | ✅ |
 | selection spacing | `canvas/selection_spacing.rs` | `canvas/selection_spacing.rs` | ✅ model `3910a6c`, layer `0b31e15`/`47bf0ea` (9 tests), mounted `d2c2d59`; gap drag not ported |
