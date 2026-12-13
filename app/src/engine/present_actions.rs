@@ -225,6 +225,9 @@ impl PresentPlayer {
 /// The largest texture the presenter renders, in pixels: 4096 × 4096.
 const MAX_TEXTURE_PIXELS: f64 = 16_777_216.0;
 
+/// The largest texture side the renderer makes, in pixels: it clamps a pixmap to 16 384 a side.
+pub const MAX_TEXTURE_SIDE: f64 = 16_384.0;
+
 /// The pixel scale to render `bounds` at `px`, capped so the texture fits `side` pixels a side
 /// and [`MAX_TEXTURE_PIXELS`] in all.
 pub fn texture_scale_for(bounds: Rect, px: f64, side: f64) -> f64 {

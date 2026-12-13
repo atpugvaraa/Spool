@@ -42,6 +42,7 @@ use gpui::{FocusHandle, RenderImage};
 use super::present_chrome::{
     BarAction, BarState, ChromeAction, DeviceChoice, NavAction, NavMenu, Position,
 };
+use super::present_detail::{Answer, Ask, Asked, DetailWorker};
 use super::present_layout::{OverlayPlacement, PresentScale, PresentView};
 use super::present_media::Media;
 use super::present_player::{PresentPlayer, PresentPlayerLayer};
@@ -312,6 +313,17 @@ impl From<&OverlayState> for OverlayPlacement {
     }
 }
 
+/// A rendered detail: the page area it covers, its texture and the key it was made for.
+#[derive(Clone)]
+pub struct DetailTex {
+    /// The page area it covers.
+    pub bounds: Rect,
+    /// The rendered image.
+    pub image: Arc<RenderImage>,
+    /// The presenter revision, pixel scale and animation clock it was made for.
+    pub key: (u64, u64, u64),
+}
+
 /// The presentation running in a window: its player, its options and what is
 /// open around it.
 ///
@@ -352,6 +364,12 @@ pub struct Presenter {
     pub(crate) render_ms: f64,
     /// The last detail view asked for: its visible page area and pixel scale.
     pub(crate) last_view: Option<(Rect, f64)>,
+    /// The worker rendering the sharp detail of the view.
+    pub(crate) detail_worker: Option<DetailWorker>,
+    /// The detail asked for last.
+    pub(crate) detail_asked: Option<Asked>,
+    /// The detail texture in hand: the layer it is of and the picture.
+    pub(crate) detail: Option<(NodeId, DetailTex)>,
     /// When the hotspot flash ends, on the UI clock.
     pub(crate) flash_until: f64,
     /// The scroll a drag is moving: what, and the offset it started from.
@@ -392,6 +410,9 @@ impl Presenter {
             anim_detail: 1.0,
             render_ms: 0.0,
             last_view: None,
+            detail_worker: None,
+            detail_asked: None,
+            detail: None,
             flash_until: 0.0,
             drag_scroll: None,
             fling: None,
@@ -590,6 +611,110 @@ impl Presenter {
     pub fn detail_moving(&mut self, visible: Rect, px: f64) -> bool {
         let changed = self.detail_view_changed(visible, px);
         changed || self.fling.is_some() || self.drag_scroll.is_some() || self.wheel.is_some()
+    }
+
+    /// The part of the frame in view at the full pixel scale `px`, when the whole frame's
+    /// texture is capped below it: asked of a worker once the view is still, and the last
+    /// detail while it covers the view. `whole` is the frame's page bounds, `visible` what is
+    /// in view and `side` the GPU's texture limit.
+    pub fn detail_texture(
+        &mut self,
+        doc: &Document,
+        id: NodeId,
+        px: f64,
+        whole: Rect,
+        visible: Rect,
+        moving: bool,
+        now: f64,
+        side: f64,
+    ) -> Option<DetailTex> {
+        // Converted back from the screen, the view can stand a rounding error outside the
+        // frame, which a detail (always inside it) never covers: a still view would then
+        // render a new detail every frame.
+        let visible = visible.intersect(whole);
+        let key = (self.rev, px.to_bits(), 0);
+        let covers = |b: &Rect| {
+            b.x0 <= visible.x0 && b.y0 <= visible.y0 && b.x1 >= visible.x1 && b.y1 >= visible.y1
+        };
+        self.take_detail();
+        let asked = self
+            .detail_asked
+            .is_some_and(|a| a.id == id && a.key == key && covers(&a.bounds));
+        // A detail of this view still rendering is waited for, not replaced.
+        let rendering = self.detail_asked.is_some_and(|a| {
+            a.id == id
+                && a.key.0 == key.0
+                && a.key.1 == key.1
+                && covers(&a.bounds)
+                && self
+                    .detail_worker
+                    .as_ref()
+                    .is_some_and(|worker| worker.waiting(a.seq))
+        });
+        let rect = super::present_actions::detail_plan(whole, visible, px, side)?;
+        if !moving && !asked && !rendering {
+            let ask = Ask {
+                doc: doc.clone(),
+                id,
+                rect,
+                scale: super::present_actions::texture_scale_for(rect, px, side),
+                live: figcraft_render::Live {
+                    time: now,
+                    pointer: None,
+                },
+            };
+            let seq = self
+                .detail_worker
+                .get_or_insert_with(|| DetailWorker::new(|| {}))
+                .submit(ask);
+            self.detail_asked = Some(Asked {
+                seq,
+                id,
+                key,
+                bounds: rect,
+                fonts: 0,
+            });
+            self.take_detail();
+        }
+        self.detail
+            .as_ref()
+            .filter(|(did, detail)| *did == id && detail.key.1 == key.1 && covers(&detail.bounds))
+            .map(|(_, detail)| detail.clone())
+    }
+
+    /// The worker's answer to the last detail asked, as the detail.
+    fn take_detail(&mut self) {
+        if let Some(answer) = self.detail_worker.as_mut().and_then(DetailWorker::poll) {
+            self.use_detail(answer);
+        }
+    }
+
+    /// The answer `answer` as the detail, when it is the one asked for.
+    fn use_detail(&mut self, answer: Answer) {
+        let Some(Asked {
+            seq,
+            id,
+            key,
+            bounds,
+            ..
+        }) = self.detail_asked
+        else {
+            return;
+        };
+        if answer.seq != seq {
+            return;
+        }
+        self.detail = answer
+            .image
+            .map(|image| (id, DetailTex { bounds, image, key }));
+    }
+
+    /// Wait for the detail asked last and take it (tests: the worker renders on its own thread).
+    #[cfg(test)]
+    pub fn settle_detail(&mut self) {
+        if let Some(answer) = self.detail_worker.as_mut().and_then(DetailWorker::wait) {
+            self.use_detail(answer);
+        }
     }
 
     /// Note how long a smart-animate frame took: lower the next frame's resolution to
@@ -948,6 +1073,7 @@ pub fn present_element(
         .overlays(overlays, closing, now)
         .media(media)
         .smart(smart)
+        .presenter(Some(Rc::clone(&presenter)))
         .on_chrome(on_chrome)
         .on_key(on_key)
         .element()
@@ -1533,6 +1659,62 @@ mod tests {
             "the queued action is run and drained"
         );
         assert!(presenter.media.is_empty(), "the layer has no video");
+    }
+
+    #[test]
+    fn the_detail_is_asked_for_once_still_and_kept_while_it_covers() {
+        let mut doc = Document::new("detail");
+        let page = doc.pages[0];
+        let frame = doc
+            .create(page, NodeKind::Frame, "Tall", 0.0, 0.0, 1440.0, 9701.0)
+            .expect("a frame");
+        let doc = Arc::new(doc);
+        let mut presenter = Presenter::start(&doc, frame, 0.0, Rc::new(TestHost::default()));
+        let whole = doc.world_bounds(frame).expect("the frame");
+        let visible = Rect::new(0.0, 0.0, 1440.0, 860.0);
+        let side = 16_382.0;
+        assert!(
+            presenter
+                .detail_texture(&doc, frame, 2.0, whole, visible, true, 0.0, side)
+                .is_none(),
+            "a moving view asks for nothing"
+        );
+        assert!(presenter.detail_asked.is_none());
+        assert!(
+            presenter
+                .detail_texture(&doc, frame, 2.0, whole, visible, false, 0.0, side)
+                .is_none(),
+            "the first still view asks, and has nothing yet"
+        );
+        let asked = presenter.detail_asked.expect("it asked for a detail");
+        presenter.settle_detail();
+        let detail = presenter
+            .detail_texture(&doc, frame, 2.0, whole, visible, false, 0.0, side)
+            .expect("the rendered detail is in");
+        assert!(
+            detail.bounds.x0 <= visible.x0
+                && detail.bounds.y0 <= visible.y0
+                && detail.bounds.x1 >= visible.x1
+                && detail.bounds.y1 >= visible.y1,
+            "it covers the view: {:?}",
+            detail.bounds
+        );
+        assert!(
+            presenter
+                .detail_texture(&doc, frame, 2.0, whole, visible, false, 0.0, side)
+                .is_some(),
+            "it is kept while it covers the view"
+        );
+        assert_eq!(
+            presenter.detail_asked.map(|a| a.seq),
+            Some(asked.seq),
+            "and is not asked for again"
+        );
+        // A frame the whole texture already holds at this scale needs no detail.
+        let small = Rect::new(0.0, 0.0, 100.0, 100.0);
+        assert!(presenter
+            .detail_texture(&doc, frame, 2.0, small, small, false, 0.0, side)
+            .is_none());
     }
 
     #[test]

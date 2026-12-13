@@ -626,16 +626,17 @@ use std::rc::Rc;
 
 use figcraft_doc::proto::PrototypeSettings;
 use figcraft_doc::NodeKind;
-use figcraft_geom::Vec2;
+use figcraft_geom::{Point, Vec2};
 use gpui::{
     canvas, div, point, px, rgba, size, Bounds, Corners, Edges, FocusHandle, Hsla,
     InteractiveElement, IntoElement, MouseButton, PaintQuad, ParentElement, Pixels,
-    Point as GPoint, Styled, Window,
+    Point as GPoint, RenderImage, Styled, Window,
 };
 
-use super::present::OverlayState;
+use super::present::{OverlayState, Presenter};
+use super::present_actions::MAX_TEXTURE_SIDE;
 use super::present_chrome::{BarState, ChromeAction, PresentBars};
-use super::present_draw::overlay_draw;
+use super::present_draw::{base_parts, overlay_draw, sized_for, to_pixel};
 use super::present_layout::{
     Chrome, OverlayPlace, OverlayPlacement, PresentInput, PresentLayout, PresentView,
 };
@@ -684,6 +685,8 @@ pub struct PresentPlayerLayer {
     /// The smart animate's interpolated screen, while one plays: it is drawn instead of the
     /// screen the player is on.
     smart: Option<Document>,
+    /// The presenter, for the sharp detail of the view (it renders off the UI thread).
+    presenter: Option<Rc<RefCell<Presenter>>>,
     /// What a bar control asked for.
     on_chrome: Rc<dyn Fn(ChromeAction)>,
     /// What a key press was, in the prototype's key names (`ArrowRight`, `Space`, `K`).
@@ -704,6 +707,7 @@ impl PresentPlayerLayer {
             now: 0.0,
             media: BTreeMap::new(),
             smart: None,
+            presenter: None,
             on_chrome: Rc::new(|_| ()),
             on_key: Rc::new(|_| ()),
         }
@@ -746,6 +750,12 @@ impl PresentPlayerLayer {
         self
     }
 
+    /// Sets the presenter the sharp detail is asked of.
+    pub fn presenter(mut self, presenter: Option<Rc<RefCell<Presenter>>>) -> Self {
+        self.presenter = presenter;
+        self
+    }
+
     /// Sets what a bar control asks for.
     pub fn on_chrome(mut self, sink: impl Fn(ChromeAction) + 'static) -> Self {
         self.on_chrome = Rc::new(sink);
@@ -774,6 +784,7 @@ impl PresentPlayerLayer {
             now,
             media,
             smart,
+            presenter,
             on_chrome,
             on_key,
         } = self;
@@ -809,6 +820,7 @@ impl PresentPlayerLayer {
                             &closing,
                             &media,
                             smart.as_ref(),
+                            presenter.as_ref(),
                             now,
                             bounds,
                             window,
@@ -852,6 +864,7 @@ fn paint(
     closing: &[(f64, OverlayState)],
     media: &BTreeMap<NodeId, Media>,
     smart: Option<&Document>,
+    presenter: Option<&Rc<RefCell<Presenter>>>,
     now: f64,
     bounds: Bounds<Pixels>,
     window: &mut Window,
@@ -898,12 +911,78 @@ fn paint(
     layout.paint_body(origin, window);
     if let Some(pixmap) = figcraft_render::render_node_at(doc, frame, layout.scale, live) {
         if let Some(image) = crate::canvas_render::to_render_image(&pixmap) {
+            let ppp = f64::from(window.scale_factor());
             // The picture starts at the export bounds' top-left, which effects can push past
             // the frame's own box; placing those bounds keeps the pixels on the frame.
             let picture = figcraft_render::export_bounds(doc, frame).unwrap_or(frame_bounds);
-            let image_bounds = quad(layout.place.rect(picture), origin);
-            let clip = quad(layout.clip, origin);
-            let _ = window.paint_image(clip, image_bounds, Corners::all(px(0.0)), image, 0, false);
+            let base = layout.place.rect(picture);
+            // One shift for both, so the detail (on the base texture's pixel grid) stays in
+            // line.
+            let shift = to_pixel(Point::new(base.x0, base.y0), ppp);
+            let whole = sized_for(moved(base, shift), image_size(&image), ppp);
+            // The sharp detail replaces the part of the view the capped texture can't hold:
+            // the base is drawn only around it, since both start from a transparent pixmap
+            // and a translucent layer drawn over one would count twice.
+            let detail = presenter.and_then(|presenter| {
+                let mut presenter = presenter.try_borrow_mut().ok()?;
+                let shown = layout.clip.intersect(base);
+                if !(shown.width() > 0.0 && shown.height() > 0.0) {
+                    return None;
+                }
+                let min = layout.place.page(Point::new(shown.x0, shown.y0));
+                let max = layout.place.page(Point::new(shown.x1, shown.y1));
+                let visible = Rect::new(min.x, min.y, max.x, max.y);
+                let px = layout.scale * ppp;
+                let moving = presenter.detail_moving(visible, px);
+                let asked = presenter.detail_texture(
+                    doc,
+                    frame,
+                    px,
+                    picture,
+                    visible,
+                    moving,
+                    now,
+                    MAX_TEXTURE_SIDE - 2.0,
+                )?;
+                let rect = sized_for(
+                    moved(layout.place.rect(asked.bounds), shift),
+                    image_size(&asked.image),
+                    ppp,
+                );
+                let waiting = presenter.detail_asked.is_some_and(|a| {
+                    presenter
+                        .detail_worker
+                        .as_ref()
+                        .is_some_and(|worker| worker.waiting(a.seq))
+                });
+                if waiting {
+                    window.request_animation_frame();
+                }
+                Some((rect, asked.image))
+            });
+            let hole = detail
+                .as_ref()
+                .map(|(rect, _)| layout.clip.intersect(*rect));
+            for part in base_parts(layout.clip, hole) {
+                let _ = window.paint_image(
+                    quad(part, origin),
+                    quad(whole, origin),
+                    Corners::all(px(0.0)),
+                    image.clone(),
+                    0,
+                    false,
+                );
+            }
+            if let Some((rect, image)) = detail {
+                let _ = window.paint_image(
+                    quad(layout.clip, origin),
+                    quad(rect, origin),
+                    Corners::all(px(0.0)),
+                    image,
+                    0,
+                    false,
+                );
+            }
         }
     }
     paint_overlays(&layout, doc, overlays, closing, now, origin, window);
@@ -1009,6 +1088,17 @@ fn quad(r: Rect, origin: GPoint<f32>) -> Bounds<Pixels> {
         point(px(r.x0 as f32 + origin.x), px(r.y0 as f32 + origin.y)),
         size(px(r.width() as f32), px(r.height() as f32)),
     )
+}
+
+/// `r` moved by `v`.
+fn moved(r: Rect, v: Vec2) -> Rect {
+    Rect::new(r.x0 + v.x, r.y0 + v.y, r.x1 + v.x, r.y1 + v.y)
+}
+
+/// An image's size in pixels.
+fn image_size(image: &Arc<RenderImage>) -> (f32, f32) {
+    let size = image.size(0);
+    (u32::from(size.width) as f32, u32::from(size.height) as f32)
 }
 
 /// The prototype settings of the page holding `id` (the defaults when there is none).
