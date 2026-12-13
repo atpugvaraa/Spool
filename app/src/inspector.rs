@@ -1184,6 +1184,8 @@ struct LayoutState {
     max_h: Fold<f32>,
     column_span: Fold<f32>,
     row_span: Fold<f32>,
+    align_h: Fold<figcraft_doc::CellAlign>,
+    align_v: Fold<figcraft_doc::CellAlign>,
 }
 
 impl LayoutState {
@@ -1264,6 +1266,8 @@ impl LayoutState {
             max_h: Fold::from_iter(selected.iter().map(|object| object.max_h)),
             column_span: Fold::from_iter(selected.iter().map(|object| Some(object.column_span))),
             row_span: Fold::from_iter(selected.iter().map(|object| Some(object.row_span))),
+            align_h: Fold::from_iter(selected.iter().map(|object| object.grid_align_h)),
+            align_v: Fold::from_iter(selected.iter().map(|object| object.grid_align_v)),
         }
     }
 
@@ -3902,8 +3906,87 @@ impl Inspector {
                 ),
                 self.panel_number_field(Property::GridRowSpan, object, state.row_span, count, cx),
             ));
+            // Where the item sits in its cell: auto follows the frame.
+            rows = rows.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(self.align_axis(
+                        "H",
+                        state.align_h,
+                        ["Auto", "Left", "Center", "Right"],
+                        "inspector-grid-align-h",
+                        model::LayoutEdit::GridAlignH,
+                        enabled,
+                        cx,
+                    ))
+                    .child(self.align_axis(
+                        "V",
+                        state.align_v,
+                        ["Auto", "Top", "Center", "Bottom"],
+                        "inspector-grid-align-v",
+                        model::LayoutEdit::GridAlignV,
+                        enabled,
+                        cx,
+                    )),
+            );
         }
         rows
+    }
+
+    /// One axis's alignment in a grid cell: its letter, the setting, and a click for the next.
+    fn align_axis(
+        &self,
+        axis: &'static str,
+        value: Fold<figcraft_doc::CellAlign>,
+        labels: [&'static str; 4],
+        selector: &'static str,
+        edit: fn(Option<figcraft_doc::CellAlign>) -> model::LayoutEdit,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        use figcraft_doc::CellAlign;
+
+        let options = [
+            None,
+            Some(CellAlign::Min),
+            Some(CellAlign::Center),
+            Some(CellAlign::Max),
+        ];
+        let current = match value {
+            Fold::One(align) => Some(align),
+            _ => None,
+        };
+        let at = options
+            .iter()
+            .position(|option| *option == current)
+            .unwrap_or(0);
+        let next = options[(at + 1) % options.len()];
+        let word = if value.is_mixed() { MIXED } else { labels[at] };
+        let mut chip = div()
+            .id(SharedString::from(selector))
+            .debug_selector(move || selector.to_owned())
+            .flex()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .h(px(24.0))
+            .rounded_sm()
+            .bg(rgb(theme::WINDOW))
+            .border_1()
+            .border_color(rgb(theme::BORDER_SOFT))
+            .text_xs()
+            .text_color(rgb(theme::TEXT_SECONDARY))
+            .child(SharedString::from(format!("{axis} {word}")));
+        if enabled {
+            chip = chip
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.commit_layout(edit(next), cx);
+                }));
+        }
+        chip
     }
 
     /// The proportion lock: with it on, resizing one side moves the other.
@@ -5134,6 +5217,8 @@ mod tests {
             max_h: None,
             column_span: 1.0,
             row_span: 1.0,
+            grid_align_h: None,
+            grid_align_v: None,
         }
     }
 
@@ -6295,15 +6380,33 @@ mod tests {
             });
         }
         window.run_until_parked();
+        {
+            let session = session.borrow();
+            let doc = session.doc().expect("a document");
+            assert_eq!(
+                doc.node(model::EngineObjectId(id))
+                    .expect("the layer")
+                    .child_layout
+                    .grid_column_span,
+                2,
+                "the engine's document holds the span the panel committed"
+            );
+        }
+        // The alignment chip takes the next setting: Auto, then Min.
+        let align = window
+            .debug_bounds("inspector-grid-align-h")
+            .expect("the grid shows the horizontal alignment");
+        window.simulate_click(align.center(), gpui::Modifiers::none());
+        window.run_until_parked();
         let session = session.borrow();
         let doc = session.doc().expect("a document");
         assert_eq!(
             doc.node(model::EngineObjectId(id))
                 .expect("the layer")
                 .child_layout
-                .grid_column_span,
-            2,
-            "the engine's document holds the span the panel committed"
+                .grid_align_h,
+            Some(figcraft_doc::CellAlign::Min),
+            "the alignment reached the engine"
         );
     }
 

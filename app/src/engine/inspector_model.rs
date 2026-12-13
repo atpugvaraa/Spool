@@ -39,7 +39,7 @@
 
 use figcraft_doc::color::Color as EngineColor;
 use figcraft_doc::color::Paint as EnginePaint;
-use figcraft_doc::{Document, Node, NodeId, Sizing};
+use figcraft_doc::{CellAlign, Document, Node, NodeId, Sizing};
 use gpui::{Point, Size, point, size};
 use serde_json::Value;
 
@@ -184,6 +184,10 @@ pub struct DesignObject {
     pub column_span: f32,
     /// How many grid rows it spans (`gridRowSpan`).
     pub row_span: f32,
+    /// Where it sits in its grid cell horizontally (`gridAlignH`; `None` follows the frame).
+    pub grid_align_h: Option<CellAlign>,
+    /// Where it sits vertically (`gridAlignV`).
+    pub grid_align_v: Option<CellAlign>,
 }
 
 /// A change to a layer's paint or its typography.
@@ -511,6 +515,10 @@ pub enum LayoutEdit {
     GridColumnSpan(f32),
     /// How many grid rows it spans.
     GridRowSpan(f32),
+    /// Where it sits in its cell horizontally (`None`: the frame's alignment).
+    GridAlignH(Option<CellAlign>),
+    /// Where it sits vertically.
+    GridAlignV(Option<CellAlign>),
 }
 
 // ── Reading ──────────────────────────────────────────────────────────────────
@@ -551,6 +559,8 @@ pub fn object(doc: &Document, id: NodeId) -> Option<DesignObject> {
         max_h: node.child_layout.max_h.map(|v| v as f32),
         column_span: node.child_layout.column_span() as f32,
         row_span: node.child_layout.row_span() as f32,
+        grid_align_h: node.child_layout.grid_align_h,
+        grid_align_v: node.child_layout.grid_align_v,
     })
 }
 
@@ -746,6 +756,8 @@ pub fn layout_command(edit: &LayoutEdit, ids: &[NodeId]) -> (String, Value) {
         LayoutEdit::MaxHeight(limit) => vec![("maxHeight", limit_value(*limit))],
         LayoutEdit::GridColumnSpan(span) => vec![("gridColumnSpan", number(span.max(1.0)))],
         LayoutEdit::GridRowSpan(span) => vec![("gridRowSpan", number(span.max(1.0)))],
+        LayoutEdit::GridAlignH(align) => vec![("gridAlignH", cell_align_value(*align))],
+        LayoutEdit::GridAlignV(align) => vec![("gridAlignV", cell_align_value(*align))],
     };
     (
         "node.set".to_owned(),
@@ -765,6 +777,16 @@ pub fn sizing_word(sizing: Sizing) -> &'static str {
 /// A limit as `node.set` takes it: the number, or `null` to remove it.
 fn limit_value(limit: Option<f32>) -> Value {
     limit.map_or(Value::Null, |limit| number(limit))
+}
+
+/// A grid cell alignment as `node.set` takes it: its word, or `null` for auto.
+fn cell_align_value(align: Option<CellAlign>) -> Value {
+    match align {
+        Some(CellAlign::Min) => Value::String("min".to_owned()),
+        Some(CellAlign::Center) => Value::String("center".to_owned()),
+        Some(CellAlign::Max) => Value::String("max".to_owned()),
+        None => Value::Null,
+    }
 }
 
 /// The name of the engine's gesture for a property of the box.
