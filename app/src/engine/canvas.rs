@@ -1640,6 +1640,8 @@ pub struct EngineCanvas {
     measure_state: Rc<RefCell<measure::MeasureState>>,
     /// What the selection-spacing layer remembers between frames.
     spacing_state: Rc<RefCell<selection_spacing::SpacingState>>,
+    /// What the drag-sprite layer remembers between frames.
+    drag_state: Rc<RefCell<drag_sprite::DragSpriteState>>,
     /// What the frame-labels layer remembers between frames.
     frame_state: Rc<RefCell<frame_labels::FrameLabelsState>>,
     /// What the board bar remembers between frames.
@@ -1688,6 +1690,7 @@ impl EngineCanvas {
             handle_state: Rc::new(RefCell::new(handles::HandleState::default())),
             measure_state: Rc::new(RefCell::new(measure::MeasureState::default())),
             spacing_state: Rc::new(RefCell::new(selection_spacing::SpacingState::default())),
+            drag_state: Rc::new(RefCell::new(drag_sprite::DragSpriteState::default())),
             frame_state: Rc::new(RefCell::new(frame_labels::FrameLabelsState::default())),
             board_state: Rc::new(RefCell::new(board_bar::BoardBarState::default())),
             stamp_state: Rc::new(RefCell::new(stamp_wheel::WheelState::default())),
@@ -3850,6 +3853,15 @@ impl Render for EngineCanvas {
                 // parent's.
                 .absolute()
                 .size_full(),
+            )
+            // The drag sprite: the ghost of what a drag is carrying, over the
+            // canvas image and under the editing overlays.
+            .child(
+                drag_sprite::DragSpriteLayer::with_state(
+                    self.session.clone(),
+                    self.drag_state.clone(),
+                )
+                .element(),
             )
             // The ruler guides: the guide lines over the artboard, and the
             // gestures that make, move and remove them.
