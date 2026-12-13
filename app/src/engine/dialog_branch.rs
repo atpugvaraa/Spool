@@ -227,23 +227,49 @@ fn note(text: &str) -> AnyElement {
         .into_any_element()
 }
 
-/// One version's image, fitted into a pane, with its label.
-fn pane(shot: &Shot, label: &str, side: &'static str) -> AnyElement {
+/// One version's image, fitted into a pane, with its label and the changed
+/// layers outlined over it (the hovered one heavier).
+fn pane(shot: &Shot, label: &str, side: &'static str, hovered: Option<NodeId>) -> AnyElement {
     let (w, h) = shot.size();
     let scale = (240.0 / w).min(180.0 / h).min(2.0);
-    let content = match shot.image() {
+    let (x0, y0, _, _) = shot.area();
+    let mut stack = div().relative().w(px(w * scale)).h(px(h * scale));
+    stack = stack.child(match shot.image() {
         Some(image) => img(Arc::clone(image))
-            .w(px(w * scale))
-            .h(px(h * scale))
+            .absolute()
+            .size_full()
             .into_any_element(),
         None => div()
-            .w(px(w * scale))
-            .h(px(h * scale))
+            .absolute()
+            .size_full()
             .bg(rgb(theme::WINDOW))
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .into_any_element(),
-    };
+    });
+    for (id, kind, b) in shot.boxes() {
+        let hot = hovered == Some(*id);
+        let selector = if hot {
+            format!("branch-review-mark-{}-hot", id.0)
+        } else {
+            format!("branch-review-mark-{}", id.0)
+        };
+        let mut mark = div()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
+            .absolute()
+            .left(px(((b.0 - x0) * f64::from(scale)) as f32))
+            .top(px(((b.1 - y0) * f64::from(scale)) as f32))
+            .w(px(((b.2 - b.0) * f64::from(scale)) as f32))
+            .h(px(((b.3 - b.1) * f64::from(scale)) as f32))
+            .border_color(rgb(super::panel_dev_compare::kind_color(*kind)));
+        mark = if hot {
+            mark.border_2()
+        } else {
+            mark.border_1()
+        };
+        stack = stack.child(mark);
+    }
     div()
         .id(SharedString::from(format!("branch-review-image-{side}")))
         .debug_selector(move || format!("branch-review-image-{side}"))
@@ -257,7 +283,7 @@ fn pane(shot: &Shot, label: &str, side: &'static str) -> AnyElement {
                 .text_color(rgb(theme::TEXT_SECONDARY))
                 .child(label.to_owned()),
         )
-        .child(content)
+        .child(stack)
         .into_any_element()
 }
 
@@ -376,12 +402,22 @@ pub fn branch_review_dialog<T: BranchHost>(
                 .child(label);
             if let Some(id) = conflict.id {
                 let select_state = Rc::clone(state);
-                row = row.cursor_pointer().on_click(cx.listener(
-                    move |_host, _event, _window, cx| {
+                let hover_state = Rc::clone(state);
+                row = row
+                    .cursor_pointer()
+                    .on_hover(cx.listener(move |_host, hovered: &bool, _window, cx| {
+                        let mut view = hover_state.borrow_mut();
+                        if *hovered {
+                            view.hovered = Some(id);
+                        } else if view.hovered == Some(id) {
+                            view.hovered = None;
+                        }
+                        cx.notify();
+                    }))
+                    .on_click(cx.listener(move |_host, _event, _window, cx| {
                         select_state.borrow_mut().select(id);
                         cx.notify();
-                    },
-                ));
+                    }));
             }
             list = list.child(row);
             for (side, side_name, value) in [
@@ -415,6 +451,7 @@ pub fn branch_review_dialog<T: BranchHost>(
         for change in &side.layers {
             let is_selected = selected == Some(change.id);
             let select_state = Rc::clone(state);
+            let hover_state = Rc::clone(state);
             let id = change.id;
             list = list.child(
                 div()
@@ -425,6 +462,15 @@ pub fn branch_review_dialog<T: BranchHost>(
                     .cursor_pointer()
                     .text_color(rgb(theme::TEXT))
                     .when(is_selected, |row| row.bg(rgb(theme::ACCENT_WASH)))
+                    .on_hover(cx.listener(move |_host, hovered: &bool, _window, cx| {
+                        let mut view = hover_state.borrow_mut();
+                        if *hovered {
+                            view.hovered = Some(id);
+                        } else if view.hovered == Some(id) {
+                            view.hovered = None;
+                        }
+                        cx.notify();
+                    }))
                     .on_click(cx.listener(move |_host, _event, _window, cx| {
                         select_state.borrow_mut().select(id);
                         cx.notify();
@@ -527,17 +573,17 @@ pub fn branch_review_dialog<T: BranchHost>(
                 .flex()
                 .items_start()
                 .gap_4()
-                .child(pane(main, "Main", "main"))
-                .child(pane(branch, "Branch", "branch"))
+                .child(pane(main, "Main", "main", view.hovered))
+                .child(pane(branch, "Branch", "branch", view.hovered))
                 .into_any_element(),
             Some((_, main, branch)) if main.is_some() || branch.is_some() => {
                 let mut row = div().flex().items_start().gap_4();
                 match main {
-                    Some(shot) => row = row.child(pane(shot, "Main", "main")),
+                    Some(shot) => row = row.child(pane(shot, "Main", "main", view.hovered)),
                     None => row = row.child(missing_image("Main", "main")),
                 }
                 match branch {
-                    Some(shot) => row = row.child(pane(shot, "Branch", "branch")),
+                    Some(shot) => row = row.child(pane(shot, "Branch", "branch", view.hovered)),
                     None => row = row.child(missing_image("Branch", "branch")),
                 }
                 row.into_any_element()
@@ -963,6 +1009,7 @@ mod tests {
         view.review = Some(review.clone());
         view.shots_from(&head, &main, &review);
         view.shown = Some((head, main));
+        view.hovered = Some(frames[1].1);
         assert_eq!(
             view.shots.as_ref().map(|shots| shots.0),
             Some(frames[0].0),
@@ -976,16 +1023,34 @@ mod tests {
         };
         let (root, window) = cx.add_window_view(|_, _| host);
         draw(&root, window);
+        let first: &'static str =
+            Box::leak(format!("branch-review-mark-{}", frames[0].1 .0).into_boxed_str());
+        assert!(
+            window.debug_bounds(first).is_some(),
+            "the shown frame's changed layer is marked"
+        );
+        let hot: &'static str =
+            Box::leak(format!("branch-review-mark-{}-hot", frames[1].1 .0).into_boxed_str());
+        assert!(
+            window.debug_bounds(hot).is_none(),
+            "the hovered layer is not in the shown frame yet"
+        );
         let selector: &'static str =
             Box::leak(format!("branch-change-{}", frames[1].1 .0).into_boxed_str());
         click(window, selector);
-        let shown = root.read_with(cx, |host, _| {
-            host.state.borrow().shots.as_ref().map(|shots| shots.0)
+        let shown = window.update(|_, app| {
+            root.read_with(app, |host, _| {
+                host.state.borrow().shots.as_ref().map(|shots| shots.0)
+            })
         });
         assert_eq!(
             shown,
             Some(frames[1].0),
             "the clicked row's frame is the one shown"
+        );
+        assert!(
+            window.debug_bounds(hot).is_some(),
+            "and the hovered layer is marked hot in it"
         );
     }
 
