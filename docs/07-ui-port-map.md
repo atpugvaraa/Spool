@@ -52,7 +52,7 @@ Reference: `canvas.rs` + `canvas/*`.
 | shape builder | `canvas/builder.rs` | | 🔧 audit |
 | comments | `canvas/comments.rs` | `panel_comments.rs` | ✅ `683dd05` |
 | crop bar | `canvas/crop_bar.rs` | `canvas/crop_bar.rs` | 🟡 `53b5bcf`/`eaeafac`/`6ede770` (9 tests), drag fix `5cf16e5`; not mounted |
-| drag sprite | `canvas/drag_sprite.rs` | `canvas/drag_sprite.rs` | 🟡 `d91ca5c`/`fed548e`/`c664dec` (5 tests); not mounted |
+| drag sprite | `canvas/drag_sprite.rs` | `canvas/drag_sprite.rs` | ✅ `d91ca5c`/`fed548e`/`c664dec` (5 tests), mounted in `canvas.rs` `fcc6d41`; the port draws a vector ghost where the reference renders the dragged layers into a texture (the module says why) |
 | frame add / labels / stats | `canvas/frame_*.rs` | `canvas/frame_labels.rs` | ✅ labels `539823a`/`294623f`/`a498e26` (21 tests), mounted `9402815`; frame add/stats ⬜ |
 | grid clip | `canvas/grid_clip.rs` | `canvas/grid_clip.rs` | ✅ mounted in `canvas.rs` `6bc5e4b` (`all_layout_grids` cuts each frame's grids to its clipping ancestors); model and tests were already there |
 | ink bar | `canvas/ink_bar.rs` | `canvas/ink_bar.rs` | 🟡 `ea5668d` (12 tests); not mounted |
