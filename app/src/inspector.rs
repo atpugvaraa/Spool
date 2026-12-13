@@ -2729,14 +2729,31 @@ impl Inspector {
     /// a keystroke that produced something that is not a value, and the field
     /// simply closes.
     fn commit_text(&mut self, focus: Focus, text: &str, cx: &mut Context<Self>) {
-        let Ok(typed) = text.trim().parse::<f32>() else {
+        let spec = focus.property.spec();
+        // A relative edit (`+10`, `*2`, `50%`) applies to the value the field shows now.
+        let current = focus.object.and_then(|object| {
+            self.selected(cx)
+                .into_iter()
+                .find(|selected| selected.id == object)
+                .and_then(|selected| focus.property.read(&selected))
+        });
+        let Some(typed) = field_math::parse(text, spec.suffix == "%") else {
             return;
         };
-        let spec = focus.property.spec();
+        let typed = match (typed, current) {
+            (field_math::Typed::Value(v), _) => v,
+            (field_math::Typed::Rel(rel), Some(cur)) => match rel.apply(f64::from(cur)) {
+                Some(v) => v,
+                None => return,
+            },
+            // Without a value, `+4` is 4 and other relative edits are nothing.
+            (field_math::Typed::Rel(field_math::Rel::Add(v)), None) => v,
+            (field_math::Typed::Rel(_), None) => return,
+        };
         if !typed.is_finite() {
             return;
         }
-        self.commit_number(focus, spec.clamp_display(typed), cx);
+        self.commit_number(focus, spec.clamp_display(typed as f32), cx);
     }
 
     /// Commit a style change, which is always one operation across the
@@ -4807,6 +4824,7 @@ fn ai_body() -> AnyElement {
 /// `on_key_down` ran. A unit test holds the `Window` that would do that work
 /// and never lets it, so it cannot see the defect.
 pub(crate) mod draft;
+pub(crate) mod field_math;
 pub(crate) mod fold;
 
 #[cfg(test)]
