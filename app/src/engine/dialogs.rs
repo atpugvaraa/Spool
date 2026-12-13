@@ -54,6 +54,7 @@ use crate::engine::dialog_check_designs::{
 use crate::engine::dialog_credits::{credits_dialog, CreditsHandle, CreditsHost};
 use crate::engine::dialog_export::{export_dialog, ExportHandle, ExportHost};
 use crate::engine::dialog_find::{find_dialog, FindHandle, FindHost};
+use crate::engine::dialog_menu_input::{menu_input_dialog, MenuInputHandle, MenuInputHost};
 use crate::engine::dialog_missing_fonts::{
     missing_fonts_dialog, MissingFontsHandle, MissingFontsHost,
 };
@@ -87,11 +88,13 @@ pub enum Dialog {
     CheckDesigns,
     /// Create from color, drawn by [`crate::engine::dialog_sampled_color`].
     SampledColor,
+    /// A menu command's value, drawn by [`crate::engine::dialog_menu_input`].
+    MenuInput,
 }
 
 impl Dialog {
     /// Every dialog, in the order the reference's `show` draws them.
-    pub const ALL: [Dialog; 7] = [
+    pub const ALL: [Dialog; 8] = [
         Dialog::Find,
         Dialog::Credits,
         Dialog::Export,
@@ -99,6 +102,7 @@ impl Dialog {
         Dialog::BatchRename,
         Dialog::CheckDesigns,
         Dialog::SampledColor,
+        Dialog::MenuInput,
     ];
 
     /// The dialog's stable id, for a registry key, a test or a control message.
@@ -111,6 +115,7 @@ impl Dialog {
             Dialog::BatchRename => "batch-rename",
             Dialog::CheckDesigns => "check-designs",
             Dialog::SampledColor => "sampled-color",
+            Dialog::MenuInput => "menu-input",
         }
     }
 
@@ -129,6 +134,7 @@ impl Dialog {
             Dialog::BatchRename => "Batch rename",
             Dialog::CheckDesigns => "Check designs",
             Dialog::SampledColor => "Create from color",
+            Dialog::MenuInput => "Menu input",
         }
     }
 }
@@ -358,6 +364,7 @@ pub trait DialogsHost:
     + BatchRenameHost
     + CheckDesignsHost
     + SampledColorHost
+    + MenuInputHost
 {
     /// The engine session the dialogs read and act on.
     fn session(&self) -> &Rc<RefCell<Session>>;
@@ -375,6 +382,8 @@ pub trait DialogsHost:
     fn check_designs(&self) -> &CheckDesignsHandle;
     /// Create from color's state.
     fn sampled_color(&self) -> &SampledColorHandle;
+    /// Menu input's state.
+    fn menu_input(&self) -> &MenuInputHandle;
 }
 
 /// Draw the front-most open dialog, from the module that owns it.
@@ -402,6 +411,7 @@ pub fn show<T: DialogsHost>(
         Dialog::SampledColor => {
             sampled_color_dialog(host.sampled_color(), host.session(), window, cx)
         }
+        Dialog::MenuInput => menu_input_dialog(host.menu_input(), host.session(), window, cx),
     };
     div()
         .id(SharedString::from(format!("dialog-open-{}", dialog.id())))
@@ -423,6 +433,7 @@ mod tests {
     use crate::engine::dialog_credits::CreditsState;
     use crate::engine::dialog_export::{ExportDialogModel, ExportDialogState, ExportRequest};
     use crate::engine::dialog_find::FindState;
+    use crate::engine::dialog_menu_input::{MenuInput, MenuInputState};
     use crate::engine::dialog_missing_fonts::MissingFontsState;
     use crate::engine::dialog_sampled_color::{SampledColor, SampledColorState};
 
@@ -548,6 +559,7 @@ mod tests {
         batch_rename: BatchRenameHandle,
         check_designs: CheckDesignsHandle,
         sampled_color: SampledColorHandle,
+        menu_input: MenuInputHandle,
     }
 
     impl Surface {
@@ -574,6 +586,9 @@ mod tests {
                     name: "Color 1".to_owned(),
                     collection: None,
                 }))),
+                menu_input: Rc::new(RefCell::new(MenuInputState::new(MenuInput::Link(
+                    String::new(),
+                )))),
             }
         }
     }
@@ -600,6 +615,18 @@ mod tests {
     impl BatchRenameHost for Surface {
         fn close_batch_rename(&mut self, _cx: &mut Context<Self>) {}
         fn run_batch_rename(&mut self, _params: Value, _cx: &mut Context<Self>) {}
+    }
+
+    impl MenuInputHost for Surface {
+        fn close_menu_input(&mut self, _cx: &mut Context<Self>) {}
+
+        fn run_menu_input(
+            &mut self,
+            _command: &'static str,
+            _params: Value,
+            _cx: &mut Context<Self>,
+        ) {
+        }
     }
 
     impl SampledColorHost for Surface {
@@ -646,6 +673,9 @@ mod tests {
         fn sampled_color(&self) -> &SampledColorHandle {
             &self.sampled_color
         }
+        fn menu_input(&self) -> &MenuInputHandle {
+            &self.menu_input
+        }
     }
 
     impl Render for Surface {
@@ -669,6 +699,7 @@ mod tests {
             Dialog::BatchRename => "dialog-open-batch-rename",
             Dialog::CheckDesigns => "dialog-open-check-designs",
             Dialog::SampledColor => "dialog-open-sampled-color",
+            Dialog::MenuInput => "dialog-open-menu-input",
         }
     }
 
