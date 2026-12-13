@@ -75,6 +75,7 @@ pub mod cjk;
 pub mod panel_proto_media;
 pub mod panel_section;
 pub mod pending_open;
+pub mod state;
 pub mod present_detail;
 pub mod present_draw;
 pub mod present_input;
