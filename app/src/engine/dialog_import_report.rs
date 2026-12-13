@@ -6,9 +6,17 @@
 //! the window is a GPUI element. The higher-limits retry queue waits for Spool's pending-open
 //! state.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gpui::{
+    div, px, rgb, AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Window,
+};
 use serde_json::{json, Value};
 
-use super::i18n::{tr, try_tr};
+use super::i18n::{tr, trn, try_tr};
+use crate::theme;
 
 /// A report stays small even when a damaged input produces many or very long notes.
 pub const MAX_NOTES: usize = 500;
@@ -193,6 +201,179 @@ fn sentence(text: &str) -> String {
     })
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// The window
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// What a surface hosting the import report window must be able to do.
+pub trait ImportReportHost: Sized + 'static {
+    /// Close the window.
+    fn close_import_report(&mut self, cx: &mut Context<Self>);
+}
+
+/// The shared state a surface holds for the window: the report, or none.
+///
+/// A report goes with its document: the surface that holds it clears it when
+/// the document it names closes.
+pub type ImportReportHandle = Rc<RefCell<Option<Report>>>;
+
+/// The window: what was left out or changed, the counts and the notes.
+///
+/// Draws nothing without a report.
+pub fn import_report_dialog<T: ImportReportHost>(
+    report: &ImportReportHandle,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let Some(report) = report.borrow().clone() else {
+        return div().into_any_element();
+    };
+    let title = if report.exported {
+        "Export report"
+    } else {
+        "Import report"
+    };
+    let status = if report.exported {
+        tr("Exported as a copy; this document is unchanged")
+    } else if report.appended {
+        tr("Pages added to the document")
+    } else if report.placed {
+        tr("Placed on the current page")
+    } else {
+        tr("Opened as a new document")
+    };
+    let counts: Vec<String> = [
+        (tr("Pages"), report.pages),
+        (tr("Layers"), report.layers),
+        (tr("Images"), report.images),
+    ]
+    .into_iter()
+    .filter_map(|(label, count)| count.map(|n| format!("{label}: {n}")))
+    .collect();
+    let omitted = report.note_count.saturating_sub(report.notes.len());
+
+    let mut body = div()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .child(
+            div()
+                .text_sm()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(rgb(theme::TEXT))
+                .child(title),
+        )
+        .child(
+            div()
+                .text_xs()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(rgb(theme::TEXT))
+                .child(report.name.clone()),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(theme::TEXT_MUTED))
+                .child(status.to_owned()),
+        );
+    if !counts.is_empty() {
+        body = body.child(
+            div()
+                .text_xs()
+                .text_color(rgb(theme::TEXT_MUTED))
+                .child(counts.join(" · ")),
+        );
+    }
+    if report.notes.is_empty() {
+        body = body.child(
+            div()
+                .text_xs()
+                .text_color(rgb(theme::TEXT_MUTED))
+                .child(tr("No compatibility warnings reported").to_owned()),
+        );
+    } else {
+        let intro = if report.exported {
+            tr("The exported file can't hold everything in this document yet. The notes list what was left out or changed in it; this document is unchanged.")
+        } else {
+            tr("FigCraft doesn't support every feature of these files yet. The notes list what was left out or changed in the imported copy; the original file is unchanged.")
+        };
+        let mut notes = div()
+            .id("import-report-notes")
+            .debug_selector(|| "import-report-notes".to_owned())
+            .flex()
+            .flex_col()
+            .gap_1()
+            .max_h(px(260.0))
+            .overflow_y_scroll();
+        for note in &report.shown {
+            notes = notes.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT))
+                    .child(note.clone()),
+            );
+        }
+        body = body
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(theme::TEXT))
+                    .child(tr("Compatibility notes").to_owned()),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT_MUTED))
+                    .child(intro.to_owned()),
+            )
+            .child(notes);
+    }
+    if omitted > 0 {
+        body = body.child(
+            div()
+                .id("import-report-omitted")
+                .debug_selector(|| "import-report-omitted".to_owned())
+                .text_xs()
+                .text_color(rgb(theme::TEXT_MUTED))
+                .child(trn("{n} more notes omitted from this report", omitted, &[])),
+        );
+    }
+
+    div()
+        .id("import-report-window")
+        .debug_selector(|| "import-report-window".to_owned())
+        .flex()
+        .flex_col()
+        .w(px(420.0))
+        .gap(px(8.0))
+        .p(px(14.0))
+        .rounded_lg()
+        .bg(rgb(theme::SURFACE))
+        .border_1()
+        .border_color(rgb(theme::BORDER_SOFT))
+        .child(body)
+        .child(
+            div().flex().justify_end().child(
+                div()
+                    .id("import-report-close")
+                    .debug_selector(|| "import-report-close".to_owned())
+                    .h(px(22.0))
+                    .px(px(8.0))
+                    .rounded_md()
+                    .flex()
+                    .items_center()
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT))
+                    .bg(rgb(theme::ACCENT_WASH))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .child(tr("Close").to_owned())
+                    .on_click(cx.listener(|host, _, _window, cx| host.close_import_report(cx))),
+            ),
+        )
+        .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -361,5 +542,77 @@ mod tests {
         assert_eq!(inspected["warnings"], json!(["links dropped"]));
         assert_eq!(inspected["warningCount"], 1);
         assert_eq!(inspected["pages"], Value::Null);
+    }
+
+    // ── The window, in a real window ─────────────────────────────────────────
+
+    use gpui::{point, size, Entity, Modifiers, Render, VisualTestContext};
+
+    /// A surface for the window to live on: it draws it and remembers the close.
+    struct Host {
+        report: ImportReportHandle,
+        closed: Rc<RefCell<bool>>,
+    }
+
+    impl Host {
+        fn new(report: Option<Report>) -> Self {
+            Self {
+                report: Rc::new(RefCell::new(report)),
+                closed: Rc::new(RefCell::new(false)),
+            }
+        }
+    }
+
+    impl ImportReportHost for Host {
+        fn close_import_report(&mut self, cx: &mut Context<Self>) {
+            *self.closed.borrow_mut() = true;
+            cx.notify();
+        }
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            import_report_dialog(&self.report, cx)
+        }
+    }
+
+    /// Draw the window and settle.
+    fn draw(root: &Entity<Host>, window: &mut VisualTestContext) {
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(500.0), px(500.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+    }
+
+    /// Click an element the window draws.
+    fn click(window: &mut VisualTestContext, selector: &'static str) {
+        let bounds = window
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("the window draws {selector}"));
+        window.simulate_click(bounds.center(), Modifiers::none());
+        window.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn the_window_draws_the_notes_and_closes(cx: &mut gpui::TestAppContext) {
+        let report = Report::from_export("a.fig", &json!({"warnings": ["links dropped"]}))
+            .expect("a report");
+        let (root, window) = cx.add_window_view(|_, _| Host::new(Some(report)));
+        draw(&root, window);
+        assert!(
+            window.debug_bounds("import-report-notes").is_some(),
+            "the notes are listed"
+        );
+        click(window, "import-report-close");
+        assert!(root.read_with(cx, |host, _| *host.closed.borrow()));
+    }
+
+    #[gpui::test]
+    fn no_report_draws_nothing(cx: &mut gpui::TestAppContext) {
+        let (root, window) = cx.add_window_view(|_, _| Host::new(None));
+        draw(&root, window);
+        assert!(window.debug_bounds("import-report-window").is_none());
     }
 }
