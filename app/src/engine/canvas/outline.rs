@@ -718,4 +718,122 @@ mod tests {
         );
         assert_eq!(OutlineStyle::mask(colour).dash, None);
     }
+
+    /// A 100 by 50 ellipse at (10, 20).
+    fn ellipse(doc: &mut Document) -> NodeId {
+        doc.create(
+            doc.pages[0],
+            NodeKind::Ellipse {
+                start: 0.0,
+                sweep: std::f64::consts::TAU,
+                inner: 0.0,
+            },
+            "Ellipse",
+            10.0,
+            20.0,
+            100.0,
+            50.0,
+        )
+        .expect("an ellipse")
+    }
+
+    /// A camera showing the page at `zoom`.
+    fn camera(zoom: f64) -> ViewState {
+        ViewState {
+            zoom,
+            vw: 800.0,
+            vh: 600.0,
+            ..ViewState::default()
+        }
+    }
+
+    /// A viewport at the window's top-left, 800 x 600.
+    fn viewport() -> Viewport {
+        Viewport {
+            origin: point(0.0, 0.0),
+            size: (800.0, 600.0),
+        }
+    }
+
+    #[test]
+    fn a_box_layer_has_no_path_but_a_shaped_or_rounded_one_does() {
+        let mut doc = Document::new("outline");
+        let page = doc.pages[0];
+        let plain = doc
+            .create(page, NodeKind::Rectangle, "Plain", 0.0, 0.0, 20.0, 10.0)
+            .expect("a rectangle");
+        assert!(
+            outline_path(&doc, doc.node(plain).expect("the layer")).is_none(),
+            "a plain box is drawn as its box"
+        );
+        let rounded = doc
+            .create(page, NodeKind::Rectangle, "Rounded", 0.0, 0.0, 20.0, 10.0)
+            .expect("a rectangle");
+        doc.get_mut(rounded).expect("the layer").corners.radii[2] = 4.0;
+        assert!(
+            outline_path(&doc, doc.node(rounded).expect("the layer")).is_some(),
+            "a rounded box is outlined along its corners"
+        );
+        let ellipse = ellipse(&mut doc);
+        assert!(
+            outline_path(&doc, doc.node(ellipse).expect("the layer")).is_some(),
+            "an ellipse is shaped"
+        );
+    }
+
+    #[test]
+    fn a_shaped_outline_is_flattened_into_the_windows_pixels() {
+        let mut doc = Document::new("outline");
+        let id = ellipse(&mut doc);
+        let at = |zoom: f64| {
+            outline_polylines(&doc, id, &camera(zoom), viewport())
+                .expect("the ellipse has an outline")
+        };
+        let one = at(1.0);
+        assert!(!one.is_empty(), "the outline is a polyline");
+        let min = page_to_screen(&camera(1.0), viewport(), 10.0, 20.0);
+        let max = page_to_screen(&camera(1.0), viewport(), 110.0, 70.0);
+        let (x0, y0, x1, y1) = (min.x, min.y, max.x, max.y);
+        for line in &one {
+            for p in line {
+                assert!(
+                    p.x >= x0 - 1.0 && p.x <= x1 + 1.0 && p.y >= y0 - 1.0 && p.y <= y1 + 1.0,
+                    "{p:?} escapes the ellipse's box ({x0}, {y0}) to ({x1}, {y1})"
+                );
+            }
+        }
+        let points = |lines: &[Vec<GPoint<f32>>]| lines.iter().map(Vec::len).sum::<usize>();
+        assert!(
+            points(&at(2.0)) >= points(&one),
+            "zoomed in, the same curve flattens at least as finely"
+        );
+    }
+
+    #[test]
+    fn a_component_is_outlined_in_the_component_colour() {
+        let mut doc = Document::new("outline");
+        let page = doc.pages[0];
+        let plain = doc
+            .create(page, NodeKind::Rectangle, "Plain", 0.0, 0.0, 20.0, 10.0)
+            .expect("a rectangle");
+        let component = doc
+            .create(page, NodeKind::Frame, "Component", 0.0, 0.0, 20.0, 10.0)
+            .expect("a frame");
+        doc.get_mut(component).expect("the layer").kind = NodeKind::Component {
+            description: String::new(),
+            props: Default::default(),
+            prop_order: Vec::new(),
+        };
+        let palette = Palette::new();
+        assert_eq!(
+            outline_colour(&doc, plain, palette),
+            palette.accent,
+            "an ordinary layer is the accent"
+        );
+        assert_eq!(
+            outline_colour(&doc, component, palette),
+            palette.component,
+            "a component names itself"
+        );
+    }
 }
