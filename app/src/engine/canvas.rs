@@ -1646,6 +1646,8 @@ pub struct EngineCanvas {
     autopan: Rc<RefCell<autopan::Autopan>>,
     /// The layout's gliding children: the document drawn while a layout move settles.
     reflow: Rc<RefCell<reflow::Reflow>>,
+    /// What the mind handles layer remembers between frames.
+    mind_state: Rc<RefCell<mind_handles::LayerState>>,
     /// What the frame-labels layer remembers between frames.
     frame_state: Rc<RefCell<frame_labels::FrameLabelsState>>,
     /// What the board bar remembers between frames.
@@ -1697,6 +1699,7 @@ impl EngineCanvas {
             drag_state: Rc::new(RefCell::new(drag_sprite::DragSpriteState::default())),
             autopan: Rc::new(RefCell::new(autopan::Autopan::new())),
             reflow: Rc::new(RefCell::new(reflow::Reflow::default())),
+            mind_state: Rc::new(RefCell::new(mind_handles::LayerState::default())),
             frame_state: Rc::new(RefCell::new(frame_labels::FrameLabelsState::default())),
             board_state: Rc::new(RefCell::new(board_bar::BoardBarState::default())),
             stamp_state: Rc::new(RefCell::new(stamp_wheel::WheelState::default())),
@@ -3919,6 +3922,16 @@ impl Render for EngineCanvas {
                     self.session.clone(),
                     self.focus.clone(),
                     self.handle_state.clone(),
+                )
+                .element(),
+            )
+            // The mind handles: the "+" handles and fold toggles beside a
+            // selected mind map node.
+            .child(
+                mind_handles::MindHandlesLayer::with_state(
+                    self.session.clone(),
+                    self.focus.clone(),
+                    self.mind_state.clone(),
                 )
                 .element(),
             )

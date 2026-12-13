@@ -29,7 +29,7 @@ use figcraft_engine::board::{
 use figcraft_engine::{Session, ToolId, ViewState};
 use figcraft_geom::Rect;
 use gpui::{
-    canvas, div, point, px, rgb, size, App, Bounds, Corners, Edges, Entity, FocusHandle, Hitbox,
+    canvas, div, point, px, rgb, size, App, Bounds, Corners, Edges, FocusHandle, Hitbox,
     HitboxBehavior, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
     MouseUpEvent, PaintQuad, ParentElement, Pixels, Point, SharedString, Styled, TextAlign,
     TextRun, Window,
@@ -381,7 +381,7 @@ enum Pressed {
 }
 
 /// What the layer remembers between frames.
-struct LayerState {
+pub(super) struct LayerState {
     /// Where the canvas is: the layer's own bounds, set in prepaint.
     viewport: Viewport,
     /// The control held down, until the release.
@@ -397,15 +397,6 @@ impl Default for LayerState {
     }
 }
 
-/// The layer's state for this window, kept across frames.
-///
-/// One helper, called from prepaint, the pointer handlers and paint, so every call site shares
-/// the same state: `Window::use_state` keys state by the caller's code location, and this
-/// function is that one location.
-fn layer_state(window: &mut Window, cx: &mut App) -> Entity<LayerState> {
-    window.use_state(cx, |_, _| LayerState::default())
-}
-
 /// The mind handles layer: the "+" handles, the sibling handle and the fold toggles drawn over
 /// the canvas, and the click that runs their command.
 ///
@@ -418,19 +409,36 @@ pub struct MindHandlesLayer {
     /// The canvas's keyboard focus: a press on a handle gives the canvas the keyboard, so the
     /// text edit a "+" starts can take typing.
     focus: FocusHandle,
+    /// What the layer remembers between frames: the canvas owns it.
+    state: Rc<RefCell<LayerState>>,
 }
 
 impl MindHandlesLayer {
     /// A layer over the canvas, reading the one session.
     pub fn new(session: Rc<RefCell<Session>>, focus: FocusHandle) -> Self {
-        Self { session, focus }
+        Self::with_state(session, focus, Rc::new(RefCell::new(LayerState::default())))
+    }
+
+    /// A layer over the canvas with a state the canvas already owns.
+    pub fn with_state(
+        session: Rc<RefCell<Session>>,
+        focus: FocusHandle,
+        state: Rc<RefCell<LayerState>>,
+    ) -> Self {
+        Self {
+            session,
+            focus,
+            state,
+        }
     }
 
     /// The layer's element: the handles and toggles, and the pointer handlers.
     pub fn element(self) -> impl IntoElement {
         let down_session = Rc::clone(&self.session);
         let down_focus = self.focus.clone();
+        let down_state = Rc::clone(&self.state);
         let up_session = Rc::clone(&self.session);
+        let up_state = Rc::clone(&self.state);
         let paint_session = Rc::clone(&self.session);
         div()
             .id("mind-handles-layer")
@@ -438,23 +446,19 @@ impl MindHandlesLayer {
             .absolute()
             .size_full()
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                on_mouse_down(&down_session, &down_focus, event, window, cx);
+                on_mouse_down(&down_session, &down_focus, &down_state, event, window, cx);
             })
             .on_mouse_up(MouseButton::Left, move |event, window, cx| {
-                on_mouse_up(&up_session, event, window, cx);
+                on_mouse_up(&up_session, &up_state, event, window, cx);
             })
             .child(
                 canvas(
-                    move |bounds, window, app| {
+                    move |bounds, window, _app| {
                         // The layer's own hitbox: the pointer cursor is set on it.
                         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
                         let viewport = Viewport::new(bounds);
-                        let state = layer_state(window, app);
-                        let press = state.update(app, |state, _| {
-                            state.viewport = viewport;
-                            state.press
-                        });
-                        (viewport, hitbox, press)
+                        let state = self.state.borrow_mut();
+                        (viewport, hitbox, state.press)
                     },
                     move |bounds, (viewport, hitbox, press), window, app| {
                         paint(&paint_session, window, app, bounds, viewport, hitbox, press);
@@ -532,18 +536,18 @@ fn hit_test(
 fn on_mouse_down(
     session: &Rc<RefCell<Session>>,
     focus: &FocusHandle,
+    state: &Rc<RefCell<LayerState>>,
     event: &MouseDownEvent,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let state = layer_state(window, cx);
-    let viewport = state.read(cx).viewport;
+    let viewport = state.borrow().viewport;
     let at = event.position;
     let Some(r) = read(session) else { return };
     let Some(pressed) = hit_test(&r, viewport, at, window) else {
         return;
     };
-    state.update(cx, |state, _| state.press = Some(pressed));
+    state.borrow_mut().press = Some(pressed);
     focus.focus(window, cx);
     // The canvas must not see this press: it would start a move or a marquee under the handle.
     cx.stop_propagation();
@@ -552,15 +556,15 @@ fn on_mouse_down(
 
 fn on_mouse_up(
     session: &Rc<RefCell<Session>>,
+    state: &Rc<RefCell<LayerState>>,
     event: &MouseUpEvent,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let state = layer_state(window, cx);
-    let Some(pressed) = state.update(cx, |state, _| state.press.take()) else {
+    let Some(pressed) = state.borrow_mut().press.take() else {
         return;
     };
-    let viewport = state.read(cx).viewport;
+    let viewport = state.borrow().viewport;
     let at = event.position;
     // Only a release over the control that was pressed runs it, as a button does.
     let over = {
@@ -749,5 +753,190 @@ fn ring() -> Edges<Pixels> {
         bottom: px(LINE_PX),
         left: px(LINE_PX),
         right: px(LINE_PX),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use figcraft_doc::NodeKind;
+    use gpui::{Context, Render, TestAppContext};
+
+    /// A 100 by 50 box at (10, 20).
+    fn boxed() -> Bounds<Pixels> {
+        Bounds::new(point(px(10.0), px(20.0)), size(px(100.0), px(50.0)))
+    }
+
+    /// A fold toggle on `side`, folded or not.
+    fn toggle(folded: bool, side: &'static str) -> FoldToggle {
+        FoldToggle {
+            node: NodeId(1),
+            fold: MindFold {
+                folded,
+                count: 3,
+                side,
+            },
+        }
+    }
+
+    #[test]
+    fn a_side_places_its_handle_off_the_box() {
+        assert_eq!(Side::of("right"), Side::Right);
+        assert_eq!(Side::of("left"), Side::Left);
+        assert_eq!(Side::of("down"), Side::Below);
+        assert_eq!(Side::of("anything else"), Side::Right);
+        let b = boxed();
+        assert_eq!(
+            Side::Right.centre(b),
+            point(px(10.0 + 100.0 + REACH), px(45.0)),
+            "off the right edge, at the middle"
+        );
+        assert_eq!(Side::Left.centre(b), point(px(10.0 - REACH), px(45.0)));
+        assert_eq!(
+            Side::Below.centre(b),
+            point(px(60.0), px(20.0 + 50.0 + REACH))
+        );
+    }
+
+    #[test]
+    fn a_handle_answers_the_pointer_in_its_square() {
+        let b = boxed();
+        let handle = Handle {
+            adds: Adds::Child("right"),
+            side: Side::Right,
+        };
+        let centre = handle.centre(b);
+        let rect = handle.rect(b);
+        assert_eq!(rect.size, size(px(2.0 * RADIUS), px(2.0 * RADIUS)));
+        assert_eq!(rect.center(), centre);
+        assert!(handle.hit(b, centre));
+        assert!(
+            !handle.hit(b, point(centre.x + px(RADIUS + 1.0), centre.y)),
+            "past the edge is a miss"
+        );
+    }
+
+    #[test]
+    fn an_adds_spells_the_engines_params() {
+        assert_eq!(Adds::Child("left").key(), "left");
+        assert_eq!(Adds::Sibling.key(), "sibling");
+        let node = NodeId(7);
+        let child = Adds::Child("down").params(node);
+        assert_eq!(child["side"], json!("down"));
+        assert_eq!(child["edit"], json!(true), "the new node starts typing");
+        let sibling = Adds::Sibling.params(node);
+        assert_eq!(sibling["relation"], json!("sibling"));
+        assert_eq!(sibling["edit"], json!(true));
+    }
+
+    #[test]
+    fn the_fold_pill_is_a_disc_open_and_grows_with_its_count() {
+        let open = toggle(false, "right");
+        assert_eq!(
+            open.size(40.0),
+            size(px(2.0 * FOLD_RADIUS), px(2.0 * FOLD_RADIUS))
+        );
+        let folded = toggle(true, "right");
+        assert_eq!(
+            folded.size(4.0),
+            size(px(2.0 * FOLD_RADIUS), px(2.0 * FOLD_RADIUS)),
+            "a short count still fits the disc"
+        );
+        assert_eq!(folded.size(40.0).width, px(48.0), "a long count widens it");
+        assert_eq!(folded.size(40.0).height, px(2.0 * FOLD_RADIUS));
+    }
+
+    #[test]
+    fn a_fold_toggle_sits_beside_the_node_on_the_side_its_branches_leave() {
+        let b = boxed();
+        let right = toggle(true, "right");
+        let left = toggle(true, "left");
+        let down = toggle(true, "down");
+        assert!(
+            right.centre(b, 40.0).x > b.origin.x + b.size.width,
+            "right of the box"
+        );
+        assert_eq!(right.centre(b, 40.0).y, b.center().y);
+        assert!(left.centre(b, 40.0).x < b.origin.x, "left of the box");
+        assert!(
+            down.centre(b, 40.0).y > b.origin.y + b.size.height,
+            "below the box"
+        );
+        assert_eq!(down.centre(b, 40.0).x, b.center().x);
+        // A wider count moves the pill out by half of what it gained.
+        let wider = right.centre(b, 40.0).x - right.centre(b, 10.0).x;
+        assert_eq!(wider, px((48.0 - 18.0) * 0.5));
+        let rect = right.rect(b, 40.0);
+        assert_eq!(rect.size, right.size(40.0));
+        assert_eq!(rect.center(), right.centre(b, 40.0));
+    }
+
+    #[test]
+    fn a_page_box_maps_to_the_screen_at_the_zoom() {
+        let view = ViewState {
+            zoom: 2.0,
+            vw: 800.0,
+            vh: 600.0,
+            ..ViewState::default()
+        };
+        let viewport = Viewport {
+            origin: point(0.0, 0.0),
+            size: (800.0, 600.0),
+        };
+        let b = screen_box(Rect::new(10.0, 20.0, 60.0, 70.0), &view, viewport);
+        assert_eq!(b.size, size(px(100.0), px(100.0)), "the zoom doubles it");
+    }
+
+    #[test]
+    fn a_plain_document_shows_no_handles() {
+        let session = Session::new();
+        assert!(
+            MindHandles::of(&session).is_none(),
+            "a design file is not a mind map"
+        );
+        assert!(FoldToggle::targets(&session).is_empty());
+        assert_eq!(
+            session.tool.tool,
+            ToolId::Move,
+            "the tool is not the reason"
+        );
+    }
+
+    /// The layer in a window of its own.
+    struct LayerView {
+        session: Rc<RefCell<Session>>,
+        focus: FocusHandle,
+    }
+
+    impl Render for LayerView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(800.0)).h(px(600.0)).child(
+                MindHandlesLayer::new(Rc::clone(&self.session), self.focus.clone()).element(),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn the_layer_fills_the_window(cx: &mut TestAppContext) {
+        let session = Rc::new(RefCell::new(Session::new()));
+        let (view, window) = cx.add_window_view(move |_, cx| LayerView {
+            session,
+            focus: cx.focus_handle(),
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(800.0), px(600.0)),
+            |_, _| view.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let bounds = window
+            .debug_bounds("mind-handles-layer")
+            .expect("the mind handles layer is laid out");
+        assert_eq!(
+            (f32::from(bounds.size.width), f32::from(bounds.size.height)),
+            (800.0, 600.0),
+            "the layer fills the window it is drawn in"
+        );
     }
 }
