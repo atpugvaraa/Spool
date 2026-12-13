@@ -2623,12 +2623,17 @@ impl EngineCanvas {
         let at = f32_point(event.position);
         let (dx, dy) = wheel_pixels(event.delta);
         let mut session = self.session.borrow_mut();
+        // Preferences ▸ Invert zoom direction: the zoom factor is the reciprocal.
+        let invert = session.prefs.invert_zoom;
         let Ok(ds) = session.ds_mut() else { return };
         // Cmd/Ctrl + wheel zooms about the pointer; a plain wheel pans. figcraft's rule.
         if m.cmd || m.ctrl {
             if dy != 0.0 {
                 let anchor = screen_to_page(&ds.view, self.viewport, at);
-                let factor = (1.0 - f64::from(dy) / 400.0).clamp(0.05, 20.0);
+                let mut factor = (1.0 - f64::from(dy) / 400.0).clamp(0.05, 20.0);
+                if invert {
+                    factor = f64::from(input::invert_zoom_factor(factor as f32));
+                }
                 ds.view
                     .set_zoom_at(ds.view.zoom * factor, (anchor.x, anchor.y));
             }
@@ -4202,6 +4207,7 @@ pub mod grid_clip;
 pub mod guides;
 pub mod handles;
 pub mod ink_bar;
+pub mod input;
 pub mod live_text;
 pub mod measure;
 pub mod mind_handles;
