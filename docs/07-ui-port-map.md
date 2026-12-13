@@ -84,7 +84,7 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 | section header / shared row | `panels/section_panel.rs` | `panel_section.rs` | ✅ `f718810` (audited against `inspector_section`) |
 | layout panel | `panels/layout_panel.rs` | `inspector.rs` layout section | 🔧 audit |
 | design map | `panels/design_map.rs` | `panel_design_map.rs` | 🟡 `dd1e52e`/`f4c0f2b`/`d50ebc7` (9 tests); not mounted |
-| icons panel | `panels/icons_panel.rs` | `panel_icons.rs` | 🟡 `3579815` model, tile grid `a7f6b23`, tiles element `e1de816` (grid, glyphs and insert), search field `df7c208` with a window test, library and variant pickers `72c6f2f`, size field `47dad79`, colour field `c50a319` (each with a window test), download offer `c9338dd` (progress, Try again, failure text); the sketch pad is not drawn |
+| icons panel | `panels/icons_panel.rs` | `panel_icons.rs` | 🟡 `3579815` model, tile grid `a7f6b23`, tiles element `e1de816` (grid, glyphs and insert), search field `df7c208` with a window test, library and variant pickers `72c6f2f`, size field `47dad79`, colour field `c50a319` (each with a window test), download offer `c9338dd` (progress, Try again, failure text), sketch pad `54faf75` (drag capture through `on_drag`/`on_drag_move` bounds, ranking through `icons::sketch`, toggle and ranking-gate window tests; the stroke drag itself cannot be simulated - this GPUI has no mouse down/up in tests) |
 | list drag | `panels/list_drag.rs` | `panel_list_drag.rs` | ✅ `f33be80` (11 tests) |
 | markdown panel | `panels/markdown_panel.rs` | `panel_markdown.rs` | ✅ `e95e88b` (8 tests, 2 ignored on the blur-commit path) |
 | mind outline | `panels/mind_outline.rs` | `panel_mind_outline.rs` | ✅ `c8a74b6` |
