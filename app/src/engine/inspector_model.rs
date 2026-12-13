@@ -502,6 +502,10 @@ pub struct AutoLayout {
     pub content_align: ContentAlign,
     pub grid_columns: u32,
     pub grid_rows: u32,
+    /// Whether the frame's inside stroke takes up layout space.
+    pub strokes_included: bool,
+    /// Whether the first child draws on top (canvas stacking).
+    pub reverse_z: bool,
 }
 
 /// A change to the selection's auto layout.
@@ -565,6 +569,10 @@ pub enum LayoutEdit {
     GridRow(Option<u32>),
     /// Both anchors back to automatic.
     GridAuto,
+    /// Whether the frame's inside stroke takes up layout space.
+    StrokesIncluded(bool),
+    /// Whether the first child draws on top.
+    ReverseZ(bool),
     /// One grid track's sizing, and its size when it has one.
     Track {
         axis: TrackAxis,
@@ -652,6 +660,8 @@ fn auto_layout_of(node: &Node) -> Option<AutoLayout> {
         content_align: ContentAlign::from_engine(layout.content_align),
         grid_columns: layout.grid_columns,
         grid_rows: layout.grid_rows,
+        strokes_included: layout.strokes_included,
+        reverse_z: layout.reverse_z,
     })
 }
 
@@ -826,6 +836,8 @@ pub fn layout_command(edit: &LayoutEdit, ids: &[NodeId]) -> (String, Value) {
         LayoutEdit::GridColumn(column) => vec![("gridColumn", index_value(*column))],
         LayoutEdit::GridRow(row) => vec![("gridRow", index_value(*row))],
         LayoutEdit::GridAuto => vec![("gridColumn", Value::Null), ("gridRow", Value::Null)],
+        LayoutEdit::StrokesIncluded(on) => vec![("strokesIncluded", Value::Bool(*on))],
+        LayoutEdit::ReverseZ(on) => vec![("reverseZ", Value::Bool(*on))],
         // Track edits are their own command, built below.
         LayoutEdit::Track { .. } => Vec::new(),
     };
@@ -1223,6 +1235,14 @@ mod tests {
     }
 
     #[test]
+    fn the_layout_settings_are_the_engines_props() {
+        let (_, params) = layout_command(&LayoutEdit::StrokesIncluded(true), &[NodeId(3)]);
+        assert_eq!(params["props"]["strokesIncluded"], serde_json::json!(true));
+        let (_, params) = layout_command(&LayoutEdit::ReverseZ(true), &[NodeId(3)]);
+        assert_eq!(params["props"]["reverseZ"], serde_json::json!(true));
+    }
+
+    #[test]
     fn the_engine_accepts_the_layout_commands() {
         let (doc, id) = frame_with_layout();
         let mut session = Session::with_document(doc);
@@ -1284,6 +1304,21 @@ mod tests {
             doc.node(id).expect("the frame").child_layout.min_w,
             Some(120.0),
             "the engine's document holds the limit the panel wrote"
+        );
+
+        let (command, params) = layout_command(&LayoutEdit::StrokesIncluded(true), &[id]);
+        session
+            .execute(&command, &params)
+            .expect("the engine accepts the strokes setting");
+        let doc = session.doc().expect("a document");
+        assert!(
+            doc.node(id)
+                .expect("the frame")
+                .layout
+                .as_ref()
+                .expect("a layout")
+                .strokes_included,
+            "the engine's document holds the strokes setting"
         );
     }
 

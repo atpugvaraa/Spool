@@ -1252,6 +1252,8 @@ struct LayoutState {
     row_tracks: Vec<figcraft_doc::GridTrack>,
     grid_column: Fold<f32>,
     grid_row: Fold<f32>,
+    strokes_included: Fold<bool>,
+    reverse_z: Fold<bool>,
 }
 
 impl LayoutState {
@@ -1353,6 +1355,16 @@ impl LayoutState {
                 selected
                     .iter()
                     .map(|object| object.grid_row.map(|row| row as f32 + 1.0)),
+            ),
+            strokes_included: Fold::from_iter(
+                selected
+                    .iter()
+                    .map(|object| object.auto_layout.map(|layout| layout.strokes_included)),
+            ),
+            reverse_z: Fold::from_iter(
+                selected
+                    .iter()
+                    .map(|object| object.auto_layout.map(|layout| layout.reverse_z)),
             ),
         }
     }
@@ -3851,6 +3863,8 @@ impl Inspector {
         // The reference shows sizing for auto layout frames (and their children): a
         // selection without a layout has no sizing row, so the panel keeps its height.
         if state.present == Fold::One(true) {
+            // The advanced settings: strokes taking space, and which end draws first.
+            body = body.child(self.layout_settings(state, availability, cx));
             body = body.child(self.layout_sizing(state, availability, selected, cx));
         }
         body = body.child(self.layout_alignment(state, availability, cx));
@@ -4323,6 +4337,82 @@ impl Inspector {
         }
         chip
     }
+    /// The layout's advanced settings: whether the inside stroke takes space,
+    /// and which end of the stack draws first.
+    fn layout_settings(
+        &self,
+        state: &LayoutState,
+        availability: Availability,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let enabled = availability.is_editable();
+        let strokes = state.strokes_included == Fold::One(true);
+        let reverse = state.reverse_z == Fold::One(true);
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(self.setting_chip(
+                "inspector-layout-strokes",
+                "Strokes",
+                strokes,
+                enabled,
+                model::LayoutEdit::StrokesIncluded(!strokes),
+                cx,
+            ))
+            .child(self.setting_chip(
+                "inspector-layout-reverse",
+                "First on top",
+                reverse,
+                enabled,
+                model::LayoutEdit::ReverseZ(!reverse),
+                cx,
+            ))
+    }
+
+    /// One layout setting: its name, lit when on, and a click that turns it over.
+    fn setting_chip(
+        &self,
+        selector: &'static str,
+        label: &'static str,
+        on: bool,
+        enabled: bool,
+        edit: model::LayoutEdit,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let mut chip = div()
+            .id(SharedString::from(selector))
+            .debug_selector(move || selector.to_owned())
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(24.0))
+            .px(px(6.0))
+            .rounded_sm()
+            .bg(rgb(if on {
+                theme::ACCENT_WASH
+            } else {
+                theme::WINDOW
+            }))
+            .border_1()
+            .border_color(rgb(theme::BORDER_SOFT))
+            .text_xs()
+            .text_color(rgb(if on {
+                theme::ACCENT
+            } else {
+                theme::TEXT_SECONDARY
+            }))
+            .child(label);
+        if enabled {
+            chip = chip
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.commit_layout(edit, cx);
+                }));
+        }
+        chip
+    }
+
     /// The alignment of the items, and the gap between them.
     fn layout_alignment(
         &self,
@@ -6032,6 +6122,8 @@ mod tests {
             content_align: model::ContentAlign::Auto,
             grid_columns: 2,
             grid_rows: 2,
+            strokes_included: false,
+            reverse_z: false,
         }
     }
 
@@ -6634,6 +6726,40 @@ mod tests {
             |_, _| root.clone().into_any_element(),
         );
         window.run_until_parked();
+        // The settings row writes the layout's own flags: a click turns one over.
+        let strokes_before = {
+            let session = session.borrow();
+            session
+                .doc()
+                .expect("a document")
+                .node(model::EngineObjectId(id))
+                .expect("the layer")
+                .layout
+                .as_ref()
+                .expect("a layout")
+                .strokes_included
+        };
+        let strokes = window
+            .debug_bounds("inspector-layout-strokes")
+            .expect("the strokes toggle");
+        window.simulate_click(strokes.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        {
+            let session = session.borrow();
+            let strokes_after = session
+                .doc()
+                .expect("a document")
+                .node(model::EngineObjectId(id))
+                .expect("the layer")
+                .layout
+                .as_ref()
+                .expect("a layout")
+                .strokes_included;
+            assert_eq!(
+                strokes_after, !strokes_before,
+                "the strokes setting reached the engine"
+            );
+        }
         let selector: &'static str =
             Box::leak(format!("inspector-{id}-grid-column-span").into_boxed_str());
         let field = window
@@ -6737,17 +6863,19 @@ mod tests {
             .expect("the automatic placement reset");
         window.simulate_click(auto.center(), gpui::Modifiers::none());
         window.run_until_parked();
-        let session = session.borrow();
-        let node = session
-            .doc()
-            .expect("a document")
-            .node(model::EngineObjectId(id))
-            .expect("the layer");
-        assert_eq!(
-            node.child_layout.grid_column, None,
-            "auto clears the column"
-        );
-        assert_eq!(node.child_layout.grid_row, None, "and the row");
+        {
+            let session = session.borrow();
+            let node = session
+                .doc()
+                .expect("a document")
+                .node(model::EngineObjectId(id))
+                .expect("the layer");
+            assert_eq!(
+                node.child_layout.grid_column, None,
+                "auto clears the column"
+            );
+            assert_eq!(node.child_layout.grid_row, None, "and the row");
+        }
     }
 
     #[gpui::test]
