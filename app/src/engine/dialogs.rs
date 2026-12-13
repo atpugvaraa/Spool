@@ -5,7 +5,8 @@
 //! [`show`] draws the open one from the already-ported dialog modules
 //! ([`crate::engine::dialog_find`], [`crate::engine::dialog_credits`],
 //! [`crate::engine::dialog_export`], [`crate::engine::dialog_missing_fonts`],
-//! [`crate::engine::dialog_batch_rename`], [`crate::engine::dialog_check_designs`]).
+//! [`crate::engine::dialog_batch_rename`], [`crate::engine::dialog_check_designs`],
+//! [`crate::engine::dialog_sampled_color`]).
 //!
 //! # What this module owns
 //!
@@ -43,18 +44,21 @@ use std::rc::Rc;
 use figcraft_engine::Session;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, SharedString, Stateful, Window, div, px, rgb, rgba,
+    div, px, rgb, rgba, AnyElement, App, ClickEvent, Context, Div, SharedString, Stateful, Window,
 };
 
-use crate::engine::dialog_batch_rename::{BatchRenameHandle, BatchRenameHost, batch_rename_dialog};
+use crate::engine::dialog_batch_rename::{batch_rename_dialog, BatchRenameHandle, BatchRenameHost};
 use crate::engine::dialog_check_designs::{
-    CheckDesignsHandle, CheckDesignsHost, check_designs_dialog,
+    check_designs_dialog, CheckDesignsHandle, CheckDesignsHost,
 };
-use crate::engine::dialog_credits::{CreditsHandle, CreditsHost, credits_dialog};
-use crate::engine::dialog_export::{ExportHandle, ExportHost, export_dialog};
-use crate::engine::dialog_find::{FindHandle, FindHost, find_dialog};
+use crate::engine::dialog_credits::{credits_dialog, CreditsHandle, CreditsHost};
+use crate::engine::dialog_export::{export_dialog, ExportHandle, ExportHost};
+use crate::engine::dialog_find::{find_dialog, FindHandle, FindHost};
 use crate::engine::dialog_missing_fonts::{
-    MissingFontsHandle, MissingFontsHost, missing_fonts_dialog,
+    missing_fonts_dialog, MissingFontsHandle, MissingFontsHost,
+};
+use crate::engine::dialog_sampled_color::{
+    sampled_color_dialog, SampledColorHandle, SampledColorHost,
 };
 use crate::theme;
 
@@ -81,17 +85,20 @@ pub enum Dialog {
     BatchRename,
     /// Check designs, drawn by [`crate::engine::dialog_check_designs`].
     CheckDesigns,
+    /// Create from color, drawn by [`crate::engine::dialog_sampled_color`].
+    SampledColor,
 }
 
 impl Dialog {
     /// Every dialog, in the order the reference's `show` draws them.
-    pub const ALL: [Dialog; 6] = [
+    pub const ALL: [Dialog; 7] = [
         Dialog::Find,
         Dialog::Credits,
         Dialog::Export,
         Dialog::MissingFonts,
         Dialog::BatchRename,
         Dialog::CheckDesigns,
+        Dialog::SampledColor,
     ];
 
     /// The dialog's stable id, for a registry key, a test or a control message.
@@ -103,6 +110,7 @@ impl Dialog {
             Dialog::MissingFonts => "missing-fonts",
             Dialog::BatchRename => "batch-rename",
             Dialog::CheckDesigns => "check-designs",
+            Dialog::SampledColor => "sampled-color",
         }
     }
 
@@ -120,6 +128,7 @@ impl Dialog {
             Dialog::MissingFonts => "Missing fonts",
             Dialog::BatchRename => "Batch rename",
             Dialog::CheckDesigns => "Check designs",
+            Dialog::SampledColor => "Create from color",
         }
     }
 }
@@ -342,7 +351,13 @@ pub fn dialog_card(
 /// mounts some of the dialogs still implements the rest as one-line methods:
 /// the dispatch is the one place that knows every dialog.
 pub trait DialogsHost:
-    FindHost + CreditsHost + ExportHost + MissingFontsHost + BatchRenameHost + CheckDesignsHost
+    FindHost
+    + CreditsHost
+    + ExportHost
+    + MissingFontsHost
+    + BatchRenameHost
+    + CheckDesignsHost
+    + SampledColorHost
 {
     /// The engine session the dialogs read and act on.
     fn session(&self) -> &Rc<RefCell<Session>>;
@@ -358,6 +373,8 @@ pub trait DialogsHost:
     fn batch_rename(&self) -> &BatchRenameHandle;
     /// Check designs' state.
     fn check_designs(&self) -> &CheckDesignsHandle;
+    /// Create from color's state.
+    fn sampled_color(&self) -> &SampledColorHandle;
 }
 
 /// Draw the front-most open dialog, from the module that owns it.
@@ -382,6 +399,9 @@ pub fn show<T: DialogsHost>(
         Dialog::MissingFonts => missing_fonts_dialog(host.missing_fonts(), host.session(), cx),
         Dialog::BatchRename => batch_rename_dialog(host.batch_rename(), host.session(), cx),
         Dialog::CheckDesigns => check_designs_dialog(host.check_designs(), host.session(), cx),
+        Dialog::SampledColor => {
+            sampled_color_dialog(host.sampled_color(), host.session(), window, cx)
+        }
     };
     div()
         .id(SharedString::from(format!("dialog-open-{}", dialog.id())))
@@ -395,7 +415,7 @@ mod tests {
     use super::*;
 
     use figcraft_doc::NodeId;
-    use gpui::{Entity, Render, TestAppContext, VisualTestContext, point, size};
+    use gpui::{point, size, Entity, Render, TestAppContext, VisualTestContext};
     use serde_json::Value;
 
     use crate::engine::dialog_batch_rename::BatchRenameState;
@@ -404,6 +424,7 @@ mod tests {
     use crate::engine::dialog_export::{ExportDialogModel, ExportDialogState, ExportRequest};
     use crate::engine::dialog_find::FindState;
     use crate::engine::dialog_missing_fonts::MissingFontsState;
+    use crate::engine::dialog_sampled_color::{SampledColor, SampledColorState};
 
     // ── The registry ────────────────────────────────────────────────────────
 
@@ -526,6 +547,7 @@ mod tests {
         missing_fonts: MissingFontsHandle,
         batch_rename: BatchRenameHandle,
         check_designs: CheckDesignsHandle,
+        sampled_color: SampledColorHandle,
     }
 
     impl Surface {
@@ -545,6 +567,13 @@ mod tests {
                 missing_fonts: Rc::new(RefCell::new(MissingFontsState::default())),
                 batch_rename: Rc::new(RefCell::new(BatchRenameState::default())),
                 check_designs: Rc::new(RefCell::new(Shown::default())),
+                sampled_color: Rc::new(RefCell::new(SampledColorState::new(SampledColor {
+                    uid: 0,
+                    color: "#FF0000".to_owned(),
+                    variable: false,
+                    name: "Color 1".to_owned(),
+                    collection: None,
+                }))),
             }
         }
     }
@@ -571,6 +600,19 @@ mod tests {
     impl BatchRenameHost for Surface {
         fn close_batch_rename(&mut self, _cx: &mut Context<Self>) {}
         fn run_batch_rename(&mut self, _params: Value, _cx: &mut Context<Self>) {}
+    }
+
+    impl SampledColorHost for Surface {
+        fn close_sampled_color(&mut self, _cx: &mut Context<Self>) {}
+
+        fn run_sampled_color(
+            &mut self,
+            _command: &'static str,
+            _params: Value,
+            _cx: &mut Context<Self>,
+        ) -> bool {
+            true
+        }
     }
 
     impl CheckDesignsHost for Surface {
@@ -601,6 +643,9 @@ mod tests {
         fn check_designs(&self) -> &CheckDesignsHandle {
             &self.check_designs
         }
+        fn sampled_color(&self) -> &SampledColorHandle {
+            &self.sampled_color
+        }
     }
 
     impl Render for Surface {
@@ -623,6 +668,7 @@ mod tests {
             Dialog::MissingFonts => "dialog-open-missing-fonts",
             Dialog::BatchRename => "dialog-open-batch-rename",
             Dialog::CheckDesigns => "dialog-open-check-designs",
+            Dialog::SampledColor => "dialog-open-sampled-color",
         }
     }
 
