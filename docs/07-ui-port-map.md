@@ -59,7 +59,7 @@ Reference: `canvas.rs` + `canvas/*`.
 | input routing | `canvas/input.rs` | `canvas.rs` pointer/key paths | 🔧 audit |
 | live text | `canvas/live_text.rs` | `canvas.rs` text edit | 🔧 audit |
 | mind handles | `canvas/mind_handles.rs` | `canvas/mind_handles.rs` | 🟡 model `7a829d5`, drawing `a8d2ca0`; tests open |
-| outline | `canvas/outline.rs` | `canvas/outline.rs` | 🟡 model `4e64dbb`, drawing `0dc7117`, style/tolerance tests `7e4cc8a`, mounted in `canvas.rs` `a868bb3` (the local copy is gone); the drawing tests are open |
+| outline | `canvas/outline.rs` | `canvas/outline.rs` | 🟡 model `4e64dbb`, drawing `0dc7117`, style/tolerance tests `7e4cc8a`, mounted in `canvas.rs` `a868bb3` (the local copy is gone); drawing tests extended `40f3492` (path, flattened polylines, component colour); the painter and slot badges remain |
 | overlays | `canvas/overlays.rs` | `canvas.rs::Overlays`, `canvas/overlays.rs` | 🔧 audited by function list: layout grids are in `grid_clip` (mounted `6bc5e4b`), view outlines are inline (`canvas.rs:2860`), and caret, pieces, crosshair, edge handles and constraints are in `overlays.rs`; the pen, arc and connector attach-point overlays wait on those tools (no `ToolId::Connector` in the canvas yet) |
 | place queue | `canvas/place_queue.rs` | `canvas/place_queue.rs` | 🟡 model `bd5839a`; drawing not ported |
 | proto canvas + ghost | `canvas/proto_canvas.rs` | `panel_proto_editor.rs` | ✅ `ba327a3` |
@@ -90,7 +90,7 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 | mind outline | `panels/mind_outline.rs` | `panel_mind_outline.rs` | ✅ `c8a74b6` |
 | proto media | `panels/proto_media.rs` | `panel_proto_media.rs` | ✅ `9c31222` |
 | selection colors | `panels/selection_colors.rs` | `panel_selection_colors.rs` | ✅ model `fc56b23`, drawing + 13 tests `136fae3`, mounted `2904a1e` (picker actions not wired) |
-| usage chart | `panels/usage_chart.rs` | `panel_usage_chart.rs` | 🟡 `f9ab2c2`/`a1570b0`/`b086a65` (13 tests); not mounted |
+| usage chart | `panels/usage_chart.rs` | `panel_usage_chart.rs` | 🟡 `f9ab2c2`/`a1570b0`/`b086a65` (13 tests); the reference's only host is the libraries detail view, and Spool has no libraries (no source for them), so it waits |
 | versions | `panels/versions.rs` | `panel_versions.rs` | ✅ `31951e7`/`84c3519` (22 tests), mounted `8165891` |
 | typography base | `panels/typography.rs` | `panel_typography.rs` | ✅ |
 | typography axes/fields/picker/spacing | `panels/typography/*` | `typography_picker.rs`, `typography_fields.rs`, `typography_axes.rs`, `typography_spacing.rs` | ✅ picker `9c80c40`/`b3407e9`/`8c05447` (8 tests), fields `1769ba5`/`654b899`/`e3d55d8` (11), axes `518a89a`/`4b6a777`/`a356dfc` (16), spacing `0b870d9`/`771053c`/`6df3e02` (12) |
