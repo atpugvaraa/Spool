@@ -34,7 +34,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use figcraft_doc::proto::PrototypeSettings;
+use figcraft_doc::proto::{Easing, PrototypeSettings, Transition};
 use figcraft_doc::{Document, NodeId, NodeKind};
 use figcraft_geom::Vec2;
 use gpui::FocusHandle;
@@ -151,6 +151,50 @@ pub enum Escape {
 // The presenter
 // ---------------------------------------------------------------------------
 
+/// A running screen transition.
+///
+/// The subset the media and drawing units schedule on: the documents and frames
+/// it moves between, its clock and easing, and whether a frame has been drawn
+/// (a Smart Animate's clock starts once its first frame is ready). The texture
+/// it draws is the painter's.
+pub struct Anim {
+    /// The document the transition comes from.
+    pub from_doc: Document,
+    /// The frame it comes from.
+    pub from_frame: NodeId,
+    /// The transition between the two frames.
+    pub transition: Transition,
+    /// When it started, on the UI clock.
+    pub start: f64,
+    /// How long it takes.
+    pub dur: f64,
+    /// Its easing.
+    pub easing: Easing,
+    /// Started by a drag: while the pointer stays down the transition follows it
+    /// (where the drag began, the unit vector it moves along and the distance that
+    /// completes it, in screen points).
+    pub follow: Option<((f32, f32), (f32, f32), f32)>,
+    /// A frame of it has been drawn.
+    pub shown: bool,
+}
+
+impl Anim {
+    /// Linear progress at `now`, clamped: 0 at the start, 1 at the end.
+    pub fn progress(&self, now: f64) -> f32 {
+        ((now - self.start) / self.dur.max(1e-3)).clamp(0.0, 1.0) as f32
+    }
+
+    /// Whether it has finished at `now`.
+    pub fn finished(&self, now: f64) -> bool {
+        self.progress(now) >= 1.0
+    }
+
+    /// Eased progress at `now`, through the ported present easing.
+    pub fn eased(&self, now: f64) -> f32 {
+        super::present_transition::eased(self.easing, self.progress(now))
+    }
+}
+
 /// One overlay open over the presented frame.
 ///
 /// The subset the media clock needs: which layer, when it opened and how long its
@@ -203,6 +247,8 @@ pub struct Presenter {
     pub(crate) media: BTreeMap<NodeId, Media>,
     /// How many times each video trigger had come round when last looked.
     pub(crate) media_seen: BTreeMap<(NodeId, usize), u64>,
+    /// The screen transition playing, if one is.
+    pub(crate) anim: Option<Anim>,
     /// The overlays open over the frame, in opening order.
     pub(crate) overlays: Vec<OverlayState>,
     /// Overlays animating out: when they started and their state.
@@ -230,6 +276,7 @@ impl Presenter {
             clock: now,
             media: BTreeMap::new(),
             media_seen: BTreeMap::new(),
+            anim: None,
             overlays: Vec::new(),
             closing: Vec::new(),
             arrived: now,
@@ -894,5 +941,40 @@ mod tests {
         );
         assert!(!presenter.media_seen.contains_key(&(inside, 0)));
         assert!(presenter.media_seen.contains_key(&(outside, 0)));
+    }
+
+    #[test]
+    fn a_transition_runs_from_its_start_to_its_end() {
+        let anim = |easing| {
+            let doc = Document::new("anim");
+            Anim {
+                from_doc: doc.clone(),
+                from_frame: doc.pages[0],
+                transition: Transition::Dissolve,
+                start: 10.0,
+                dur: 2.0,
+                easing,
+                follow: None,
+                shown: false,
+            }
+        };
+        let linear = anim(Easing::Linear);
+        assert_eq!(
+            linear.progress(9.0),
+            0.0,
+            "before the start it has not begun"
+        );
+        assert_eq!(linear.progress(10.0), 0.0);
+        assert_eq!(linear.progress(11.0), 0.5);
+        assert_eq!(linear.progress(12.0), 1.0);
+        assert_eq!(linear.progress(20.0), 1.0, "past the end it stays finished");
+        assert!(!linear.finished(11.9));
+        assert!(linear.finished(12.0));
+        assert_eq!(linear.eased(11.0), 0.5, "linear easing is the progress");
+        assert_ne!(
+            anim(Easing::EaseInBack).eased(11.0),
+            0.5,
+            "another easing bends it"
+        );
     }
 }
