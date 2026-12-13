@@ -1108,6 +1108,8 @@ struct LayoutState {
     content_align: Fold<model::ContentAlign>,
     grid_columns: Fold<f32>,
     grid_rows: Fold<f32>,
+    sizing_h: Fold<figcraft_doc::Sizing>,
+    sizing_v: Fold<figcraft_doc::Sizing>,
 }
 
 impl LayoutState {
@@ -1175,6 +1177,8 @@ impl LayoutState {
             })),
             grid_columns: numbers(|layout| layout.grid_columns as f32),
             grid_rows: numbers(|layout| layout.grid_rows as f32),
+            sizing_h: Fold::from_iter(selected.iter().map(|object| Some(object.sizing_h))),
+            sizing_v: Fold::from_iter(selected.iter().map(|object| Some(object.sizing_v))),
         }
     }
 
@@ -3668,6 +3672,11 @@ impl Inspector {
             body = body.child(disabled_note(reason));
         }
         body = body.child(self.layout_direction(state, availability, cx));
+        // The reference shows sizing for auto layout frames (and their children): a
+        // selection without a layout has no sizing row, so the panel keeps its height.
+        if state.present == Fold::One(true) {
+            body = body.child(self.layout_sizing(state, availability, cx));
+        }
         body = body.child(self.layout_alignment(state, availability, cx));
         body = body.child(self.layout_spacing(state, availability, cx));
         body
@@ -3749,6 +3758,87 @@ impl Inspector {
         )
     }
 
+    /// How the selection is sized on each axis: fixed, hugging its contents, or
+    /// filling its parent.
+    fn layout_sizing(
+        &self,
+        state: &LayoutState,
+        availability: Availability,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let enabled = availability.is_editable();
+        // One row, as the reference has W, H and the proportion link on one: a row
+        // per axis pushes the rest of the panel below the fold.
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(self.sizing_axis(
+                "W",
+                state.sizing_h,
+                "inspector-layout-sizing-w",
+                model::LayoutEdit::SizingH,
+                enabled,
+                cx,
+            ))
+            .child(self.sizing_axis(
+                "H",
+                state.sizing_v,
+                "inspector-layout-sizing-h",
+                model::LayoutEdit::SizingV,
+                enabled,
+                cx,
+            ))
+    }
+
+    /// One axis's sizing: its letter and the three choices.
+    fn sizing_axis(
+        &self,
+        axis: &'static str,
+        sizing: Fold<figcraft_doc::Sizing>,
+        selector: &'static str,
+        edit: fn(figcraft_doc::Sizing) -> model::LayoutEdit,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let selected = match sizing {
+            Fold::One(sizing) => Some(match sizing {
+                figcraft_doc::Sizing::Fixed => 0,
+                figcraft_doc::Sizing::Hug => 1,
+                figcraft_doc::Sizing::Fill => 2,
+            }),
+            _ => None,
+        };
+        let word = sizing.is_mixed().then_some(MIXED);
+        div()
+            .flex()
+            .flex_1()
+            .items_center()
+            .gap_1()
+            .child(
+                div()
+                    .w(px(12.0))
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .child(axis),
+            )
+            .child(segmented(
+                selector,
+                &[("Fixed", enabled), ("Hug", enabled), ("Fill", enabled)],
+                selected,
+                word,
+                false,
+                move |index, this: &mut Inspector, cx: &mut Context<Inspector>| {
+                    let sizing = match index {
+                        0 => figcraft_doc::Sizing::Fixed,
+                        1 => figcraft_doc::Sizing::Hug,
+                        _ => figcraft_doc::Sizing::Fill,
+                    };
+                    this.commit_layout(edit(sizing), cx);
+                },
+                cx,
+            ))
+    }
     /// The alignment of the items, and the gap between them.
     fn layout_alignment(
         &self,
@@ -4877,6 +4967,8 @@ mod tests {
             opacity: 1.0,
             auto_layout: None,
             frame_like: false,
+            sizing_h: figcraft_doc::Sizing::Fixed,
+            sizing_v: figcraft_doc::Sizing::Fixed,
         }
     }
 
@@ -5893,6 +5985,32 @@ mod tests {
             "the engine's document holds the value the panel committed"
         );
         assert_eq!(node.id, model::EngineObjectId(id));
+    }
+
+    #[gpui::test]
+    fn a_sizing_choice_reaches_the_engines_document(cx: &mut gpui::TestAppContext) {
+        let (root, window, session, id) = open_panel_with_a_frame(cx);
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(900.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let hug = window
+            .debug_bounds("inspector-layout-sizing-w-1")
+            .expect("the W sizing offers Hug");
+        window.simulate_click(hug.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let session = session.borrow();
+        let doc = session.doc().expect("a document");
+        assert_eq!(
+            doc.node(model::EngineObjectId(id))
+                .expect("the layer")
+                .child_layout
+                .sizing_h,
+            figcraft_doc::Sizing::Hug,
+            "the engine's document holds the sizing the panel committed"
+        );
     }
 
     #[gpui::test]

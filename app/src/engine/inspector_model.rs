@@ -165,6 +165,11 @@ pub struct DesignObject {
     /// panel can say "auto layout needs a frame" instead of guessing from the
     /// kind's label.
     pub frame_like: bool,
+    /// How the layer is sized along the horizontal axis, when its parent lays
+    /// it out (the engine's `sizingH`).
+    pub sizing_h: Sizing,
+    /// How the layer is sized along the vertical axis (the engine's `sizingV`).
+    pub sizing_v: Sizing,
 }
 
 /// A change to a layer's paint or its typography.
@@ -509,6 +514,8 @@ pub fn object(doc: &Document, id: NodeId) -> Option<DesignObject> {
         opacity: node.opacity,
         auto_layout: auto_layout_of(node),
         frame_like: node.kind.is_frame_like(),
+        sizing_h: node.child_layout.sizing_h,
+        sizing_v: node.child_layout.sizing_v,
     })
 }
 
