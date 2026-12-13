@@ -1642,6 +1642,8 @@ pub struct EngineCanvas {
     spacing_state: Rc<RefCell<selection_spacing::SpacingState>>,
     /// What the drag-sprite layer remembers between frames.
     drag_state: Rc<RefCell<drag_sprite::DragSpriteState>>,
+    /// What the autopan remembers between frames: the pointer and the last frame's time.
+    autopan: Rc<RefCell<autopan::Autopan>>,
     /// What the frame-labels layer remembers between frames.
     frame_state: Rc<RefCell<frame_labels::FrameLabelsState>>,
     /// What the board bar remembers between frames.
@@ -1691,6 +1693,7 @@ impl EngineCanvas {
             measure_state: Rc::new(RefCell::new(measure::MeasureState::default())),
             spacing_state: Rc::new(RefCell::new(selection_spacing::SpacingState::default())),
             drag_state: Rc::new(RefCell::new(drag_sprite::DragSpriteState::default())),
+            autopan: Rc::new(RefCell::new(autopan::Autopan::new())),
             frame_state: Rc::new(RefCell::new(frame_labels::FrameLabelsState::default())),
             board_state: Rc::new(RefCell::new(board_bar::BoardBarState::default())),
             stamp_state: Rc::new(RefCell::new(stamp_wheel::WheelState::default())),
@@ -2486,11 +2489,14 @@ impl EngineCanvas {
     fn on_mouse_move(
         &mut self,
         event: &MouseMoveEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
         let at = f32_point(event.position);
         let m = Mods::of(&event.modifiers);
+        // The autopan keeps the pointer's last position: a still pointer held near the
+        // edge keeps panning.
+        self.autopan.borrow_mut().pointer(at);
         // Middle-button or space panning is a UI modifier, not a tool: the engine has no tool for
         // it, and figcraft does it in the UI too.
         if self.state.middle_pan.is_some() || (self.state.space_pan && self.state.dragging) {
@@ -2498,8 +2504,14 @@ impl EngineCanvas {
             return;
         }
         if self.state.dragging || self.busy() {
-            self.forward(PointerKind::Move, at, m, None);
-            cx.notify();
+            // A drag held near the edge pans before the move goes out, so the move lands
+            // on the document point now under the pointer. The autopan feeds the pointer
+            // to the tools itself when it pans; otherwise the move goes out here.
+            let autopan = Rc::clone(&self.autopan);
+            if !autopan::tick(&autopan, self, window, cx).panned {
+                self.forward(PointerKind::Move, at, m, None);
+                cx.notify();
+            }
             return;
         }
         if self.is_editing_text() {
