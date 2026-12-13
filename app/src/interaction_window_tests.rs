@@ -1383,6 +1383,30 @@ fn the_scroll_wheel_preference_swaps_zoom_and_scroll(cx: &mut TestAppContext) {
     assert_eq!(zoom4, zoom3, "and Cmd+wheel no longer zooms");
 }
 
+/// A right-click selects the object under it.
+#[gpui::test]
+fn a_right_click_selects_the_object_under_it(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    create_engine_rectangle(&shell, window, 40.0, 40.0);
+    create_engine_rectangle(&shell, window, 200.0, 40.0);
+    let nodes = engine_nodes(&shell, window);
+    let (first, second) = (nodes[1], nodes[2]);
+    assert_eq!(
+        engine_selection(&shell, window),
+        vec![second],
+        "the new one is selected"
+    );
+    let at = engine_node_centre(&shell, window, first);
+    window.simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::none());
+    window.simulate_mouse_up(at, gpui::MouseButton::Right, Modifiers::none());
+    window.run_until_parked();
+    assert_eq!(
+        engine_selection(&shell, window),
+        vec![first],
+        "the right-click selected the one under it"
+    );
+}
+
 /// The engine's id for the node with this name.
 ///
 /// The name is the authored one, so a test says which object it means

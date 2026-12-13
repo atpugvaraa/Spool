@@ -355,6 +355,35 @@ pub fn select_at(
     ))
 }
 
+/// The layer a right-click at `at` on `page` acts on: a frame's name label counts as the frame,
+/// and locked layers are reached (the menu can unlock them). `deep` reaches nested layers.
+///
+/// Both halves are the engine's: [`figcraft_engine::tools::label_at`],
+/// [`Session::hit_pick_opts`] and [`figcraft_doc::geometry::select_target`].
+pub fn context_at(
+    session: &Session,
+    doc: &Document,
+    page: NodeId,
+    at: Point,
+    deep: bool,
+) -> Option<NodeId> {
+    let zoom = session.ds().ok()?.view.zoom.max(1e-9);
+    // A frame's name label is the frame, as on a press, even where it sits over a section.
+    let label = figcraft_engine::tools::label_at(doc, page, &session.tool.labels, at);
+    // A locked layer is picked too: the menu's Lock/Unlock then unlocks it.
+    let hit = session.hit_pick_opts(
+        doc,
+        page,
+        at,
+        2.0 / zoom,
+        figcraft_doc::geometry::HitOpts { deep, locked: true },
+    );
+    let selection = session.selection();
+    label.or_else(|| {
+        hit.map(|leaf| figcraft_doc::geometry::select_target(doc, leaf, &selection, deep))
+    })
+}
+
 /// What a marquee from `(x0, y0)` to `(x1, y1)` selects, restricted to `within` when the drag
 /// started inside a frame. [`figcraft_doc::geometry::marquee`], named so a panel that already holds
 /// a canvas does not need a second import.
@@ -1578,6 +1607,8 @@ pub struct CanvasState {
     /// When a pending vector-edit click began waiting for the double-click
     /// time (see [`EngineCanvas::settle_click`]).
     pub click_pending_since: Option<Instant>,
+    /// Where a right-click opened the context menu (the menu itself is not drawn yet).
+    pub context_menu: Option<GPoint<f32>>,
 }
 
 impl Default for CanvasState {
@@ -1602,6 +1633,7 @@ impl Default for CanvasState {
             paints: 0,
             uncovered: 0.0,
             click_pending_since: None,
+            context_menu: None,
         }
     }
 }
@@ -2590,6 +2622,36 @@ impl EngineCanvas {
             }
             _ => {}
         }
+    }
+
+    /// A right-click: select what is under the pointer (a layer already selected keeps the
+    /// whole selection), then open the context menu there. The menu itself is not drawn yet;
+    /// the position is kept on the canvas state for it.
+    fn on_right_click(
+        &mut self,
+        event: &MouseDownEvent,
+        _window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let at = f32_point(event.position);
+        let deep = event.modifiers.platform || event.modifiers.control;
+        let target = {
+            let session = self.session.borrow();
+            let Ok(ds) = session.ds() else { return };
+            let p = page_point(&ds.view, self.viewport, at);
+            context_at(&session, &ds.doc, ds.page, p, deep)
+        };
+        if let Some(target) = target {
+            let keeps = self.session.borrow().selection().contains(&target);
+            if !keeps {
+                let _ = self
+                    .session
+                    .borrow_mut()
+                    .execute("select.set", &serde_json::json!({"ids": [target]}));
+            }
+        }
+        self.state.context_menu = Some(at);
+        cx.notify();
     }
 
     fn on_mouse_exit(
@@ -3920,6 +3982,7 @@ impl Render for EngineCanvas {
             .on_key_up(cx.listener(Self::on_key_up))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_click))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::on_mouse_up))
