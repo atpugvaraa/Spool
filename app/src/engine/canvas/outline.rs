@@ -810,6 +810,47 @@ mod tests {
     }
 
     #[test]
+    fn a_selected_components_slot_is_badged() {
+        use figcraft_doc::{PropDef, SlotSettings};
+        use figcraft_engine::components::SLOT;
+
+        let mut doc = Document::new("slots");
+        let page = doc.pages[0];
+        let component = doc
+            .create(page, NodeKind::Frame, "Card", 0.0, 0.0, 100.0, 100.0)
+            .expect("a component");
+        let slot = doc
+            .create(component, NodeKind::Frame, "Content", 0.0, 0.0, 50.0, 50.0)
+            .expect("a slot");
+        doc.get_mut(slot)
+            .expect("the slot")
+            .prop_refs
+            .insert(SLOT.to_owned(), "Content".to_owned());
+        doc.get_mut(component).expect("the component").kind = NodeKind::Component {
+            description: String::new(),
+            props: [(
+                "Content".to_owned(),
+                PropDef::Slot {
+                    preferred: Vec::new(),
+                    settings: SlotSettings::default(),
+                },
+            )]
+            .into_iter()
+            .collect(),
+            prop_order: vec!["Content".to_owned()],
+        };
+        assert_eq!(
+            slots_shown(&doc, &[component], None, page),
+            vec![(slot, "Content".to_owned())],
+            "the selected component's slot is badged"
+        );
+        assert!(
+            slots_shown(&doc, &[], None, page).is_empty(),
+            "no selection, no badge"
+        );
+    }
+
+    #[test]
     fn a_component_is_outlined_in_the_component_colour() {
         let mut doc = Document::new("outline");
         let page = doc.pages[0];
