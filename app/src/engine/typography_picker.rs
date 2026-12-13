@@ -1208,9 +1208,7 @@ pub fn style_menu<T: FontPickerHost>(menu: &StyleMenu, cx: &mut Context<T>) -> A
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{
-        point, size, AppContext, Entity, Render, TestAppContext, VisualTestContext, Window,
-    };
+    use gpui::{point, size, Entity, Render, TestAppContext, VisualTestContext, Window};
 
     // ─── the model ───────────────────────────────────────────────────────
 

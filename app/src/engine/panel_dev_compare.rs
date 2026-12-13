@@ -1658,7 +1658,7 @@ mod tests {
             .create(frame, NodeKind::Rectangle, "Gone", 60.0, 10.0, 40.0, 20.0)
             .expect("a rectangle");
         let mut now = before.clone();
-        now.remove(gone);
+        now.remove(gone).expect("the removed layer");
         now.node_mut(kept).expect("the kept layer").width = 50.0;
         now.create(frame, NodeKind::Rectangle, "New", 110.0, 10.0, 40.0, 20.0)
             .expect("a rectangle");
@@ -1707,7 +1707,7 @@ mod tests {
             .create(frame, NodeKind::Rectangle, "Gone", 60.0, 10.0, 40.0, 20.0)
             .expect("a rectangle");
         let mut now = before.clone();
-        now.remove(gone);
+        now.remove(gone).expect("the removed layer");
         now.node_mut(kept).expect("the kept layer").width = 50.0;
         now.create(frame, NodeKind::Rectangle, "New", 110.0, 10.0, 40.0, 20.0)
             .expect("a rectangle");

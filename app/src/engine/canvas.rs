@@ -3815,7 +3815,7 @@ impl Render for EngineCanvas {
         // back with it.
         {
             let mut session = self.session.borrow_mut();
-            if let Ok(mut ds) = session.ds_mut() {
+            if let Ok(ds) = session.ds_mut() {
                 ds.view.rulers = true;
             }
         }

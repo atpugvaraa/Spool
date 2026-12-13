@@ -2443,10 +2443,10 @@ impl SoundTrack {
 #[cfg(test)]
 mod tests {
     use super::{
-        Ease, Keyframe, LoopMode, MotionCommand, Pick, Playback, SPRING_SETTLE_EPS,
-        SpringAlgorithm, StyleMenu, TimeAxis, Track, content_duration_ms, spring_angular_frequency,
-        spring_at, spring_damping_ratio, spring_overshoot, spring_settle_secs,
-        spring_stiffness_damping, styles, summary,
+        content_duration_ms, spring_angular_frequency, spring_at, spring_damping_ratio,
+        spring_overshoot, spring_settle_secs, spring_stiffness_damping, styles, summary, Ease,
+        Keyframe, LoopMode, MotionCommand, Pick, Playback, SpringAlgorithm, StyleMenu, TimeAxis,
+        Track, SPRING_SETTLE_EPS,
     };
 
     #[test]
@@ -2514,11 +2514,9 @@ mod tests {
                 && spring.mass().is_some_and(|m| m > 0.0)
         );
         let bezier = Ease::CustomBezier([f32::NAN, f32::INFINITY, 0.5, 1.0]).sanitized();
-        assert!(
-            bezier
-                .control_points()
-                .is_some_and(|c| c.iter().all(|v| v.is_finite()))
-        );
+        assert!(bezier
+            .control_points()
+            .is_some_and(|c| c.iter().all(|v| v.is_finite())));
     }
 
     fn close(a: f32, b: f32) -> bool {
@@ -3023,7 +3021,7 @@ mod inspector_tests {
 
     #[test]
     fn gradient_handles_and_stops_show_as_percentages() {
-        let mut inspector = Inspector::new(1000);
+        let inspector = Inspector::new(1000);
         let handle = [track(&[(0, 0.25)]), track(&[(0, 0.5)])];
         assert!(close(
             inspector

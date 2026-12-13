@@ -270,8 +270,7 @@ mod tests {
     use std::cell::Cell;
 
     use gpui::{
-        canvas, div, AppContext, Context, IntoElement, ParentElement, Render, Styled,
-        TestAppContext, Window,
+        canvas, div, Context, IntoElement, ParentElement, Render, Styled, TestAppContext, Window,
     };
     use image::{Frame, RgbaImage};
 
@@ -297,7 +296,9 @@ mod tests {
             ("family", |s| s.font_family = "Mono".to_owned()),
             ("style", |s| s.font_style = "Bold".to_owned()),
             ("size", |s| s.font_size = 18.0),
-            ("line height", |s| s.line_height = LineHeight::Percent(150.0)),
+            ("line height", |s| {
+                s.line_height = LineHeight::Percent(150.0)
+            }),
             ("letter spacing", |s| {
                 s.letter_spacing = LetterSpacing::Pixels(1.0)
             }),
@@ -397,10 +398,7 @@ mod tests {
         );
         assert_eq!(
             p.image,
-            Bounds::new(
-                point(px(10.0), px(75.0)),
-                size(px(200.0), px(50.0))
-            )
+            Bounds::new(point(px(10.0), px(75.0)), size(px(200.0), px(50.0)))
         );
         assert_eq!(p.clip, p.image);
         assert_eq!(p.shown, size(px(200.0), px(50.0)));
@@ -417,17 +415,11 @@ mod tests {
         // The image stays whole and centred; only the clip shrinks.
         assert_eq!(
             p.image,
-            Bounds::new(
-                point(px(10.0), px(75.0)),
-                size(px(200.0), px(50.0))
-            )
+            Bounds::new(point(px(10.0), px(75.0)), size(px(200.0), px(50.0)))
         );
         assert_eq!(
             p.clip,
-            Bounds::new(
-                point(px(10.0), px(90.0)),
-                size(px(100.0), px(20.0))
-            )
+            Bounds::new(point(px(10.0), px(90.0)), size(px(100.0), px(20.0)))
         );
         assert_eq!(p.shown, size(px(100.0), px(20.0)));
     }
