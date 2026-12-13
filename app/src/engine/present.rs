@@ -36,8 +36,8 @@ use std::sync::Arc;
 
 use figcraft_doc::proto::{Easing, PrototypeSettings, Transition};
 use figcraft_doc::{Document, NodeId, NodeKind};
-use figcraft_geom::Vec2;
-use gpui::FocusHandle;
+use figcraft_geom::{Rect, Vec2};
+use gpui::{FocusHandle, RenderImage};
 
 use super::present_chrome::{
     BarAction, BarState, ChromeAction, DeviceChoice, NavAction, NavMenu, Position,
@@ -249,6 +249,16 @@ pub struct Presenter {
     pub(crate) media_seen: BTreeMap<(NodeId, usize), u64>,
     /// The screen transition playing, if one is.
     pub(crate) anim: Option<Anim>,
+    /// The animation's texture, once a frame has been rendered.
+    pub(crate) anim_tex: Option<Arc<RenderImage>>,
+    /// The resolution fraction the last smart-animate frame was rendered at.
+    pub(crate) anim_detail: f64,
+    /// How long the last smart-animate frame took, in milliseconds.
+    pub(crate) render_ms: f64,
+    /// The last detail view asked for: its visible page area and pixel scale.
+    pub(crate) last_view: Option<(Rect, f64)>,
+    /// When the hotspot flash ends, on the UI clock.
+    pub(crate) flash_until: f64,
     /// The overlays open over the frame, in opening order.
     pub(crate) overlays: Vec<OverlayState>,
     /// Overlays animating out: when they started and their state.
@@ -277,6 +287,11 @@ impl Presenter {
             media: BTreeMap::new(),
             media_seen: BTreeMap::new(),
             anim: None,
+            anim_tex: None,
+            anim_detail: 1.0,
+            render_ms: 0.0,
+            last_view: None,
+            flash_until: 0.0,
             overlays: Vec::new(),
             closing: Vec::new(),
             arrived: now,
@@ -348,6 +363,11 @@ impl Presenter {
     /// Move the clock to `now` (the window calls this each frame).
     pub fn tick(&mut self, now: f64) {
         self.clock = now;
+    }
+
+    /// Whether the hotspot flash (after a click on nothing) still shows at `now`.
+    pub fn flashing(&self, now: f64) -> bool {
+        now < self.flash_until
     }
 
     /// An overlay `root` opens (or opens again): its videos start over on its clock.
@@ -941,6 +961,16 @@ mod tests {
         );
         assert!(!presenter.media_seen.contains_key(&(inside, 0)));
         assert!(presenter.media_seen.contains_key(&(outside, 0)));
+    }
+
+    #[test]
+    fn a_flash_shows_until_its_end() {
+        let doc = Arc::new(Document::new("flash"));
+        let mut presenter = Presenter::start(&doc, doc.pages[0], 0.0, Rc::new(TestHost::default()));
+        assert!(!presenter.flashing(0.0));
+        presenter.flash_until = 2.0;
+        assert!(presenter.flashing(1.0));
+        assert!(!presenter.flashing(2.0), "it ends at its time");
     }
 
     #[test]
