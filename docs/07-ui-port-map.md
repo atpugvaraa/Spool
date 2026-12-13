@@ -166,7 +166,8 @@ Reference: `present.rs` + `present/*`.
 - ✅ `present.rs` base (presenter `20a6a81`/`0afa6a4`/`2bb42ed`, 8 tests), mounted in the shell `93b18f1`
 - ✅ `transition` (`present_transition.rs`, `483620e`/`1a580d6`, 8 tests), `actions` (`3648295`), `input` (`afc0b39`), `navigate` (`67135bb`), `scroll` (`78b74ac`)
 - ✅ `detail` (`present_detail.rs`, `000773c`)
-- ⬜ `draw`, `media`
+- 🟡 `draw` (`present_draw.rs` helpers `c5cc0cc`: anim detail, base parts, pixel shift, view compare; the painter awaits the presenter animation state)
+- ⬜ `media`
 
 ## H. Widgets and motion
 
