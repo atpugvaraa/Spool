@@ -46,16 +46,16 @@ Reference: `canvas.rs` + `canvas/*`.
 | measurement overlay | `canvas/measure_overlay.rs` | `canvas/measure.rs` | ✅ mounted `9808e14` |
 | selection handles | `canvas/handles.rs` (+ padding/region/straight-line/character-fill) | `canvas/handles.rs` | ✅ mounted `8b42577` |
 | cursors | `canvas/cursors.rs` | `canvas/cursors.rs` | ✅ ported `9084713`, mounted `da0bb95` (old `paint_cursor` path removed) |
-| autopan | `canvas/autopan.rs` | `canvas/autopan.rs` | ✅ `46435c6`/`133c5b5`/`181f282` (17 tests); not mounted |
-| background | `canvas/background.rs` | `canvas/background.rs` | ✅ `94e8bf6`/`7f506c9`/`46e85d7` (6 tests); not mounted |
+| autopan | `canvas/autopan.rs` | `canvas/autopan.rs` | 🟡 `46435c6`/`133c5b5`/`181f282` (17 tests); not mounted |
+| background | `canvas/background.rs` | `canvas/background.rs` | 🟡 `94e8bf6`/`7f506c9`/`46e85d7` (6 tests); not mounted |
 | board bar / connect / facilitate / fit | `canvas/board_*.rs` | `canvas/board_bar.rs` | ✅ board bar `6cf0cd3` (13 tests); connect/facilitate/fit ⬜ |
 | shape builder | `canvas/builder.rs` | | 🔧 audit |
 | comments | `canvas/comments.rs` | `panel_comments.rs` | ✅ `683dd05` |
-| crop bar | `canvas/crop_bar.rs` | `canvas/crop_bar.rs` | ✅ `53b5bcf`/`eaeafac`/`6ede770` (9 tests), drag fix `5cf16e5`; not mounted |
-| drag sprite | `canvas/drag_sprite.rs` | `canvas/drag_sprite.rs` | ✅ `d91ca5c`/`fed548e`/`c664dec` (5 tests); not mounted |
+| crop bar | `canvas/crop_bar.rs` | `canvas/crop_bar.rs` | 🟡 `53b5bcf`/`eaeafac`/`6ede770` (9 tests), drag fix `5cf16e5`; not mounted |
+| drag sprite | `canvas/drag_sprite.rs` | `canvas/drag_sprite.rs` | 🟡 `d91ca5c`/`fed548e`/`c664dec` (5 tests); not mounted |
 | frame add / labels / stats | `canvas/frame_*.rs` | `canvas/frame_labels.rs` | ✅ labels `539823a`/`294623f`/`a498e26` (21 tests), mounted `9402815`; frame add/stats ⬜ |
 | grid clip | `canvas/grid_clip.rs` | | 🔧 audit |
-| ink bar | `canvas/ink_bar.rs` | `canvas/ink_bar.rs` | ✅ `ea5668d` (12 tests); not mounted |
+| ink bar | `canvas/ink_bar.rs` | `canvas/ink_bar.rs` | 🟡 `ea5668d` (12 tests); not mounted |
 | input routing | `canvas/input.rs` | `canvas.rs` pointer/key paths | 🔧 audit |
 | live text | `canvas/live_text.rs` | `canvas.rs` text edit | 🔧 audit |
 | mind handles | `canvas/mind_handles.rs` | `canvas/mind_handles.rs` | 🟡 model `7a829d5`, drawing `a8d2ca0`; tests open |
@@ -63,13 +63,13 @@ Reference: `canvas.rs` + `canvas/*`.
 | overlays | `canvas/overlays.rs` | `canvas.rs::Overlays` | 🔧 audit |
 | place queue | `canvas/place_queue.rs` | `canvas/place_queue.rs` | 🟡 model `bd5839a`; drawing agent running |
 | proto canvas + ghost | `canvas/proto_canvas.rs` | `panel_proto_editor.rs` | ✅ `ba327a3` |
-| reflow | `canvas/reflow.rs` | `canvas/reflow.rs` | ✅ `fb5d887`/`4eb87ab`/`0cc1961` (13 tests); not mounted |
+| reflow | `canvas/reflow.rs` | `canvas/reflow.rs` | 🟡 `fb5d887`/`4eb87ab`/`0cc1961` (13 tests); not mounted |
 | render / render worker | `canvas/render*.rs` | `canvas_render.rs` | ✅ `6861cd2` |
 | rulers | `canvas/rulers.rs` | `canvas.rs::paint_rulers` | ✅ |
 | selection spacing | `canvas/selection_spacing.rs` | `canvas/selection_spacing.rs` | ✅ model `3910a6c`, layer `0b31e15`/`47bf0ea` (9 tests), mounted `d2c2d59`; gap drag not ported |
-| stamp wheel | `canvas/stamp_wheel.rs` | `canvas/stamp_wheel.rs` | ✅ `dbb9375`/`b7a6a3e`/`18c16ea`/`ab96063` (11 tests); not mounted |
+| stamp wheel | `canvas/stamp_wheel.rs` | `canvas/stamp_wheel.rs` | 🟡 `dbb9375`/`b7a6a3e`/`18c16ea`/`ab96063` (11 tests); not mounted |
 | variant add | `canvas/variant_add.rs` | `variant_add.rs` | ⬜ |
-| widget bar | `canvas/widget_bar.rs` | `canvas/widget_bar.rs` | ✅ `c005639`/`da87058`/`42371cb` (10 tests); not mounted |
+| widget bar | `canvas/widget_bar.rs` | `canvas/widget_bar.rs` | 🟡 `c005639`/`da87058`/`42371cb` (10 tests); not mounted |
 
 ## B. Inspector and panels
 
@@ -83,14 +83,14 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 | arrange | part of `right.rs` | `panel_arrange.rs` | ✅ mounted `7d746b2` after Appearance (the old 7 field-test failures were layout: the section pushed the colour trigger out of the window) |
 | section header / shared row | `panels/section_panel.rs` | `panel_section.rs` | ✅ `f718810` (audited against `inspector_section`) |
 | layout panel | `panels/layout_panel.rs` | `inspector.rs` layout section | 🔧 audit |
-| design map | `panels/design_map.rs` | `panel_design_map.rs` | ✅ `dd1e52e`/`f4c0f2b`/`d50ebc7` (9 tests); not mounted |
+| design map | `panels/design_map.rs` | `panel_design_map.rs` | 🟡 `dd1e52e`/`f4c0f2b`/`d50ebc7` (9 tests); not mounted |
 | icons panel | `panels/icons_panel.rs` | `panel_icons.rs` | 🟡 `3579815`: model only |
 | list drag | `panels/list_drag.rs` | `panel_list_drag.rs` | ✅ `f33be80` (11 tests) |
 | markdown panel | `panels/markdown_panel.rs` | `panel_markdown.rs` | ✅ `e95e88b` (8 tests, 2 ignored on the blur-commit path) |
 | mind outline | `panels/mind_outline.rs` | `panel_mind_outline.rs` | ✅ `c8a74b6` |
 | proto media | `panels/proto_media.rs` | `panel_proto_media.rs` | ✅ `9c31222` |
 | selection colors | `panels/selection_colors.rs` | `panel_selection_colors.rs` | ✅ model `fc56b23`, drawing + 13 tests `136fae3`, mounted `2904a1e` (picker actions not wired) |
-| usage chart | `panels/usage_chart.rs` | `panel_usage_chart.rs` | ✅ `f9ab2c2`/`a1570b0`/`b086a65` (13 tests); not mounted |
+| usage chart | `panels/usage_chart.rs` | `panel_usage_chart.rs` | 🟡 `f9ab2c2`/`a1570b0`/`b086a65` (13 tests); not mounted |
 | versions | `panels/versions.rs` | `panel_versions.rs` | ✅ `31951e7`/`84c3519` (22 tests), mounted `8165891` |
 | typography base | `panels/typography.rs` | `panel_typography.rs` | ✅ |
 | typography axes/fields/picker/spacing | `panels/typography/*` | `typography_picker.rs`, `typography_fields.rs`, `typography_axes.rs`, `typography_spacing.rs` | ✅ picker `9c80c40`/`b3407e9`/`8c05447` (8 tests), fields `1769ba5`/`654b899`/`e3d55d8` (11), axes `518a89a`/`4b6a777`/`a356dfc` (16), spacing `0b870d9`/`771053c`/`6df3e02` (12) |
@@ -137,8 +137,8 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 | unit | reference | state |
 |---|---|---|
 | home | `home.rs` | ✅ `2ab305a`/`01c9aae`/`3db4db7` (5 tests), mounted `8f78440`/`41f9aff` (routing has a `cfg!(test)` seam, see the shell) |
-| recents | `home/home_recents.rs` | ✅ `a3dbfea`/`5332491`/`9f8bae3`, 7 tests; not mounted in the shell |
-| projects | `home/home_projects.rs` | ✅ `5c200a5`/`6a3c22d`/`735030e` (10 tests); not mounted in the shell |
+| recents | `home/home_recents.rs` | 🟡 `a3dbfea`/`5332491`/`9f8bae3`, 7 tests; not mounted in the shell |
+| projects | `home/home_projects.rs` | 🟡 `5c200a5`/`6a3c22d`/`735030e` (10 tests); not mounted in the shell |
 | online / server files | `home/*` | ⬜ (need the deferred server) |
 
 ## F. Dialogs
@@ -178,7 +178,7 @@ Reference: `present.rs` + `present/*`.
 |---|---|---|
 | colour picker | `widgets/colorpicker.rs` | ✅ `panel_colorpicker.rs` |
 | style picker | `widgets/style_picker.rs` | ✅ `panel_styles.rs` (audit) |
-| board picker | `widgets/board_picker.rs` | ✅ `35b7ad6` (6 tests); not mounted |
+| board picker | `widgets/board_picker.rs` | 🟡 `35b7ad6` (6 tests); not mounted |
 | field math / field wheel | `widgets/field_math.rs`, `widgets/field_wheel.rs` | 🔧 field wheel ✅ `e1bb7f3`/`a6eefcc`; field math audit remains (Spool's `inspect` fields exist) |
 | font preview | `widgets/font_preview.rs` | ⬜ |
 | plugin tile | `widgets/plugin_tile.rs` | ⛔ plugin sandbox deferred |
