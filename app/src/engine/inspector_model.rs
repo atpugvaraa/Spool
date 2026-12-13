@@ -192,6 +192,10 @@ pub struct DesignObject {
     pub column_tracks: Vec<GridTrack>,
     /// Its grid's row tracks.
     pub row_tracks: Vec<GridTrack>,
+    /// The column it is anchored to in its grid (0-based; `None`: placed automatically).
+    pub grid_column: Option<u32>,
+    /// The row it is anchored to.
+    pub grid_row: Option<u32>,
 }
 
 /// A change to a layer's paint or its typography.
@@ -555,6 +559,12 @@ pub enum LayoutEdit {
     GridAlignH(Option<CellAlign>),
     /// Where it sits vertically.
     GridAlignV(Option<CellAlign>),
+    /// The grid column it is anchored to (`None`: automatic).
+    GridColumn(Option<u32>),
+    /// The grid row.
+    GridRow(Option<u32>),
+    /// Both anchors back to automatic.
+    GridAuto,
     /// One grid track's sizing, and its size when it has one.
     Track {
         axis: TrackAxis,
@@ -614,6 +624,8 @@ pub fn object(doc: &Document, id: NodeId) -> Option<DesignObject> {
             .as_ref()
             .map(|layout| layout.row_tracks.clone())
             .unwrap_or_default(),
+        grid_column: node.child_layout.grid_column,
+        grid_row: node.child_layout.grid_row,
     })
 }
 
@@ -811,6 +823,9 @@ pub fn layout_command(edit: &LayoutEdit, ids: &[NodeId]) -> (String, Value) {
         LayoutEdit::GridRowSpan(span) => vec![("gridRowSpan", number(span.max(1.0)))],
         LayoutEdit::GridAlignH(align) => vec![("gridAlignH", cell_align_value(*align))],
         LayoutEdit::GridAlignV(align) => vec![("gridAlignV", cell_align_value(*align))],
+        LayoutEdit::GridColumn(column) => vec![("gridColumn", index_value(*column))],
+        LayoutEdit::GridRow(row) => vec![("gridRow", index_value(*row))],
+        LayoutEdit::GridAuto => vec![("gridColumn", Value::Null), ("gridRow", Value::Null)],
         // Track edits are their own command, built below.
         LayoutEdit::Track { .. } => Vec::new(),
     };
@@ -850,6 +865,11 @@ pub fn sizing_word(sizing: Sizing) -> &'static str {
 /// A limit as `node.set` takes it: the number, or `null` to remove it.
 fn limit_value(limit: Option<f32>) -> Value {
     limit.map_or(Value::Null, |limit| number(limit))
+}
+
+/// A grid anchor as `node.set` takes it: the 0-based index, or `null` for auto.
+fn index_value(index: Option<u32>) -> Value {
+    index.map_or(Value::Null, |index| json!(index))
 }
 
 /// A grid cell alignment as `node.set` takes it: its word, or `null` for auto.

@@ -664,6 +664,10 @@ pub enum Property {
         index: usize,
         sizing: model::TrackSizing,
     },
+    /// The grid column the layer is anchored to.
+    GridColumn,
+    /// The grid row.
+    GridRow,
 }
 
 impl Property {
@@ -699,6 +703,8 @@ impl Property {
             Self::GridColumnSpan => "Col span",
             Self::GridRowSpan => "Row span",
             Self::Track { .. } => "Track",
+            Self::GridColumn => "Column",
+            Self::GridRow => "Row",
         }
     }
 
@@ -716,6 +722,8 @@ impl Property {
             Self::GridColumnSpan => "grid-column-span",
             Self::GridRowSpan => "grid-row-span",
             Self::Track { .. } => "track",
+            Self::GridColumn => "grid-column",
+            Self::GridRow => "grid-row",
             Self::BorderRadius => "radius",
             Self::Opacity => "opacity",
             Self::StrokeWidth => "stroke-width",
@@ -782,7 +790,9 @@ impl Property {
             | Self::MaxHeight
             | Self::GridColumnSpan
             | Self::GridRowSpan
-            | Self::Track { .. } => None,
+            | Self::Track { .. }
+            | Self::GridColumn
+            | Self::GridRow => None,
         }
     }
 
@@ -848,6 +858,8 @@ impl Property {
                 model::TrackAxis::Rows => object.row_tracks.get(index),
             }
             .map(|track| track.value as f32),
+            Self::GridColumn => object.grid_column.map(|column| column as f32 + 1.0),
+            Self::GridRow => object.grid_row.map(|row| row as f32 + 1.0),
         }
     }
 
@@ -885,7 +897,9 @@ impl Property {
             | Self::MaxHeight
             | Self::GridColumnSpan
             | Self::GridRowSpan
-            | Self::Track { .. } => 0.0,
+            | Self::Track { .. }
+            | Self::GridColumn
+            | Self::GridRow => 0.0,
         }
     }
 
@@ -921,7 +935,9 @@ impl Property {
             | Self::MaxHeight
             | Self::GridColumnSpan
             | Self::GridRowSpan
-            | Self::Track { .. } => {}
+            | Self::Track { .. }
+            | Self::GridColumn
+            | Self::GridRow => {}
         }
         next
     }
@@ -953,7 +969,9 @@ impl Property {
             | Self::MaxHeight
             | Self::GridColumnSpan
             | Self::GridRowSpan
-            | Self::Track { .. } => return None,
+            | Self::Track { .. }
+            | Self::GridColumn
+            | Self::GridRow => return None,
         })
     }
 
@@ -983,6 +1001,12 @@ impl Property {
                 sizing: sizing.0,
                 value: Some(value),
             },
+            Self::GridColumn => {
+                model::LayoutEdit::GridColumn(Some((value.max(1.0) - 1.0).round() as u32))
+            }
+            Self::GridRow => {
+                model::LayoutEdit::GridRow(Some((value.max(1.0) - 1.0).round() as u32))
+            }
             // Everything else commits a box command or a style edit, so it has
             // no layout edit. `None` is the real answer rather than a
             // fallthrough: naming the rest is what makes a seventh layout
@@ -1020,9 +1044,12 @@ impl Property {
             | Self::MaxHeight
             | Self::Track { .. } => NumberSpec::length(Some(0.0)),
             // A count of tracks is a whole number of things.
-            Self::GridColumns | Self::GridRows | Self::GridColumnSpan | Self::GridRowSpan => {
-                NumberSpec::count()
-            }
+            Self::GridColumns
+            | Self::GridRows
+            | Self::GridColumnSpan
+            | Self::GridRowSpan
+            | Self::GridColumn
+            | Self::GridRow => NumberSpec::count(),
         }
     }
 }
@@ -1223,6 +1250,8 @@ struct LayoutState {
     align_v: Fold<figcraft_doc::CellAlign>,
     column_tracks: Vec<figcraft_doc::GridTrack>,
     row_tracks: Vec<figcraft_doc::GridTrack>,
+    grid_column: Fold<f32>,
+    grid_row: Fold<f32>,
 }
 
 impl LayoutState {
@@ -1315,6 +1344,16 @@ impl LayoutState {
                 .first()
                 .map(|object| object.row_tracks.clone())
                 .unwrap_or_default(),
+            grid_column: Fold::from_iter(
+                selected
+                    .iter()
+                    .map(|object| object.grid_column.map(|column| column as f32 + 1.0)),
+            ),
+            grid_row: Fold::from_iter(
+                selected
+                    .iter()
+                    .map(|object| object.grid_row.map(|row| row as f32 + 1.0)),
+            ),
         }
     }
 
@@ -3978,6 +4017,29 @@ impl Inspector {
                         cx,
                     )),
             );
+            // Which cell the item is anchored to (auto placement otherwise).
+            let anchored = state.grid_column.value().is_some() || state.grid_row.value().is_some();
+            rows = rows.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().child(self.panel_number_field(
+                        Property::GridColumn,
+                        object,
+                        state.grid_column,
+                        count,
+                        cx,
+                    )))
+                    .child(div().flex_1().child(self.panel_number_field(
+                        Property::GridRow,
+                        object,
+                        state.grid_row,
+                        count,
+                        cx,
+                    )))
+                    .child(self.grid_auto(anchored, enabled, cx)),
+            );
             // Each track's size and sizing: the columns, then the rows. As many
             // rows as the layout has tracks (a track with no spec yet is the
             // engine's default).
@@ -4030,6 +4092,35 @@ impl Inspector {
             }
         }
         rows
+    }
+
+    /// The reset back to automatic grid placement, dimmed while nothing is anchored.
+    fn grid_auto(&self, anchored: bool, enabled: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let mut chip = div()
+            .id("inspector-grid-auto")
+            .debug_selector(|| "inspector-grid-auto".to_owned())
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(24.0))
+            .px(px(6.0))
+            .rounded_sm()
+            .bg(rgb(theme::WINDOW))
+            .border_1()
+            .border_color(rgb(theme::BORDER_SOFT))
+            .text_xs()
+            .text_color(rgb(theme::TEXT_SECONDARY))
+            .child("Auto");
+        if anchored && enabled {
+            chip = chip
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.commit_layout(model::LayoutEdit::GridAuto, cx);
+                }));
+        } else {
+            chip = chip.opacity(0.4);
+        }
+        chip
     }
 
     /// One grid track's sizing: its word, and a click for the next.
@@ -5373,6 +5464,8 @@ mod tests {
             grid_align_v: None,
             column_tracks: Vec::new(),
             row_tracks: Vec::new(),
+            grid_column: None,
+            grid_row: None,
         }
     }
 
@@ -6488,6 +6581,42 @@ mod tests {
         );
     }
 
+    /// Double-click the field `selector` and type `keys` into it.
+    fn type_into(
+        root: &Entity<Panel>,
+        window: &mut gpui::VisualTestContext,
+        selector: &'static str,
+        keys: &[&str],
+    ) {
+        let field = window
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("the panel shows {selector}"));
+        let at = field.center();
+        window.simulate_event(gpui::MouseDownEvent {
+            position: at,
+            modifiers: gpui::Modifiers::none(),
+            button: gpui::MouseButton::Left,
+            click_count: 2,
+            first_mouse: false,
+        });
+        window.simulate_event(gpui::MouseUpEvent {
+            position: at,
+            modifiers: gpui::Modifiers::none(),
+            button: gpui::MouseButton::Left,
+            click_count: 2,
+        });
+        window.run_until_parked();
+        for key in keys {
+            window.update(|_, cx| {
+                root.read_with(cx, |panel, _| panel.0.clone())
+                    .update(cx, |inspector, cx| {
+                        inspector.handle_key(key, gpui::Modifiers::none(), cx);
+                    });
+            });
+        }
+        window.run_until_parked();
+    }
+
     #[gpui::test]
     fn a_grid_span_typed_in_the_layout_section_reaches_the_engine(cx: &mut gpui::TestAppContext) {
         let (session, id) = session_with_a_selected_frame();
@@ -6570,20 +6699,55 @@ mod tests {
             .expect("the first column track");
         window.simulate_click(chip.center(), gpui::Modifiers::none());
         window.run_until_parked();
+        {
+            let session = session.borrow();
+            let doc = session.doc().expect("a document");
+            let tracks = &doc
+                .node(model::EngineObjectId(id))
+                .expect("the layer")
+                .layout
+                .as_ref()
+                .expect("the frame has a layout")
+                .column_tracks;
+            assert_eq!(
+                tracks.first().map(|track| track.sizing),
+                Some(figcraft_doc::Sizing::Fixed),
+                "the track sizing reached the engine"
+            );
+        }
+        // A cell anchor: 2 in the field is the engine's 0-based index 1.
+        let selector: &'static str =
+            Box::leak(format!("inspector-{id}-grid-column").into_boxed_str());
+        type_into(&root, window, selector, &["2", "enter"]);
+        {
+            let session = session.borrow();
+            let doc = session.doc().expect("a document");
+            assert_eq!(
+                doc.node(model::EngineObjectId(id))
+                    .expect("the layer")
+                    .child_layout
+                    .grid_column,
+                Some(1),
+                "the anchor reached the engine"
+            );
+        }
+        // The reset returns both anchors to automatic placement.
+        let auto = window
+            .debug_bounds("inspector-grid-auto")
+            .expect("the automatic placement reset");
+        window.simulate_click(auto.center(), gpui::Modifiers::none());
+        window.run_until_parked();
         let session = session.borrow();
-        let doc = session.doc().expect("a document");
-        let tracks = &doc
+        let node = session
+            .doc()
+            .expect("a document")
             .node(model::EngineObjectId(id))
-            .expect("the layer")
-            .layout
-            .as_ref()
-            .expect("the frame has a layout")
-            .column_tracks;
+            .expect("the layer");
         assert_eq!(
-            tracks.first().map(|track| track.sizing),
-            Some(figcraft_doc::Sizing::Fixed),
-            "the track sizing reached the engine"
+            node.child_layout.grid_column, None,
+            "auto clears the column"
         );
+        assert_eq!(node.child_layout.grid_row, None, "and the row");
     }
 
     #[gpui::test]
