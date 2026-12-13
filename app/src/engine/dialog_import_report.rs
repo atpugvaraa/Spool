@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use gpui::{
     div, px, rgb, AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window,
+    StatefulInteractiveElement, Styled,
 };
 use serde_json::{json, Value};
 
@@ -546,7 +546,7 @@ mod tests {
 
     // ── The window, in a real window ─────────────────────────────────────────
 
-    use gpui::{point, size, Entity, Modifiers, Render, VisualTestContext};
+    use gpui::{point, size, Entity, Modifiers, Render, VisualTestContext, Window};
 
     /// A surface for the window to live on: it draws it and remembers the close.
     struct Host {
