@@ -147,7 +147,7 @@ Reference: `dialogs.rs` + `dialogs/*`.
 
 - ✅ `find` (`dialog_find.rs`, `74fe160`/`ba36e24`/`0fcb211`, mounted in the shell `dbe8dd7`)
 - ✅ `credits` (`dialog_credits.rs`, `de8aad3`/`f3ff512`/`27041b4`/`088057d`, mounted `92721d5`)
-- ✅ `batch_rename` (`dialog_batch_rename.rs`, `2cabd60`/`23f5f59`/`be55829`)
+- ✅ `batch_rename` (`dialog_batch_rename.rs`, `2cabd60`/`23f5f59`/`be55829`); a multi-selection rename in the layers panel opens it (`e2b56db`)
 - ✅ `check_designs` (`dialog_check_designs.rs`, `8b07e2b`/`d19acaf`/`e90353c`, 10 tests)
 - ✅ `export` (`dialog_export.rs`, `eb00641`/`f16250b`/`6319251`, 22 tests)
 - ✅ `missing_fonts` (`dialog_missing_fonts.rs`, model `051aa47`, drawing + 8 tests)
