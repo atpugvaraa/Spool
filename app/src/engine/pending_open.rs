@@ -70,6 +70,60 @@ pub fn beside(right: Option<f64>) -> Option<f64> {
     right.map(|right| right + IMPORT_GAP)
 }
 
+/// The files waiting to open, and how many frames the card has shown.
+///
+/// The reference keeps these as `app.ui.pending_opens` and `pending_open_frames`; the
+/// shell owns this instead, and drains it once the card has been on screen.
+#[derive(Debug, Default)]
+pub struct PendingOpens {
+    items: Vec<PendingOpen>,
+    frames: u8,
+}
+
+impl PendingOpens {
+    /// Queue `pending` behind the ones already waiting.
+    pub fn push(&mut self, pending: PendingOpen) {
+        self.items.push(pending);
+    }
+
+    /// Whether nothing waits.
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// How many files wait.
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    /// The card's title, with the current document's name `doc_name`.
+    pub fn title(&self, doc_name: &str) -> String {
+        title(&self.items, doc_name)
+    }
+
+    /// Whether the card has been shown long enough to open the files: the
+    /// reference waits [`FRAMES_BEFORE_OPENING`] frames (and for the contents
+    /// to be read, which the shell adds).
+    pub fn ready(&mut self) -> bool {
+        if self.items.is_empty() {
+            self.frames = 0;
+            return false;
+        }
+        if self.frames >= FRAMES_BEFORE_OPENING {
+            self.frames = 0;
+            true
+        } else {
+            self.frames = self.frames.saturating_add(1);
+            false
+        }
+    }
+
+    /// Take the waiting files, in order.
+    pub fn take(&mut self) -> std::vec::IntoIter<PendingOpen> {
+        std::mem::take(&mut self.items).into_iter()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,5 +186,43 @@ mod tests {
     fn the_next_drop_starts_after_the_previous_one() {
         assert_eq!(beside(None), None);
         assert_eq!(beside(Some(100.0)), Some(100.0 + IMPORT_GAP));
+    }
+
+    #[test]
+    fn the_card_shows_two_frames_before_the_files_open() {
+        let mut queue = PendingOpens::default();
+        assert!(!queue.ready(), "nothing waits");
+        queue.push(import(None));
+        assert!(!queue.ready(), "the first frame lays it out");
+        assert!(!queue.ready(), "the second shows it");
+        assert!(queue.ready(), "then the files open");
+        assert!(!queue.ready(), "and the wait starts over");
+    }
+
+    #[test]
+    fn an_empty_queue_resets_the_wait() {
+        let mut queue = PendingOpens::default();
+        queue.push(import(None));
+        assert!(!queue.ready());
+        let _ = queue.take();
+        assert!(!queue.ready());
+        queue.push(import(None));
+        assert!(!queue.ready(), "the count restarted");
+    }
+
+    #[test]
+    fn the_queue_keeps_the_order_and_counts_them() {
+        let mut queue = PendingOpens::default();
+        queue.push(import(None));
+        queue.push(PendingOpen {
+            label: "b".to_owned(),
+            ..import(None)
+        });
+        assert_eq!(queue.len(), 2);
+        assert!(!queue.is_empty());
+        assert_eq!(queue.title("Other.fig"), "Adding to Other.fig");
+        let labels: Vec<String> = queue.take().map(|pending| pending.label).collect();
+        assert_eq!(labels, ["logo.svg", "b"]);
+        assert!(queue.is_empty());
     }
 }
