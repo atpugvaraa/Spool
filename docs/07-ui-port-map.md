@@ -151,7 +151,7 @@ Reference: `dialogs.rs` + `dialogs/*`.
 - ✅ `check_designs` (`dialog_check_designs.rs`, `8b07e2b`/`d19acaf`/`e90353c`, 10 tests)
 - ✅ `export` (`dialog_export.rs`, `eb00641`/`f16250b`/`6319251`, 22 tests)
 - ✅ `missing_fonts` (`dialog_missing_fonts.rs`, model `051aa47`, drawing + 8 tests)
-- ✅ the dialogs base (`dialogs.rs`, registry + shared chrome + dispatch, `197b2f4`/`4842716`/`89d4946`, 6 tests); the shell now keys Find and Credits off the registry (`f62d050`) but still draws them individually, not through `show`
+- ✅ the dialogs base (`dialogs.rs`, registry + shared chrome + dispatch, `197b2f4`/`4842716`/`89d4946`, 6 tests); the shell hosts it: `DialogsHost` on `AppShell` with every dialog's handle and real engine calls, and Find and Credits draw through `show` (`f62d050`, `3b4e037`)
 - ⛔ `plugins_ui` (the wasm plugin sandbox is deferred)
 - ✅ `sampled_color` (`dialog_sampled_color.rs`: model `9bdaf1f`, window `0ac4853` with 2 window tests, mounted in `dialogs.rs` `106b459`)
 - ✅ `menu_input` (`dialog_menu_input.rs`: model `267e6a0`, window `0fdb60f` with 5 window tests, mounted in `dialogs.rs` `a2b8c98`)
