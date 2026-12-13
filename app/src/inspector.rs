@@ -1380,6 +1380,8 @@ pub struct Inspector {
     engine: Option<Entity<EngineCanvas>>,
     /// A Check designs click waiting for the shell, which owns the dialog.
     check_designs_asked: bool,
+    /// A colour profile click waiting for the shell, which owns the dialog.
+    color_profile_asked: bool,
     /// The effects section's own state. It is an ENTITY, because a field being
     /// typed into needs a focus handle and a keyboard.
     effects: Option<Entity<EffectsPanel>>,
@@ -1478,6 +1480,7 @@ impl Inspector {
         Self {
             engine: None,
             check_designs_asked: false,
+            color_profile_asked: false,
             effects: None,
             components_state: Rc::new(RefCell::new(ComponentsPanelState::default())),
             export_state: Rc::new(RefCell::new(ExportPanelState::default())),
@@ -1514,6 +1517,60 @@ impl Inspector {
     /// The Check designs click, once: the shell opens the review with it.
     pub fn take_check_designs(&mut self) -> bool {
         std::mem::take(&mut self.check_designs_asked)
+    }
+
+    /// The colour profile click, once: the shell opens the profile window with it.
+    pub fn take_color_profile(&mut self) -> bool {
+        std::mem::take(&mut self.color_profile_asked)
+    }
+
+    /// The file's colour profile, when the engine is attached.
+    fn color_profile(&self, cx: &mut Context<Self>) -> Option<figcraft_doc::color::ColorProfile> {
+        let engine = self.engine.as_ref()?;
+        engine
+            .read(cx)
+            .with_session(|session| session.doc().ok().map(|doc| doc.color_profile))
+    }
+
+    /// The document's colour profile, which opens the profile window.
+    fn color_profile_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(profile) = self.color_profile(cx) else {
+            return div().into_any_element();
+        };
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .px(px(12.0))
+            .py(px(6.0))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT))
+                    .child("Color profile"),
+            )
+            .child(
+                div()
+                    .id("color-profile-button")
+                    .debug_selector(|| "color-profile-button".to_owned())
+                    .h(px(22.0))
+                    .px(px(8.0))
+                    .rounded_md()
+                    .flex()
+                    .items_center()
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT))
+                    .bg(rgb(theme::SURFACE_RAISED))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .child(profile.label().to_owned())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.color_profile_asked = true;
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
     }
 
     /// Check designs: asks the shell for the hard-coded-values review.
@@ -3018,6 +3075,7 @@ impl Render for Inspector {
                 .flex()
                 .flex_col()
                 .child(body)
+                .child(self.color_profile_row(cx))
                 .child(self.check_designs_section(cx))
                 .into_any_element()
         } else {

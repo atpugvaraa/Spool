@@ -2431,6 +2431,16 @@ impl Render for AppShell {
             *self.check_designs.borrow_mut() = Shown::open();
             self.dialogs.open(Dialog::CheckDesigns);
         }
+        // The Inspector's colour profile row opens the profile window.
+        if self
+            .inspector
+            .update(cx, |inspector, _| inspector.take_color_profile())
+        {
+            if let Ok(doc) = self.session.borrow().doc() {
+                *self.color_profile.borrow_mut() = ColorProfileState::new(doc.color_profile);
+                self.dialogs.open(Dialog::ColorProfile);
+            }
+        }
         // The open documents, in the strip under the top bar.
         let tabs_model = self.engine_canvas.read(cx).with_session(TabsModel::read);
         let tabs = crate::engine::tabs::tabs_strip(&tabs_model, &self.tabs, cx);
