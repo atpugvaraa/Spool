@@ -184,7 +184,7 @@ Reference: `present.rs` + `present/*`.
 | field math / field wheel | `widgets/field_math.rs`, `widgets/field_wheel.rs` | 🔧 field wheel ✅ `e1bb7f3`/`a6eefcc`; field math audit remains (Spool's `inspect` fields exist) |
 | font preview | `widgets/font_preview.rs` | ⬜ |
 | plugin tile | `widgets/plugin_tile.rs` | ⛔ plugin sandbox deferred |
-| video fill | `widgets/video_fill.rs` | ⬜ |
+| video fill | `widgets/video_fill.rs` | 🟡 `widget_video_fill.rs` model `cdb03c4`: preview clock, frame timing, display copy, time text; the controls are not drawn |
 | motion timeline + easing + inspector + style menu + sound | `motion/*` | ✅ easing `b99254f`/`9998336`, timeline `6ea7902`/`d5244de`, drawing `19e96a6`/`afa6e53`, style menu `d4052da`/`e438853`, inspector `52d3e29`/`8b84554`, sound `99cf2e6`/`9c4edd0` |
 
 ## I. Live, agents, chat
