@@ -43,7 +43,9 @@ use std::rc::Rc;
 
 use figcraft_doc::Document;
 use gpui::prelude::*;
-use gpui::{div, px, rgb, AnyElement, Context, Div, FocusHandle, IntoElement, SharedString};
+use gpui::{div, img, px, rgb, AnyElement, Context, Div, FocusHandle, IntoElement, SharedString};
+
+use super::widget_font_preview::{self, FontPreviewCache};
 
 use crate::theme;
 
@@ -603,6 +605,8 @@ pub struct FontPickerState {
     pub recent: Vec<String>,
     /// The search field's focus, made when the field is first drawn.
     pub focus: Option<FocusHandle>,
+    /// The session's rendered previews, by what they show.
+    previews: FontPreviewCache,
 }
 
 impl FontPickerState {
@@ -773,6 +777,7 @@ pub fn font_picker<T: FontPickerHost>(
     model: &mut FontPickerModel,
     state: &Rc<RefCell<FontPickerState>>,
     width: f32,
+    scale: f32,
     cx: &mut Context<T>,
 ) -> AnyElement {
     let (open, query, filter, highlight, filter_open, filter_highlight) = {
@@ -1013,6 +1018,7 @@ pub fn font_picker<T: FontPickerHost>(
                         i,
                         family,
                         highlight == Some(i),
+                        scale,
                         &mut budget,
                         state,
                         cx,
@@ -1047,6 +1053,7 @@ fn family_row<T: FontPickerHost>(
     i: usize,
     family: &FontFamilyRow,
     highlighted: bool,
+    scale: f32,
     budget: &mut usize,
     state: &Rc<RefCell<FontPickerState>>,
     cx: &mut Context<T>,
@@ -1059,27 +1066,36 @@ fn family_row<T: FontPickerHost>(
         .unwrap_or_default();
     let preview = if in_store {
         None
-    } else if *budget > 0 {
-        *budget -= 1;
-        Some(name.clone())
     } else {
-        None
+        widget_font_preview::family(
+            &state.borrow().previews,
+            &name,
+            13.0,
+            scale,
+            theme::TEXT,
+            budget,
+        )
     };
     let color = if highlighted {
         theme::ACCENT
     } else {
         theme::TEXT
     };
-    let mut text = div()
-        .flex_1()
-        .min_w(px(0.0))
-        .truncate()
-        .text_xs()
-        .text_color(rgb(color))
-        .child(name.clone());
-    if let Some(preview) = preview {
-        text = text.font_family(preview);
-    }
+    let text = match preview {
+        // The family's name in its own face, as the engine drew it: GPUI's
+        // own font family is not the preview, only the picture is.
+        Some(image) => div()
+            .flex_1()
+            .min_w(px(0.0))
+            .child(img(image).max_h(px(ROW - 4.0)).max_w(px(160.0))),
+        None => div()
+            .flex_1()
+            .min_w(px(0.0))
+            .truncate()
+            .text_xs()
+            .text_color(rgb(color))
+            .child(name.clone()),
+    };
     let mut row = div()
         .id(SharedString::from(format!("font-picker-row-{i}")))
         .debug_selector({
@@ -1475,8 +1491,14 @@ mod tests {
     }
 
     impl Render for Picker {
-        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            font_picker(&mut self.model, &self.state, 300.0, cx)
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            font_picker(
+                &mut self.model,
+                &self.state,
+                300.0,
+                window.scale_factor(),
+                cx,
+            )
         }
     }
 
