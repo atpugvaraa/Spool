@@ -5,7 +5,8 @@
 //! runs through. The easing reuses [`Ease`] from [`super::motion`]; drawing the two frames is
 //! the drawing unit's job.
 
-use figcraft_doc::proto::{Direction, Easing, Transition};
+use figcraft_doc::proto::{Direction, Easing, OverlayPosition, Transition};
+use figcraft_geom::{Rect, Vec2};
 
 use super::motion::{Ease, SpringAlgorithm};
 
@@ -143,6 +144,35 @@ pub fn frame_placement(tr: Transition, easing: Easing, t: f32) -> FramePlacement
     transition_frames(tr, eased(easing, t))
 }
 
+/// Screen rect of an overlay of `size` over the frame drawn at `base`. A manual
+/// one sits `offset` (screen points) from the top-left of `anchor`, the layer that
+/// opened it; without an offset, right below it.
+pub fn overlay_rect(
+    pos: OverlayPosition,
+    base: Rect,
+    size: Vec2,
+    anchor: Option<Rect>,
+    offset: Option<Vec2>,
+) -> Rect {
+    let cx = base.center().x - size.x / 2.0;
+    let cy = base.center().y - size.y / 2.0;
+    let (x, y) = match pos {
+        OverlayPosition::Center => (cx, cy),
+        OverlayPosition::TopLeft => (base.x0, base.y0),
+        OverlayPosition::TopCenter => (cx, base.y0),
+        OverlayPosition::TopRight => (base.x1 - size.x, base.y0),
+        OverlayPosition::BottomLeft => (base.x0, base.y1 - size.y),
+        OverlayPosition::BottomCenter => (cx, base.y1 - size.y),
+        OverlayPosition::BottomRight => (base.x1 - size.x, base.y1 - size.y),
+        OverlayPosition::Manual => match (anchor, offset) {
+            (Some(a), Some(o)) => (a.x0 + o.x, a.y0 + o.y),
+            (Some(a), None) => (a.x0, a.y1),
+            (None, _) => (cx, cy),
+        },
+    };
+    Rect::new(x, y, x + size.x, y + size.y)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -270,5 +300,51 @@ mod tests {
         );
         let eased_back = frame_placement(tr, Easing::EaseInBack, 0.5);
         assert_ne!(eased_back.to_off, transition_frames(tr, 0.5).to_off);
+    }
+
+    #[test]
+    fn an_overlay_sits_at_the_named_corner_of_the_screen() {
+        let base = Rect::new(0.0, 0.0, 100.0, 60.0);
+        let size = Vec2::new(20.0, 10.0);
+        assert_eq!(
+            overlay_rect(OverlayPosition::Center, base, size, None, None),
+            Rect::new(40.0, 25.0, 60.0, 35.0)
+        );
+        assert_eq!(
+            overlay_rect(OverlayPosition::TopRight, base, size, None, None),
+            Rect::new(80.0, 0.0, 100.0, 10.0)
+        );
+        assert_eq!(
+            overlay_rect(OverlayPosition::BottomLeft, base, size, None, None),
+            Rect::new(0.0, 50.0, 20.0, 60.0)
+        );
+    }
+
+    #[test]
+    fn a_manual_overlay_hangs_off_its_trigger() {
+        let base = Rect::new(0.0, 0.0, 100.0, 60.0);
+        let size = Vec2::new(20.0, 10.0);
+        let anchor = Rect::new(10.0, 20.0, 40.0, 30.0);
+        assert_eq!(
+            overlay_rect(
+                OverlayPosition::Manual,
+                base,
+                size,
+                Some(anchor),
+                Some(Vec2::new(3.0, 4.0))
+            ),
+            Rect::new(13.0, 24.0, 33.0, 34.0),
+            "the offset counts from the anchor's top-left"
+        );
+        assert_eq!(
+            overlay_rect(OverlayPosition::Manual, base, size, Some(anchor), None),
+            Rect::new(10.0, 30.0, 30.0, 40.0),
+            "without an offset it sits right below the anchor"
+        );
+        assert_eq!(
+            overlay_rect(OverlayPosition::Manual, base, size, None, None),
+            Rect::new(40.0, 25.0, 60.0, 35.0),
+            "with no anchor either, it is centred"
+        );
     }
 }
