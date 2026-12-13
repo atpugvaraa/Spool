@@ -654,6 +654,10 @@ pub enum Property {
     MinHeight,
     /// The largest height.
     MaxHeight,
+    /// How many grid columns the layer spans.
+    GridColumnSpan,
+    /// How many grid rows it spans.
+    GridRowSpan,
 }
 
 impl Property {
@@ -686,6 +690,8 @@ impl Property {
             Self::MaxWidth => "Max W",
             Self::MinHeight => "Min H",
             Self::MaxHeight => "Max H",
+            Self::GridColumnSpan => "Col span",
+            Self::GridRowSpan => "Row span",
         }
     }
 
@@ -700,6 +706,8 @@ impl Property {
             Self::MaxWidth => "max-width",
             Self::MinHeight => "min-height",
             Self::MaxHeight => "max-height",
+            Self::GridColumnSpan => "grid-column-span",
+            Self::GridRowSpan => "grid-row-span",
             Self::BorderRadius => "radius",
             Self::Opacity => "opacity",
             Self::StrokeWidth => "stroke-width",
@@ -756,7 +764,9 @@ impl Property {
             | Self::MinWidth
             | Self::MaxWidth
             | Self::MinHeight
-            | Self::MaxHeight => None,
+            | Self::MaxHeight
+            | Self::GridColumnSpan
+            | Self::GridRowSpan => None,
         }
     }
 
@@ -815,6 +825,8 @@ impl Property {
             Self::MaxWidth => object.max_w,
             Self::MinHeight => object.min_h,
             Self::MaxHeight => object.max_h,
+            Self::GridColumnSpan => Some(object.column_span),
+            Self::GridRowSpan => Some(object.row_span),
         }
     }
 
@@ -849,7 +861,9 @@ impl Property {
             | Self::MinWidth
             | Self::MaxWidth
             | Self::MinHeight
-            | Self::MaxHeight => 0.0,
+            | Self::MaxHeight
+            | Self::GridColumnSpan
+            | Self::GridRowSpan => 0.0,
         }
     }
 
@@ -882,7 +896,9 @@ impl Property {
             | Self::MinWidth
             | Self::MaxWidth
             | Self::MinHeight
-            | Self::MaxHeight => {}
+            | Self::MaxHeight
+            | Self::GridColumnSpan
+            | Self::GridRowSpan => {}
         }
         next
     }
@@ -911,7 +927,9 @@ impl Property {
             | Self::MinWidth
             | Self::MaxWidth
             | Self::MinHeight
-            | Self::MaxHeight => return None,
+            | Self::MaxHeight
+            | Self::GridColumnSpan
+            | Self::GridRowSpan => return None,
         })
     }
 
@@ -929,6 +947,8 @@ impl Property {
             Self::MaxWidth => model::LayoutEdit::MaxWidth(Some(value)),
             Self::MinHeight => model::LayoutEdit::MinHeight(Some(value)),
             Self::MaxHeight => model::LayoutEdit::MaxHeight(Some(value)),
+            Self::GridColumnSpan => model::LayoutEdit::GridColumnSpan(value),
+            Self::GridRowSpan => model::LayoutEdit::GridRowSpan(value),
             // Everything else commits a box command or a style edit, so it has
             // no layout edit. `None` is the real answer rather than a
             // fallthrough: naming the rest is what makes a seventh layout
@@ -965,7 +985,9 @@ impl Property {
             | Self::MinHeight
             | Self::MaxHeight => NumberSpec::length(Some(0.0)),
             // A count of tracks is a whole number of things.
-            Self::GridColumns | Self::GridRows => NumberSpec::count(),
+            Self::GridColumns | Self::GridRows | Self::GridColumnSpan | Self::GridRowSpan => {
+                NumberSpec::count()
+            }
         }
     }
 }
@@ -1160,6 +1182,8 @@ struct LayoutState {
     max_w: Fold<f32>,
     min_h: Fold<f32>,
     max_h: Fold<f32>,
+    column_span: Fold<f32>,
+    row_span: Fold<f32>,
 }
 
 impl LayoutState {
@@ -1238,6 +1262,8 @@ impl LayoutState {
             max_w: Fold::from_iter(selected.iter().map(|object| object.max_w)),
             min_h: Fold::from_iter(selected.iter().map(|object| object.min_h)),
             max_h: Fold::from_iter(selected.iter().map(|object| object.max_h)),
+            column_span: Fold::from_iter(selected.iter().map(|object| Some(object.column_span))),
+            row_span: Fold::from_iter(selected.iter().map(|object| Some(object.row_span))),
         }
     }
 
@@ -3853,7 +3879,7 @@ impl Inspector {
             .child(self.layout_link(state, enabled, cx));
         let object = selected.first().map(|object| object.id);
         let count = selected.len();
-        column()
+        let mut rows = column()
             .gap_1()
             .child(row)
             .child(field_pair(
@@ -3863,7 +3889,21 @@ impl Inspector {
             .child(field_pair(
                 self.panel_number_field(Property::MinHeight, object, state.min_h, count, cx),
                 self.panel_number_field(Property::MaxHeight, object, state.max_h, count, cx),
-            ))
+            ));
+        // How many cells a grid item takes: a grid's own fact, so it shows only in one.
+        if state.is_grid() {
+            rows = rows.child(field_pair(
+                self.panel_number_field(
+                    Property::GridColumnSpan,
+                    object,
+                    state.column_span,
+                    count,
+                    cx,
+                ),
+                self.panel_number_field(Property::GridRowSpan, object, state.row_span, count, cx),
+            ));
+        }
+        rows
     }
 
     /// The proportion lock: with it on, resizing one side moves the other.
@@ -5092,6 +5132,8 @@ mod tests {
             max_w: None,
             min_h: None,
             max_h: None,
+            column_span: 1.0,
+            row_span: 1.0,
         }
     }
 
@@ -6204,6 +6246,64 @@ mod tests {
                 .min_w,
             Some(120.0),
             "the engine's document holds the limit the panel committed"
+        );
+    }
+
+    #[gpui::test]
+    fn a_grid_span_typed_in_the_layout_section_reaches_the_engine(cx: &mut gpui::TestAppContext) {
+        let (session, id) = session_with_a_selected_frame();
+        session
+            .borrow_mut()
+            .execute(
+                "node.set",
+                &serde_json::json!({"ids": [id], "props": {"layout": "grid"}}),
+            )
+            .expect("the frame is a grid");
+        let (root, window, session, id) = open_panel_over(cx, session, id);
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(900.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let selector: &'static str =
+            Box::leak(format!("inspector-{id}-grid-column-span").into_boxed_str());
+        let field = window
+            .debug_bounds(selector)
+            .expect("the grid shows the column span");
+        let at = field.center();
+        window.simulate_event(gpui::MouseDownEvent {
+            position: at,
+            modifiers: gpui::Modifiers::none(),
+            button: gpui::MouseButton::Left,
+            click_count: 2,
+            first_mouse: false,
+        });
+        window.simulate_event(gpui::MouseUpEvent {
+            position: at,
+            modifiers: gpui::Modifiers::none(),
+            button: gpui::MouseButton::Left,
+            click_count: 2,
+        });
+        window.run_until_parked();
+        for key in ["2", "enter"] {
+            window.update(|_, cx| {
+                root.read_with(cx, |panel, _| panel.0.clone())
+                    .update(cx, |inspector, cx| {
+                        inspector.handle_key(key, gpui::Modifiers::none(), cx);
+                    });
+            });
+        }
+        window.run_until_parked();
+        let session = session.borrow();
+        let doc = session.doc().expect("a document");
+        assert_eq!(
+            doc.node(model::EngineObjectId(id))
+                .expect("the layer")
+                .child_layout
+                .grid_column_span,
+            2,
+            "the engine's document holds the span the panel committed"
         );
     }
 

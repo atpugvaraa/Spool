@@ -180,6 +180,10 @@ pub struct DesignObject {
     pub min_h: Option<f32>,
     /// The largest height (`maxHeight`).
     pub max_h: Option<f32>,
+    /// How many grid columns the layer spans (`gridColumnSpan`).
+    pub column_span: f32,
+    /// How many grid rows it spans (`gridRowSpan`).
+    pub row_span: f32,
 }
 
 /// A change to a layer's paint or its typography.
@@ -503,6 +507,10 @@ pub enum LayoutEdit {
     MinHeight(Option<f32>),
     /// The largest height (`None` removes it).
     MaxHeight(Option<f32>),
+    /// How many grid columns the layer spans.
+    GridColumnSpan(f32),
+    /// How many grid rows it spans.
+    GridRowSpan(f32),
 }
 
 // ── Reading ──────────────────────────────────────────────────────────────────
@@ -541,6 +549,8 @@ pub fn object(doc: &Document, id: NodeId) -> Option<DesignObject> {
         max_w: node.child_layout.max_w.map(|v| v as f32),
         min_h: node.child_layout.min_h.map(|v| v as f32),
         max_h: node.child_layout.max_h.map(|v| v as f32),
+        column_span: node.child_layout.column_span() as f32,
+        row_span: node.child_layout.row_span() as f32,
     })
 }
 
@@ -734,6 +744,8 @@ pub fn layout_command(edit: &LayoutEdit, ids: &[NodeId]) -> (String, Value) {
         LayoutEdit::MaxWidth(limit) => vec![("maxWidth", limit_value(*limit))],
         LayoutEdit::MinHeight(limit) => vec![("minHeight", limit_value(*limit))],
         LayoutEdit::MaxHeight(limit) => vec![("maxHeight", limit_value(*limit))],
+        LayoutEdit::GridColumnSpan(span) => vec![("gridColumnSpan", number(span.max(1.0)))],
+        LayoutEdit::GridRowSpan(span) => vec![("gridRowSpan", number(span.max(1.0)))],
     };
     (
         "node.set".to_owned(),
