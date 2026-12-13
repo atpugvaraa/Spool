@@ -122,6 +122,7 @@ use crate::engine::panel_vector;
 use crate::engine::panel_versions::{
     self as panel_versions, VersionCommand, VersionsHost, VersionsModel, VersionsPanelState,
 };
+use crate::engine::widget_field_math;
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
@@ -2934,18 +2935,23 @@ impl Inspector {
                 .find(|selected| selected.id == object)
                 .and_then(|selected| focus.property.read(&selected))
         });
-        let Some(typed) = field_math::parse(text, spec.suffix == "%") else {
+        let percent = if spec.suffix == "%" {
+            widget_field_math::Percent::Unit
+        } else {
+            widget_field_math::Percent::Relative
+        };
+        let Some(typed) = widget_field_math::parse(text, percent) else {
             return;
         };
         let typed = match (typed, current) {
-            (field_math::Typed::Value(v), _) => v,
-            (field_math::Typed::Rel(rel), Some(cur)) => match rel.apply(f64::from(cur)) {
+            (widget_field_math::Typed::Value(v), _) => v,
+            (widget_field_math::Typed::Rel(rel), Some(cur)) => match rel.apply(f64::from(cur)) {
                 Some(v) => v,
                 None => return,
             },
             // Without a value, `+4` is 4 and other relative edits are nothing.
-            (field_math::Typed::Rel(field_math::Rel::Add(v)), None) => v,
-            (field_math::Typed::Rel(_), None) => return,
+            (widget_field_math::Typed::Rel(widget_field_math::Rel::Add(v)), None) => v,
+            (widget_field_math::Typed::Rel(_), None) => return,
         };
         if !typed.is_finite() {
             return;
@@ -5592,7 +5598,6 @@ fn ai_body() -> AnyElement {
 /// `on_key_down` ran. A unit test holds the `Window` that would do that work
 /// and never lets it, so it cannot see the defect.
 pub(crate) mod draft;
-pub(crate) mod field_math;
 pub(crate) mod fold;
 
 #[cfg(test)]
