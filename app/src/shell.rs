@@ -2587,6 +2587,26 @@ impl Render for AppShell {
                         });
                         return;
                     }
+                    // THE EYEDROPPER ASKS FOR THE CREATE-FROM-COLOR WINDOW: it
+                    // carries the picked colour, and the window reads the
+                    // document it was picked in for its name and collection.
+                    if id == "dialog.createFromColor" {
+                        shell.update(cx, |shell, cx| {
+                            let model = {
+                                let session = shell.session.borrow();
+                                match session.ds() {
+                                    Ok(ds) => SampledColor::request(&params, ds.uid, &ds.doc),
+                                    Err(_) => None,
+                                }
+                            };
+                            if let Some(model) = model {
+                                *shell.sampled_color.borrow_mut() = SampledColorState::new(model);
+                                shell.dialogs.open(Dialog::SampledColor);
+                            }
+                            cx.notify();
+                        });
+                        return;
+                    }
                     engine_canvas.update(cx, |canvas, cx| {
                         canvas.run_engine_command(&id, params, cx);
                     });
