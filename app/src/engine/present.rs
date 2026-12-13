@@ -34,7 +34,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use figcraft_doc::proto::{Easing, PrototypeSettings, Transition};
+use figcraft_doc::proto::{Easing, OverlayAnchor, OverlayPosition, PrototypeSettings, Transition};
 use figcraft_doc::{Document, NodeId, NodeKind};
 use figcraft_geom::{Rect, Vec2};
 use gpui::{FocusHandle, RenderImage};
@@ -839,6 +839,35 @@ fn page_frames(doc: &Document, frame: NodeId) -> Vec<NodeId> {
         .collect()
 }
 
+/// Where an overlay draws: if no layer on the screen opened it, the screen places
+/// it, else it hangs off the layer that did.
+pub fn anchored_overlay_rect(
+    pos: OverlayPosition,
+    anchor_to: OverlayAnchor,
+    base: Rect,
+    size: Vec2,
+    anchor: Option<Rect>,
+    offset: Option<Vec2>,
+) -> Rect {
+    let on_trigger = anchor.and_then(|a| {
+        anchor_to.offset(
+            pos,
+            [a.width(), a.height()],
+            [f64::from(size.x), f64::from(size.y)],
+        )
+    });
+    match on_trigger {
+        Some([x, y]) => super::present_transition::overlay_rect(
+            OverlayPosition::Manual,
+            base,
+            size,
+            anchor,
+            Some(Vec2::new(x, y)),
+        ),
+        None => super::present_transition::overlay_rect(pos, base, size, anchor, offset),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -1169,6 +1198,49 @@ mod tests {
         assert!(
             presenter.detail_moving(Rect::new(0.0, 0.0, 11.0, 10.0), 3.0),
             "a fling moves it"
+        );
+    }
+
+    #[test]
+    fn an_overlay_anchored_outside_its_trigger_hangs_below_it() {
+        let base = Rect::new(0.0, 0.0, 100.0, 60.0);
+        let size = Vec2::new(20.0, 10.0);
+        let trigger = Rect::new(10.0, 20.0, 40.0, 30.0);
+        // Below the trigger, centred on it: the screen does not place it.
+        assert_eq!(
+            anchored_overlay_rect(
+                OverlayPosition::BottomCenter,
+                OverlayAnchor::TriggerOutside,
+                base,
+                size,
+                Some(trigger),
+                None,
+            ),
+            Rect::new(15.0, 30.0, 35.0, 40.0)
+        );
+        // Without a trigger, the screen places it as asked.
+        assert_eq!(
+            anchored_overlay_rect(
+                OverlayPosition::BottomCenter,
+                OverlayAnchor::TriggerOutside,
+                base,
+                size,
+                None,
+                None,
+            ),
+            Rect::new(40.0, 50.0, 60.0, 60.0)
+        );
+        // Anchored to the screen: the trigger does not move it.
+        assert_eq!(
+            anchored_overlay_rect(
+                OverlayPosition::Center,
+                OverlayAnchor::Screen,
+                base,
+                size,
+                Some(trigger),
+                None,
+            ),
+            Rect::new(40.0, 25.0, 60.0, 35.0)
         );
     }
 
