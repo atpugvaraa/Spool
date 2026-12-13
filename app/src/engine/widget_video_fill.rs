@@ -7,10 +7,18 @@
 //! preview's clock, the frame it shows and the display copy it hands the canvas. The controls are
 //! a GPUI element and are not drawn yet.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use figcraft_doc::color::{PaintKind, Playhead};
 use figcraft_doc::{Document, NodeId};
+use gpui::{
+    div, px, rgb, AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Window,
+};
+
+use crate::theme;
 
 /// The paint list a preview targets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,6 +115,38 @@ pub fn frame_secs(at: f64, total: f64, frame: f64) -> f64 {
     ((i + 0.5) * frame).min(total)
 }
 
+/// The shared preview a picker and the canvas hold.
+pub type VideoPreviewHandle = Rc<RefCell<VideoPreview>>;
+
+/// What the canvas draws for `base` while a video preview shows a frame other than the still
+/// one.
+pub fn canvas_doc(preview: &VideoPreview, base: &Arc<Document>) -> Option<Arc<Document>> {
+    let (made_from, secs, shown) = preview.shown.as_ref()?;
+    // An edit since the picker last drew: the same frame, on the edited document.
+    Some(if Arc::ptr_eq(made_from, base) {
+        shown.clone()
+    } else {
+        display(base, preview, *secs)
+    })
+}
+
+/// Motion's page evaluated at its playhead (`motion`) with the video preview's frame on it, when
+/// the preview shows a frame other than the still one; else `motion` as it is.
+pub fn over_motion(preview: &mut VideoPreview, motion: Arc<Document>) -> Arc<Document> {
+    let Some(secs) = preview.shown.as_ref().map(|shown| shown.1) else {
+        preview.over_motion = None;
+        return motion;
+    };
+    if let Some((from, at, doc)) = &preview.over_motion {
+        if Arc::ptr_eq(from, &motion) && *at == secs {
+            return doc.clone();
+        }
+    }
+    let doc = display(&motion, preview, secs);
+    preview.over_motion = Some((motion, secs, doc.clone()));
+    doc
+}
+
 /// `base` with the previewed paints held `secs` into their video.
 pub fn display(base: &Document, preview: &VideoPreview, secs: f64) -> Arc<Document> {
     let mut doc = base.clone();
@@ -150,6 +190,151 @@ pub fn clock_text(secs: f64, precision: Precision) -> String {
         _ if precision == Precision::Tenths => format!("{m}:{s:02}.{d}"),
         _ => format!("{m}:{s:02}"),
     }
+}
+
+/// The clock and the video's timing, as the controls read them.
+#[derive(Clone, Copy, Debug)]
+pub struct Timing {
+    /// The UI clock, in seconds.
+    pub now: f64,
+    /// The video's length, in seconds.
+    pub total: f64,
+    /// How long one frame shows, in seconds.
+    pub frame: f64,
+    /// Whether it starts over at its end.
+    pub repeat: Repeat,
+}
+
+/// How many segments the scrub rail has.
+const SEGMENTS: usize = 20;
+
+/// The video fill's controls: play/pause, a scrub rail and the time readout.
+///
+/// The scrub is a segmented rail rather than egui's continuous slider: GPUI has
+/// no slider widget yet, and a segment's click is its time. A click runs in the
+/// frame it was drawn in, so it uses that frame's clock.
+pub fn video_fill_controls<T: 'static>(
+    preview: &VideoPreviewHandle,
+    timing: Timing,
+    base: Option<&Arc<Document>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let now = timing.now;
+    let (at, playing) = {
+        let mut p = preview.borrow_mut();
+        p.seen = true;
+        let (at, playing) = p.time(now, timing.total, timing.repeat);
+        if p.since.is_some() && !playing {
+            // It ran to its end and stops there.
+            (p.at, p.since) = (at, None);
+        }
+        // The canvas shows the still first frame until the preview moves off it.
+        let moved = playing || at > 0.0;
+        p.shown = match base {
+            Some(base) if moved => {
+                let secs = frame_secs(at, timing.total, timing.frame);
+                match p.shown.take() {
+                    Some(s) if Arc::ptr_eq(&s.0, base) && s.1 == secs => Some(s),
+                    _ => Some((base.clone(), secs, display(base, &p, secs))),
+                }
+            }
+            _ => None,
+        };
+        (at, playing)
+    };
+
+    let play = {
+        let preview = Rc::clone(preview);
+        let (total, frame, repeat) = (timing.total, timing.frame, timing.repeat);
+        move |_: &mut T, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<T>| {
+            let mut p = preview.borrow_mut();
+            let (at, playing) = p.time(now, total, repeat);
+            if playing {
+                (p.at, p.since) = (at, None);
+            } else {
+                // Played again from its end, it starts over.
+                p.at = if at >= total - frame / 2.0 { 0.0 } else { at };
+                p.since = Some(now);
+            }
+            cx.notify();
+        }
+    };
+
+    let precision = if timing.total < TENTHS_BELOW {
+        Precision::Tenths
+    } else {
+        Precision::Seconds
+    };
+    let readout = format!(
+        "{} / {}",
+        clock_text(at, precision),
+        clock_text(timing.total, precision)
+    );
+    let filled = if timing.total > 0.0 {
+        ((at / timing.total) * SEGMENTS as f64).round() as usize
+    } else {
+        0
+    };
+    let mut rail = div()
+        .id("video-fill-scrub")
+        .debug_selector(|| "video-fill-scrub".to_owned())
+        .flex()
+        .flex_1()
+        .items_center()
+        .gap(px(1.0));
+    for i in 0..=SEGMENTS {
+        let preview = Rc::clone(preview);
+        let value = timing.total * i as f64 / SEGMENTS as f64;
+        rail = rail.child(
+            div()
+                .id(SharedString::from(format!("video-fill-scrub-{i}")))
+                .debug_selector(move || format!("video-fill-scrub-{i}"))
+                .flex_1()
+                .h(px(6.0))
+                .rounded_full()
+                .bg(rgb(if i <= filled {
+                    theme::ACCENT
+                } else {
+                    theme::BORDER_SOFT
+                }))
+                .cursor_pointer()
+                .on_click(cx.listener(move |_: &mut T, _, _, cx| {
+                    let mut p = preview.borrow_mut();
+                    let playing = p.since.is_some();
+                    p.at = value;
+                    p.since = playing.then_some(now);
+                    cx.notify();
+                })),
+        );
+    }
+
+    div()
+        .id("video-fill-controls")
+        .debug_selector(|| "video-fill-controls".to_owned())
+        .flex()
+        .items_center()
+        .gap_2()
+        .h(px(24.0))
+        .child(
+            div()
+                .id("video-fill-play")
+                .debug_selector(|| "video-fill-play".to_owned())
+                .cursor_pointer()
+                .text_xs()
+                .text_color(rgb(theme::TEXT))
+                .child(if playing { "⏸" } else { "▶" })
+                .on_click(cx.listener(play)),
+        )
+        .child(rail)
+        .child(
+            div()
+                .id("video-fill-readout")
+                .debug_selector(|| "video-fill-readout".to_owned())
+                .text_xs()
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child(readout),
+        )
+        .into_any_element()
 }
 
 #[cfg(test)]
@@ -233,5 +418,127 @@ mod tests {
         assert!(!p.previews(&ids, Paints::Fills, 1, "video"));
         assert!(!p.previews(&ids, Paints::Fills, 2, "other"));
         assert!(!p.previews(&[], Paints::Fills, 2, "video"));
+    }
+
+    #[test]
+    fn the_canvas_draws_the_shown_copy_made_from_the_same_document() {
+        let base = Arc::new(Document::new("base"));
+        let shown = Arc::new(Document::new("shown"));
+        let mut p = VideoPreview::new(&[], Paints::Fills, 0, "video");
+        p.shown = Some((Arc::clone(&base), 1.0, Arc::clone(&shown)));
+        assert!(Arc::ptr_eq(&canvas_doc(&p, &base).expect("a copy"), &shown));
+        let edited = Arc::new(Document::new("edited"));
+        assert!(
+            !Arc::ptr_eq(&canvas_doc(&p, &edited).expect("a copy"), &shown),
+            "an edited document gets the frame put on it again"
+        );
+        p.shown = None;
+        assert!(canvas_doc(&p, &base).is_none());
+    }
+
+    #[test]
+    fn motion_keeps_its_copy_until_the_frame_changes() {
+        let motion = Arc::new(Document::new("motion"));
+        let mut p = VideoPreview::new(&[], Paints::Fills, 0, "video");
+        assert!(
+            Arc::ptr_eq(&over_motion(&mut p, Arc::clone(&motion)), &motion),
+            "nothing shown, nothing changes"
+        );
+        let shown = Arc::new(Document::new("shown"));
+        p.shown = Some((Arc::new(Document::new("base")), 1.0, shown));
+        let first = over_motion(&mut p, Arc::clone(&motion));
+        let second = over_motion(&mut p, Arc::clone(&motion));
+        assert!(
+            Arc::ptr_eq(&first, &second),
+            "the same frame hands back the same copy"
+        );
+    }
+
+    // ── The controls, in a real window ───────────────────────────────────────
+
+    use gpui::{point, size, Entity, Modifiers, Render, VisualTestContext};
+
+    /// A surface drawing the controls over a preview.
+    struct ControlsHost {
+        preview: VideoPreviewHandle,
+        timing: Timing,
+    }
+
+    impl Render for ControlsHost {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            video_fill_controls(&self.preview, self.timing, None, cx)
+        }
+    }
+
+    /// Draw the controls and settle.
+    fn draw(root: &Entity<ControlsHost>, window: &mut VisualTestContext) {
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(400.0), px(200.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+    }
+
+    /// Click an element the controls draw.
+    fn click(window: &mut VisualTestContext, selector: &'static str) {
+        let bounds = window
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("the controls draw {selector}"));
+        window.simulate_click(bounds.center(), Modifiers::none());
+        window.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn play_starts_the_clock_and_a_segment_scrubs(cx: &mut gpui::TestAppContext) {
+        let preview = Rc::new(RefCell::new(VideoPreview::new(
+            &[],
+            Paints::Fills,
+            0,
+            "video",
+        )));
+        let timing = Timing {
+            now: 100.0,
+            total: 10.0,
+            frame: 0.5,
+            repeat: Repeat::Once,
+        };
+        let (root, window) = cx.add_window_view(|_, _| ControlsHost {
+            preview: Rc::clone(&preview),
+            timing,
+        });
+        draw(&root, window);
+        click(window, "video-fill-play");
+        assert_eq!(preview.borrow().since, Some(100.0), "play starts the clock");
+        click(window, "video-fill-scrub-10");
+        assert_eq!(preview.borrow().at, 5.0, "the tenth segment is half way");
+        assert!(
+            preview.borrow().since.is_some(),
+            "a scrub while playing keeps playing"
+        );
+    }
+
+    #[gpui::test]
+    fn a_paused_scrub_stays_paused(cx: &mut gpui::TestAppContext) {
+        let preview = Rc::new(RefCell::new(VideoPreview::new(
+            &[],
+            Paints::Fills,
+            0,
+            "video",
+        )));
+        let timing = Timing {
+            now: 100.0,
+            total: 10.0,
+            frame: 0.5,
+            repeat: Repeat::Once,
+        };
+        let (root, window) = cx.add_window_view(|_, _| ControlsHost {
+            preview: Rc::clone(&preview),
+            timing,
+        });
+        draw(&root, window);
+        click(window, "video-fill-scrub-5");
+        assert_eq!(preview.borrow().at, 2.5);
+        assert_eq!(preview.borrow().since, None, "a paused scrub stays paused");
     }
 }
