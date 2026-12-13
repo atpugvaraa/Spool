@@ -46,7 +46,7 @@ Reference: `canvas.rs` + `canvas/*`.
 | measurement overlay | `canvas/measure_overlay.rs` | `canvas/measure.rs` | ✅ mounted `9808e14` |
 | selection handles | `canvas/handles.rs` (+ padding/region/straight-line/character-fill) | `canvas/handles.rs` | ✅ mounted `8b42577` |
 | cursors | `canvas/cursors.rs` | `canvas/cursors.rs` | ✅ ported `9084713`, mounted `da0bb95` (old `paint_cursor` path removed) |
-| autopan | `canvas/autopan.rs` | `canvas/autopan.rs` | 🟡 `46435c6`/`133c5b5`/`181f282` (17 tests); not mounted |
+| autopan | `canvas/autopan.rs` | `canvas/autopan.rs` | ✅ `46435c6`/`133c5b5`/`181f282` (17 tests), mounted in `canvas.rs` `4140038` (a drag held near the edge pans before its move goes out; a still pointer keeps panning through `on_next_frame`) |
 | background | `canvas/background.rs` | `canvas/background.rs` | ✅ `94e8bf6`/`7f506c9`/`46e85d7` (6 tests), mounted in `canvas.rs` `5fd3be2` (the page colour only where the render does not reach, the grid behind a translucent page, the uncovered share on the canvas state) |
 | board bar / connect / facilitate / fit | `canvas/board_*.rs` | `canvas/board_bar.rs` | ✅ board bar `6cf0cd3` (13 tests); connect/facilitate/fit ⬜ |
 | shape builder | `canvas/builder.rs` | | 🔧 audit |
