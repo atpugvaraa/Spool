@@ -83,6 +83,7 @@ use crate::engine::panel_components::{
     self as panel_components, ComponentAction, ComponentsHost, ComponentsModel,
     ComponentsPanelState,
 };
+use crate::engine::panel_design_map::{DesignMapAction, DesignMapHost};
 use crate::engine::panel_devmode::{
     self as panel_devmode, CategoryFilter, DevAction, DevHost, DevModeModel, DevPanelState,
 };
@@ -2894,6 +2895,15 @@ impl AssetsHost for Inspector {
     fn run_assets_action(&mut self, action: AssetsAction, cx: &mut Context<Self>) {
         let (command, params) = action.command();
         self.run(&command, params, cx);
+    }
+}
+
+impl DesignMapHost for Inspector {
+    /// Run a design map change through the engine: the selection, then the zoom.
+    fn run_design_map_action(&mut self, action: DesignMapAction, cx: &mut Context<Self>) {
+        for (command, params) in action.commands() {
+            self.run(command, params, cx);
+        }
     }
 }
 

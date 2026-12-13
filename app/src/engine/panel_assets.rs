@@ -108,6 +108,8 @@ use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
 
+use super::panel_design_map::{design_map_section, DesignMap, DesignMapAction, DesignMapHost};
+
 // ═══════════════════════════════════════════════════════════════════════════
 // The words
 // ═══════════════════════════════════════════════════════════════════════════
@@ -262,6 +264,9 @@ pub struct AssetsModel {
     /// A property of its own: layers that disagree about the image may still
     /// agree about the scale.
     pub mode: Fold<ImageScaleMode>,
+    /// The design-system map: the file's components, documented or not, and
+    /// what each uses and is used by.
+    pub design_map: DesignMap,
 }
 
 impl AssetsModel {
@@ -309,6 +314,7 @@ impl AssetsModel {
             images,
             fill,
             mode,
+            design_map: DesignMap::read(doc, selection),
         }
     }
 
@@ -568,6 +574,8 @@ pub struct AssetsPanelState {
     pub query: String,
     /// The field being typed into, if any.
     pub draft: Option<AssetDraft>,
+    /// The design-system map shows instead of the image list.
+    pub design_map: bool,
 }
 
 impl AssetsPanelState {
@@ -654,17 +662,57 @@ pub trait AssetsHost: Sized + 'static {
 /// and the surface that runs the changes. It returns an element, so the
 /// Inspector can put it in a section of its own and a test can put it in a
 /// window on its own.
-pub fn assets_section<T: AssetsHost>(
+pub fn assets_section<T: AssetsHost + DesignMapHost>(
     model: &AssetsModel,
     state: &Rc<RefCell<AssetsPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
     let mut column = div().flex().flex_col().gap_2().px(px(14.0)).py(px(12.0));
+    column = column.child(map_toggle(state, cx));
+    if state.borrow().design_map {
+        return column
+            .child(design_map_section(&model.design_map, cx))
+            .into_any_element();
+    }
     column = column.child(fill_row(model, cx));
     column = column.child(scale_row(model, cx));
     column = column.child(images_block(model, state, cx));
     column = column.child(caption(SOURCE_NOTE));
     column.into_any_element()
+}
+
+/// The way between the image list and the design-system map.
+fn map_toggle<T: DesignMapHost>(
+    state: &Rc<RefCell<AssetsPanelState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let showing = state.borrow().design_map;
+    let (label, selector) = if showing {
+        ("← Assets", "assets-map-back")
+    } else {
+        ("Design system map", "assets-map")
+    };
+    let state = Rc::clone(state);
+    div()
+        .id(SharedString::from(selector))
+        .debug_selector(move || selector.to_owned())
+        .flex()
+        .items_center()
+        .self_start()
+        .px(px(8.0))
+        .py(px(5.0))
+        .rounded_md()
+        .text_xs()
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .cursor_pointer()
+        .child(label)
+        .on_click(cx.listener(move |_host, _event, _window, cx| {
+            let mut state = state.borrow_mut();
+            state.design_map = !state.design_map;
+            cx.notify();
+        }))
+        .into_any_element()
 }
 
 /// The row that says which image the selection paints.
@@ -1069,7 +1117,7 @@ mod tests {
 
     use figcraft_doc::{ImageData, NodeKind};
     use figcraft_engine::Session;
-    use gpui::{point, size, Entity, VisualTestContext};
+    use gpui::{point, size, Entity, Modifiers, VisualTestContext};
 
     // ── The engine's own model ───────────────────────────────────────────────
 
@@ -1418,6 +1466,7 @@ mod tests {
         model: AssetsModel,
         state: Rc<RefCell<AssetsPanelState>>,
         asked: Rc<RefCell<Vec<AssetsAction>>>,
+        asked_map: Rc<RefCell<Vec<DesignMapAction>>>,
     }
 
     impl Host {
@@ -1426,6 +1475,7 @@ mod tests {
                 model,
                 state: Rc::new(RefCell::new(AssetsPanelState::new())),
                 asked: Rc::new(RefCell::new(Vec::new())),
+                asked_map: Rc::new(RefCell::new(Vec::new())),
             }
         }
     }
@@ -1433,6 +1483,13 @@ mod tests {
     impl AssetsHost for Host {
         fn run_assets_action(&mut self, action: AssetsAction, cx: &mut Context<Self>) {
             self.asked.borrow_mut().push(action);
+            cx.notify();
+        }
+    }
+
+    impl DesignMapHost for Host {
+        fn run_design_map_action(&mut self, action: DesignMapAction, cx: &mut Context<Self>) {
+            self.asked_map.borrow_mut().push(action);
             cx.notify();
         }
     }
@@ -1548,6 +1605,40 @@ mod tests {
         assert!(
             window.debug_bounds("assets-fill-clear").is_some(),
             "the row offers the way to clear the fill"
+        );
+    }
+
+    #[gpui::test]
+    fn the_map_toggle_shows_the_design_map_and_back(cx: &mut gpui::TestAppContext) {
+        let (mut doc, id) = document_with();
+        add_image(&mut doc, HASH);
+        let model = AssetsModel::read(&doc, &[id]);
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        assert!(window.debug_bounds("assets-fill").is_some());
+        let toggle = bounds(window, "assets-map");
+        window.simulate_click(toggle.center(), Modifiers::none());
+        window.run_until_parked();
+        draw(&root, window);
+        assert!(
+            window.debug_bounds("assets-map-back").is_some(),
+            "the map offers the way back"
+        );
+        assert!(
+            window.debug_bounds("design-map-empty").is_some(),
+            "a file with no components says so"
+        );
+        assert!(
+            window.debug_bounds("assets-fill").is_none(),
+            "the map replaces the image list"
+        );
+        let back = bounds(window, "assets-map-back");
+        window.simulate_click(back.center(), Modifiers::none());
+        window.run_until_parked();
+        draw(&root, window);
+        assert!(
+            window.debug_bounds("assets-fill").is_some(),
+            "back to the image list"
         );
     }
 }
