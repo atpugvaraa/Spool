@@ -7,6 +7,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::engine::dialog_branch::{
+    branch_banner, branch_review_dialog, Banner, BranchHandle, BranchHost, ReviewView,
+};
 use crate::engine::dialog_credits::{
     self as dialog_credits, CreditsHandle, CreditsHost, CreditsState,
 };
@@ -404,6 +407,8 @@ pub struct AppShell {
     find_toast: Option<SharedString>,
     /// The Credits dialog's state.
     credits: CreditsHandle,
+    /// The branch review's state.
+    branch_review: BranchHandle,
     /// The editor's tab strip: hover, drag, rename and the overflow list.
     tabs: Rc<RefCell<TabsState>>,
     /// The floating tool pill over the canvas.
@@ -553,6 +558,7 @@ impl AppShell {
             find_state: Rc::new(RefCell::new(FindState::default())),
             find_toast: None,
             credits: Rc::new(RefCell::new(CreditsState::new())),
+            branch_review: Rc::new(RefCell::new(ReviewView::new(0, String::new()))),
             tabs: Rc::new(RefCell::new(TabsState::default())),
             toolbar,
             present: None,
@@ -1934,6 +1940,59 @@ impl AppShell {
     }
 }
 
+impl BranchHost for AppShell {
+    /// Close the review.
+    fn close_branch_review(&mut self, cx: &mut Context<Self>) {
+        self.branch_review.borrow_mut().review = None;
+        cx.notify();
+    }
+
+    /// Open the review of the branch the banner names.
+    fn open_branch_review(&mut self, cx: &mut Context<Self>) {
+        let session = self.engine_canvas.read(cx).session_handle();
+        let opened = {
+            let session = session.borrow();
+            ReviewView::open(&session, None)
+        };
+        if let Some(view) = opened {
+            *self.branch_review.borrow_mut() = view;
+        }
+        cx.notify();
+    }
+
+    /// Run a branch command with the chosen resolutions.
+    fn run_branch(
+        &mut self,
+        command: &'static str,
+        params: serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
+        let session = self.engine_canvas.read(cx).session_handle();
+        let ran = session.borrow_mut().execute(command, &params).is_ok();
+        if ran {
+            self.branch_review.borrow_mut().review = None;
+        }
+        cx.notify();
+    }
+}
+
+impl AppShell {
+    /// The branch-tab banner, when the shown document is a branch tab.
+    fn branch_banner_over(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let banner = {
+            let session = self.engine_canvas.read(cx).session_handle();
+            let session = session.borrow();
+            let ds = session.ds().ok()?;
+            if ds.focus.is_some() || ds.preview.is_some() {
+                return None;
+            }
+            let (main, id) = ds.branch_of.clone()?;
+            Banner::for_branch(&session, main, &id)?
+        };
+        Some(branch_banner(&banner, cx))
+    }
+}
+
 impl FindHost for AppShell {
     /// Close the dialog: the shell owns whether it is open.
     fn close_find(&mut self, cx: &mut Context<Self>) {
@@ -2335,6 +2394,22 @@ impl Render for AppShell {
                     .flex()
                     .justify_center()
                     .child(dialog_credits::credits_dialog(&self.credits, window, cx))
+                    .into_any_element()
+            } else {
+                div().into_any_element()
+            })
+            // The branch-tab banner, over the canvas while a branch tab shows.
+            .children(self.branch_banner_over(cx))
+            // The branch review, over everything while it is open.
+            .child(if self.branch_review.borrow().review.is_some() {
+                div()
+                    .absolute()
+                    .top(px(72.0))
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .flex()
+                    .justify_center()
+                    .child(branch_review_dialog(&self.branch_review, cx))
                     .into_any_element()
             } else {
                 div().into_any_element()

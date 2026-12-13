@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use figcraft_doc::{Document, NodeId};
-use figcraft_engine::branches::{BranchState, Review, Side, SideChanges};
+use figcraft_engine::branches::{self, BranchState, Review, Side, SideChanges};
 use figcraft_engine::devcompare::ChangeKind;
 use figcraft_engine::Session;
 use gpui::{
@@ -61,6 +61,20 @@ impl ReviewView {
             review: None,
             shots: None,
         }
+    }
+
+    /// Open the review of branch `id` of the file shown (or of the file a branch
+    /// tab belongs to).
+    pub fn open(session: &Session, id: Option<&str>) -> Option<Self> {
+        let (mi, bi) = branches::locate(session, "branch.review", id).ok()?;
+        let main = session.docs.get(mi)?;
+        let branch = main.branches.get(bi)?;
+        let mut view = Self::new(main.uid, branch.id.clone());
+        if let Ok((review, head, main_doc)) = branches::review_with_documents(session, mi, bi) {
+            view.shots_from(&head, &main_doc, &review);
+            view.review = Some(review);
+        }
+        Some(view)
     }
 
     /// The side chosen per conflict key, as `branch.updateFromMain` and
