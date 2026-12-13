@@ -11,6 +11,7 @@ use crate::engine::dialog_credits::{
     self as dialog_credits, CreditsHandle, CreditsHost, CreditsState,
 };
 use crate::engine::dialog_find::{self as dialog_find, FindHandle, FindHost, FindState};
+use crate::engine::dialogs::{Dialog, DialogRegistry};
 use crate::engine::home::{HomeHost, HomeModel, Section};
 use crate::engine::home_projects::{Favorite, Page, ProjectsHost, Toggle, View};
 use crate::engine::home_recents::{RecentsHost, Sort};
@@ -395,8 +396,8 @@ pub struct AppShell {
     export_open: bool,
     zoom_open: bool,
     shortcuts: Rc<RefCell<ShortcutsState>>,
-    /// The Find dialog is open.
-    find_open: bool,
+    /// The dialogs base: which dialogs are open.
+    dialogs: DialogRegistry,
     /// The Find dialog's fields and results.
     find_state: FindHandle,
     /// A message the Find dialog asked to show, over the canvas.
@@ -548,7 +549,7 @@ impl AppShell {
             shortcuts: Rc::new(RefCell::new(ShortcutsState::new(
                 figcraft_engine::keymap::Platform::current(),
             ))),
-            find_open: false,
+            dialogs: DialogRegistry::new(),
             find_state: Rc::new(RefCell::new(FindState::default())),
             find_toast: None,
             credits: Rc::new(RefCell::new(CreditsState::new())),
@@ -662,8 +663,8 @@ impl AppShell {
                 || self.share_open
                 || self.export_open
                 || self.zoom_open
-                || self.find_open
-                || self.credits.borrow().is_open()
+                || self.dialogs.is_open(Dialog::Find)
+                || self.dialogs.is_open(Dialog::Credits)
                 || self.shortcuts.borrow().is_open(),
             inspector: self
                 .inspector
@@ -680,9 +681,9 @@ impl AppShell {
                 self.share_open = false;
                 self.export_open = false;
                 self.zoom_open = false;
-                self.find_open = false;
+                self.dialogs.close(Dialog::Find);
                 self.find_toast = None;
-                self.credits.borrow_mut().hide();
+                self.dialogs.close(Dialog::Credits);
                 cx.notify();
                 true
             }
@@ -1269,7 +1270,7 @@ impl AppShell {
                     .text_color(rgb(theme::TEXT))
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _event, _window, cx| {
-                        this.credits.borrow_mut().show();
+                        this.dialogs.open(Dialog::Credits);
                         cx.notify();
                     }))
                     .child("Spool"),
@@ -1936,7 +1937,7 @@ impl AppShell {
 impl FindHost for AppShell {
     /// Close the dialog: the shell owns whether it is open.
     fn close_find(&mut self, cx: &mut Context<Self>) {
-        self.find_open = false;
+        self.dialogs.close(Dialog::Find);
         self.find_toast = None;
         cx.notify();
     }
@@ -2093,9 +2094,9 @@ impl ToolbarHost for ShellToolbarHost {
 }
 
 impl CreditsHost for AppShell {
-    /// Close the credits: the state owns whether it is open.
+    /// Close the credits: the dialogs registry owns whether it is open.
     fn close_credits(&mut self, cx: &mut Context<Self>) {
-        self.credits.borrow_mut().hide();
+        self.dialogs.close(Dialog::Credits);
         cx.notify();
     }
 }
@@ -2234,7 +2235,7 @@ impl Render for AppShell {
                     // query it is a real edit, and goes to the engine below.
                     if id == "edit.findReplace" && params.get("find").is_none() {
                         shell.update(cx, |shell, cx| {
-                            shell.find_open = true;
+                            shell.dialogs.open(Dialog::Find);
                             shell.find_toast = None;
                             cx.notify();
                         });
@@ -2296,7 +2297,7 @@ impl Render for AppShell {
                 div().into_any_element()
             })
             // The Find dialog, over the canvas while it is open.
-            .child(if self.find_open {
+            .child(if self.dialogs.is_open(Dialog::Find) {
                 let session = self.engine_canvas.read(cx).session_handle();
                 div()
                     .absolute()
@@ -2325,7 +2326,7 @@ impl Render for AppShell {
                 div().into_any_element()
             })
             // The Credits dialog, over everything while it is open.
-            .child(if self.credits.borrow().is_open() {
+            .child(if self.dialogs.is_open(Dialog::Credits) {
                 div()
                     .absolute()
                     .top(px(72.0))
