@@ -664,3 +664,58 @@ impl<'a> OutlinePainter<'a> {
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::rgb;
+
+    fn colour() -> Hsla {
+        Hsla::from(rgb(0xff0000))
+    }
+
+    #[test]
+    fn the_tolerance_stays_smooth_until_the_curve_count_grows() {
+        assert_eq!(outline_tolerance(0), SMOOTH_TOLERANCE);
+        assert_eq!(outline_tolerance(SMOOTH_CURVES), SMOOTH_TOLERANCE);
+        assert_eq!(outline_tolerance(25 * SMOOTH_CURVES), COARSE_TOLERANCE);
+        assert_eq!(outline_tolerance(usize::MAX), COARSE_TOLERANCE);
+        let mut last = 0.0;
+        for curves in [0, 1, SMOOTH_CURVES, 2 * SMOOTH_CURVES, 25 * SMOOTH_CURVES] {
+            let tolerance = outline_tolerance(curves);
+            assert!(
+                tolerance >= last,
+                "{curves} curves: {tolerance} after {last}"
+            );
+            last = tolerance;
+        }
+    }
+
+    #[test]
+    fn each_style_names_what_it_outlines() {
+        let colour = colour();
+        assert_eq!(
+            OutlineStyle::hover(colour),
+            OutlineStyle {
+                width: 1.5,
+                colour,
+                dash: None
+            },
+            "the hover reads over a selection"
+        );
+        assert_eq!(OutlineStyle::selection(colour).width, 1.0);
+        assert_eq!(
+            OutlineStyle::operand(colour).colour,
+            colour.alpha(0.6),
+            "an operand is faded"
+        );
+        assert_eq!(OutlineStyle::slice(colour).dash, Some(SLOT_DASH));
+        assert_eq!(OutlineStyle::slot(colour).dash, Some(SLOT_DASH));
+        assert_eq!(
+            OutlineStyle::swap_target(colour).width,
+            2.0,
+            "a swap target is heavy"
+        );
+        assert_eq!(OutlineStyle::mask(colour).dash, None);
+    }
+}
