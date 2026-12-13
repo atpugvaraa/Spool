@@ -6,6 +6,7 @@
 //! itself waits for the presenter's animation and overlay state in Spool's
 //! present mode.
 
+use figcraft_doc::proto::Transition;
 use figcraft_geom::{Point, Rect, Vec2};
 
 /// Milliseconds a smart-animate frame may take to build and render, so the
@@ -57,6 +58,60 @@ pub fn sized_for(r: Rect, texture: (f32, f32), ppp: f64) -> Rect {
     } else {
         r
     }
+}
+
+/// One frame a transition draws: its rectangle, its opacity and whether it is
+/// the outgoing one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameDraw {
+    /// Where it draws, in screen points.
+    pub rect: Rect,
+    /// Its opacity, 0 to 1.
+    pub alpha: f32,
+    /// Whether it is the outgoing frame (else the incoming one).
+    pub from: bool,
+}
+
+/// The frames a transition draws at eased progress `t`, in drawing order.
+///
+/// `from_rect` is the outgoing frame's texture, `from_frame_rect` its frame on
+/// screen and `to_rect` the incoming frame's; offsets are fractions of each
+/// frame's size, as [`super::present_transition::transition_frames`] gives them.
+pub fn transition_draws(
+    transition: Transition,
+    from_rect: Rect,
+    from_frame_rect: Rect,
+    to_rect: Rect,
+    screen: Rect,
+    t: f32,
+) -> Vec<FrameDraw> {
+    let f = super::present_transition::transition_frames(transition, t);
+    let shift = |r: Rect, o: (f32, f32)| (r.width() * f64::from(o.0), r.height() * f64::from(o.1));
+    let moved =
+        |r: Rect, (dx, dy): (f64, f64)| Rect::new(r.x0 + dx, r.y0 + dy, r.x1 + dx, r.y1 + dy);
+    let from = FrameDraw {
+        rect: moved(from_rect, shift(from_frame_rect, f.from_off)),
+        alpha: f.from_alpha,
+        from: true,
+    };
+    let to = FrameDraw {
+        rect: moved(to_rect, shift(screen, f.to_off)),
+        alpha: f.to_alpha,
+        from: false,
+    };
+    let mut out = Vec::new();
+    if f.from_on_top {
+        out.push(to);
+        if from.alpha > 0.0 {
+            out.push(from);
+        }
+    } else {
+        if from.alpha > 0.0 {
+            out.push(from);
+        }
+        out.push(to);
+    }
+    out
 }
 
 /// The parts of `clip` outside `hole` (up to four disjoint rectangles; `clip`
@@ -242,6 +297,60 @@ mod tests {
             r,
             "the texture is half the device size"
         );
+    }
+
+    #[test]
+    fn a_move_in_draws_the_incoming_from_the_opposite_edge() {
+        use figcraft_doc::proto::Direction;
+
+        let screen = Rect::new(0.0, 0.0, 100.0, 50.0);
+        let from_rect = Rect::new(10.0, 10.0, 40.0, 40.0);
+        let to_rect = Rect::new(0.0, 0.0, 100.0, 50.0);
+        let draws = transition_draws(
+            Transition::MoveIn {
+                direction: Direction::Left,
+            },
+            from_rect,
+            from_rect,
+            to_rect,
+            screen,
+            0.0,
+        );
+        assert_eq!(draws.len(), 2);
+        assert!(draws[0].from, "the outgoing frame is under");
+        assert_eq!(
+            draws[1].rect.x0, 100.0,
+            "the incoming starts past the right edge"
+        );
+        assert_eq!(draws[1].alpha, 1.0);
+    }
+
+    #[test]
+    fn a_move_out_draws_the_outgoing_on_top() {
+        use figcraft_doc::proto::Direction;
+
+        let r = Rect::new(0.0, 0.0, 100.0, 50.0);
+        let draws = transition_draws(
+            Transition::MoveOut {
+                direction: Direction::Bottom,
+            },
+            r,
+            r,
+            r,
+            r,
+            0.5,
+        );
+        assert!(!draws[0].from, "the incoming is under");
+        assert!(draws[1].from, "the outgoing is over");
+    }
+
+    #[test]
+    fn an_instant_skips_the_invisible_outgoing_frame() {
+        let r = Rect::new(0.0, 0.0, 100.0, 50.0);
+        let draws = transition_draws(Transition::Instant, r, r, r, r, 0.0);
+        assert_eq!(draws.len(), 1);
+        assert!(!draws[0].from);
+        assert_eq!(draws[0].alpha, 1.0);
     }
 
     #[test]
