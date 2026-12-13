@@ -460,6 +460,23 @@ impl Presenter {
         overlays
     }
 
+    /// The detail view changed since the last frame: its visible page area or pixel scale
+    /// moved. Records the new one.
+    pub fn detail_view_changed(&mut self, visible: Rect, px: f64) -> bool {
+        self.last_view
+            .replace((visible, px))
+            .is_some_and(|(view, scale)| {
+                !super::present_draw::same_view(view, visible) || scale != px
+            })
+    }
+
+    /// Whether the detail is moving: the view changed, or a fling, drag scroll or wheel runs.
+    /// The detail is rendered once it is still.
+    pub fn detail_moving(&mut self, visible: Rect, px: f64) -> bool {
+        let changed = self.detail_view_changed(visible, px);
+        changed || self.fling.is_some() || self.drag_scroll.is_some() || self.wheel.is_some()
+    }
+
     /// Note how long a smart-animate frame took: lower the next frame's resolution to
     /// fit the budget, and start the transition's clock once its first frame is ready.
     ///
@@ -1117,6 +1134,41 @@ mod tests {
             overlay.placement(1.0).to_off,
             (0.5, 0.0),
             "half way in from the right"
+        );
+    }
+
+    #[test]
+    fn the_detail_is_moving_until_its_view_settles() {
+        let doc = Arc::new(Document::new("detail"));
+        let presenter = Presenter::start(&doc, doc.pages[0], 0.0, Rc::new(TestHost::default()));
+        let mut presenter = presenter;
+        let view = Rect::new(0.0, 0.0, 10.0, 10.0);
+        assert!(
+            !presenter.detail_moving(view, 2.0),
+            "the first view is recorded, not a change"
+        );
+        assert!(
+            !presenter.detail_moving(view, 2.0),
+            "the same view is still"
+        );
+        assert!(
+            presenter.detail_moving(Rect::new(0.0, 0.0, 11.0, 10.0), 2.0),
+            "a new area moved it"
+        );
+        assert!(
+            presenter.detail_moving(Rect::new(0.0, 0.0, 11.0, 10.0), 3.0),
+            "a new scale moved it"
+        );
+        presenter.fling = Some(Fling {
+            target: Scroller::View,
+            vel: (1.0, 0.0),
+            decay: 1.0,
+            bounce: false,
+            at: 0.0,
+        });
+        assert!(
+            presenter.detail_moving(Rect::new(0.0, 0.0, 11.0, 10.0), 3.0),
+            "a fling moves it"
         );
     }
 
