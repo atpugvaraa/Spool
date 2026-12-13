@@ -30,6 +30,7 @@
 //! ask it to do: close, and open a link.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -42,6 +43,7 @@ use super::present_chrome::{
     BarAction, BarState, ChromeAction, DeviceChoice, NavAction, NavMenu, Position,
 };
 use super::present_layout::{PresentScale, PresentView};
+use super::present_media::Media;
 use super::present_player::{PresentPlayer, PresentPlayerLayer};
 
 // ---------------------------------------------------------------------------
@@ -175,6 +177,10 @@ pub struct Presenter {
     pan: Vec2,
     /// The time of the last frame, for the callbacks the window runs.
     clock: f64,
+    /// Video playback the actions set, per layer.
+    media: BTreeMap<NodeId, Media>,
+    /// How many times each video trigger had come round when last looked.
+    media_seen: BTreeMap<(NodeId, usize), u64>,
 }
 
 impl Presenter {
@@ -192,6 +198,8 @@ impl Presenter {
             link_notice: None,
             pan: Vec2::ZERO,
             clock: now,
+            media: BTreeMap::new(),
+            media_seen: BTreeMap::new(),
         };
         presenter.player.borrow_mut().view.hotspot_hints = presenter.options.hotspot_hints;
         presenter.refresh();
@@ -259,6 +267,32 @@ impl Presenter {
     /// Move the clock to `now` (the window calls this each frame).
     pub fn tick(&mut self, now: f64) {
         self.clock = now;
+    }
+
+    /// An overlay `root` opens (or opens again): its videos start over on its clock.
+    pub fn reset_media_in(&mut self, doc: &Document, root: NodeId) {
+        self.media.retain(|id, _| !doc.is_ancestor(root, *id));
+        self.media_seen
+            .retain(|(id, _), _| !doc.is_ancestor(root, *id));
+    }
+
+    /// The playheads the actions set, onto the display copy's video fills (a layer only muted
+    /// keeps each fill playing by its own options).
+    pub fn apply_media(&self, doc: &mut Document) {
+        for (id, playhead) in self
+            .media
+            .iter()
+            .filter_map(|(id, media)| Some((id, media.playhead?)))
+        {
+            let Ok(node) = doc.get_mut(*id) else {
+                continue;
+            };
+            for paint in &mut node.fills {
+                if let figcraft_doc::color::PaintKind::Image(img) = &mut paint.kind {
+                    img.video.playhead = Some(playhead);
+                }
+            }
+        }
     }
 
     /// Follow the editor's document: the player copies it again when it
@@ -785,5 +819,46 @@ mod tests {
         ] {
             assert!(window.debug_bounds(id).is_some(), "{id} is drawn");
         }
+    }
+
+    #[test]
+    fn an_overlay_opening_resets_only_its_own_videos() {
+        let mut doc = Document::new("media");
+        let page = doc.pages[0];
+        let root = doc
+            .create(page, NodeKind::Frame, "Overlay", 0.0, 0.0, 100.0, 100.0)
+            .expect("a frame");
+        let inside = doc
+            .create(root, NodeKind::Rectangle, "Inside", 0.0, 0.0, 10.0, 10.0)
+            .expect("a layer");
+        let other_page = doc.add_page("Page 2");
+        let outside = doc
+            .create(
+                other_page,
+                NodeKind::Rectangle,
+                "Outside",
+                0.0,
+                0.0,
+                10.0,
+                10.0,
+            )
+            .expect("a layer");
+        let doc = Arc::new(doc);
+        let mut presenter = Presenter::start(&doc, root, 0.0, Rc::new(TestHost::default()));
+        presenter.media.insert(inside, Media::default());
+        presenter.media.insert(outside, Media::default());
+        presenter.media_seen.insert((inside, 0), 3);
+        presenter.media_seen.insert((outside, 0), 3);
+        presenter.reset_media_in(&doc, root);
+        assert!(
+            !presenter.media.contains_key(&inside),
+            "the overlay's video starts over"
+        );
+        assert!(
+            presenter.media.contains_key(&outside),
+            "another page's stays"
+        );
+        assert!(!presenter.media_seen.contains_key(&(inside, 0)));
+        assert!(presenter.media_seen.contains_key(&(outside, 0)));
     }
 }
