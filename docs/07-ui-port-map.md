@@ -54,7 +54,7 @@ Reference: `canvas.rs` + `canvas/*`.
 | autopan | `canvas/autopan.rs` | `canvas/autopan.rs` | ✅ `46435c6`/`133c5b5`/`181f282` (17 tests), mounted in `canvas.rs` `4140038` (a drag held near the edge pans before its move goes out; a still pointer keeps panning through `on_next_frame`) |
 | background | `canvas/background.rs` | `canvas/background.rs` | ✅ `94e8bf6`/`7f506c9`/`46e85d7` (6 tests), mounted in `canvas.rs` `5fd3be2` (the page colour only where the render does not reach, the grid behind a translucent page, the uncovered share on the canvas state) |
 | board bar / connect / facilitate / fit | `canvas/board_*.rs` | `canvas/board_bar.rs` | ✅ board bar `6cf0cd3` (13 tests); connect/facilitate/fit ⬜ |
-| shape builder | `canvas/builder.rs` | | 🔧 audit |
+| shape builder | `canvas/builder.rs` | `canvas/builder.rs` | ✅ `builder.rs` ported with 5 tests (contour cleaning, slivers, segments) and mounted in `canvas.rs` `7ed688c` (the shape-builder overlay and the vector-edit region hatch now run through it; the inline overlay it replaces drew joined paths, which can mître into spikes on hairpins) |
 | comments | `canvas/comments.rs` | `panel_comments.rs` | ✅ `683dd05` |
 | crop bar | `canvas/crop_bar.rs` | `canvas/crop_bar.rs` | 🟡 `53b5bcf`/`eaeafac`/`6ede770` (9 tests), drag fix `5cf16e5`; not mounted: it needs crop mode first (the image's bounds, its layer and fill index, a `CropModel`), and the canvas has no crop mode yet |
 | drag sprite | `canvas/drag_sprite.rs` | `canvas/drag_sprite.rs` | ✅ `d91ca5c`/`fed548e`/`c664dec` (5 tests), mounted in `canvas.rs` `fcc6d41`; the port draws a vector ghost where the reference renders the dragged layers into a texture (the module says why) |
