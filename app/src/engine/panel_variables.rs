@@ -736,7 +736,7 @@ fn group_of(name: &str) -> &str {
 }
 
 /// The first of `base`, `base 2`, `base 3`… that `taken` does not hold.
-fn unique_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
+pub(crate) fn unique_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
     (1..10_000)
         .map(|number| {
             if number == 1 {
