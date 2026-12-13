@@ -16,8 +16,9 @@ use std::sync::Arc;
 use figcraft_doc::{Document, NodeId};
 use figcraft_engine::devcompare::{compare_docs, ChangeKind, Comparison};
 use gpui::{
-    div, img, px, rgb, AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
+    div, img, px, rgb, AnyElement, AppContext, Bounds, Context, Div, InteractiveElement,
+    IntoElement, ParentElement, Pixels, Point as GPoint, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Window,
 };
 use serde_json::Value;
 
@@ -394,6 +395,25 @@ fn pane(shot: &Shot, label: &str, side: &'static str) -> AnyElement {
         .into_any_element()
 }
 
+/// A drag's own preview: the split rail draws none, so it is empty.
+struct SplitGhost;
+
+impl gpui::Render for SplitGhost {
+    fn render(&mut self, _window: &mut gpui::Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// Where a pointer at `position` sets the split: its share of `bounds`' width, kept in
+/// `0..=1` (a rail with no width keeps the middle).
+fn split_at(bounds: Bounds<Pixels>, position: GPoint<Pixels>) -> f32 {
+    let width = f32::from(bounds.size.width);
+    if width <= 0.0 {
+        return 0.5;
+    }
+    ((f32::from(position.x) - f32::from(bounds.origin.x)) / width).clamp(0.0, 1.0)
+}
+
 /// The two versions over each other: `to` whole, `from` left of the split, a line between.
 fn overlay<T: VersionCompareHost>(
     from: &Shot,
@@ -432,7 +452,10 @@ fn overlay<T: VersionCompareHost>(
                 .h(px(h))
                 .bg(rgb(theme::ACCENT)),
         );
-    // The split, in tenths: a segmented rail until a shared slider widget exists.
+    // The split: a segmented rail, and a drag along it for anything between the segments.
+    let drag_state = Rc::clone(state);
+    let drag_entity = cx.entity();
+    let drag_ghost = cx.new(|_| SplitGhost);
     let mut rail = div()
         .id("version-compare-split")
         .debug_selector(|| "version-compare-split".to_owned())
@@ -440,7 +463,12 @@ fn overlay<T: VersionCompareHost>(
         .items_center()
         .gap(px(1.0))
         .w(px(w))
-        .h(px(10.0));
+        .h(px(10.0))
+        .on_drag((), move |_, _, _, _| drag_ghost.clone())
+        .on_drag_move::<()>(move |event, _window, app| {
+            drag_state.borrow_mut().split = split_at(event.bounds, event.event.position);
+            drag_entity.update(app, |_, cx| cx.notify());
+        });
     for i in 0..=10 {
         let at = i as f32 / 10.0;
         let chosen = (at - split).abs() < 0.05;
@@ -899,6 +927,31 @@ mod tests {
         b.create(page, NodeKind::Rectangle, "Rect", 0.0, 0.0, 10.0, 10.0)
             .expect("a layer");
         (a, b)
+    }
+
+    #[test]
+    fn a_pointer_sets_the_split_by_its_share_of_the_rail() {
+        let bounds = Bounds::new(
+            gpui::point(px(10.0), px(0.0)),
+            gpui::size(px(200.0), px(10.0)),
+        );
+        assert!((split_at(bounds, gpui::point(px(110.0), px(5.0))) - 0.5).abs() < 1e-6);
+        assert_eq!(
+            split_at(bounds, gpui::point(px(0.0), px(5.0))),
+            0.0,
+            "past the left end"
+        );
+        assert_eq!(
+            split_at(bounds, gpui::point(px(300.0), px(5.0))),
+            1.0,
+            "past the right end"
+        );
+        let empty = Bounds::new(gpui::point(px(0.0), px(0.0)), gpui::size(px(0.0), px(10.0)));
+        assert_eq!(
+            split_at(empty, gpui::point(px(1.0), px(1.0))),
+            0.5,
+            "a rail with no width keeps the middle"
+        );
     }
 
     #[gpui::test]
