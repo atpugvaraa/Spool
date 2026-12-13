@@ -60,7 +60,7 @@ Reference: `canvas.rs` + `canvas/*`.
 | live text | `canvas/live_text.rs` | `canvas.rs` text edit | 🔧 audit |
 | mind handles | `canvas/mind_handles.rs` | `canvas/mind_handles.rs` | 🟡 model `7a829d5`, drawing `a8d2ca0`; tests open |
 | outline | `canvas/outline.rs` | `canvas/outline.rs` | 🟡 model `4e64dbb`, drawing `0dc7117`; tests open |
-| overlays | `canvas/overlays.rs` | `canvas.rs::Overlays` | 🔧 audit |
+| overlays | `canvas/overlays.rs` | `canvas.rs::Overlays`, `canvas/overlays.rs` | 🔧 audited by function list: layout grids are in `grid_clip` (mounted `6bc5e4b`), view outlines are inline (`canvas.rs:2860`), and caret, pieces, crosshair, edge handles and constraints are in `overlays.rs`; the pen, arc and connector attach-point overlays wait on those tools (no `ToolId::Connector` in the canvas yet) |
 | place queue | `canvas/place_queue.rs` | `canvas/place_queue.rs` | 🟡 model `bd5839a`; drawing agent running |
 | proto canvas + ghost | `canvas/proto_canvas.rs` | `panel_proto_editor.rs` | ✅ `ba327a3` |
 | reflow | `canvas/reflow.rs` | `canvas/reflow.rs` | 🟡 `fb5d887`/`4eb87ab`/`0cc1961` (13 tests); not mounted |
