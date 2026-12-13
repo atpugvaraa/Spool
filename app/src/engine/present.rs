@@ -45,7 +45,7 @@ use super::present_chrome::{
 use super::present_detail::{Answer, Ask, Asked, DetailWorker};
 use super::present_layout::{OverlayPlacement, PresentScale, PresentView};
 use super::present_media::Media;
-use super::present_player::{PresentPlayer, PresentPlayerLayer};
+use super::present_player::{OverlayAction, PresentPlayer, PresentPlayerLayer};
 
 // ---------------------------------------------------------------------------
 // The host
@@ -503,6 +503,7 @@ impl Presenter {
             }
         }
         self.run_videos(now);
+        self.run_overlays(now);
         if changed {
             self.refresh();
         }
@@ -910,6 +911,7 @@ impl Presenter {
     pub fn key(&mut self, key: &str, now: f64) {
         self.player.borrow_mut().key(key, now);
         self.run_videos(now);
+        self.run_overlays(now);
         self.refresh();
     }
 
@@ -985,6 +987,60 @@ impl Presenter {
         for (dest, op, secs) in videos {
             self.video_action(&doc, dest, op, secs, now);
         }
+    }
+
+    /// Run the overlay actions interactions queued on the player.
+    fn run_overlays(&mut self, now: f64) {
+        let actions = std::mem::take(&mut self.player.borrow_mut().overlays);
+        if actions.is_empty() {
+            return;
+        }
+        let Some(doc) = self.player.borrow().doc().cloned() else {
+            return;
+        };
+        for action in actions {
+            match action {
+                OverlayAction::Open {
+                    node,
+                    dest,
+                    position,
+                    close_on_outside,
+                    background,
+                    offset,
+                    anchor,
+                    motion,
+                } => {
+                    let mut state = OverlayState::new(dest, now, motion.dur);
+                    state.position = position;
+                    state.close_on_outside = close_on_outside;
+                    state.background = background;
+                    state.anchor = doc.world_bounds(node);
+                    state.offset = offset.map(|[x, y]| Vec2::new(x, y));
+                    state.anchor_to = anchor;
+                    state.transition = motion.transition;
+                    state.easing = motion.easing;
+                    self.open_overlay(&doc, state);
+                }
+                OverlayAction::Swap { node, dest, motion } => {
+                    if self.swap_overlay(
+                        &doc,
+                        dest,
+                        now,
+                        motion.transition,
+                        motion.dur,
+                        motion.easing,
+                    ) {
+                        if let Some(top) = self.overlays.last_mut().filter(|o| o.anchor.is_none()) {
+                            top.anchor = doc.world_bounds(node);
+                        }
+                    }
+                }
+                OverlayAction::Close => {
+                    self.close_overlay(now);
+                }
+            }
+        }
+        self.rev += 1;
     }
 
     /// Read the page settings and the flow's frames off the player's copy.
@@ -1715,6 +1771,49 @@ mod tests {
         assert!(presenter
             .detail_texture(&doc, frame, 2.0, small, small, false, 0.0, side)
             .is_none());
+    }
+
+    #[test]
+    fn a_key_interaction_opens_and_closes_an_overlay() {
+        use figcraft_doc::proto::{Action, Interaction, Trigger};
+
+        let (_session, doc, a, b) = two_frames();
+        let mut doc = Document::clone(&doc);
+        let interaction = |trigger: Trigger, actions: Vec<Action>| Interaction {
+            trigger,
+            actions,
+            transition: Transition::Dissolve,
+            duration_ms: 200,
+            easing: Easing::Linear,
+            delay_ms: 0,
+            bound: Default::default(),
+        };
+        let node = doc.node_mut(a).expect("the frame");
+        node.interactions.push(interaction(
+            Trigger::KeyPress { key: "O".into() },
+            vec![Action::OpenOverlay {
+                dest: b,
+                position: OverlayPosition::Center,
+                close_on_outside: true,
+                background: None,
+                offset: None,
+                anchor: OverlayAnchor::Screen,
+            }],
+        ));
+        node.interactions.push(interaction(
+            Trigger::KeyPress { key: "C".into() },
+            vec![Action::CloseOverlay],
+        ));
+        let doc = Arc::new(doc);
+        let mut presenter = Presenter::start(&doc, a, 0.0, Rc::new(TestHost::default()));
+        presenter.key("O", 1.0);
+        assert_eq!(presenter.overlays.len(), 1, "the key opened the overlay");
+        assert_eq!(presenter.overlays[0].id, b);
+        assert_eq!(presenter.overlays[0].dur, 0.2);
+        assert_eq!(presenter.overlays[0].transition, Transition::Dissolve);
+        presenter.key("C", 1.5);
+        assert!(presenter.overlays.is_empty(), "the key closed it");
+        assert_eq!(presenter.closing.len(), 1, "a dissolve runs out");
     }
 
     #[test]

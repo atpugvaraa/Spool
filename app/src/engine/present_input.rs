@@ -35,7 +35,7 @@ use figcraft_doc::{Document, NodeId};
 
 use super::present::Presenter;
 use super::present_chrome::{BarAction, ChromeAction, NavAction};
-use super::present_player::{Anim, PresentPlayer};
+use super::present_player::{Anim, Motion, PresentPlayer};
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -374,10 +374,15 @@ pub fn fire(player: &mut PresentPlayer, id: NodeId, k: usize, now: f64) -> bool 
         return false;
     };
     let from = player.current;
+    let motion = Motion {
+        transition: interaction.transition,
+        dur: f64::from(interaction.duration_ms) / 1000.0,
+        easing: interaction.easing,
+    };
     for action in &interaction.actions {
-        player.step(action, now);
+        player.step(id, action, motion, now);
     }
-    let duration = f64::from(interaction.duration_ms) / 1000.0;
+    let duration = motion.dur;
     if duration > 0.0 && player.current != from {
         player.anim = Some(Anim {
             from,

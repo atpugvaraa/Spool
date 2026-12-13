@@ -13,7 +13,7 @@ use figcraft_doc::proto::Action;
 use figcraft_doc::{Document, NodeId};
 use figcraft_engine::proto_run;
 
-use super::present_player::PresentPlayer;
+use super::present_player::{Motion, PresentPlayer};
 
 impl PresentPlayer {
     /// The frames of the flow playing: [`flow_frames`] from where it started, with the frame on
@@ -222,7 +222,7 @@ mod tests {
         let doc = Arc::new(doc);
         let mut player = PresentPlayer::new(&doc, a, 0.0);
         assert_eq!(player.flow_frames(), [a, b]);
-        player.step(&navigate(c), 1.0);
+        player.step(a, &navigate(c), Motion::CUT, 1.0);
         assert_eq!(player.current, c);
         assert_eq!(
             player.flow_frames(),

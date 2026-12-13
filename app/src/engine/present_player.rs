@@ -29,7 +29,10 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use figcraft_doc::proto::{Action, ConditionalBlock, Interaction, Trigger, VideoOp};
+use figcraft_doc::proto::{
+    Action, ConditionalBlock, Easing, Interaction, OverlayAnchor, OverlayPosition, Transition,
+    Trigger, VideoOp,
+};
 use figcraft_doc::{Document, NodeId};
 use figcraft_engine::proto_run;
 use figcraft_geom::Rect;
@@ -98,6 +101,48 @@ impl Step {
     }
 }
 
+/// The transition an interaction plays: its kind, length in seconds and easing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Motion {
+    pub transition: Transition,
+    pub dur: f64,
+    pub easing: Easing,
+}
+
+impl Motion {
+    /// No transition: an instant cut.
+    pub const CUT: Motion = Motion {
+        transition: Transition::Instant,
+        dur: 0.0,
+        easing: Easing::Linear,
+    };
+}
+
+/// An overlay action an interaction asked for, for the presenter to run (the player has no
+/// overlay state).
+#[derive(Clone, Debug, PartialEq)]
+pub enum OverlayAction {
+    /// Open `dest` over the screen, hanging off `node`.
+    Open {
+        node: NodeId,
+        dest: NodeId,
+        position: OverlayPosition,
+        close_on_outside: bool,
+        background: Option<figcraft_doc::color::Color>,
+        offset: Option<[f64; 2]>,
+        anchor: OverlayAnchor,
+        motion: Motion,
+    },
+    /// Swap the top overlay's layer for `dest`.
+    Swap {
+        node: NodeId,
+        dest: NodeId,
+        motion: Motion,
+    },
+    /// Close the top overlay.
+    Close,
+}
+
 /// The prototype player's model: where it is, where it came from, and what it has run.
 pub struct PresentPlayer {
     /// The frame the flow started on (or the last one picked).
@@ -115,6 +160,9 @@ pub struct PresentPlayer {
     /// Video actions interactions asked for, for the presenter to run on its media
     /// (the player has no media state of its own).
     pub videos: Vec<(NodeId, VideoOp, f64)>,
+    /// Overlay actions interactions asked for, for the presenter to run (the player has no
+    /// overlay state of its own).
+    pub overlays: Vec<OverlayAction>,
     /// The transition in flight, if any.
     pub anim: Option<Anim>,
     /// What the player shows around the prototype.
@@ -140,6 +188,7 @@ impl PresentPlayer {
             arrived: now,
             delays_fired: HashSet::new(),
             videos: Vec::new(),
+            overlays: Vec::new(),
             anim: None,
             view: View::default(),
             rev: 0,
@@ -229,6 +278,7 @@ impl PresentPlayer {
         self.history.clear();
         self.anim = None;
         self.videos.clear();
+        self.overlays.clear();
         self.design = self.source.as_ref().map(|doc| Document::clone(doc));
         self.relayout();
         self.arrive(now);
@@ -236,9 +286,10 @@ impl PresentPlayer {
 
     /// Run one prototype action.
     ///
-    /// Actions this unit does not port (overlays, scroll, media, Change to, open URL,
-    /// widgets) change nothing and return [`Step::None`].
-    pub fn step(&mut self, action: &Action, now: f64) -> Step {
+    /// Actions this unit does not port (scroll, open URL, widgets) change nothing and return
+    /// [`Step::None`]. Video and overlay actions are queued for the presenter, which owns
+    /// their state.
+    pub fn step(&mut self, node: NodeId, action: &Action, motion: Motion, now: f64) -> Step {
         match action {
             Action::Navigate { dest, .. } => match self.navigate_target(*dest) {
                 Some(frame) => {
@@ -258,7 +309,7 @@ impl PresentPlayer {
                 let actions = self.branch(blocks);
                 let mut step = Step::None;
                 for action in &actions {
-                    step = step.merge(self.step(action, now));
+                    step = step.merge(self.step(node, action, motion, now));
                 }
                 step
             }
@@ -291,6 +342,39 @@ impl PresentPlayer {
                 self.videos.push((*dest, *op, *secs));
                 Step::None
             }
+            // Nor overlay state: the presenter runs these on its overlays.
+            Action::OpenOverlay {
+                dest,
+                position,
+                close_on_outside,
+                background,
+                offset,
+                anchor,
+            } => {
+                self.overlays.push(OverlayAction::Open {
+                    node,
+                    dest: *dest,
+                    position: *position,
+                    close_on_outside: *close_on_outside,
+                    background: *background,
+                    offset: *offset,
+                    anchor: *anchor,
+                    motion,
+                });
+                Step::None
+            }
+            Action::SwapOverlay { dest } => {
+                self.overlays.push(OverlayAction::Swap {
+                    node,
+                    dest: *dest,
+                    motion,
+                });
+                Step::None
+            }
+            Action::CloseOverlay => {
+                self.overlays.push(OverlayAction::Close);
+                Step::None
+            }
             _ => Step::None,
         }
     }
@@ -310,7 +394,7 @@ impl PresentPlayer {
             else {
                 continue;
             };
-            step = step.merge(self.run(&interaction, now));
+            step = step.merge(self.run(layer, &interaction, now));
         }
         step
     }
@@ -369,7 +453,7 @@ impl PresentPlayer {
         else {
             return true;
         };
-        self.run(&interaction, now);
+        self.run(key.0, &interaction, now);
         true
     }
 
@@ -410,13 +494,18 @@ impl PresentPlayer {
     }
 
     /// Run an interaction's actions, and record its transition when the screen changed.
-    fn run(&mut self, interaction: &Interaction, now: f64) -> Step {
+    fn run(&mut self, node: NodeId, interaction: &Interaction, now: f64) -> Step {
         let from = self.current;
+        let motion = Motion {
+            transition: interaction.transition,
+            dur: f64::from(interaction.duration_ms) / 1000.0,
+            easing: interaction.easing,
+        };
         let mut step = Step::None;
         for action in &interaction.actions {
-            step = step.merge(self.step(action, now));
+            step = step.merge(self.step(node, action, motion, now));
         }
-        let duration = f64::from(interaction.duration_ms) / 1000.0;
+        let duration = motion.dur;
         if duration > 0.0 && self.current != from {
             self.anim = Some(Anim {
                 from,
@@ -489,6 +578,15 @@ mod tests {
         }
     }
 
+    /// An instant motion, for actions that don't transition.
+    fn cut() -> Motion {
+        Motion {
+            transition: Transition::Instant,
+            dur: 0.0,
+            easing: Easing::Linear,
+        }
+    }
+
     #[test]
     fn a_video_action_is_queued_for_the_presenter() {
         let (_session, doc, a, _b) = two_frames();
@@ -500,7 +598,7 @@ mod tests {
             secs: 2.0,
         };
         assert_eq!(
-            player.step(&action, 1.0),
+            player.step(a, &action, cut(), 1.0),
             Step::None,
             "the player has no media state"
         );
@@ -508,16 +606,40 @@ mod tests {
     }
 
     #[test]
+    fn an_overlay_action_is_queued_for_the_presenter() {
+        let (_session, doc, a, b) = two_frames();
+        let mut player = PresentPlayer::new(&doc, a, 0.0);
+        let action = Action::OpenOverlay {
+            dest: b,
+            position: OverlayPosition::Center,
+            close_on_outside: true,
+            background: None,
+            offset: Some([4.0, 5.0]),
+            anchor: OverlayAnchor::TriggerOutside,
+        };
+        assert_eq!(player.step(a, &action, cut(), 1.0), Step::None);
+        assert!(matches!(
+            player.overlays.as_slice(),
+            [OverlayAction::Open { node, dest, offset: Some(_), .. }] if *node == a && *dest == b
+        ));
+        assert_eq!(
+            player.step(a, &Action::CloseOverlay, cut(), 2.0),
+            Step::None
+        );
+        assert_eq!(player.overlays.last(), Some(&OverlayAction::Close));
+    }
+
+    #[test]
     fn history_pushes_and_back_pops() {
         let (_session, doc, a, b) = two_frames();
         let mut player = PresentPlayer::new(&doc, a, 0.0);
-        assert_eq!(player.step(&navigate(b), 1.0), Step::Screen);
+        assert_eq!(player.step(a, &navigate(b), cut(), 1.0), Step::Screen);
         assert_eq!(player.current, b);
         assert_eq!(player.history, [Visit { frame: a }]);
-        assert_eq!(player.step(&Action::Back, 2.0), Step::Screen);
+        assert_eq!(player.step(a, &Action::Back, cut(), 2.0), Step::Screen);
         assert_eq!(player.current, a);
         assert!(player.history.is_empty());
-        assert_eq!(player.step(&Action::Back, 3.0), Step::None);
+        assert_eq!(player.step(a, &Action::Back, cut(), 3.0), Step::None);
         assert_eq!(player.current, a);
     }
 
@@ -525,7 +647,7 @@ mod tests {
     fn restart_clears_the_run() {
         let (_session, doc, a, b) = two_frames();
         let mut player = PresentPlayer::new(&doc, a, 0.0);
-        player.step(&navigate(b), 1.0);
+        player.step(a, &navigate(b), cut(), 1.0);
         assert!(!player.history.is_empty());
         player.restart(a, 2.0);
         assert_eq!(player.start, a);
@@ -587,12 +709,12 @@ mod tests {
             .unwrap();
         let doc = Arc::new(doc);
         let mut player = PresentPlayer::new(&doc, c, 0.0);
-        player.step(&navigate(section), 1.0);
+        player.step(c, &navigate(section), cut(), 1.0);
         assert_eq!(player.current, a);
-        player.step(&navigate(b), 2.0);
+        player.step(c, &navigate(b), cut(), 2.0);
         assert_eq!(player.sections.get(&section), Some(&b));
-        player.step(&navigate(c), 3.0);
-        player.step(&navigate(section), 4.0);
+        player.step(c, &navigate(c), cut(), 3.0);
+        player.step(c, &navigate(section), cut(), 4.0);
         assert_eq!(player.current, b);
     }
 

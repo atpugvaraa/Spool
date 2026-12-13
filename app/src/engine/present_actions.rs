@@ -26,7 +26,7 @@ use figcraft_engine::doc_urls;
 use figcraft_engine::proto_run;
 use figcraft_geom::Rect;
 
-use super::present_player::{Anim, PresentPlayer, Step};
+use super::present_player::{Anim, Motion, PresentPlayer, Step};
 
 /// Who fired an interaction's actions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,7 +100,7 @@ impl PresentPlayer {
     /// the vendor also passes belong to the units not ported here.
     pub fn perform(&mut self, node: NodeId, action: &Action, now: f64) -> ActionRun {
         let mut run = ActionRun::default();
-        self.perform_at(node, action, now, 0, &mut run);
+        self.perform_at(node, action, Motion::CUT, now, 0, &mut run);
         run
     }
 
@@ -119,8 +119,13 @@ impl PresentPlayer {
         };
         let from = self.current;
         let mut run = ActionRun::default();
+        let motion = Motion {
+            transition: interaction.transition,
+            dur: f64::from(interaction.duration_ms) / 1000.0,
+            easing: interaction.easing,
+        };
         for action in &interaction.actions {
-            self.perform_at(node, action, now, 0, &mut run);
+            self.perform_at(node, action, motion, now, 0, &mut run);
         }
         let asked = origin == Origin::Input
             && matches!(
@@ -152,6 +157,7 @@ impl PresentPlayer {
         &mut self,
         node: NodeId,
         action: &Action,
+        motion: Motion,
         now: f64,
         depth: usize,
         run: &mut ActionRun,
@@ -201,7 +207,7 @@ impl PresentPlayer {
                 }
             }
             Action::SetVariable { .. } | Action::SetVariableMode { .. } => {
-                run.merge(self.step(action, now));
+                run.merge(self.step(node, action, motion, now));
             }
             Action::Conditional { blocks } => {
                 if depth >= MAX_ACTION_DEPTH {
@@ -212,7 +218,7 @@ impl PresentPlayer {
                     .map(|doc| proto_run::branch(doc, node, blocks))
                     .unwrap_or_default();
                 for action in &actions {
-                    self.perform_at(node, action, now, depth + 1, run);
+                    self.perform_at(node, action, motion, now, depth + 1, run);
                 }
             }
             Action::CloseOverlay | Action::ScrollTo { .. } | Action::Video { .. } => {
