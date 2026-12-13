@@ -7,7 +7,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::engine::dialog_batch_rename::{BatchRenameHandle, BatchRenameHost, BatchRenameState};
+use crate::engine::dialog_batch_rename::{
+    BatchRenameHandle, BatchRenameHost, BatchRenameModel, BatchRenameState,
+};
 use crate::engine::dialog_branch::{
     branch_banner, branch_review_dialog, Banner, BranchHandle, BranchHost, ReviewView,
 };
@@ -2405,6 +2407,22 @@ impl Render for AppShell {
         // The presentation's host cannot act itself (it gets no context), so
         // whatever it queued is carried out before this frame is built.
         self.drain_present_actions(cx);
+        // A multi-selection rename from the layers panel opens the batch rename window.
+        if let Some(ids) = self
+            .engine_layers
+            .update(cx, |panel, _| panel.take_batch_rename())
+        {
+            let model = self
+                .session
+                .borrow()
+                .doc()
+                .map(|doc| BatchRenameModel::open(doc, &ids))
+                .ok();
+            if let Some(model) = model {
+                *self.batch_rename.borrow_mut() = BatchRenameState::new(model);
+                self.dialogs.open(Dialog::BatchRename);
+            }
+        }
         // The open documents, in the strip under the top bar.
         let tabs_model = self.engine_canvas.read(cx).with_session(TabsModel::read);
         let tabs = crate::engine::tabs::tabs_strip(&tabs_model, &self.tabs, cx);

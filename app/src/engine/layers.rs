@@ -27,13 +27,13 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use figcraft_doc::{BoolOp, Document, LayoutMode, NodeId, NodeKind};
-use figcraft_engine::{Session, booleans, components};
+use figcraft_engine::{booleans, components, Session};
 use gpui::{
-    AnyElement, ClickEvent, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    Keystroke, Modifiers, MouseButton, ParentElement, Render, ScrollDelta, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Svg, Window, canvas, div, px, rgb, svg,
+    canvas, div, px, rgb, svg, AnyElement, ClickEvent, Context, FocusHandle, FontWeight,
+    InteractiveElement, IntoElement, Keystroke, Modifiers, MouseButton, ParentElement, Render,
+    ScrollDelta, SharedString, StatefulInteractiveElement, Styled, Subscription, Svg, Window,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::theme;
 
@@ -1101,7 +1101,11 @@ impl Viewport {
             return None;
         }
         let i = (rel / PITCH) as usize;
-        if i < len { Some(i) } else { None }
+        if i < len {
+            Some(i)
+        } else {
+            None
+        }
     }
 
     /// Where in its row a pointer at window `y` is, as 0 at the row's top edge and 1 at its bottom.
@@ -1343,6 +1347,8 @@ pub struct LayersPanel {
     /// The rows of the frame being rendered, kept so the event handlers can map a pointer back
     /// to a layer without walking the tree again.
     cached_rows: Arc<Vec<Row>>,
+    /// The layers waiting for the batch rename window, taken by the shell.
+    batch_rename: Option<Vec<NodeId>>,
     focus: FocusHandle,
     /// The keystroke observer: the panel's answer, given after the bindings
     /// have run.
@@ -1408,6 +1414,7 @@ impl LayersPanel {
             icons: IconCache::default(),
             cache: RowCache::default(),
             cached_rows: Arc::new(Vec::new()),
+            batch_rename: None,
             focus,
             observer,
             probe_layers: Rc::new(Cell::new(None)),
@@ -1623,6 +1630,11 @@ impl LayersPanel {
     /// Start renaming the topmost listed of `ids`, which becomes the selection. Shows the panel
     /// and opens the rows above the layer. figcraft's `layers::start_rename`.
     pub fn start_rename(&mut self, ids: &[NodeId]) {
+        // Several layers at once are the batch rename window's, not one row's.
+        if ids.len() > 1 {
+            self.batch_rename = Some(ids.to_vec());
+            return;
+        }
         let Some(doc) = self.doc_arc() else { return };
         let Ok(page) = self.session.borrow().page() else {
             return;
@@ -1636,6 +1648,12 @@ impl LayersPanel {
         };
         self.state.left_tab = Some(LeftTab::File);
         self.rename_layer(id);
+    }
+
+    /// The layers a multi-selection rename asked for, once: the shell opens the batch rename
+    /// window with them.
+    pub fn take_batch_rename(&mut self) -> Option<Vec<NodeId>> {
+        self.batch_rename.take()
     }
 
     /// Collapse layers: every row closes except those leading to the selection. figcraft's
@@ -4515,12 +4533,10 @@ mod tests {
     fn collapse_all_is_a_ui_request_not_a_mutation() {
         let mut session = Session::new();
         session.execute("layers.collapseAll", &json!({})).unwrap();
-        assert!(
-            session
-                .ui_requests
-                .iter()
-                .any(|r| r.kind == "layers.collapseAll")
-        );
+        assert!(session
+            .ui_requests
+            .iter()
+            .any(|r| r.kind == "layers.collapseAll"));
     }
 
     #[test]
