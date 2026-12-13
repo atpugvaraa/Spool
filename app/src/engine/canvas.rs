@@ -1690,6 +1690,8 @@ pub struct EngineCanvas {
     mind_state: Rc<RefCell<mind_handles::LayerState>>,
     /// What the live text layer remembers between frames: where the canvas is.
     live_state: Rc<RefCell<live_text::LiveTextState>>,
+    /// What the variant-add layer remembers between frames.
+    variant_add_state: Rc<RefCell<variant_add::VariantAddState>>,
     /// What the frame-labels layer remembers between frames.
     frame_state: Rc<RefCell<frame_labels::FrameLabelsState>>,
     /// What the board bar remembers between frames.
@@ -1743,6 +1745,7 @@ impl EngineCanvas {
             reflow: Rc::new(RefCell::new(reflow::Reflow::default())),
             mind_state: Rc::new(RefCell::new(mind_handles::LayerState::default())),
             live_state: Rc::new(RefCell::new(live_text::LiveTextState::default())),
+            variant_add_state: Rc::new(RefCell::new(variant_add::VariantAddState::default())),
             frame_state: Rc::new(RefCell::new(frame_labels::FrameLabelsState::default())),
             board_state: Rc::new(RefCell::new(board_bar::BoardBarState::default())),
             stamp_state: Rc::new(RefCell::new(stamp_wheel::WheelState::default())),
@@ -4100,6 +4103,14 @@ impl Render for EngineCanvas {
                     self.proto_state.clone(),
                 )
                 .active(self.prototype_mode)
+                .element(),
+            )
+            // The "+" under a variant that adds a copy beside it.
+            .child(
+                variant_add::VariantAddLayer::new(
+                    self.session.clone(),
+                    self.variant_add_state.clone(),
+                )
                 .element(),
             )
             // Other people's carets and selections in shared text.
