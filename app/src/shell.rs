@@ -2441,6 +2441,12 @@ impl Render for AppShell {
                 self.dialogs.open(Dialog::ColorProfile);
             }
         }
+        // The right panel is fitted to the window: it gives way before the canvas
+        // does. The left panel joins when its width is a fitted value too.
+        let avail = f32::from(window.viewport_size().width);
+        let (_, right) = crate::engine::state::fit_panels(avail, None, Some(264.0));
+        self.inspector
+            .update(cx, |inspector, _| inspector.set_width(right));
         // The open documents, in the strip under the top bar.
         let tabs_model = self.engine_canvas.read(cx).with_session(TabsModel::read);
         let tabs = crate::engine::tabs::tabs_strip(&tabs_model, &self.tabs, cx);

@@ -1382,6 +1382,8 @@ pub struct Inspector {
     check_designs_asked: bool,
     /// A colour profile click waiting for the shell, which owns the dialog.
     color_profile_asked: bool,
+    /// The panel's drawn width, fitted to the window by the shell.
+    width: f32,
     /// The effects section's own state. It is an ENTITY, because a field being
     /// typed into needs a focus handle and a keyboard.
     effects: Option<Entity<EffectsPanel>>,
@@ -1481,6 +1483,7 @@ impl Inspector {
             engine: None,
             check_designs_asked: false,
             color_profile_asked: false,
+            width: 264.0,
             effects: None,
             components_state: Rc::new(RefCell::new(ComponentsPanelState::default())),
             export_state: Rc::new(RefCell::new(ExportPanelState::default())),
@@ -1522,6 +1525,17 @@ impl Inspector {
     /// The colour profile click, once: the shell opens the profile window with it.
     pub fn take_color_profile(&mut self) -> bool {
         std::mem::take(&mut self.color_profile_asked)
+    }
+
+    /// The width the panel draws at: the shell fits it to the window.
+    pub fn width(&self) -> f32 {
+        self.width
+    }
+
+    /// Draw the panel `width` points wide (the shell fits it with
+    /// [`crate::engine::state::fit_panels`]).
+    pub fn set_width(&mut self, width: f32) {
+        self.width = width;
     }
 
     /// The file's colour profile, when the engine is attached.
@@ -3101,7 +3115,7 @@ impl Render for Inspector {
         let mut root = div()
             .flex()
             .flex_col()
-            .w(px(264.0))
+            .w(px(self.width))
             .flex_shrink_0()
             .bg(rgb(theme::SURFACE))
             .border_l_1()
