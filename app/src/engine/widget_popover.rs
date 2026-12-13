@@ -5,6 +5,7 @@
 //! The drawing - the card, its header, the X, the header drag - has no Spool surface yet; this is
 //! the arithmetic it sits on, kept pure so it can be tested without a window.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use figcraft_geom::{Point, Rect};
@@ -65,6 +66,12 @@ pub fn beside_panel(panel: (f64, f64), width: f64, gap: f64, mirrored: bool) -> 
     }
 }
 
+/// Where a dragged popover's top-left is: the pointer at `at`, less how far into the card the
+/// drag grabbed it.
+pub fn dragged(offset: (f64, f64), at: Point) -> Point {
+    Point::new(at.x - offset.0, at.y - offset.1)
+}
+
 /// The card's corner radius, as drawn.
 const RADIUS: f32 = 13.0;
 
@@ -78,6 +85,8 @@ pub struct PopoverCard {
     anchor: Point,
     screen: Rect,
     width: f64,
+    /// Rects a press in does not close it (the button that opened it).
+    hold: Vec<Rect>,
 }
 
 impl PopoverCard {
@@ -88,7 +97,14 @@ impl PopoverCard {
             anchor,
             screen,
             width: WIDTH,
+            hold: Vec::new(),
         }
+    }
+
+    /// A press inside `rect` does not close it: the button that opened it.
+    pub fn hold(mut self, rect: Rect) -> Self {
+        self.hold.push(rect);
+        self
     }
 
     /// `width` points wide instead of [`WIDTH`].
@@ -112,6 +128,10 @@ impl PopoverCard {
             (self.width, 0.0),
             self.screen,
         );
+        // Where the header drag put it, if it moved.
+        let moved: Rc<RefCell<Option<Point>>> = Rc::new(RefCell::new(None));
+        let shown = moved.borrow().unwrap_or(at);
+        let hold = self.hold;
         let outside = on_close.clone();
         let layer = div()
             .id("popover-layer")
@@ -122,10 +142,19 @@ impl PopoverCard {
             .size_full()
             .on_mouse_down(
                 gpui::MouseButton::Left,
-                cx.listener(move |host, _, window, cx| outside(host, window, cx)),
+                cx.listener(move |host, event: &gpui::MouseDownEvent, window, cx| {
+                    let pressed =
+                        Point::new(f64::from(event.position.x), f64::from(event.position.y));
+                    // A press on what opened it is held out: its own click toggles it shut.
+                    if hold.iter().any(|rect| rect.contains(pressed)) {
+                        return;
+                    }
+                    outside(host, window, cx);
+                }),
             );
         let close = Rc::new(on_close);
         let x = Rc::clone(&close);
+        let drag_offset: Rc<RefCell<Option<(f32, f32)>>> = Rc::new(RefCell::new(None));
         let header = div()
             .flex()
             .items_center()
@@ -135,6 +164,33 @@ impl PopoverCard {
             .pr(px(8.0))
             .border_b_1()
             .border_color(rgb(theme::BORDER_SOFT))
+            .id("popover-header")
+            // The header is the drag handle: it moves the card, not a value in it.
+            .on_drag((), {
+                let offset = Rc::clone(&drag_offset);
+                move |_, at, _, cx| {
+                    *offset.borrow_mut() = Some((f32::from(at.x), f32::from(at.y)));
+                    cx.new(|_| DragGhost)
+                }
+            })
+            .on_drag_move::<()>({
+                let moved = Rc::clone(&moved);
+                let offset = Rc::clone(&drag_offset);
+                let notify = cx.entity().downgrade();
+                move |event, _window, app| {
+                    let Some(offset) = *offset.borrow() else {
+                        return;
+                    };
+                    let at = event.event.position;
+                    *moved.borrow_mut() = Some(dragged(
+                        (f64::from(offset.0), f64::from(offset.1)),
+                        Point::new(f64::from(at.x), f64::from(at.y)),
+                    ));
+                    if let Some(notify) = notify.upgrade() {
+                        notify.update(app, |_, cx| cx.notify());
+                    }
+                }
+            })
             .child(
                 div()
                     .text_sm()
@@ -169,8 +225,8 @@ impl PopoverCard {
                     .id("popover-card")
                     .debug_selector(|| "popover-card".to_owned())
                     .absolute()
-                    .left(px(at.x as f32))
-                    .top(px(at.y as f32))
+                    .left(px(shown.x as f32))
+                    .top(px(shown.y as f32))
                     .w(px(self.width as f32))
                     .flex()
                     .flex_col()
@@ -183,6 +239,15 @@ impl PopoverCard {
                     .child(div().p(px(16.0)).child(content)),
             )
             .into_any_element()
+    }
+}
+
+/// A drag's own preview: the popover draws none, so it is empty.
+struct DragGhost;
+
+impl gpui::Render for DragGhost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
     }
 }
 
@@ -241,6 +306,15 @@ mod tests {
         assert_eq!(beside_panel(panel, 240.0, 8.0, true), 1008.0);
     }
 
+    #[test]
+    fn a_dragged_card_follows_the_pointer_less_its_grab() {
+        assert_eq!(
+            dragged((10.0, 5.0), Point::new(100.0, 50.0)),
+            Point::new(90.0, 45.0),
+            "the grabbed point stays under the pointer"
+        );
+    }
+
     #[gpui::test]
     fn the_card_closes_on_its_x_and_on_a_press_outside(cx: &mut gpui::TestAppContext) {
         use std::cell::Cell;
@@ -260,6 +334,8 @@ mod tests {
                         Point::new(500.0, 100.0),
                         Rect::new(0.0, 0.0, 800.0, 600.0),
                     )
+                    // The button that opened it: a press there is held out.
+                    .hold(Rect::new(0.0, 0.0, 100.0, 100.0))
                     .element(
                         div().child("content"),
                         move |_: &mut Host, _: &mut Window, _: &mut Context<Host>| {
@@ -293,6 +369,12 @@ mod tests {
             Modifiers::none(),
         );
         window.run_until_parked();
+        assert!(!closed.get(), "a press on what opened it does not close it");
+        window.simulate_mouse_down(
+            point(px(700.0), px(500.0)),
+            gpui::MouseButton::Left,
+            Modifiers::none(),
+        );
         assert!(closed.get(), "a press outside closes it");
         closed.set(false);
         let x = window
