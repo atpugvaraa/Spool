@@ -406,6 +406,28 @@ impl Presenter {
         now < self.flash_until
     }
 
+    /// Note how long a smart-animate frame took: lower the next frame's resolution to
+    /// fit the budget, and start the transition's clock once its first frame is ready.
+    ///
+    /// The first frame's time (with the work of the click that started it) would
+    /// otherwise be cut from the start of the motion, where a spring moves fastest.
+    pub fn note_anim_frame(&mut self, now: f64, ms: Option<f64>) {
+        if let Some(ms) = ms {
+            self.render_ms = ms;
+            self.anim_detail = super::present_draw::next_anim_detail(self.anim_detail, ms);
+        }
+        if let Some(anim) = self.anim.as_mut() {
+            if !anim.shown {
+                anim.shown = true;
+                if anim.follow.is_none() {
+                    if let Some(ms) = ms {
+                        anim.start = now + ms / 1000.0;
+                    }
+                }
+            }
+        }
+    }
+
     /// An overlay `root` opens (or opens again): its videos start over on its clock.
     pub fn reset_media_in(&mut self, doc: &Document, root: NodeId) {
         self.media.retain(|id, _| !doc.is_ancestor(root, *id));
@@ -997,6 +1019,39 @@ mod tests {
         );
         assert!(!presenter.media_seen.contains_key(&(inside, 0)));
         assert!(presenter.media_seen.contains_key(&(outside, 0)));
+    }
+
+    #[test]
+    fn a_slow_first_frame_lowers_the_detail_and_delays_the_clock() {
+        let doc = Arc::new(Document::new("anim"));
+        let mut presenter =
+            Presenter::start(&doc, doc.pages[0], 10.0, Rc::new(TestHost::default()));
+        presenter.anim = Some(Anim {
+            from_doc: (*doc).clone(),
+            from_frame: doc.pages[0],
+            transition: Transition::Dissolve,
+            start: 10.0,
+            dur: 1.0,
+            easing: Easing::Linear,
+            follow: None,
+            shown: false,
+        });
+        presenter.anim_detail = 1.0;
+        presenter.note_anim_frame(10.0, Some(48.0));
+        assert_eq!(presenter.render_ms, 48.0);
+        assert_eq!(
+            presenter.anim_detail, 0.5,
+            "four times the budget is half the side"
+        );
+        let anim = presenter.anim.as_ref().expect("an animation");
+        assert!(anim.shown);
+        assert_eq!(
+            anim.start, 10.048,
+            "the first frame's time is not cut from the motion"
+        );
+        // A later frame does not move the clock.
+        presenter.note_anim_frame(12.0, Some(12.0));
+        assert_eq!(presenter.anim.as_ref().expect("an animation").start, 10.048);
     }
 
     #[test]
