@@ -90,9 +90,9 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 | layout panel | `panels/layout_panel.rs` | `inspector.rs` layout section | 🔧 audit: direction, wrap, alignment, spacing, sizing, the proportion lock, the min/max limits, the grid spans and cell alignment are mounted (`a7c799e`: gridAlignH/V as cycling chips beside the spans, shown in grid mode, read back from the engine by the window test); still to port: the reference's popover grouping for the settings (they are plain chips); the layout settings are mounted as plain chips `cad14ce` (strokes in layout, first on top) rather than the reference's popover; the limits' add/remove menu is mounted `614f5bc` (the Limits chip opens the Inspector's menu popup, which had no trigger until now; a limit's field shows once it exists); the track editor is mounted `2ed6a0e` (a size field and a sizing chip per track, written through `layout.setTrack`; a track field keeps its track's sizing), and the cell anchors are `3f201ae` (1-based fields writing gridColumn/gridRow, an Auto chip resetting both) |
 | design map | `panels/design_map.rs` | `panel_design_map.rs` | ✅ `dd1e52e`/`f4c0f2b`/`d50ebc7` (9 tests), mounted in the Assets section `722c9a7` (a toggle over the image list; a row click runs `select.set` then `view.zoomSelection` through the Inspector) |
 | icons panel | `panels/icons_panel.rs` | `panel_icons.rs` | ✅ mounted in the layers panel `0316155` (the Icons rail tab); `3579815` model, tile grid `a7f6b23`, tiles element `e1de816` (grid, glyphs and insert), search field `df7c208` with a window test, library and variant pickers `72c6f2f`, size field `47dad79`, colour field `c50a319` (each with a window test), download offer `c9338dd` (progress, Try again, failure text), sketch pad `54faf75` (drag capture through `on_drag`/`on_drag_move` bounds, ranking through `icons::sketch`, toggle and ranking-gate window tests; the stroke drag itself cannot be simulated - this GPUI has no mouse down/up in tests) |
-| list drag | `panels/list_drag.rs` | `panel_list_drag.rs` | ✅ `f33be80` (11 tests) |
-| markdown panel | `panels/markdown_panel.rs` | `panel_markdown.rs` | ✅ `e95e88b` (8 tests, 2 ignored on the blur-commit path) |
-| mind outline | `panels/mind_outline.rs` | `panel_mind_outline.rs` | ✅ `c8a74b6` |
+| list drag | `panels/list_drag.rs` | `panel_list_drag.rs` | 🟡 `f33be80` (11 tests); ported but not mounted - nothing outside its file uses it (found by a module-reference sweep) |
+| markdown panel | `panels/markdown_panel.rs` | `panel_markdown.rs` | 🟡 `e95e88b` (8 tests, 2 ignored on the blur-commit path); ported but not mounted - nothing outside its file uses it |
+| mind outline | `panels/mind_outline.rs` | `panel_mind_outline.rs` | 🟡 `c8a74b6`; ported but not mounted - nothing outside its file uses it |
 | proto media | `panels/proto_media.rs` | `panel_proto_media.rs` | ✅ `9c31222` |
 | selection colors | `panels/selection_colors.rs` | `panel_selection_colors.rs` | ✅ model `fc56b23`, drawing + 13 tests `136fae3`, mounted `2904a1e` (picker actions not wired) |
 | usage chart | `panels/usage_chart.rs` | `panel_usage_chart.rs` | 🟡 `f9ab2c2`/`a1570b0`/`b086a65` (13 tests); the reference's only host is the libraries detail view, and Spool has no libraries (no source for them), so it waits |
@@ -102,7 +102,7 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 | typography glyphs | `panels/typography/glyphs.rs` | `typography_glyphs.rs` | ✅ `2bc62a8`/`0e2c5a4`/`638fe08`, 6 tests |
 | vector panel | `panels/vector_panel.rs` | `panel_vector.rs` | ✅ (read-only where source has no spelling) |
 | variables | `panels/variable_ui.rs`, `dialogs/variables_panel.rs` | `panel_variables.rs` | 🔧 audit |
-| frame presets | `panels/frame_presets.rs` | `panel_frame_presets.rs` | ✅ |
+| frame presets | `panels/frame_presets.rs` | `panel_frame_presets.rs` | 🟡 ported but not mounted - nothing outside its file uses it |
 | scale panel | `panels/scale_panel.rs` | `panel_scale.rs` | ✅ `55a3976`/`1ee5d56`/`55e47cb`, mounted `c668d43` |
 | export panel | `panels/export_panel.rs` | `panel_export.rs` | ✅ |
 | assets | `panels/assets_panel.rs` | `panel_assets.rs` | ✅ |
