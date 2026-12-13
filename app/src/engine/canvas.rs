@@ -2812,6 +2812,7 @@ impl EngineCanvas {
         }
 
         // Layout grids and frame labels for top-level frames.
+        let mut gridded = Vec::new();
         for c in boards(doc, s.page) {
             let focused = match s.focus {
                 Some(f) => f != c,
@@ -2834,8 +2835,13 @@ impl EngineCanvas {
                 continue;
             }
             if view.layout_grids && !n.grids.is_empty() && figcraft_layout::grids_shown(doc, c) {
-                self.paint_layout_grids(ov, doc, c);
+                gridded.push(c);
             }
+        }
+        // After the loop, all at once: each frame's grids are cut to the outlines of the
+        // frames that clip it, which a frame-by-frame pass cannot see.
+        if !gridded.is_empty() {
+            grid_clip::all_layout_grids(ov, doc, &gridded, view.zoom);
         }
 
         // Hover outline (measuring outlines the measured box instead).
@@ -2883,24 +2889,6 @@ impl EngineCanvas {
 
         if view.rulers {
             self.paint_rulers(ov, s);
-        }
-    }
-
-    fn paint_layout_grids(&self, ov: &mut Overlays<'_>, doc: &Document, frame: NodeId) {
-        let Some(n) = doc.node(frame) else { return };
-        let world = doc.world_transform(frame);
-        for g in n.grids.iter().filter(|g| g.visible) {
-            let col = engine_color(g.color);
-            for r in figcraft_layout::grid_lines(g, n.width, n.height) {
-                let a = world * Point::new(r.x0, r.y0);
-                let b = world * Point::new(r.x1, r.y1);
-                if g.kind == figcraft_doc::GridKind::Grid {
-                    ov.seg([a.x, a.y], [b.x, b.y], LINE_PX, col);
-                } else {
-                    let bounds = ov.rect(a.x, a.y, b.x, b.y);
-                    ov.fill(bounds, col);
-                }
-            }
         }
     }
 
@@ -4177,12 +4165,12 @@ impl EntityInputHandler for EngineCanvas {
 }
 
 pub mod autopan;
+pub mod background;
+pub mod board_bar;
 pub mod board_connect;
 pub mod board_facilitate;
 pub mod board_fit;
 pub mod builder;
-pub mod background;
-pub mod board_bar;
 pub mod comments;
 pub mod crop_bar;
 pub mod cursors;
@@ -4191,12 +4179,12 @@ pub mod frame_labels;
 pub mod grid_clip;
 pub mod guides;
 pub mod handles;
-pub mod live_text;
 pub mod ink_bar;
+pub mod live_text;
 pub mod measure;
-pub mod overlays;
 pub mod mind_handles;
 pub mod outline;
+pub mod overlays;
 pub mod place_queue;
 pub mod proto_canvas;
 pub mod reflow;
