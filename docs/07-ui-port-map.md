@@ -172,7 +172,7 @@ Reference: `present.rs` + `present/*`.
 - ✅ `transition` (`present_transition.rs`, `483620e`/`1a580d6`, 8 tests), `actions` (`3648295`), `input` (`afc0b39`), `navigate` (`67135bb`), `scroll` (`78b74ac`)
 - ✅ `detail` (`present_detail.rs`, `000773c`)
 - 🟡 `draw` (`present_draw.rs` helpers `c5cc0cc`: anim detail, base parts, pixel shift, view compare; the painter awaits the presenter animation state)
-- ⬜ `media`
+- 🟡 `media` (`present_media.rs` model `c051059`: playback state, video fills, seconds clamp, fill lookup; the `Presenter` methods wait for the overlay and media state)
 
 ## H. Widgets and motion
 
