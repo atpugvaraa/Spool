@@ -17,8 +17,8 @@ use figcraft_engine::branches::{self, BranchState, Review, Side, SideChanges};
 use figcraft_engine::devcompare::ChangeKind;
 use figcraft_engine::Session;
 use gpui::{
-    div, img, px, rgb, AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
+    div, img, prelude::*, px, rgb, AnyElement, Context, Div, InteractiveElement, IntoElement,
+    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
 };
 use serde_json::{json, Value};
 
@@ -44,6 +44,8 @@ pub struct ReviewView {
     pub review: Option<Review>,
     /// The frame the images show, and the main file's and the branch's renderings of it.
     shots: Option<(NodeId, Option<Shot>, Option<Shot>)>,
+    /// The branch's document and the main file's, kept so a row click can render another frame.
+    shown: Option<(Arc<Document>, Arc<Document>)>,
 }
 
 impl ReviewView {
@@ -60,6 +62,7 @@ impl ReviewView {
             cache: None,
             review: None,
             shots: None,
+            shown: None,
         }
     }
 
@@ -72,6 +75,7 @@ impl ReviewView {
         let mut view = Self::new(main.uid, branch.id.clone());
         if let Ok((review, head, main_doc)) = branches::review_with_documents(session, mi, bi) {
             view.shots_from(&head, &main_doc, &review);
+            view.shown = Some((head, main_doc));
             view.review = Some(review);
         }
         Some(view)
@@ -356,22 +360,30 @@ pub fn branch_review_dialog<T: BranchHost>(
                 None => format!("{} · {}", conflict.name, conflict.property),
             };
             let is_selected = conflict.id.is_some() && conflict.id == selected;
-            list = list.child(
-                div()
-                    .id(SharedString::from(format!(
-                        "branch-conflict-{}",
-                        conflict.key
-                    )))
-                    .px(px(16.0))
-                    .py_1()
-                    .text_xs()
-                    .text_color(rgb(if is_selected {
-                        theme::TEXT
-                    } else {
-                        theme::TEXT_SECONDARY
-                    }))
-                    .child(label),
-            );
+            let mut row = div()
+                .id(SharedString::from(format!(
+                    "branch-conflict-{}",
+                    conflict.key
+                )))
+                .px(px(16.0))
+                .py_1()
+                .text_xs()
+                .text_color(rgb(if is_selected {
+                    theme::TEXT
+                } else {
+                    theme::TEXT_SECONDARY
+                }))
+                .child(label);
+            if let Some(id) = conflict.id {
+                let select_state = Rc::clone(state);
+                row = row.cursor_pointer().on_click(cx.listener(
+                    move |_host, _event, _window, cx| {
+                        select_state.borrow_mut().select(id);
+                        cx.notify();
+                    },
+                ));
+            }
+            list = list.child(row);
             for (side, side_name, value) in [
                 (Side::Branch, "Branch", &conflict.branch),
                 (Side::Main, "Main", &conflict.main),
@@ -401,11 +413,22 @@ pub fn branch_review_dialog<T: BranchHost>(
             list = list.child(note("None."));
         }
         for change in &side.layers {
+            let is_selected = selected == Some(change.id);
+            let select_state = Rc::clone(state);
+            let id = change.id;
             list = list.child(
                 div()
+                    .id(SharedString::from(format!("branch-change-{}", id.0)))
+                    .debug_selector(move || format!("branch-change-{}", id.0))
                     .px(px(16.0))
                     .text_xs()
+                    .cursor_pointer()
                     .text_color(rgb(theme::TEXT))
+                    .when(is_selected, |row| row.bg(rgb(theme::ACCENT_WASH)))
+                    .on_click(cx.listener(move |_host, _event, _window, cx| {
+                        select_state.borrow_mut().select(id);
+                        cx.notify();
+                    }))
                     .child(format!(
                         "{}{}",
                         "  ".repeat(change.depth.saturating_sub(1)),
@@ -692,6 +715,14 @@ impl ReviewView {
             )
         });
     }
+
+    /// Shows `id`'s frame in the images, when the review has the documents to render it.
+    pub fn select(&mut self, id: NodeId) {
+        self.selected = Some(id);
+        if let (Some(review), Some((head, main))) = (self.review.clone(), self.shown.clone()) {
+            self.shots_from(&head, &main, &review);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -877,6 +908,84 @@ mod tests {
             asked[0].1["resolutions"],
             json!({"k": "branch"}),
             "the chosen side is the resolution"
+        );
+    }
+
+    #[gpui::test]
+    fn a_row_click_shows_that_layers_frame(cx: &mut gpui::TestAppContext) {
+        use figcraft_engine::devcompare::LayerChange;
+
+        let mut main = Document::new("main");
+        let page = main.pages[0];
+        let mut frames = Vec::new();
+        for k in 0..2 {
+            let frame = main
+                .create(
+                    page,
+                    NodeKind::Frame,
+                    &format!("Frame{k}"),
+                    0.0,
+                    0.0,
+                    100.0,
+                    100.0,
+                )
+                .expect("a frame");
+            let child = main
+                .create(
+                    frame,
+                    NodeKind::Rectangle,
+                    &format!("Rect{k}"),
+                    10.0,
+                    10.0,
+                    10.0,
+                    10.0,
+                )
+                .expect("a layer");
+            frames.push((frame, child));
+        }
+        // The branch is the same file with changes: the ids line up.
+        let head = main.clone();
+        let mut review = review();
+        for (i, (_, child)) in frames.iter().enumerate() {
+            review.branch.layers.push(LayerChange {
+                id: *child,
+                name: format!("Rect{i}"),
+                type_name: "RECTANGLE",
+                change: ChangeKind::Changed,
+                depth: 1,
+                layers: 1,
+                properties: Vec::new(),
+            });
+        }
+        let head = Arc::new(head);
+        let main = Arc::new(main);
+        let mut view = ReviewView::new(1, "b1".to_owned());
+        view.review = Some(review.clone());
+        view.shots_from(&head, &main, &review);
+        view.shown = Some((head, main));
+        assert_eq!(
+            view.shots.as_ref().map(|shots| shots.0),
+            Some(frames[0].0),
+            "the first change shows first"
+        );
+        let host = Host {
+            state: Rc::new(RefCell::new(view)),
+            asked: Rc::new(RefCell::new(Vec::new())),
+            closed: Rc::new(RefCell::new(false)),
+            ran: Rc::new(RefCell::new(true)),
+        };
+        let (root, window) = cx.add_window_view(|_, _| host);
+        draw(&root, window);
+        let selector: &'static str =
+            Box::leak(format!("branch-change-{}", frames[1].1 .0).into_boxed_str());
+        click(window, selector);
+        let shown = root.read_with(cx, |host, _| {
+            host.state.borrow().shots.as_ref().map(|shots| shots.0)
+        });
+        assert_eq!(
+            shown,
+            Some(frames[1].0),
+            "the clicked row's frame is the one shown"
         );
     }
 
