@@ -1291,6 +1291,32 @@ fn escape_walks_back_through_the_rungs_to_the_tool(cx: &mut TestAppContext) {
     );
 }
 
+/// Escape closes a branch review before anything under it.
+#[gpui::test]
+fn escape_closes_the_branch_review(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    // The canvas takes the keyboard, as after any click on it.
+    let canvas = window
+        .debug_bounds("engine-canvas")
+        .expect("the canvas is laid out");
+    window.simulate_click(canvas.center(), Modifiers::none());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        shell.update(cx, |shell, _| shell.test_open_branch_review(0, "feature"));
+    });
+    redraw(&shell, window);
+    assert!(
+        window.update(|_, cx| shell.read_with(cx, |shell, _| shell.test_branch_review_open())),
+        "the review is open"
+    );
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert!(
+        !window.update(|_, cx| shell.read_with(cx, |shell, _| shell.test_branch_review_open())),
+        "Escape closed the review"
+    );
+}
+
 /// The engine's id for the node with this name.
 ///
 /// The name is the authored one, so a test says which object it means

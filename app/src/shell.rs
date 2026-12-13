@@ -1107,6 +1107,35 @@ impl AppShell {
         &self.engine_canvas
     }
 
+    /// Opens a branch review of a made-up branch, for the window-level tests
+    /// (the real one needs a branch document).
+    #[cfg(test)]
+    pub fn test_open_branch_review(&mut self, main: u64, id: &str) {
+        use figcraft_engine::branches::{BranchState, Review, SideChanges};
+
+        let changes = || SideChanges {
+            layers: Vec::new(),
+            document: Vec::new(),
+            truncated: false,
+        };
+        let mut view = ReviewView::new(main, id.to_owned());
+        view.review = Some(Review {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            state: BranchState::Active,
+            branch: changes(),
+            main: changes(),
+            conflicts: Vec::new(),
+        });
+        *self.branch_review.borrow_mut() = view;
+    }
+
+    /// Whether a branch review is open, for the window-level tests.
+    #[cfg(test)]
+    pub fn test_branch_review_open(&self) -> bool {
+        self.branch_review.borrow().review.is_some()
+    }
+
     /// The Inspector entity, for the window-level interaction tests.
     #[cfg(test)]
     pub fn inspector(&self) -> &Entity<inspector::Inspector> {
