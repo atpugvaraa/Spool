@@ -46,6 +46,19 @@ pub fn to_pixel(at: Point, ppp: f64) -> Vec2 {
     (at * ppp).round() / ppp - at
 }
 
+/// `r` at the size of the texture when that holds one pixel per device pixel (its sides round
+/// up), so drawn with linear filtering it copies pixels instead of blending neighbours, as the
+/// canvas does. Else `r` (a capped texture).
+pub fn sized_for(r: Rect, texture: (f32, f32), ppp: f64) -> Rect {
+    let size = (f64::from(texture.0) / ppp, f64::from(texture.1) / ppp);
+    let over = ((size.0 - r.width()) * ppp, (size.1 - r.height()) * ppp);
+    if over.0.min(over.1) > -1e-3 && over.0.max(over.1) < 1.0 {
+        Rect::new(r.x0, r.y0, r.x0 + size.0, r.y0 + size.1)
+    } else {
+        r
+    }
+}
+
 /// The parts of `clip` outside `hole` (up to four disjoint rectangles; `clip`
 /// itself with no hole).
 pub fn base_parts(clip: Rect, hole: Option<Rect>) -> Vec<Rect> {
@@ -199,6 +212,36 @@ mod tests {
         assert_eq!(parts.len(), 3, "the left band has no width");
         let covered: f64 = parts.iter().map(|r| area(*r)).sum();
         assert!((covered - (area(clip) - area(hole))).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_texture_at_the_device_size_sets_the_rect() {
+        let r = Rect::new(0.0, 0.0, 100.0, 50.0);
+        assert_eq!(
+            sized_for(r, (200.0, 100.0), 2.0),
+            r,
+            "exactly one pixel per device pixel"
+        );
+    }
+
+    #[test]
+    fn a_texture_less_than_a_device_pixel_bigger_snaps_the_rect_to_it() {
+        let r = Rect::new(10.0, 10.0, 109.6, 59.6);
+        let out = sized_for(r, (200.0, 100.0), 2.0);
+        assert_eq!(
+            (out.x0, out.y0, out.width(), out.height()),
+            (10.0, 10.0, 100.0, 50.0)
+        );
+    }
+
+    #[test]
+    fn a_capped_texture_leaves_the_rect_alone() {
+        let r = Rect::new(0.0, 0.0, 100.0, 50.0);
+        assert_eq!(
+            sized_for(r, (100.0, 50.0), 2.0),
+            r,
+            "the texture is half the device size"
+        );
     }
 
     #[test]
