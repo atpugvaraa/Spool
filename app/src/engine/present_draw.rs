@@ -19,6 +19,9 @@ use super::present_transition::FramePlacement;
 /// of the frame.
 pub const ANIM_FRAME_MS: f64 = 12.0;
 
+/// How long the hotspot flash after a click on nothing lasts.
+pub const FLASH_SECS: f64 = 0.5;
+
 /// The lowest fraction of the device resolution a smart-animate frame is
 /// rendered at.
 pub const ANIM_DETAIL_MIN: f64 = 0.4;
@@ -191,6 +194,15 @@ pub fn overlay_draw(
 /// `r` moved by `v`.
 fn moved(r: Rect, v: Vec2) -> Rect {
     Rect::new(r.x0 + v.x, r.y0 + v.y, r.x1 + v.x, r.y1 + v.y)
+}
+
+/// The hotspot flash's alphas at `now`: its fill and its stroke. None once the
+/// flash is over (it fades out over [`FLASH_SECS`]).
+pub fn flash_alphas(flash_until: f64, now: f64) -> Option<(f32, f32)> {
+    (now < flash_until).then(|| {
+        let a = ((flash_until - now) / FLASH_SECS) as f32;
+        (0.25 * a, a)
+    })
 }
 
 /// The parts of `clip` outside `hole` (up to four disjoint rectangles; `clip`
@@ -496,6 +508,20 @@ mod tests {
             "the offset is a fraction of the layout rect, not the texture"
         );
         assert_eq!(draw.alpha, 1.0, "a move does not fade");
+    }
+
+    #[test]
+    fn the_hotspot_flash_fades_out() {
+        assert_eq!(flash_alphas(2.0, 2.5), None, "it is over");
+        let (fill, stroke) = flash_alphas(2.0, 1.75).expect("halfway");
+        assert!(
+            (stroke - 0.5).abs() < 1e-6,
+            "half its time is half its alpha"
+        );
+        assert!(
+            (fill - 0.125).abs() < 1e-6,
+            "the fill is a quarter of the stroke"
+        );
     }
 
     #[test]
