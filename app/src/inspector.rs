@@ -1849,7 +1849,21 @@ impl Inspector {
         // The effects section is an ENTITY, because a field being typed into
         // needs a focus handle and the keyboard. It is built here, once, from the
         // same engine canvas this panel reads.
-        let effects = cx.new(|cx| EffectsPanel::new(engine.clone(), cx));
+        //
+        // The row highlight is shared with it: a click there highlights its row
+        // in this panel's state, which owns the copy.
+        let highlight: Rc<RefCell<Option<usize>>> = Rc::new(RefCell::new(None));
+        let shown = Rc::clone(&highlight);
+        let me = cx.entity().downgrade();
+        let on_highlight: Rc<dyn Fn(usize, &mut gpui::App)> = Rc::new(move |index, cx| {
+            *shown.borrow_mut() = Some(index);
+            if let Some(me) = me.upgrade() {
+                me.update(cx, |inspector, cx| inspector.highlight_effect(index, cx));
+            }
+        });
+        let effects = cx.new(|cx| {
+            EffectsPanel::new(engine.clone(), cx).with_highlight(on_highlight, highlight)
+        });
         // The effects section is its own entity, so a field opening in it is
         // not a change this panel is told about — unless it observes it. The
         // claim on the keyboard is read from this panel's own state, so the
@@ -1858,6 +1872,26 @@ impl Inspector {
         self.observations.push(observation);
         self.effects = Some(effects);
         self.engine = Some(engine);
+        cx.notify();
+    }
+
+    /// Highlight effect row `index`: Cmd/Ctrl+C then copies it rather than the layers.
+    fn highlight_effect(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(doc) = self.engine.as_ref().and_then(|engine| {
+            engine
+                .read(cx)
+                .with_session(|session| session.ds().ok().map(|ds| ds.uid))
+        }) else {
+            return;
+        };
+        let ids = self.selection(cx);
+        self.property_row = Some(Highlight {
+            kind: PropertyKind::Effect,
+            index,
+            ids,
+            doc,
+            rect: None,
+        });
         cx.notify();
     }
 

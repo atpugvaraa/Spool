@@ -35,7 +35,9 @@
 //! [`Document`] directly, so an edit made from this panel, from the CLI and
 //! from an agent are the same edit and land in the same history.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use figcraft_doc::color::Color as EngineColor;
 use figcraft_doc::{Document, Effect, EffectKind, NodeId};
@@ -997,6 +999,10 @@ pub struct EffectsPanel {
     /// panel: the panel shows the engine's document, and a panel that did not
     /// repaint would show an effect the engine has already moved past.
     _observation: gpui::Subscription,
+    /// The highlighted row, shared with the Inspector (which owns the copy state).
+    highlight: Rc<RefCell<Option<usize>>>,
+    /// What a row click does in the Inspector: it takes the highlight and notifies.
+    on_highlight: Rc<dyn Fn(usize, &mut gpui::App)>,
 }
 
 /// The panel's own state. Presentation only: never in the document.
@@ -1115,7 +1121,21 @@ impl EffectsPanel {
             state: EffectsState::default(),
             focus: cx.focus_handle(),
             _observation: observation,
+            highlight: Rc::new(RefCell::new(None)),
+            on_highlight: Rc::new(|_, _| {}),
         }
+    }
+
+    /// Shares the Inspector's property-row highlight: `on_highlight` is what a row click
+    /// does with it (the Inspector owns the copy state) and `highlight` is the row shown.
+    pub fn with_highlight(
+        mut self,
+        on_highlight: Rc<dyn Fn(usize, &mut gpui::App)>,
+        highlight: Rc<RefCell<Option<usize>>>,
+    ) -> Self {
+        self.on_highlight = on_highlight;
+        self.highlight = highlight;
+        self
     }
 
     /// Whether a field is open, waiting for a value to be typed into it.
@@ -1382,15 +1402,25 @@ impl EffectsPanel {
 
     /// One effect: its header, and its settings when they are open.
     fn row(&mut self, row: &EffectRow, cx: &mut Context<Self>) -> AnyElement {
+        let index = row.index;
         let mut column = div().flex().flex_col().gap_1();
+        let highlighted = *self.highlight.borrow() == Some(index);
+        let on = Rc::clone(&self.on_highlight);
         let header = div()
+            .id(SharedString::from(format!("effect-{index}-row")))
+            // A test looks the row up by its index. A no-op in a release build.
+            .debug_selector(move || format!("effect-{index}-row"))
             .flex()
             .items_center()
             .gap_2()
+            .when(highlighted, |header| header.bg(rgb(theme::ACCENT_WASH)))
             .child(self.open_button(row, cx))
             .child(self.type_dropdown(row, cx))
             .child(self.visible_button(row, cx))
-            .child(self.remove_button(row, cx));
+            .child(self.remove_button(row, cx))
+            .on_click(cx.listener(move |_this, _, _, cx| {
+                on(index, cx);
+            }));
         column = column.child(header);
         if self.state.open.contains(&row.index) {
             column = column.child(self.settings(row, cx));
@@ -2522,6 +2552,30 @@ mod tests {
             bounds.size.width > px(0.0),
             "the effect's type is on screen: {bounds:?}"
         );
+    }
+
+    #[gpui::test]
+    fn a_row_click_takes_the_shared_highlight(cx: &mut gpui::TestAppContext) {
+        let (session, _id) = session_with(vec![shadow_with_radius(12.0)]);
+        let clicked = Rc::new(RefCell::new(Vec::new()));
+        let recorded = Rc::clone(&clicked);
+        let highlight = Rc::new(RefCell::new(None));
+        let shown = Rc::clone(&highlight);
+        let on: Rc<dyn Fn(usize, &mut gpui::App)> = Rc::new(move |index, _| {
+            recorded.borrow_mut().push(index);
+            *shown.borrow_mut() = Some(index);
+        });
+        let (root, window) = cx.add_window_view(move |_, cx| {
+            let canvas = cx.new(|cx| EngineCanvas::from_handle(Rc::clone(&session), cx));
+            Panel(cx.new(move |cx| EffectsPanel::new(canvas, cx).with_highlight(on, highlight)))
+        });
+        draw(window, &root);
+        let header = window
+            .debug_bounds("effect-0-row")
+            .expect("the effect's row header is drawn");
+        window.simulate_click(header.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        assert_eq!(*clicked.borrow(), vec![0], "the click took the highlight");
     }
 
     #[gpui::test]
