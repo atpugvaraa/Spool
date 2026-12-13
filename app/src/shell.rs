@@ -2590,6 +2590,19 @@ impl Render for AppShell {
                     // THE EYEDROPPER ASKS FOR THE CREATE-FROM-COLOR WINDOW: it
                     // carries the picked colour, and the window reads the
                     // document it was picked in for its name and collection.
+                    // THE MENU ASKS FOR THE COLOUR PROFILE WINDOW: it starts on
+                    // the file's current profile, as the reference sets it.
+                    if id == "dialog.colorProfile" {
+                        shell.update(cx, |shell, cx| {
+                            let current = shell.session.borrow().doc().map(|d| d.color_profile);
+                            if let Ok(current) = current {
+                                *shell.color_profile.borrow_mut() = ColorProfileState::new(current);
+                                shell.dialogs.open(Dialog::ColorProfile);
+                            }
+                            cx.notify();
+                        });
+                        return;
+                    }
                     if id == "dialog.createFromColor" {
                         shell.update(cx, |shell, cx| {
                             let model = {
