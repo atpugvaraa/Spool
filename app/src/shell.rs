@@ -38,7 +38,7 @@ use crate::engine::home::{HomeHost, HomeModel, Section};
 use crate::engine::home_projects::{Favorite, Page, ProjectsHost, Toggle, View};
 use crate::engine::home_recents::{RecentsHost, Sort};
 use crate::engine::panel_shortcuts::ShortcutsState;
-use crate::engine::pending_open::{beside, PendingOpens};
+use crate::engine::pending_open::{beside, PendingOpen, PendingOpens};
 use crate::engine::present::{present_element, Host, Presenter};
 use crate::engine::tabs::{TabCommand, TabsHost, TabsModel, TabsState};
 use crate::engine::toolbar::{Mode, Toolbar, ToolbarContext, ToolbarHost};
@@ -487,6 +487,35 @@ pub struct AppShell {
 }
 
 impl AppShell {
+    /// Queue dropped files to open behind the card.
+    ///
+    /// A drop of several lands side by side: [`Self::open_pending`] places each canvas import
+    /// after the previous one. Files that are not on disk are passed over; the engine decides
+    /// what it can read.
+    fn drop_paths(&mut self, paths: &gpui::ExternalPaths, cx: &mut Context<Self>) {
+        for path in &paths.0 {
+            if !path.exists() {
+                continue;
+            }
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_default();
+            self.queue_open(PendingOpen {
+                label: name,
+                params: serde_json::json!({ "path": path.to_string_lossy() }),
+                command: "file.open",
+                target: None,
+            });
+        }
+        cx.notify();
+    }
+
+    /// Queue a file to open behind the card: a drop, or the system's open event.
+    pub fn queue_open(&mut self, pending: PendingOpen) {
+        self.pending_opens.push(pending);
+    }
+
     /// Open the files the card has shown long enough, side by side on the canvas.
     fn open_pending(&mut self, cx: &mut Context<Self>) {
         if !self.pending_opens.ready() {
@@ -2496,6 +2525,9 @@ impl Render for AppShell {
             .size_full()
             .bg(rgb(theme::WINDOW))
             .text_color(rgb(theme::TEXT))
+            .on_drop::<gpui::ExternalPaths>(cx.listener(
+                |this, paths: &gpui::ExternalPaths, _window, cx| this.drop_paths(paths, cx),
+            ))
             // The engine's keymap dispatches figcraft command ids as GPUI
             // actions. The shell's root is in the dispatch path for every action
             // in the window, so this is where a shortcut becomes an engine

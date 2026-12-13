@@ -2083,3 +2083,36 @@ fn cmd_shift_z_while_editing_text_does_nothing(cx: &mut TestAppContext) {
         "the session is still open: there was no text step to replay"
     );
 }
+
+#[gpui::test]
+fn a_queued_file_shows_the_card_and_opens_after_two_frames(cx: &mut TestAppContext) {
+    // The card is laid out invisibly on its first frame and shown on the second,
+    // so a file opens on the third frame it waits, not the first.
+    let (shell, window) = open_shell(cx);
+    let before = engine_nodes(&shell, window).len();
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.queue_open(crate::engine::pending_open::PendingOpen {
+                label: "queued".to_owned(),
+                params: serde_json::json!({"x": 0, "y": 0, "width": 20, "height": 20}),
+                command: "shape.rectangle",
+                target: None,
+            });
+            cx.notify();
+        });
+    });
+    redraw(&shell, window);
+    assert!(
+        window.debug_bounds("pending-open-card").is_some(),
+        "the card shows while the file waits"
+    );
+    redraw(&shell, window);
+    assert!(
+        window.debug_bounds("pending-open-card").is_none(),
+        "then it opens and the card goes"
+    );
+    assert!(
+        engine_nodes(&shell, window).len() > before,
+        "the queued command ran on the session"
+    );
+}
