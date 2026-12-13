@@ -599,12 +599,17 @@ use figcraft_doc::proto::PrototypeSettings;
 use figcraft_doc::NodeKind;
 use figcraft_geom::Vec2;
 use gpui::{
-    canvas, div, point, px, size, Bounds, Corners, FocusHandle, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Pixels, Point as GPoint, Styled, Window,
+    canvas, div, point, px, rgba, size, Bounds, Corners, Edges, FocusHandle, Hsla,
+    InteractiveElement, IntoElement, MouseButton, PaintQuad, ParentElement, Pixels,
+    Point as GPoint, Styled, Window,
 };
 
+use super::present::OverlayState;
 use super::present_chrome::{BarState, ChromeAction, PresentBars};
-use super::present_layout::{Chrome, PresentInput, PresentLayout, PresentView};
+use super::present_draw::overlay_draw;
+use super::present_layout::{
+    Chrome, OverlayPlace, OverlayPlacement, PresentInput, PresentLayout, PresentView,
+};
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
@@ -638,6 +643,12 @@ pub struct PresentPlayerLayer {
     pan: Vec2,
     /// What the bars know at this frame.
     bars: BarState,
+    /// The overlays open over the screen.
+    overlays: Vec<OverlayState>,
+    /// Overlays animating out: when they started closing and their state.
+    closing: Vec<(f64, OverlayState)>,
+    /// The presenter's clock, for the overlays' progress.
+    now: f64,
     /// What a bar control asked for.
     on_chrome: Rc<dyn Fn(ChromeAction)>,
     /// What a key press was, in the prototype's key names (`ArrowRight`, `Space`, `K`).
@@ -653,6 +664,9 @@ impl PresentPlayerLayer {
             view: PresentView::default(),
             pan: Vec2::ZERO,
             bars,
+            overlays: Vec::new(),
+            closing: Vec::new(),
+            now: 0.0,
             on_chrome: Rc::new(|_| ()),
             on_key: Rc::new(|_| ()),
         }
@@ -667,6 +681,19 @@ impl PresentPlayerLayer {
     /// Sets how far the view is panned into what overflows the window.
     pub fn pan(mut self, pan: Vec2) -> Self {
         self.pan = pan;
+        self
+    }
+
+    /// Sets the overlays open over the screen and the ones closing, at `now`.
+    pub fn overlays(
+        mut self,
+        overlays: Vec<OverlayState>,
+        closing: Vec<(f64, OverlayState)>,
+        now: f64,
+    ) -> Self {
+        self.overlays = overlays;
+        self.closing = closing;
+        self.now = now;
         self
     }
 
@@ -693,6 +720,9 @@ impl PresentPlayerLayer {
             view,
             pan,
             bars,
+            overlays,
+            closing,
+            now,
             on_chrome,
             on_key,
         } = self;
@@ -700,7 +730,8 @@ impl PresentPlayerLayer {
         let chrome = PresentBars::new(bars).element(move |action| on_chrome(action));
         let paint_player = Rc::clone(&player);
         let click_focus = focus.clone();
-        div()
+        let has_overlays = !overlays.is_empty() || !closing.is_empty();
+        let mut layer = div()
             .id("present-player")
             .debug_selector(|| "present-player".to_owned())
             .absolute()
@@ -718,13 +749,34 @@ impl PresentPlayerLayer {
                 canvas(
                     |bounds, _window, _app| bounds,
                     move |bounds, _prepainted, window, _app| {
-                        paint(&paint_player, view, pan, top, bounds, window);
+                        paint(
+                            &paint_player,
+                            view,
+                            pan,
+                            top,
+                            &overlays,
+                            &closing,
+                            now,
+                            bounds,
+                            window,
+                        );
                     },
                 )
                 .absolute()
                 .size_full(),
-            )
-            .child(chrome)
+            );
+        if has_overlays {
+            // The overlays are painted in the canvas above; this marks the
+            // frame they are open in, so a window test can see the mount.
+            layer = layer.child(
+                div()
+                    .id("present-overlays")
+                    .debug_selector(|| "present-overlays".to_owned())
+                    .absolute()
+                    .size_full(),
+            );
+        }
+        layer.child(chrome)
     }
 }
 
@@ -732,12 +784,20 @@ impl PresentPlayerLayer {
 // Drawing
 // ---------------------------------------------------------------------------
 
-/// Draw one frame of the player: the device's body, the picture and the glass.
+/// Draw one frame of the player: the device's body, the picture, the overlays
+/// over it and the glass.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one drawing pass takes what the layer holds: the player, the view, the overlays and the clock"
+)]
 fn paint(
     player: &Rc<RefCell<PresentPlayer>>,
     view: PresentView,
     pan: Vec2,
     top: f32,
+    overlays: &[OverlayState],
+    closing: &[(f64, OverlayState)],
+    now: f64,
     bounds: Bounds<Pixels>,
     window: &mut Window,
 ) {
@@ -779,7 +839,98 @@ fn paint(
             let _ = window.paint_image(clip, image_bounds, Corners::all(px(0.0)), image, 0, false);
         }
     }
+    paint_overlays(&layout, doc, overlays, closing, now, origin, window);
     layout.paint_glass(origin, window);
+}
+
+/// Draw the overlays over the screen, each in its opening (or closing) transition:
+/// its background, then its picture at the transition's offset and opacity.
+///
+/// The places come from the layout ([`PresentLayout::place_overlays`]); a closing
+/// overlay draws first, reversed from where its opening got to.
+fn paint_overlays(
+    layout: &PresentLayout,
+    doc: &Document,
+    overlays: &[OverlayState],
+    closing: &[(f64, OverlayState)],
+    now: f64,
+    origin: GPoint<f32>,
+    window: &mut Window,
+) {
+    let mut placed_layout = layout.clone();
+    let inputs: Vec<OverlayPlacement> = overlays.iter().map(OverlayPlacement::from).collect();
+    let closing_inputs: Vec<OverlayPlacement> = closing
+        .iter()
+        .map(|(_, overlay)| OverlayPlacement::from(overlay))
+        .collect();
+    placed_layout.place_overlays(doc, &inputs, &closing_inputs);
+    let mut states: Vec<(f64, OverlayState)> = overlays
+        .iter()
+        .map(|overlay| (overlay.progress(now), overlay.clone()))
+        .collect();
+    let mut placed: Vec<OverlayPlace> = placed_layout.overlays.clone();
+    for ((at, overlay), place) in closing.iter().zip(placed_layout.closing.iter()) {
+        if now - at >= overlay.dur {
+            continue;
+        }
+        states.insert(0, (overlay.closing_progress(*at, now), overlay.clone()));
+        placed.insert(0, *place);
+    }
+    let ppp = f64::from(window.scale_factor());
+    let clip = quad(layout.screen, origin);
+    for ((raw, overlay), place) in states.iter().zip(placed.iter()) {
+        if let Some(color) = overlay.background {
+            window.paint_quad(PaintQuad {
+                bounds: clip,
+                corner_radii: Corners::all(px(0.0)),
+                background: engine_color(color).alpha(*raw as f32).into(),
+                border_widths: Edges::all(px(0.0)),
+                border_color: Hsla::transparent_black(),
+                border_style: Default::default(),
+            });
+        }
+        let Some(bounds) = doc.world_bounds(place.id) else {
+            continue;
+        };
+        let Some(pixmap) = figcraft_render::render_node_at(
+            doc,
+            place.id,
+            layout.scale * ppp,
+            figcraft_render::Live::default(),
+        ) else {
+            continue;
+        };
+        let Some(image) = crate::canvas_render::to_render_image(&pixmap) else {
+            continue;
+        };
+        let size = image.size(0);
+        let draw = overlay_draw(
+            *raw,
+            overlay.placement_at(*raw),
+            place.place.rect(bounds),
+            (u32::from(size.width) as f32, u32::from(size.height) as f32),
+            ppp,
+            place.rect,
+        );
+        let image = super::present_draw::faded(image, draw.alpha);
+        let _ = window.paint_image(
+            clip,
+            quad(draw.rect, origin),
+            Corners::all(px(0.0)),
+            image,
+            0,
+            false,
+        );
+    }
+}
+
+/// An engine colour as GPUI sees it: through its 8-bit channels, as the
+/// engine quantises them.
+fn engine_color(color: figcraft_doc::color::Color) -> Hsla {
+    let [r, g, b, a] = color.to_rgba8();
+    Hsla::from(rgba(
+        (u32::from(r) << 24) | (u32::from(g) << 16) | (u32::from(b) << 8) | u32::from(a),
+    ))
 }
 
 /// `r` in window coordinates, offset by the canvas's origin.
@@ -948,6 +1099,76 @@ mod layer_tests {
         assert_eq!(
             keys.borrow().first().map(String::as_str),
             Some("ArrowRight")
+        );
+    }
+
+    /// A view drawing the layer with overlays the test can change between draws.
+    struct OverlayView {
+        player: Rc<RefCell<PresentPlayer>>,
+        focus: FocusHandle,
+        bars: BarState,
+        overlays: Rc<RefCell<Vec<OverlayState>>>,
+    }
+
+    impl Render for OverlayView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(1200.0)).h(px(900.0)).child(
+                PresentPlayerLayer::new(
+                    Rc::clone(&self.player),
+                    self.focus.clone(),
+                    self.bars.clone(),
+                )
+                .overlays(self.overlays.borrow().clone(), Vec::new(), 1.0)
+                .element(),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn an_open_overlay_is_mounted_over_the_player(cx: &mut TestAppContext) {
+        let session = Session::new();
+        let mut doc = Document::clone(&session.docs[session.active].doc);
+        let page = doc.first_page().unwrap();
+        let frame = doc
+            .create(page, NodeKind::Frame, "Home", 0.0, 0.0, 400.0, 800.0)
+            .unwrap();
+        let overlay = doc
+            .create(page, NodeKind::Frame, "Overlay", 50.0, 50.0, 200.0, 100.0)
+            .unwrap();
+        let doc = Arc::new(doc);
+        let player = Rc::new(RefCell::new(PresentPlayer::new(&doc, frame, 0.0)));
+        let bars = BarState::new(&[frame], frame, PrototypeSettings::default());
+        let overlays = Rc::new(RefCell::new(Vec::new()));
+        let shown = Rc::clone(&overlays);
+        let (view, window) = cx.add_window_view(move |_, cx| OverlayView {
+            player,
+            focus: cx.focus_handle(),
+            bars,
+            overlays: shown,
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(1200.0), px(900.0)),
+            |_, _| view.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        assert!(
+            window.debug_bounds("present-overlays").is_none(),
+            "no overlay is open"
+        );
+        overlays
+            .borrow_mut()
+            .push(OverlayState::new(overlay, 0.0, 0.0));
+        window.update(|_, app| view.update(app, |_, cx| cx.notify()));
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(1200.0), px(900.0)),
+            |_, _| view.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        assert!(
+            window.debug_bounds("present-overlays").is_some(),
+            "the overlay layer is mounted over the player"
         );
     }
 

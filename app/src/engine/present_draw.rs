@@ -196,6 +196,29 @@ fn moved(r: Rect, v: Vec2) -> Rect {
     Rect::new(r.x0 + v.x, r.y0 + v.y, r.x1 + v.x, r.y1 + v.y)
 }
 
+/// `image` with its alpha multiplied by `alpha` (0 to 1): GPUI's image paint takes
+/// no tint, so a frame fading in or out is drawn from a faded copy of its pixels.
+pub fn faded(image: Arc<RenderImage>, alpha: f32) -> Arc<RenderImage> {
+    if alpha >= 1.0 {
+        return image;
+    }
+    let alpha = alpha.clamp(0.0, 1.0);
+    let size = image.size(0);
+    let (width, height) = (u32::from(size.width), u32::from(size.height));
+    let Some(bytes) = image.as_bytes(0) else {
+        return image;
+    };
+    let mut pixels = bytes.to_vec();
+    for pixel in pixels.chunks_exact_mut(4) {
+        let faded = f32::from(pixel[3]) * alpha;
+        pixel[3] = faded.round().clamp(0.0, 255.0) as u8;
+    }
+    match image::RgbaImage::from_raw(width, height, pixels) {
+        Some(buffer) => Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])),
+        None => image,
+    }
+}
+
 /// The hotspot flash's alphas at `now`: its fill and its stroke. None once the
 /// flash is over (it fades out over [`FLASH_SECS`]).
 pub fn flash_alphas(flash_until: f64, now: f64) -> Option<(f32, f32)> {
@@ -508,6 +531,20 @@ mod tests {
             "the offset is a fraction of the layout rect, not the texture"
         );
         assert_eq!(draw.alpha, 1.0, "a move does not fade");
+    }
+
+    #[test]
+    fn a_faded_image_scales_its_alpha_and_a_whole_one_is_not_copied() {
+        let buffer = image::RgbaImage::from_raw(1, 1, vec![10, 20, 30, 200]).expect("one pixel");
+        let image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
+        let whole = faded(Arc::clone(&image), 1.0);
+        assert!(Arc::ptr_eq(&whole, &image), "a whole image is kept");
+        let half = faded(image, 0.5);
+        assert_eq!(
+            half.as_bytes(0),
+            Some([10u8, 20, 30, 100].as_slice()),
+            "the colour stays, the alpha halves"
+        );
     }
 
     #[test]

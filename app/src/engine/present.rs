@@ -42,7 +42,7 @@ use gpui::{FocusHandle, RenderImage};
 use super::present_chrome::{
     BarAction, BarState, ChromeAction, DeviceChoice, NavAction, NavMenu, Position,
 };
-use super::present_layout::{PresentScale, PresentView};
+use super::present_layout::{OverlayPlacement, PresentScale, PresentView};
 use super::present_media::Media;
 use super::present_player::{PresentPlayer, PresentPlayerLayer};
 
@@ -282,14 +282,32 @@ impl OverlayState {
         1.0 - ((now - at) / self.dur.max(1e-3)).clamp(0.0, 1.0)
     }
 
-    /// Where it draws at `now`: its transition eased by its own easing. An instant
-    /// overlay is the end of a dissolve.
-    pub fn placement(&self, now: f64) -> super::present_transition::FramePlacement {
-        let eased = super::present_transition::eased(self.easing, self.progress(now) as f32);
+    /// Where it draws at `raw` progress: its transition eased by its own easing. An
+    /// instant overlay is the end of a dissolve.
+    pub fn placement_at(&self, raw: f64) -> super::present_transition::FramePlacement {
+        let eased = super::present_transition::eased(self.easing, raw as f32);
         if matches!(self.transition, Transition::Instant) {
             super::present_transition::transition_frames(Transition::Dissolve, 1.0)
         } else {
             super::present_transition::transition_frames(self.transition, eased)
+        }
+    }
+
+    /// Where it draws at `now`: its transition eased by its own easing. An instant
+    /// overlay is the end of a dissolve.
+    pub fn placement(&self, now: f64) -> super::present_transition::FramePlacement {
+        self.placement_at(self.progress(now))
+    }
+}
+
+impl From<&OverlayState> for OverlayPlacement {
+    fn from(overlay: &OverlayState) -> Self {
+        Self {
+            id: overlay.id,
+            position: overlay.position,
+            anchor_to: overlay.anchor_to,
+            anchor: overlay.anchor,
+            offset: overlay.offset,
         }
     }
 }
@@ -855,13 +873,16 @@ pub fn present_element(
     presenter: Rc<RefCell<Presenter>>,
     focus: FocusHandle,
 ) -> impl gpui::IntoElement {
-    let (player, bars, view, pan) = {
+    let (player, bars, view, pan, overlays, closing, now) = {
         let presenter = presenter.borrow();
         (
             Rc::clone(&presenter.player),
             presenter.bars(),
             presenter.view(),
             presenter.pan,
+            presenter.overlays.clone(),
+            presenter.closing.clone(),
+            presenter.clock,
         )
     };
     let on_chrome = {
@@ -881,6 +902,7 @@ pub fn present_element(
     PresentPlayerLayer::new(player, focus, bars)
         .view(view)
         .pan(pan)
+        .overlays(overlays, closing, now)
         .on_chrome(on_chrome)
         .on_key(on_key)
         .element()
@@ -915,35 +937,6 @@ fn page_frames(doc: &Document, frame: NodeId) -> Vec<NodeId> {
                 .is_some_and(|node| matches!(&node.kind, NodeKind::Frame))
         })
         .collect()
-}
-
-/// Where an overlay draws: if no layer on the screen opened it, the screen places
-/// it, else it hangs off the layer that did.
-pub fn anchored_overlay_rect(
-    pos: OverlayPosition,
-    anchor_to: OverlayAnchor,
-    base: Rect,
-    size: Vec2,
-    anchor: Option<Rect>,
-    offset: Option<Vec2>,
-) -> Rect {
-    let on_trigger = anchor.and_then(|a| {
-        anchor_to.offset(
-            pos,
-            [a.width(), a.height()],
-            [f64::from(size.x), f64::from(size.y)],
-        )
-    });
-    match on_trigger {
-        Some([x, y]) => super::present_transition::overlay_rect(
-            OverlayPosition::Manual,
-            base,
-            size,
-            anchor,
-            Some(Vec2::new(x, y)),
-        ),
-        None => super::present_transition::overlay_rect(pos, base, size, anchor, offset),
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1381,49 +1374,6 @@ mod tests {
         assert!(
             presenter.detail_moving(Rect::new(0.0, 0.0, 11.0, 10.0), 3.0),
             "a fling moves it"
-        );
-    }
-
-    #[test]
-    fn an_overlay_anchored_outside_its_trigger_hangs_below_it() {
-        let base = Rect::new(0.0, 0.0, 100.0, 60.0);
-        let size = Vec2::new(20.0, 10.0);
-        let trigger = Rect::new(10.0, 20.0, 40.0, 30.0);
-        // Below the trigger, centred on it: the screen does not place it.
-        assert_eq!(
-            anchored_overlay_rect(
-                OverlayPosition::BottomCenter,
-                OverlayAnchor::TriggerOutside,
-                base,
-                size,
-                Some(trigger),
-                None,
-            ),
-            Rect::new(15.0, 30.0, 35.0, 40.0)
-        );
-        // Without a trigger, the screen places it as asked.
-        assert_eq!(
-            anchored_overlay_rect(
-                OverlayPosition::BottomCenter,
-                OverlayAnchor::TriggerOutside,
-                base,
-                size,
-                None,
-                None,
-            ),
-            Rect::new(40.0, 50.0, 60.0, 60.0)
-        );
-        // Anchored to the screen: the trigger does not move it.
-        assert_eq!(
-            anchored_overlay_rect(
-                OverlayPosition::Center,
-                OverlayAnchor::Screen,
-                base,
-                size,
-                Some(trigger),
-                None,
-            ),
-            Rect::new(40.0, 25.0, 60.0, 35.0)
         );
     }
 

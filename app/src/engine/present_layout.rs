@@ -31,11 +31,15 @@
 //! - The responsive resize of the presented frame (`Presenter::respond_to`,
 //!   `fit_viewport`): it mutates the document, so the presenter that owns the
 //!   document does it; this module lays out the frame it is given.
-//! - Overlay placement (`anchored_overlay_rect`) and the overlay places.
+//! - The overlay paint: [`PresentLayout::place_overlays`] places the overlays
+//!   the presenter has open, drawing them is the presenter's.
 //! - Pan gestures, flings and rubber-banding: [`PresentInput::pan`] is the
 //!   offset already computed, clamped here to the pan range.
 
-use figcraft_doc::proto::{Device, DeviceColor, DeviceRotation, PrototypeSettings};
+use figcraft_doc::proto::{
+    Device, DeviceColor, DeviceRotation, OverlayAnchor, OverlayPosition, PrototypeSettings,
+};
+use figcraft_doc::{Document, NodeId};
 use figcraft_geom::{Point, Rect, Size, Vec2};
 use gpui::{
     canvas, div, point, px, rgb, size, Bounds, Corners, Edges, Hsla, InteractiveElement,
@@ -244,6 +248,65 @@ impl Place {
 }
 
 // ---------------------------------------------------------------------------
+// Overlays
+// ---------------------------------------------------------------------------
+
+/// An overlay to place: the state that decides where it sits.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OverlayPlacement {
+    /// The overlay's layer.
+    pub id: NodeId,
+    /// Where on the screen it sits.
+    pub position: OverlayPosition,
+    /// What it anchors to: the screen, or the layer that opened it.
+    pub anchor_to: OverlayAnchor,
+    /// The layer that opened it, in page units.
+    pub anchor: Option<Rect>,
+    /// Manual position: its top-left from the anchor's (page units).
+    pub offset: Option<Vec2>,
+}
+
+/// An overlay placed on the screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OverlayPlace {
+    /// The overlay's layer.
+    pub id: NodeId,
+    /// How the overlay's page maps onto [`Self::rect`].
+    pub place: Place,
+    /// Where it draws, in window points.
+    pub rect: Rect,
+}
+
+/// Where an overlay draws: if no layer on the screen opened it, the screen
+/// places it, else it hangs off the layer that did.
+pub fn anchored_overlay_rect(
+    pos: OverlayPosition,
+    anchor_to: OverlayAnchor,
+    base: Rect,
+    size: Vec2,
+    anchor: Option<Rect>,
+    offset: Option<Vec2>,
+) -> Rect {
+    let on_trigger = anchor.and_then(|a| {
+        anchor_to.offset(
+            pos,
+            [a.width(), a.height()],
+            [f64::from(size.x), f64::from(size.y)],
+        )
+    });
+    match on_trigger {
+        Some([x, y]) => super::present_transition::overlay_rect(
+            OverlayPosition::Manual,
+            base,
+            size,
+            anchor,
+            Some(Vec2::new(x, y)),
+        ),
+        None => super::present_transition::overlay_rect(pos, base, size, anchor, offset),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // The layout
 // ---------------------------------------------------------------------------
 
@@ -306,6 +369,10 @@ pub struct PresentLayout {
     pub pan_range: Vec2,
     /// The device's body and glass, when one is drawn.
     pub chrome: Option<DeviceChrome>,
+    /// The overlays open over the screen, in opening order.
+    pub overlays: Vec<OverlayPlace>,
+    /// Overlays animating out, in the same order as the presenter's closing list.
+    pub closing: Vec<OverlayPlace>,
 }
 
 impl PresentLayout {
@@ -443,7 +510,58 @@ impl PresentLayout {
             whole: Rect::from_origin_size(min, whole),
             pan_range: excess,
             chrome,
+            overlays: Vec::new(),
+            closing: Vec::new(),
         }
+    }
+
+    /// Place `overlays` and `closing` on the screen from `doc`'s bounds: each one is
+    /// its layer's bounds scaled, anchored to the screen or to the layer that opened
+    /// it. An overlay the document no longer has is left out.
+    pub fn place_overlays(
+        &mut self,
+        doc: &Document,
+        overlays: &[OverlayPlacement],
+        closing: &[OverlayPlacement],
+    ) {
+        self.overlays = overlays
+            .iter()
+            .filter_map(|overlay| self.place_overlay(doc, overlay))
+            .collect();
+        self.closing = closing
+            .iter()
+            .filter_map(|overlay| self.place_overlay(doc, overlay))
+            .collect();
+    }
+
+    /// Where `overlay` draws, when the document still has its layer.
+    pub fn place_overlay(
+        &self,
+        doc: &Document,
+        overlay: &OverlayPlacement,
+    ) -> Option<OverlayPlace> {
+        let bounds = doc.world_bounds(overlay.id)?;
+        let size = Vec2::new(bounds.width() * self.scale, bounds.height() * self.scale);
+        let offset = overlay
+            .offset
+            .map(|offset| Vec2::new(offset.x * self.scale, offset.y * self.scale));
+        let rect = anchored_overlay_rect(
+            overlay.position,
+            overlay.anchor_to,
+            self.screen,
+            size,
+            overlay.anchor.map(|anchor| self.place.rect(anchor)),
+            offset,
+        );
+        Some(OverlayPlace {
+            id: overlay.id,
+            place: Place {
+                page_min: Point::new(bounds.x0, bounds.y0),
+                origin: rect.origin(),
+                scale: self.scale,
+            },
+            rect,
+        })
     }
 }
 
@@ -937,6 +1055,7 @@ impl PresentChromeLayer {
 mod tests {
     use super::*;
 
+    use figcraft_doc::NodeKind;
     use gpui::{Context, Render, TestAppContext};
 
     /// A number is the one expected, within floating point error.
@@ -1189,6 +1308,146 @@ mod tests {
             "device centre {centre:?}, area centre {:?}",
             AREA.center()
         );
+    }
+
+    // --- the overlays -------------------------------------------------------
+
+    #[test]
+    fn an_overlay_anchored_outside_its_trigger_hangs_below_it() {
+        let base = Rect::new(0.0, 0.0, 100.0, 60.0);
+        let size = Vec2::new(20.0, 10.0);
+        let trigger = Rect::new(10.0, 20.0, 40.0, 30.0);
+        // Below the trigger, centred on it: the screen does not place it.
+        assert_eq!(
+            anchored_overlay_rect(
+                OverlayPosition::BottomCenter,
+                OverlayAnchor::TriggerOutside,
+                base,
+                size,
+                Some(trigger),
+                None,
+            ),
+            Rect::new(15.0, 30.0, 35.0, 40.0)
+        );
+        // Without a trigger, the screen places it as asked.
+        assert_eq!(
+            anchored_overlay_rect(
+                OverlayPosition::BottomCenter,
+                OverlayAnchor::TriggerOutside,
+                base,
+                size,
+                None,
+                None,
+            ),
+            Rect::new(40.0, 50.0, 60.0, 60.0)
+        );
+        // Anchored to the screen: the trigger does not move it.
+        assert_eq!(
+            anchored_overlay_rect(
+                OverlayPosition::Center,
+                OverlayAnchor::Screen,
+                base,
+                size,
+                Some(trigger),
+                None,
+            ),
+            Rect::new(40.0, 25.0, 60.0, 35.0)
+        );
+    }
+
+    /// A document with one overlay layer of `size`.
+    fn overlay_doc(size: (f64, f64)) -> (Document, NodeId) {
+        let mut doc = Document::new("overlays");
+        let page = doc.first_page().expect("a page");
+        let overlay = doc
+            .create(page, NodeKind::Frame, "Overlay", 0.0, 0.0, size.0, size.1)
+            .expect("an overlay");
+        (doc, overlay)
+    }
+
+    /// The overlay state that centers `id` on the screen.
+    fn centered(id: NodeId) -> OverlayPlacement {
+        OverlayPlacement {
+            id,
+            position: OverlayPosition::Center,
+            anchor_to: OverlayAnchor::Screen,
+            anchor: None,
+            offset: None,
+        }
+    }
+
+    #[test]
+    fn an_overlay_is_placed_on_the_screen_and_its_page_maps_onto_it() {
+        let (doc, overlay) = overlay_doc((100.0, 50.0));
+        let settings = PrototypeSettings::default();
+        let mut layout = PresentLayout::of(&PresentInput::new(
+            Rect::new(0.0, 0.0, 100.0, 100.0),
+            Rect::new(0.0, 0.0, 1000.0, 800.0),
+            &settings,
+        ));
+        assert!(layout.overlays.is_empty(), "nothing placed yet");
+        layout.place_overlays(&doc, &[centered(overlay)], &[]);
+        let placed = layout.overlays[0];
+        // The screen is the 100x100 frame centred at (500, 400); the overlay is
+        // 100x50, centred on it.
+        assert_eq!(layout.screen, Rect::new(450.0, 350.0, 550.0, 450.0));
+        assert_eq!(placed.rect, Rect::new(450.0, 375.0, 550.0, 425.0));
+        assert_eq!(placed.place.page_min, Point::new(0.0, 0.0));
+        assert_eq!(placed.place.origin, Point::new(450.0, 375.0));
+        assert_eq!(placed.place.scale, layout.scale);
+    }
+
+    #[test]
+    fn an_overlays_offset_scales_with_the_view() {
+        let (doc, overlay) = overlay_doc((100.0, 50.0));
+        let settings = PrototypeSettings::default();
+        let mut layout = PresentLayout::of(&PresentInput {
+            view: PresentView {
+                scale: PresentScale::Fill,
+                device_frame: true,
+            },
+            ..PresentInput::new(
+                Rect::new(0.0, 0.0, 100.0, 100.0),
+                Rect::new(0.0, 0.0, 1000.0, 800.0),
+                &settings,
+            )
+        });
+        assert_eq!(layout.scale, 10.0);
+        let anchor = Rect::new(0.0, 0.0, 10.0, 10.0);
+        let placed = layout
+            .place_overlay(
+                &doc,
+                &OverlayPlacement {
+                    id: overlay,
+                    position: OverlayPosition::Manual,
+                    anchor_to: OverlayAnchor::Screen,
+                    anchor: Some(anchor),
+                    offset: Some(Vec2::new(10.0, 5.0)),
+                },
+            )
+            .expect("the layer is in the document");
+        // The anchor maps to (0, 0, 100, 100); the offset is page units, so it
+        // scales to (100, 50) screen points.
+        assert_eq!(placed.rect, Rect::new(100.0, 50.0, 1100.0, 550.0));
+    }
+
+    #[test]
+    fn closing_overlays_are_placed_apart_from_the_open_ones() {
+        let (doc, overlay) = overlay_doc((100.0, 50.0));
+        let settings = PrototypeSettings::default();
+        let mut layout = PresentLayout::of(&PresentInput::new(
+            Rect::new(0.0, 0.0, 100.0, 100.0),
+            Rect::new(0.0, 0.0, 1000.0, 800.0),
+            &settings,
+        ));
+        layout.place_overlays(&doc, &[], &[centered(overlay)]);
+        assert!(layout.overlays.is_empty());
+        assert_eq!(layout.closing.len(), 1);
+        assert_eq!(layout.closing[0].id, overlay);
+        // A layer the document lost is left out of both.
+        layout.place_overlays(&doc, &[centered(NodeId(999))], &[centered(NodeId(999))]);
+        assert!(layout.overlays.is_empty());
+        assert!(layout.closing.is_empty());
     }
 
     // --- the layout ---------------------------------------------------------
