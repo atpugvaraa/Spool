@@ -63,7 +63,7 @@ Reference: `canvas.rs` + `canvas/*`.
 | ink bar | `canvas/ink_bar.rs` | `canvas/ink_bar.rs` | ✅ `ea5668d` (12 tests), mounted in `canvas.rs` `cdaa524` |
 | input routing | `canvas/input.rs` | `canvas.rs` pointer/key paths | 🔧 audit |
 | live text | `canvas/live_text.rs` | `canvas.rs` text edit | 🔧 audit |
-| mind handles | `canvas/mind_handles.rs` | `canvas/mind_handles.rs` | 🟡 model `7a829d5`, drawing `a8d2ca0`; tests open |
+| mind handles | `canvas/mind_handles.rs` | `canvas/mind_handles.rs` | ✅ model `7a829d5`, drawing `a8d2ca0`, mounted in `canvas.rs` `686a548`, 8 tests (`686a548`: side geometry, handle hit boxes, engine params, fold pill geometry, screen mapping, the plain-document guard, the layer in a window); the layer's state is the canvas's, since `Window::use_state` panics outside layout/paint |
 | outline | `canvas/outline.rs` | `canvas/outline.rs` | 🟡 model `4e64dbb`, drawing `0dc7117`, style/tolerance tests `7e4cc8a`, mounted in `canvas.rs` `a868bb3` (the local copy is gone); drawing tests extended `40f3492` (path, flattened polylines, component colour); the painter and slot badges remain |
 | overlays | `canvas/overlays.rs` | `canvas.rs::Overlays`, `canvas/overlays.rs` | 🔧 audited by function list: layout grids are in `grid_clip` (mounted `6bc5e4b`), view outlines are inline (`canvas.rs:2860`), and caret, pieces, crosshair, edge handles and constraints are in `overlays.rs`; the pen, arc and connector attach-point overlays wait on those tools (no `ToolId::Connector` in the canvas yet) |
 | place queue | `canvas/place_queue.rs` | `canvas/place_queue.rs` | 🟡 model `bd5839a`; drawing not ported |
