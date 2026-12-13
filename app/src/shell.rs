@@ -2456,6 +2456,14 @@ impl ToolbarHost for ShellToolbarHost {
     fn set_mode(&mut self, mode: Mode) {
         self.mode = mode;
     }
+
+    /// Place the board item the templates picker chose, through the engine.
+    fn pick_board_item(&mut self, choice: crate::engine::widget_board_picker::BoardChoice) {
+        let (id, params) = choice.command();
+        if let Err(error) = self.session.borrow_mut().execute(id, &params) {
+            eprintln!("spool_engine_command_failed id={id} error={error}");
+        }
+    }
 }
 
 impl CreditsHost for AppShell {

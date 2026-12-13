@@ -17,7 +17,9 @@
 //! only what is genuinely the editor's: which tool each group last showed, what is hovered, and
 //! which flyout is open. It holds no copy of the active tool or of the document.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use figcraft_engine::keymap::{display, Platform};
 use figcraft_engine::ToolId;
@@ -26,6 +28,8 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Svg, Window,
 };
 use serde_json::{json, Value};
+
+use super::widget_board_picker::{self, BoardChoice, BoardPickerHost, BoardPickerState};
 
 use crate::theme;
 
@@ -415,6 +419,10 @@ pub trait ToolbarHost {
 
     /// Ask for another frame after a state change the toolbar itself can't repaint.
     fn request_repaint(&mut self) {}
+
+    /// Place a board item the templates picker chose. The toolbar doesn't own the
+    /// engine; the shell runs the choice's command.
+    fn pick_board_item(&mut self, _choice: BoardChoice) {}
 }
 
 /// The mode switcher's five modes: Draw · Design · Prototype · Animation · Inspect (code).
@@ -689,6 +697,8 @@ pub fn mode_mark(mode: Mode) -> ToolMark {
 pub struct Toolbar {
     host: Box<dyn ToolbarHost>,
     state: ToolbarState,
+    /// The templates picker's open menu, filter and marked card.
+    board_picker: Rc<RefCell<BoardPickerState>>,
 }
 
 impl Toolbar {
@@ -696,6 +706,7 @@ impl Toolbar {
         Toolbar {
             host,
             state: ToolbarState::default(),
+            board_picker: Rc::new(RefCell::new(BoardPickerState::new())),
         }
     }
 
@@ -1056,13 +1067,33 @@ impl Render for Toolbar {
         pill = pill.child(div().w(px(DIVIDER)));
         pill = pill.child(self.actions_button(actions_open, cx));
         pill = pill.child(self.mode_switcher(mode, cx));
-        pill
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap_1()
+            .child(pill)
+            .child(widget_board_picker::picker(
+                Rc::clone(&self.board_picker),
+                cx,
+            ))
+    }
+}
+
+impl BoardPickerHost for Toolbar {
+    /// A card was chosen: the picker closed itself, the shell places the board item.
+    fn pick_board_item(&mut self, choice: BoardChoice, cx: &mut Context<Self>) {
+        self.host.pick_board_item(choice);
+        self.host.request_repaint();
+        cx.notify();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use gpui::{point, size, Entity, Modifiers, TestAppContext, VisualTestContext};
 
     fn keys(groups: &[Group]) -> Vec<&'static str> {
         groups.iter().map(|g| g.key).collect()
@@ -1338,5 +1369,60 @@ mod tests {
         assert_eq!(host.mode(), Mode::Inspect);
         host.toggle_actions();
         assert!(host.actions_open());
+    }
+
+    /// Draw the toolbar in its window and settle.
+    fn draw(window: &mut VisualTestContext, view: &Entity<Toolbar>) {
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(1200.0), px(900.0)),
+            |_, _| view.clone().into_any_element(),
+        );
+        window.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn the_toolbar_mounts_the_templates_picker(cx: &mut TestAppContext) {
+        let host = TestHost {
+            context: ToolbarContext::DESIGN,
+            active: ToolId::Move,
+            chosen: Vec::new(),
+            mode: Mode::Design,
+            actions: false,
+        };
+        let (view, window) = cx.add_window_view(|_, _| Toolbar::new(Box::new(host)));
+        draw(window, &view);
+        assert!(
+            window.debug_bounds("board-picker").is_none(),
+            "the templates menu starts closed"
+        );
+        assert!(
+            window.debug_bounds("board-choice-0").is_none(),
+            "no cards before it opens"
+        );
+        let trigger = window
+            .debug_bounds("board-picker-trigger")
+            .expect("the templates button is in the toolbar");
+        window.simulate_click(trigger.center(), Modifiers::none());
+        window.run_until_parked();
+        draw(window, &view);
+        assert!(
+            window.debug_bounds("board-picker").is_some(),
+            "the templates menu opened"
+        );
+        let card = window
+            .debug_bounds("board-choice-0")
+            .expect("the first template card");
+        assert!(
+            card.size.width > px(0.0) && card.size.height > px(0.0),
+            "the card grid is laid out: {card:?}"
+        );
+        window.simulate_click(card.center(), Modifiers::none());
+        window.run_until_parked();
+        draw(window, &view);
+        assert!(
+            window.debug_bounds("board-picker").is_none(),
+            "choosing a card closes the menu"
+        );
     }
 }
