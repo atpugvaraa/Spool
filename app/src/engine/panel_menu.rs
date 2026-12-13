@@ -419,6 +419,9 @@ pub struct OpenMenu {
 pub struct MenuState {
     open: Option<OpenMenu>,
     hovered: Option<usize>,
+    /// The side the open menu settled on: kept while it is open, so a menu that shrinks or
+    /// grows does not jump to the other side.
+    side: Option<Side>,
 }
 
 impl MenuState {
@@ -433,6 +436,7 @@ impl MenuState {
             anchor,
         });
         self.hovered = None;
+        self.side = None;
     }
 
     /// Open `id`, or close it when it is the open menu already.
@@ -448,6 +452,18 @@ impl MenuState {
     pub fn close(&mut self) {
         self.open = None;
         self.hovered = None;
+        self.side = None;
+    }
+
+    /// The side the open menu of `menu` shows on beside `anchor` in `viewport`: decided the
+    /// first time it draws and kept while it is open.
+    pub fn side(&mut self, anchor: Rect, menu: Size, viewport: Size) -> Side {
+        if let Some(side) = self.side {
+            return side;
+        }
+        let side = side_for(anchor, menu, viewport);
+        self.side = Some(side);
+        side
     }
 
     pub fn is_open(&self, id: &str) -> bool {
@@ -479,16 +495,37 @@ impl MenuState {
 // Placement
 // ---------------------------------------------------------------------------
 
-/// Where the popup goes: below `anchor` aligned to its start, flipped above when it would
-/// not fit, and kept [`MENU_WINDOW_GAP`] inside `viewport`.
+/// The side of its anchor a menu shows on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    /// Below the anchor.
+    Below,
+    /// Above it.
+    Above,
+}
+
+/// The side a menu of `menu` shows on beside `anchor` in `viewport`: below when it fits there,
+/// else whichever side has more room (the reference's rule).
+pub fn side_for(anchor: Rect, menu: Size, viewport: Size) -> Side {
+    let below = viewport.height - anchor.max_y();
+    let above = anchor.y;
+    if menu.height <= below || below >= above {
+        Side::Below
+    } else {
+        Side::Above
+    }
+}
+
+/// Where the popup goes: below `anchor` aligned to its start, or above it, and kept
+/// [`MENU_WINDOW_GAP`] inside `viewport`.
 ///
 /// egui keeps a popup in the window by moving it; this is that rule, done before GPUI lays
 /// out because an absolutely positioned popup needs its position now.
-pub fn place(anchor: Rect, menu: Size, viewport: Size) -> Rect {
-    let mut y = anchor.max_y() + MENU_OFFSET;
-    if y + menu.height > viewport.height - MENU_WINDOW_GAP {
-        y = anchor.y - menu.height - MENU_OFFSET;
-    }
+pub fn place_on(anchor: Rect, menu: Size, viewport: Size, side: Side) -> Rect {
+    let y = match side {
+        Side::Below => anchor.max_y() + MENU_OFFSET,
+        Side::Above => anchor.y - menu.height - MENU_OFFSET,
+    };
     let max_x = (viewport.width - menu.width - MENU_WINDOW_GAP).max(MENU_WINDOW_GAP);
     let max_y = (viewport.height - menu.height - MENU_WINDOW_GAP).max(MENU_WINDOW_GAP);
     Rect::new(
@@ -497,6 +534,11 @@ pub fn place(anchor: Rect, menu: Size, viewport: Size) -> Rect {
         menu.width,
         menu.height,
     )
+}
+
+/// [`place_on`] on the side [`side_for`] picks.
+pub fn place(anchor: Rect, menu: Size, viewport: Size) -> Rect {
+    place_on(anchor, menu, viewport, side_for(anchor, menu, viewport))
 }
 
 // ---------------------------------------------------------------------------
@@ -531,7 +573,8 @@ pub fn menu_popup<T: MenuHost>(
         }
         state.anchor()?
     };
-    let rect = place(anchor, menu.size(), viewport);
+    let side = state.borrow_mut().side(anchor, menu.size(), viewport);
+    let rect = place_on(anchor, menu.size(), viewport, side);
     let mut column = div()
         .absolute()
         .left(px(rect.x))
@@ -962,6 +1005,63 @@ mod tests {
         assert!(!state.is_open("menu"));
         assert_eq!(state.hovered(), None);
         assert_eq!(state.open_menu(), None);
+    }
+
+    #[test]
+    fn the_side_is_below_unless_above_has_more_room() {
+        let viewport = Size {
+            width: 400.0,
+            height: 300.0,
+        };
+        let menu = |height| Size {
+            width: 120.0,
+            height,
+        };
+        let top = Rect::new(10.0, 10.0, 100.0, 20.0);
+        assert_eq!(
+            side_for(top, menu(80.0), viewport),
+            Side::Below,
+            "it fits below"
+        );
+        let low = Rect::new(10.0, 250.0, 100.0, 20.0);
+        assert_eq!(
+            side_for(low, menu(80.0), viewport),
+            Side::Above,
+            "above has the room"
+        );
+        assert_eq!(
+            side_for(low, menu(20.0), viewport),
+            Side::Below,
+            "it fits below after all"
+        );
+    }
+
+    #[test]
+    fn the_side_settles_while_the_menu_is_open() {
+        let mut state = MenuState::new();
+        let anchor = Rect::new(10.0, 250.0, 100.0, 20.0);
+        let viewport = Size {
+            width: 400.0,
+            height: 300.0,
+        };
+        let menu = |height| Size {
+            width: 120.0,
+            height,
+        };
+        state.open("menu", anchor);
+        assert_eq!(state.side(anchor, menu(80.0), viewport), Side::Above);
+        assert_eq!(
+            state.side(anchor, menu(20.0), viewport),
+            Side::Above,
+            "a shrinking menu stays on the side it opened on"
+        );
+        state.close();
+        state.open("menu", anchor);
+        assert_eq!(
+            state.side(anchor, menu(20.0), viewport),
+            Side::Below,
+            "a fresh menu decides again"
+        );
     }
 
     #[test]
