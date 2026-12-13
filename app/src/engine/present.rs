@@ -633,19 +633,21 @@ impl Presenter {
         // frame, which a detail (always inside it) never covers: a still view would then
         // render a new detail every frame.
         let visible = visible.intersect(whole);
-        let key = (self.rev, px.to_bits(), 0);
+        let fonts = figcraft_text::layout_generation();
+        let key = (self.rev, px.to_bits(), fonts);
         let covers = |b: &Rect| {
             b.x0 <= visible.x0 && b.y0 <= visible.y0 && b.x1 >= visible.x1 && b.y1 >= visible.y1
         };
         self.take_detail();
         let asked = self
             .detail_asked
-            .is_some_and(|a| a.id == id && a.key == key && covers(&a.bounds));
+            .is_some_and(|a| a.id == id && a.key == key && a.fonts == fonts && covers(&a.bounds));
         // A detail of this view still rendering is waited for, not replaced.
         let rendering = self.detail_asked.is_some_and(|a| {
             a.id == id
                 && a.key.0 == key.0
                 && a.key.1 == key.1
+                && a.fonts == fonts
                 && covers(&a.bounds)
                 && self
                     .detail_worker
@@ -673,7 +675,7 @@ impl Presenter {
                 id,
                 key,
                 bounds: rect,
-                fonts: 0,
+                fonts,
             });
             self.take_detail();
         }
@@ -1765,6 +1767,18 @@ mod tests {
             presenter.detail_asked.map(|a| a.seq),
             Some(asked.seq),
             "and is not asked for again"
+        );
+        // Another pixel scale is another detail: the one in hand is not drawn at it.
+        assert!(
+            presenter
+                .detail_texture(&doc, frame, 3.0, whole, visible, false, 0.0, side)
+                .is_none(),
+            "a rescaled view has no detail yet"
+        );
+        assert_ne!(
+            presenter.detail_asked.map(|a| a.seq),
+            Some(asked.seq),
+            "and it asks for a new one"
         );
         // A frame the whole texture already holds at this scale needs no detail.
         let small = Rect::new(0.0, 0.0, 100.0, 100.0);
