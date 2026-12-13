@@ -12,8 +12,10 @@ use std::collections::BTreeMap;
 use figcraft_doc::color::{ImagePaint, PaintKind, Playhead};
 use figcraft_doc::proto::{Trigger, VideoOp, MAX_VIDEO_SECS};
 use figcraft_doc::{Document, NodeId};
+use serde_json::{json, Value};
 
 use super::present::{OverlayState, Presenter};
+use super::present_actions::Origin;
 
 /// A video layer's playback after an action changed it. `playhead` is `None` until an action
 /// moves, plays or pauses the video, and `muted` until one mutes or unmutes it: until then each
@@ -182,6 +184,70 @@ impl Presenter {
         self.rev += 1;
         true
     }
+
+    /// Fire interaction `k` of `node` on the player; true when it changed what shows.
+    pub fn fire(&mut self, node: NodeId, k: usize, now: f64) -> bool {
+        self.player
+            .borrow_mut()
+            .fire(node, k, now, Origin::Timer)
+            .changed()
+    }
+
+    /// Fire the video triggers in `root`'s subtree that came round since the last look. True
+    /// when one changed what shows.
+    pub fn fire_media(&mut self, doc: &Document, root: NodeId, now: f64) -> bool {
+        let mut due = Vec::new();
+        for id in doc.subtree(root) {
+            let Some(node) = doc.node(id) else {
+                continue;
+            };
+            for k in 0..node.interactions.len() {
+                let Some(count) = self.media_count(doc, id, k, now) else {
+                    continue;
+                };
+                // A count that went back (a skip) is where it counts from now.
+                if count > self.media_seen.insert((id, k), count).unwrap_or(0) {
+                    due.push((id, k));
+                }
+            }
+        }
+        let mut did = false;
+        for (id, k) in due {
+            did |= self.fire(id, k, now);
+        }
+        did
+    }
+
+    /// The video fills on the screen shown and its open overlays, for `ui.inspect`: the layer
+    /// and the fill's place among its fills, where it is, whether it plays and whether it is
+    /// muted (state only: no sound is played). Each fill plays by its own options until an action
+    /// on its layer sets the layer's playback.
+    pub fn media_json(&self) -> Value {
+        let player = self.player.borrow();
+        let Some(doc) = player.doc() else {
+            return Value::Null;
+        };
+        let now = self.clock();
+        let videos: Vec<Value> = self
+            .media_roots()
+            .into_iter()
+            .flat_map(|root| doc.subtree(root))
+            .flat_map(|id| {
+                let t = self.media_clock(doc, id, now);
+                videos(doc, id).filter_map(move |(k, img, ..)| {
+                    let (playhead, muted) = media_of(&self.media, img, id);
+                    let mut shown = img.clone();
+                    shown.video.playhead = Some(playhead);
+                    let (at, playing) =
+                        figcraft_render::images::video_at(&shown, doc.images.get(&img.image), t)?;
+                    Some(
+                        json!({"id": id, "fill": k, "time": at, "playing": playing, "muted": muted, "sound": false}),
+                    )
+                })
+            })
+            .collect();
+        json!(videos)
+    }
 }
 
 #[cfg(test)]
@@ -263,5 +329,31 @@ mod tests {
         assert_eq!(presenter.media_count(&doc, page, 0, 0.0), None);
         assert_eq!(presenter.rev, 0, "nothing changed");
         assert!(presenter.media.is_empty());
+    }
+
+    #[test]
+    fn the_roots_are_the_screen_and_its_open_overlays() {
+        let mut doc = Document::new("media");
+        let page = doc.pages[0];
+        let overlay = doc.add_page("Overlay page");
+        let doc = Arc::new(doc);
+        let mut presenter = Presenter::start(&doc, page, 0.0, Rc::new(NoHost));
+        assert_eq!(presenter.media_roots(), vec![page]);
+        presenter
+            .overlays
+            .push(OverlayState::new(overlay, 0.0, 0.0));
+        assert_eq!(presenter.media_roots(), vec![page, overlay]);
+    }
+
+    #[test]
+    fn a_document_without_videos_inspects_as_no_videos() {
+        let doc = Arc::new(Document::new("media"));
+        let page = doc.pages[0];
+        let mut presenter = Presenter::start(&doc, page, 0.0, Rc::new(NoHost));
+        assert_eq!(presenter.media_json(), json!([]));
+        assert!(
+            !presenter.fire_media(&doc, page, 0.0),
+            "no video trigger comes round"
+        );
     }
 }

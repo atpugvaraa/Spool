@@ -180,7 +180,7 @@ impl OverlayState {
 /// (`Rc<RefCell<Presenter>>`) with the callbacks the window runs.
 pub struct Presenter {
     open: bool,
-    player: Rc<RefCell<PresentPlayer>>,
+    pub(crate) player: Rc<RefCell<PresentPlayer>>,
     host: Rc<dyn Host>,
     /// The page's prototype settings as the presentation shows them: the
     /// device, rotation, colour and responsive flag. Device choices change
