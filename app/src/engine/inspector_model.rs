@@ -39,7 +39,7 @@
 
 use figcraft_doc::color::Color as EngineColor;
 use figcraft_doc::color::Paint as EnginePaint;
-use figcraft_doc::{Document, Node, NodeId};
+use figcraft_doc::{Document, Node, NodeId, Sizing};
 use gpui::{Point, Size, point, size};
 use serde_json::Value;
 
@@ -474,6 +474,10 @@ pub enum LayoutEdit {
     GridColumns(f32),
     /// The number of grid rows.
     GridRows(f32),
+    /// How the layer is sized along the horizontal axis.
+    SizingH(Sizing),
+    /// How the layer is sized along the vertical axis.
+    SizingV(Sizing),
 }
 
 // ── Reading ──────────────────────────────────────────────────────────────────
@@ -687,11 +691,26 @@ pub fn layout_command(edit: &LayoutEdit, ids: &[NodeId]) -> (String, Value) {
         }
         LayoutEdit::GridColumns(count) => vec![("gridColumns", number(*count))],
         LayoutEdit::GridRows(count) => vec![("gridRows", number(*count))],
+        LayoutEdit::SizingH(sizing) => {
+            vec![("sizingH", Value::String(sizing_word(*sizing).to_owned()))]
+        }
+        LayoutEdit::SizingV(sizing) => {
+            vec![("sizingV", Value::String(sizing_word(*sizing).to_owned()))]
+        }
     };
     (
         "node.set".to_owned(),
         params(vec![("ids", id_list(ids)), ("props", props(entries))]),
     )
+}
+
+/// The engine's word for a sizing mode (`node.set`'s `sizingH`/`sizingV` value).
+pub fn sizing_word(sizing: Sizing) -> &'static str {
+    match sizing {
+        Sizing::Fixed => "fixed",
+        Sizing::Hug => "hug",
+        Sizing::Fill => "fill",
+    }
 }
 
 /// The name of the engine's gesture for a property of the box.
@@ -989,6 +1008,12 @@ mod tests {
 
         let (_, params) = layout_command(&LayoutEdit::GridRows(2.0), &[NodeId(3)]);
         assert_eq!(params["props"]["gridRows"], serde_json::json!(2.0));
+
+        let (_, params) = layout_command(&LayoutEdit::SizingH(Sizing::Hug), &[NodeId(3)]);
+        assert_eq!(params["props"]["sizingH"], serde_json::json!("hug"));
+        let (_, params) = layout_command(&LayoutEdit::SizingV(Sizing::Fill), &[NodeId(3)]);
+        assert_eq!(params["props"]["sizingV"], serde_json::json!("fill"));
+        assert_eq!(sizing_word(Sizing::Fixed), "fixed");
     }
 
     #[test]
@@ -1039,6 +1064,17 @@ mod tests {
         assert_eq!(layout.padding[1], 6.0);
         assert_eq!(layout.padding[3], 6.0);
         assert_eq!(layout.main_align, figcraft_doc::MainAlign::SpaceAround);
+
+        let (command, params) = layout_command(&LayoutEdit::SizingH(Sizing::Hug), &[id]);
+        session
+            .execute(&command, &params)
+            .expect("the engine accepts the command");
+        let doc = session.doc().expect("a document");
+        assert_eq!(
+            doc.node(id).expect("the frame").child_layout.sizing_h,
+            Sizing::Hug,
+            "the engine's document holds the sizing the panel wrote"
+        );
     }
 
     #[test]
