@@ -5219,6 +5219,8 @@ mod tests {
             row_span: 1.0,
             grid_align_h: None,
             grid_align_v: None,
+            column_tracks: Vec::new(),
+            row_tracks: Vec::new(),
         }
     }
 

@@ -39,9 +39,9 @@
 
 use figcraft_doc::color::Color as EngineColor;
 use figcraft_doc::color::Paint as EnginePaint;
-use figcraft_doc::{CellAlign, Document, Node, NodeId, Sizing};
+use figcraft_doc::{CellAlign, Document, GridTrack, Node, NodeId, Sizing};
 use gpui::{Point, Size, point, size};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 /// The engine's identity for a layer.
 ///
@@ -188,6 +188,10 @@ pub struct DesignObject {
     pub grid_align_h: Option<CellAlign>,
     /// Where it sits vertically (`gridAlignV`).
     pub grid_align_v: Option<CellAlign>,
+    /// Its grid's column tracks, as the layout defines them.
+    pub column_tracks: Vec<GridTrack>,
+    /// Its grid's row tracks.
+    pub row_tracks: Vec<GridTrack>,
 }
 
 /// A change to a layer's paint or its typography.
@@ -249,6 +253,23 @@ pub enum LayoutMode {
     Horizontal,
     Vertical,
     Grid,
+}
+
+/// Which axis a grid track runs along.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackAxis {
+    Columns,
+    Rows,
+}
+
+impl TrackAxis {
+    /// The engine's word for it in `layout.setTrack`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Columns => "columns",
+            Self::Rows => "rows",
+        }
+    }
 }
 
 impl LayoutMode {
@@ -519,6 +540,13 @@ pub enum LayoutEdit {
     GridAlignH(Option<CellAlign>),
     /// Where it sits vertically.
     GridAlignV(Option<CellAlign>),
+    /// One grid track's sizing, and its size when it has one.
+    Track {
+        axis: TrackAxis,
+        index: usize,
+        sizing: Sizing,
+        value: Option<f32>,
+    },
 }
 
 // ── Reading ──────────────────────────────────────────────────────────────────
@@ -561,6 +589,16 @@ pub fn object(doc: &Document, id: NodeId) -> Option<DesignObject> {
         row_span: node.child_layout.row_span() as f32,
         grid_align_h: node.child_layout.grid_align_h,
         grid_align_v: node.child_layout.grid_align_v,
+        column_tracks: node
+            .layout
+            .as_ref()
+            .map(|layout| layout.column_tracks.clone())
+            .unwrap_or_default(),
+        row_tracks: node
+            .layout
+            .as_ref()
+            .map(|layout| layout.row_tracks.clone())
+            .unwrap_or_default(),
     })
 }
 
@@ -758,7 +796,27 @@ pub fn layout_command(edit: &LayoutEdit, ids: &[NodeId]) -> (String, Value) {
         LayoutEdit::GridRowSpan(span) => vec![("gridRowSpan", number(span.max(1.0)))],
         LayoutEdit::GridAlignH(align) => vec![("gridAlignH", cell_align_value(*align))],
         LayoutEdit::GridAlignV(align) => vec![("gridAlignV", cell_align_value(*align))],
+        // Track edits are their own command, built below.
+        LayoutEdit::Track { .. } => Vec::new(),
     };
+    if let LayoutEdit::Track {
+        axis,
+        index,
+        sizing,
+        value,
+    } = edit
+    {
+        let mut command = json!({
+            "ids": id_list(ids),
+            "axis": axis.key(),
+            "index": index,
+            "sizing": sizing_word(*sizing),
+        });
+        if let Some(value) = value {
+            command["value"] = number(*value);
+        }
+        return ("layout.setTrack".to_owned(), command);
+    }
     (
         "node.set".to_owned(),
         params(vec![("ids", id_list(ids)), ("props", props(entries))]),
@@ -1090,6 +1148,36 @@ mod tests {
         let (_, params) = layout_command(&LayoutEdit::SizingV(Sizing::Fill), &[NodeId(3)]);
         assert_eq!(params["props"]["sizingV"], serde_json::json!("fill"));
         assert_eq!(sizing_word(Sizing::Fixed), "fixed");
+    }
+
+    #[test]
+    fn a_track_edit_is_the_engines_track_command() {
+        let (command, params) = layout_command(
+            &LayoutEdit::Track {
+                axis: TrackAxis::Rows,
+                index: 1,
+                sizing: Sizing::Fixed,
+                value: Some(50.0),
+            },
+            &[NodeId(3)],
+        );
+        assert_eq!(command, "layout.setTrack");
+        assert_eq!(params["ids"], serde_json::json!([3]));
+        assert_eq!(params["axis"], serde_json::json!("rows"));
+        assert_eq!(params["index"], serde_json::json!(1));
+        assert_eq!(params["sizing"], serde_json::json!("fixed"));
+        assert_eq!(params["value"], serde_json::json!(50.0));
+        // No value: the track keeps its size.
+        let (_, params) = layout_command(
+            &LayoutEdit::Track {
+                axis: TrackAxis::Columns,
+                index: 0,
+                sizing: Sizing::Hug,
+                value: None,
+            },
+            &[NodeId(3)],
+        );
+        assert!(params.get("value").is_none());
     }
 
     #[test]
