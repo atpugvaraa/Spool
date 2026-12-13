@@ -123,6 +123,7 @@ use crate::engine::panel_versions::{
     self as panel_versions, VersionCommand, VersionsHost, VersionsModel, VersionsPanelState,
 };
 use crate::engine::widget_field_math;
+use crate::engine::widget_popover;
 use crate::engine::widget_property_rows::{Copied, Highlight, PropertyKind};
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
@@ -1623,6 +1624,8 @@ pub struct Inspector {
     property_row: Option<Highlight>,
     /// The paint copied from its row, while it is the last thing copied.
     property_copy: Option<Copied>,
+    /// Where the layout settings popover was opened, while it is open.
+    layout_settings: Option<gpui::Point<f32>>,
     /// The Comments section's state: which menu is open, what the list is
     /// filtered by, and what is being typed into the search field.
     comments_state: Rc<RefCell<CommentsPanelState>>,
@@ -1707,6 +1710,7 @@ impl Inspector {
             assets_state: Rc::new(RefCell::new(AssetsPanelState::default())),
             property_row: None,
             property_copy: None,
+            layout_settings: None,
             typography_state: Rc::new(RefCell::new(TypographyPanelState::default())),
             color_state: Rc::new(RefCell::new(ColorPickerState::default())),
             tab: 0,
@@ -3536,6 +3540,8 @@ impl Render for Inspector {
                     .overflow_y_scroll()
                     .child(body),
             );
+        // The layout settings float over the panel (and the canvas beside it).
+        root = root.child(self.settings_popover(window, cx));
         if let Some(menu) = menu {
             root = root.child(menu);
         }
@@ -4051,8 +4057,6 @@ impl Inspector {
         // The reference shows sizing for auto layout frames (and their children): a
         // selection without a layout has no sizing row, so the panel keeps its height.
         if state.present == Fold::One(true) {
-            // The advanced settings: strokes taking space, and which end draws first.
-            body = body.child(self.layout_settings(state, availability, cx));
             body = body.child(self.layout_sizing(state, availability, selected, cx));
         }
         body = body.child(self.layout_alignment(state, availability, cx));
@@ -4169,7 +4173,8 @@ impl Inspector {
                 cx,
             ))
             .child(self.layout_link(state, enabled, cx))
-            .child(self.limit_menu(state, selected, enabled, cx));
+            .child(self.limit_menu(state, selected, enabled, cx))
+            .child(self.settings_chip(cx));
         let object = selected.first().map(|object| object.id);
         let count = selected.len();
         let mut rows = column().gap_1().child(row);
@@ -4561,6 +4566,82 @@ impl Inspector {
                 model::LayoutEdit::ReverseZ(!reverse),
                 cx,
             ))
+    }
+
+    /// The button that opens the layout settings where it is clicked.
+    fn settings_chip(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let open = self.layout_settings.is_some();
+        div()
+            .id("inspector-layout-settings")
+            .debug_selector(|| "inspector-layout-settings".to_owned())
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(22.0))
+            .h(px(22.0))
+            .rounded_sm()
+            .bg(rgb(if open {
+                theme::ACCENT_WASH
+            } else {
+                theme::WINDOW
+            }))
+            .text_xs()
+            .text_color(rgb(if open {
+                theme::ACCENT
+            } else {
+                theme::TEXT_MUTED
+            }))
+            .cursor_pointer()
+            .child("⋯")
+            .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                let at = event.position();
+                this.layout_settings = if this.layout_settings.is_some() {
+                    None
+                } else {
+                    Some(gpui::point(f32::from(at.x), f32::from(at.y)))
+                };
+                cx.notify();
+            }))
+    }
+
+    /// The layout settings, floating in a popover where they were opened.
+    fn settings_popover(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(at) = self.layout_settings else {
+            return div().into_any_element();
+        };
+        let selected = self.selected(cx);
+        let state = LayoutState::read(&selected);
+        let frames = !selected.is_empty() && selected.iter().all(|object| object.frame_like);
+        let availability = layout_availability(&state, frames);
+        let content = self.layout_settings(&state, availability, cx);
+        let screen = figcraft_geom::Rect::new(
+            0.0,
+            0.0,
+            f64::from(window.viewport_size().width),
+            f64::from(window.viewport_size().height),
+        );
+        // The chip that opened it is held out, so its own click toggles it shut.
+        let hold = figcraft_geom::Rect::new(
+            f64::from(at.x) - 11.0,
+            f64::from(at.y) - 11.0,
+            f64::from(at.x) + 11.0,
+            f64::from(at.y) + 11.0,
+        );
+        widget_popover::PopoverCard::new(
+            "Auto layout",
+            // Under the chip that opened it, not over it.
+            figcraft_geom::Point::new(f64::from(at.x), f64::from(at.y) + 14.0),
+            screen,
+        )
+        .hold(hold)
+        .element(
+            content,
+            |this: &mut Inspector, _window, cx| {
+                this.layout_settings = None;
+                cx.notify();
+            },
+            cx,
+        )
     }
 
     /// The limits menu: add a min or max for an axis from the layer's size, or remove
@@ -7011,6 +7092,9 @@ mod tests {
                 .expect("a layout")
                 .strokes_included
         };
+        // The settings live in a popover now: open it from its chip.
+        click(window, "inspector-layout-settings");
+        draw(&root, window);
         let strokes = window
             .debug_bounds("inspector-layout-strokes")
             .expect("the strokes toggle");
@@ -7032,6 +7116,9 @@ mod tests {
                 "the strokes setting reached the engine"
             );
         }
+        // Close the popover again: its layer would take the next press.
+        click(window, "popover-close");
+        draw(&root, window);
         let selector: &'static str =
             Box::leak(format!("inspector-{id}-grid-column-span").into_boxed_str());
         let field = window

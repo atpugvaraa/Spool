@@ -235,6 +235,9 @@ impl PopoverCard {
                     .border_1()
                     .border_color(rgb(theme::BORDER))
                     .shadow_lg()
+                    // A press on the card is not outside it: it must not reach the
+                    // layer behind, which closes on any press it sees.
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(header)
                     .child(div().p(px(16.0)).child(content)),
             )
