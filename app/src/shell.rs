@@ -2309,13 +2309,11 @@ impl BranchHost for AppShell {
         command: &'static str,
         params: serde_json::Value,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let session = self.engine_canvas.read(cx).session_handle();
         let ran = session.borrow_mut().execute(command, &params).is_ok();
-        if ran {
-            self.branch_review.borrow_mut().review = None;
-        }
         cx.notify();
+        ran
     }
 }
 

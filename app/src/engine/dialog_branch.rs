@@ -122,8 +122,8 @@ pub trait BranchHost: Sized + 'static {
     /// Open the review of the branch the banner names.
     fn open_branch_review(&mut self, cx: &mut Context<Self>);
     /// Run a branch command (`branch.updateFromMain`, `branch.merge`) with the
-    /// chosen resolutions.
-    fn run_branch(&mut self, command: &'static str, params: Value, cx: &mut Context<Self>);
+    /// chosen resolutions. Returns whether it ran.
+    fn run_branch(&mut self, command: &'static str, params: Value, cx: &mut Context<Self>) -> bool;
 }
 
 /// The shared state a surface holds for the review.
@@ -441,25 +441,27 @@ pub fn branch_review_dialog<T: BranchHost>(
         let id = id.clone();
         move |host: &mut T, _window: &mut Window, cx: &mut Context<T>| {
             let resolutions = state.borrow().resolutions();
-            host.run_branch(
+            if host.run_branch(
                 "branch.merge",
                 json!({ "id": id, "resolutions": resolutions }),
                 cx,
-            );
-            host.close_branch_review(cx);
+            ) {
+                host.close_branch_review(cx);
+            }
         }
     };
     let update = {
         let state = Rc::clone(state);
         move |host: &mut T, _window: &mut Window, cx: &mut Context<T>| {
             let resolutions = state.borrow().resolutions();
-            host.run_branch(
+            if host.run_branch(
                 "branch.updateFromMain",
                 json!({ "id": id, "resolutions": resolutions }),
                 cx,
-            );
-            state.borrow_mut().picks.clear();
-            cx.notify();
+            ) {
+                state.borrow_mut().picks.clear();
+                cx.notify();
+            }
         }
     };
     let close = |host: &mut T, _window: &mut Window, cx: &mut Context<T>| {
@@ -761,6 +763,7 @@ mod tests {
         state: BranchHandle,
         asked: Rc<RefCell<Vec<(&'static str, Value)>>>,
         closed: Rc<RefCell<bool>>,
+        ran: Rc<RefCell<bool>>,
     }
 
     impl Host {
@@ -771,6 +774,7 @@ mod tests {
                 state,
                 asked: Rc::new(RefCell::new(Vec::new())),
                 closed: Rc::new(RefCell::new(false)),
+                ran: Rc::new(RefCell::new(true)),
             }
         }
     }
@@ -783,9 +787,15 @@ mod tests {
 
         fn open_branch_review(&mut self, _cx: &mut Context<Self>) {}
 
-        fn run_branch(&mut self, command: &'static str, params: Value, cx: &mut Context<Self>) {
+        fn run_branch(
+            &mut self,
+            command: &'static str,
+            params: Value,
+            cx: &mut Context<Self>,
+        ) -> bool {
             self.asked.borrow_mut().push((command, params));
             cx.notify();
+            *self.ran.borrow()
         }
     }
 
@@ -827,6 +837,18 @@ mod tests {
         assert!(
             root.read_with(cx, |host, _| *host.closed.borrow()),
             "the window closes after the merge"
+        );
+    }
+
+    #[gpui::test]
+    fn a_failed_merge_keeps_the_window_open(cx: &mut gpui::TestAppContext) {
+        let (root, window) = cx.add_window_view(|_, _| Host::new(review()));
+        window.update(|_, app| root.update(app, |host, _| *host.ran.borrow_mut() = false));
+        draw(&root, window);
+        click(window, "branch-merge");
+        assert!(
+            !root.read_with(cx, |host, _| *host.closed.borrow()),
+            "a refused merge does not close the window"
         );
     }
 
@@ -891,6 +913,7 @@ mod tests {
             state: Rc::new(RefCell::new(view)),
             asked: Rc::new(RefCell::new(Vec::new())),
             closed: Rc::new(RefCell::new(false)),
+            ran: Rc::new(RefCell::new(true)),
         };
         let (root, window) = cx.add_window_view(|_, _| host);
         draw(&root, window);
