@@ -9,15 +9,22 @@
 //! reference's: the open view, what it compared and the page or frame its images show. The
 //! window is a GPUI element.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use figcraft_doc::{Document, NodeId};
 use figcraft_engine::devcompare::Comparison;
+use gpui::{
+    div, px, rgb, AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
+};
 use serde_json::Value;
 
 use super::dialog_branch::frame_of;
 use super::i18n::{tr, trn};
-use super::panel_dev_compare::{Mode, Shot};
+use super::panel_dev_compare::{kind_color, Mode, Shot};
+use crate::theme;
 
 /// The open compare window. A side is a saved version's id, or `None` for the current file.
 pub struct CompareView {
@@ -30,6 +37,12 @@ pub struct CompareView {
     selected: Option<NodeId>,
     hovered: Option<NodeId>,
     cache: Option<Cached>,
+    /// The saved versions the pickers list, newest first.
+    pub versions: Vec<VersionRow>,
+    /// The comparison shown, when both sides could be read.
+    pub comparison: Option<Comparison>,
+    /// Which version picker's menu is open.
+    picker: Option<Picker>,
 }
 
 impl CompareView {
@@ -43,6 +56,9 @@ impl CompareView {
             selected: None,
             hovered: None,
             cache: None,
+            versions: Vec::new(),
+            comparison: None,
+            picker: None,
         }
     }
 
@@ -132,6 +148,347 @@ pub fn summary(cmp: &Comparison) -> String {
     )
 }
 
+/// Which version picker's menu is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Picker {
+    From,
+    To,
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// The window
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// What a surface hosting the compare window must be able to do.
+pub trait VersionCompareHost: Sized + 'static {
+    /// Close the window.
+    fn close_version_compare(&mut self, cx: &mut Context<Self>);
+}
+
+/// The shared state a surface holds for the window.
+pub type VersionCompareHandle = Rc<RefCell<CompareView>>;
+
+/// How loud a button is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tone {
+    /// A secondary action.
+    Quiet,
+    /// The window's main action.
+    Primary,
+}
+
+/// One small text button: quiet until hovered, dimmed when it has no action.
+fn button<T: VersionCompareHost>(
+    id: SharedString,
+    label: &str,
+    tone: Tone,
+    on_click: Option<impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static>,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let enabled = on_click.is_some();
+    let debug = id.clone();
+    let mut out = div()
+        .id(id)
+        .debug_selector(move || debug.to_string())
+        .h(px(22.0))
+        .px(px(8.0))
+        .rounded_md()
+        .flex()
+        .items_center()
+        .text_xs()
+        .text_color(rgb(if enabled {
+            theme::TEXT
+        } else {
+            theme::TEXT_MUTED
+        }))
+        .bg(rgb(match tone {
+            Tone::Quiet => theme::SURFACE_RAISED,
+            Tone::Primary => theme::ACCENT_WASH,
+        }))
+        .child(label.to_owned());
+    if let Some(on_click) = on_click {
+        out = out
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .on_click(cx.listener(move |host, _, window, cx| on_click(host, window, cx)));
+    }
+    out
+}
+
+/// One line of muted text.
+fn note(text: &str) -> AnyElement {
+    div()
+        .px(px(16.0))
+        .py_1()
+        .text_xs()
+        .text_color(rgb(theme::TEXT_MUTED))
+        .child(text.to_owned())
+        .into_any_element()
+}
+
+/// One line of muted label text.
+fn label(text: &str) -> AnyElement {
+    div()
+        .text_xs()
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .child(text.to_owned())
+        .into_any_element()
+}
+
+/// The name a side shows: the version's, or the current file.
+fn side_name(versions: &[VersionRow], side: Option<&str>) -> String {
+    side.and_then(|id| versions.iter().find(|(version, ..)| version == id))
+        .map_or_else(
+            || tr("Current version").to_owned(),
+            |(_, name, _)| name.clone(),
+        )
+}
+
+/// One row of a picker's menu.
+fn option<T: VersionCompareHost>(
+    index: usize,
+    text: &str,
+    chosen: bool,
+    on_click: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    div()
+        .id(SharedString::from(format!("version-option-{index}")))
+        .debug_selector(move || format!("version-option-{index}"))
+        .px_2()
+        .py_1()
+        .text_xs()
+        .text_color(rgb(if chosen {
+            theme::TEXT
+        } else {
+            theme::TEXT_SECONDARY
+        }))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .child(text.to_owned())
+        .on_click(cx.listener(move |host, _, window, cx| on_click(host, window, cx)))
+}
+
+/// The compare window: the summary, every changed layer with its properties,
+/// the two version pickers and Close.
+///
+/// The side-by-side renderings are not drawn yet: they need a public
+/// constructor for Dev Mode's [`Shot`].
+pub fn version_compare_dialog<T: VersionCompareHost>(
+    state: &VersionCompareHandle,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let view = state.borrow();
+    let from_name = side_name(&view.versions, view.from.as_deref());
+    let to_name = side_name(&view.versions, view.to.as_deref());
+    let picker = view.picker;
+
+    let summary_line = view
+        .comparison
+        .as_ref()
+        .map_or_else(|| tr("This version can't be read.").to_owned(), summary);
+    let mut list = div()
+        .id("version-compare-list")
+        .debug_selector(|| "version-compare-list".to_owned())
+        .flex()
+        .flex_col()
+        .max_h(px(420.0))
+        .overflow_y_scroll()
+        .child(
+            div()
+                .px(px(16.0))
+                .py_1()
+                .text_xs()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(theme::TEXT))
+                .child(summary_line),
+        );
+    if let Some(cmp) = &view.comparison {
+        for change in &cmp.changes {
+            let depth = change.depth.saturating_sub(1);
+            let chosen = view.selected == Some(change.id);
+            let id = change.id;
+            let pick_state = Rc::clone(state);
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("version-change-{}", id.0)))
+                    .debug_selector(move || format!("version-change-{}", id.0))
+                    .px(px(16.0))
+                    .py_1()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_xs()
+                    .text_color(rgb(if chosen {
+                        theme::TEXT
+                    } else {
+                        theme::TEXT_SECONDARY
+                    }))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .child(
+                        div()
+                            .w(px(6.0))
+                            .h(px(6.0))
+                            .rounded_full()
+                            .bg(rgb(kind_color(change.change))),
+                    )
+                    .child(format!("{}{}", "  ".repeat(depth), change.name))
+                    .on_click(cx.listener(move |_: &mut T, _, _, cx| {
+                        pick_state.borrow_mut().selected = Some(id);
+                        cx.notify();
+                    })),
+            );
+            for line in &change.properties {
+                list = list.child(
+                    div()
+                        .pl(px(28.0))
+                        .text_xs()
+                        .text_color(rgb(theme::TEXT_MUTED))
+                        .child(line.text.clone()),
+                );
+            }
+        }
+        if cmp.truncated {
+            list = list.child(note(&format!(
+                "Only the first {} changed layers are listed.",
+                figcraft_engine::devcompare::MAX_CHANGES
+            )));
+        }
+    }
+
+    let mut menu = picker.map(|which| {
+        let chosen = match which {
+            Picker::From => view.from.is_none(),
+            Picker::To => view.to.is_none(),
+        };
+        let current_state = Rc::clone(state);
+        let mut menu = div()
+            .id("version-compare-menu")
+            .debug_selector(|| "version-compare-menu".to_owned())
+            .flex()
+            .flex_col()
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(theme::BORDER_SOFT))
+            .bg(rgb(theme::SURFACE_RAISED))
+            .child(option(
+                0,
+                "Current version",
+                chosen,
+                move |_: &mut T, _window: &mut Window, cx: &mut Context<T>| {
+                    let mut view = current_state.borrow_mut();
+                    match which {
+                        Picker::From => view.from = None,
+                        Picker::To => view.to = None,
+                    }
+                    view.picker = None;
+                    cx.notify();
+                },
+                cx,
+            ));
+        for (index, (id, name, _)) in view.versions.iter().enumerate() {
+            let chosen = match which {
+                Picker::From => view.from.as_deref() == Some(id.as_str()),
+                Picker::To => view.to.as_deref() == Some(id.as_str()),
+            };
+            let option_state = Rc::clone(state);
+            let chosen_id = id.clone();
+            menu = menu.child(option(
+                index + 1,
+                name,
+                chosen,
+                move |_: &mut T, _window: &mut Window, cx: &mut Context<T>| {
+                    let mut view = option_state.borrow_mut();
+                    match which {
+                        Picker::From => view.from = Some(chosen_id.clone()),
+                        Picker::To => view.to = Some(chosen_id.clone()),
+                    }
+                    view.picker = None;
+                    cx.notify();
+                },
+                cx,
+            ));
+        }
+        menu
+    });
+
+    let open_picker = |which: Picker| {
+        let state = Rc::clone(state);
+        move |_: &mut T, _window: &mut Window, cx: &mut Context<T>| {
+            let mut view = state.borrow_mut();
+            view.picker = if view.picker == Some(which) {
+                None
+            } else {
+                Some(which)
+            };
+            cx.notify();
+        }
+    };
+    let close = |host: &mut T, _window: &mut Window, cx: &mut Context<T>| {
+        host.close_version_compare(cx);
+    };
+
+    div()
+        .id("version-compare-window")
+        .debug_selector(|| "version-compare-window".to_owned())
+        .flex()
+        .flex_col()
+        .w(px(560.0))
+        .gap(px(8.0))
+        .p(px(14.0))
+        .rounded_lg()
+        .bg(rgb(theme::SURFACE))
+        .border_1()
+        .border_color(rgb(theme::BORDER_SOFT))
+        .child(
+            div()
+                .text_sm()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(rgb(theme::TEXT))
+                .child("Compare versions"),
+        )
+        .child(list)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(label("From"))
+                        .child(button(
+                            "version-compare-from".into(),
+                            &from_name,
+                            Tone::Quiet,
+                            Some(open_picker(Picker::From)),
+                            cx,
+                        ))
+                        .child(label("To"))
+                        .child(button(
+                            "version-compare-to".into(),
+                            &to_name,
+                            Tone::Quiet,
+                            Some(open_picker(Picker::To)),
+                            cx,
+                        )),
+                )
+                .child(button(
+                    "version-compare-close".into(),
+                    "Close",
+                    Tone::Quiet,
+                    Some(close),
+                    cx,
+                )),
+        )
+        .children(menu.take())
+        .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,6 +551,93 @@ mod tests {
         assert_eq!(
             summary(&figcraft_engine::devcompare::compare_docs(&a, &b)),
             "No changes"
+        );
+    }
+
+    // ── The window, in a real window ─────────────────────────────────────────
+
+    use gpui::{point, size, Entity, Modifiers, Render, VisualTestContext};
+
+    /// A surface for the window to live on.
+    struct Host {
+        state: VersionCompareHandle,
+        closed: Rc<RefCell<bool>>,
+    }
+
+    impl Host {
+        fn new(view: CompareView) -> Self {
+            Self {
+                state: Rc::new(RefCell::new(view)),
+                closed: Rc::new(RefCell::new(false)),
+            }
+        }
+    }
+
+    impl VersionCompareHost for Host {
+        fn close_version_compare(&mut self, cx: &mut Context<Self>) {
+            *self.closed.borrow_mut() = true;
+            cx.notify();
+        }
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            version_compare_dialog(&self.state, cx)
+        }
+    }
+
+    /// Draw the window and settle.
+    fn draw(root: &Entity<Host>, window: &mut VisualTestContext) {
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(700.0), px(600.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+    }
+
+    /// Click an element the window draws.
+    fn click(window: &mut VisualTestContext, selector: &'static str) {
+        let bounds = window
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("the window draws {selector}"));
+        window.simulate_click(bounds.center(), Modifiers::none());
+        window.run_until_parked();
+    }
+
+    /// Two documents that differ by one added layer.
+    fn changed_comparison() -> Comparison {
+        let a = Document::new("a");
+        let mut b = Document::new("b");
+        let page = b.pages[0];
+        b.create(page, NodeKind::Rectangle, "Rect", 0.0, 0.0, 10.0, 10.0)
+            .expect("a layer");
+        figcraft_engine::devcompare::compare_docs(&a, &b)
+    }
+
+    #[gpui::test]
+    fn the_window_lists_the_changes_and_closes(cx: &mut gpui::TestAppContext) {
+        let mut view = CompareView::new(None, None);
+        view.comparison = Some(changed_comparison());
+        let (root, window) = cx.add_window_view(|_, _| Host::new(view));
+        draw(&root, window);
+        assert!(window.debug_bounds("version-compare-list").is_some());
+        click(window, "version-compare-close");
+        assert!(root.read_with(cx, |host, _| *host.closed.borrow()));
+    }
+
+    #[gpui::test]
+    fn a_picker_chooses_a_version(cx: &mut gpui::TestAppContext) {
+        let mut view = CompareView::new(None, None);
+        view.versions = vec![("v1".to_owned(), "Version 1".to_owned(), 0)];
+        let (root, window) = cx.add_window_view(|_, _| Host::new(view));
+        draw(&root, window);
+        click(window, "version-compare-from");
+        draw(&root, window);
+        click(window, "version-option-1");
+        assert_eq!(
+            root.read_with(cx, |host, _| host.state.borrow().from.clone()),
+            Some("v1".to_owned())
         );
     }
 }
