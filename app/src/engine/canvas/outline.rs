@@ -668,7 +668,10 @@ impl<'a> OutlinePainter<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::rgb;
+    use gpui::{
+        canvas, div, rgb, Context, InteractiveElement, IntoElement, ParentElement, Render, Styled,
+        TestAppContext,
+    };
 
     fn colour() -> Hsla {
         Hsla::from(rgb(0xff0000))
@@ -809,8 +812,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_selected_components_slot_is_badged() {
+    /// A document with a component whose slot property `Content` sits on `slot`:
+    /// (doc, page, component, slot).
+    fn slot_doc() -> (Document, NodeId, NodeId, NodeId) {
         use figcraft_doc::{PropDef, SlotSettings};
         use figcraft_engine::components::SLOT;
 
@@ -839,6 +843,12 @@ mod tests {
             .collect(),
             prop_order: vec!["Content".to_owned()],
         };
+        (doc, page, component, slot)
+    }
+
+    #[test]
+    fn a_selected_components_slot_is_badged() {
+        let (doc, page, component, slot) = slot_doc();
         assert_eq!(
             slots_shown(&doc, &[component], None, page),
             vec![(slot, "Content".to_owned())],
@@ -875,6 +885,83 @@ mod tests {
             outline_colour(&doc, component, palette),
             palette.component,
             "a component names itself"
+        );
+    }
+
+    // --- the painter, in a real window -------------------------------------
+
+    /// A view painting an outline and a slot badge through the painter.
+    struct PainterView {
+        doc: Document,
+        component: NodeId,
+        page: NodeId,
+    }
+
+    impl Render for PainterView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let doc = self.doc.clone();
+            let (component, page) = (self.component, self.page);
+            div()
+                .id("outline-painter")
+                .debug_selector(|| "outline-painter".to_owned())
+                .w(px(400.0))
+                .h(px(300.0))
+                .child(
+                    canvas(
+                        |bounds, _window, _app| bounds,
+                        move |bounds, _prepainted, window, app| {
+                            let view = ViewState {
+                                zoom: 1.0,
+                                vw: f64::from(bounds.size.width),
+                                vh: f64::from(bounds.size.height),
+                                ..ViewState::default()
+                            };
+                            let viewport = Viewport {
+                                origin: point(
+                                    f32::from(bounds.origin.x),
+                                    f32::from(bounds.origin.y),
+                                ),
+                                size: (f32::from(bounds.size.width), f32::from(bounds.size.height)),
+                            };
+                            let palette = Palette::new();
+                            let a = page_to_screen(&view, viewport, 10.0, 10.0);
+                            let b = page_to_screen(&view, viewport, 110.0, 60.0);
+                            let line = vec![
+                                point(a.x, a.y),
+                                point(b.x, a.y),
+                                point(b.x, b.y),
+                                point(a.x, b.y),
+                                point(a.x, a.y),
+                            ];
+                            let mut painter =
+                                OutlinePainter::new(window, app, view, viewport, palette);
+                            painter.draw_outline(OutlineStyle::selection(palette.accent), &[line]);
+                            painter.slot_badges(&doc, &[component], None, page);
+                        },
+                    )
+                    .absolute()
+                    .size_full(),
+                )
+        }
+    }
+
+    #[gpui::test]
+    fn the_painter_draws_an_outline_and_a_slot_badge(cx: &mut TestAppContext) {
+        let (doc, page, component, _slot) = slot_doc();
+        let (view, window) = cx.add_window_view(|_, _| PainterView {
+            doc,
+            component,
+            page,
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(400.0), px(300.0)),
+            |_, _| view.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        assert!(
+            window.debug_bounds("outline-painter").is_some(),
+            "the painter drew in the window"
         );
     }
 }
