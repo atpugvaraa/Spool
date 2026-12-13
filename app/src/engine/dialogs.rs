@@ -690,6 +690,8 @@ mod tests {
     impl BranchHost for Surface {
         fn close_branch_review(&mut self, _cx: &mut Context<Self>) {}
 
+        fn open_branch_review(&mut self, _cx: &mut Context<Self>) {}
+
         fn run_branch(&mut self, _command: &'static str, _params: Value, _cx: &mut Context<Self>) {}
     }
 

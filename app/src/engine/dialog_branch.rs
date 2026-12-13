@@ -15,13 +15,14 @@ use std::sync::Arc;
 use figcraft_doc::{Document, NodeId};
 use figcraft_engine::branches::{BranchState, Review, Side, SideChanges};
 use figcraft_engine::devcompare::ChangeKind;
+use figcraft_engine::Session;
 use gpui::{
     div, img, px, rgb, AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement,
     SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
 };
 use serde_json::{json, Value};
 
-use super::i18n::trn;
+use super::i18n::{trf, trn};
 use super::panel_dev_compare::{Mode, Shot};
 use crate::theme;
 
@@ -104,6 +105,8 @@ pub fn frame_of(doc: &Document, id: NodeId) -> Option<NodeId> {
 pub trait BranchHost: Sized + 'static {
     /// Close the review.
     fn close_branch_review(&mut self, cx: &mut Context<Self>);
+    /// Open the review of the branch the banner names.
+    fn open_branch_review(&mut self, cx: &mut Context<Self>);
     /// Run a branch command (`branch.updateFromMain`, `branch.merge`) with the
     /// chosen resolutions.
     fn run_branch(&mut self, command: &'static str, params: Value, cx: &mut Context<Self>);
@@ -550,6 +553,80 @@ pub fn branch_review_dialog<T: BranchHost>(
         .into_any_element()
 }
 
+/// What a branch tab's banner says.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Banner {
+    /// The main file's name.
+    pub file: String,
+    /// The branch's name.
+    pub name: String,
+    /// Whether the branch still takes changes (else it was merged or archived).
+    pub active: bool,
+}
+
+impl Banner {
+    /// The banner of branch `id` of file `main`, when both are open.
+    pub fn for_branch(session: &Session, main: u64, id: &str) -> Option<Self> {
+        let doc = session.docs.iter().find(|doc| doc.uid == main)?;
+        let branch = doc.branches.iter().find(|branch| branch.id == id)?;
+        Some(Self {
+            file: doc.doc.name.clone(),
+            name: branch.name.clone(),
+            active: branch.state == BranchState::Active,
+        })
+    }
+
+    /// The line under the branch's name.
+    pub fn text(&self) -> String {
+        if self.active {
+            trf("Branch of {file}", &[("file", &self.file)])
+        } else {
+            trf(
+                "Branch of {file} · merged or archived",
+                &[("file", &self.file)],
+            )
+        }
+    }
+}
+
+/// A branch tab's banner: the branch's name, the file it is a branch of and Review and merge.
+pub fn branch_banner<T: BranchHost>(banner: &Banner, cx: &mut Context<T>) -> AnyElement {
+    let review = move |host: &mut T, _window: &mut Window, cx: &mut Context<T>| {
+        host.open_branch_review(cx);
+    };
+    div()
+        .id("branch-banner")
+        .debug_selector(|| "branch-banner".to_owned())
+        .flex()
+        .items_center()
+        .gap_2()
+        .h(px(24.0))
+        .px(px(10.0))
+        .bg(rgb(theme::SURFACE_RAISED))
+        .border_b_1()
+        .border_color(rgb(theme::BORDER_SOFT))
+        .text_xs()
+        .child(
+            div()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(theme::TEXT))
+                .child(format!("\u{201c}{}\u{201d}", banner.name)),
+        )
+        .child(
+            div()
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child(banner.text()),
+        )
+        .child(button(
+            "branch-banner-review".into(),
+            "Review and merge",
+            Tone::Primary,
+            banner.active.then_some(review),
+            cx,
+        ))
+        .into_any_element()
+}
+
 /// `doc`'s rendering of frame `frame`, the layers of `changes` in it outlined, and the
 /// conflicts as changed.
 fn shot(
@@ -690,6 +767,8 @@ mod tests {
             cx.notify();
         }
 
+        fn open_branch_review(&mut self, _cx: &mut Context<Self>) {}
+
         fn run_branch(&mut self, command: &'static str, params: Value, cx: &mut Context<Self>) {
             self.asked.borrow_mut().push((command, params));
             cx.notify();
@@ -808,6 +887,36 @@ mod tests {
         assert!(
             window.debug_bounds("branch-review-image-branch").is_some(),
             "the branch's rendering"
+        );
+    }
+
+    #[test]
+    fn a_banner_says_which_file_the_branch_is_of() {
+        let active = Banner {
+            file: "Board.fig".to_owned(),
+            name: "Feature".to_owned(),
+            active: true,
+        };
+        assert_eq!(active.text(), "Branch of Board.fig");
+        let archived = Banner {
+            active: false,
+            ..active
+        };
+        assert!(
+            archived.text().contains("merged or archived"),
+            "{}",
+            archived.text()
+        );
+    }
+
+    #[test]
+    fn a_file_without_that_branch_has_no_banner() {
+        let session = Session::new();
+        let uid = session.ds().expect("a document").uid;
+        assert!(Banner::for_branch(&session, uid, "nope").is_none());
+        assert!(
+            Banner::for_branch(&session, uid + 1, "nope").is_none(),
+            "no such file"
         );
     }
 }
