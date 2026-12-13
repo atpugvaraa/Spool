@@ -172,7 +172,7 @@ Reference: `present.rs` + `present/*`.
 - ✅ `transition` (`present_transition.rs`, `483620e`/`1a580d6`, 8 tests), `actions` (`3648295`), `input` (`afc0b39`), `navigate` (`67135bb`), `scroll` (`78b74ac`)
 - ✅ `detail` (`present_detail.rs`, `000773c`)
 - 🟡 `draw` (`present_draw.rs` helpers `c5cc0cc`: anim detail, base parts, pixel shift, view compare; the painter awaits the presenter animation state)
-- 🟡 `media` (`present_media.rs` model `c051059`: playback state, video fills, seconds clamp, fill lookup; `present.rs` media state `14f34ef`: the media and seen maps with `reset_media_in` and `apply_media`; the clock, counts and firing wait for the overlay and action state)
+- 🟡 `media` (`present_media.rs` model `c051059`: playback state, video fills, seconds clamp, fill lookup; `present.rs` media state `14f34ef` (the media and seen maps, `reset_media_in`, `apply_media`) and overlay clock `a6eeec5` (`OverlayState` subset, overlays/closing/arrived, `media_clock`, `media_roots`); the counts and firing wait for the action state)
 
 ## H. Widgets and motion
 
