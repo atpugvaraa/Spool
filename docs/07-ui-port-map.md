@@ -158,7 +158,8 @@ Reference: `dialogs.rs` + `dialogs/*`.
 - ✅ `import_report` (`dialog_import_report.rs`: model `b8c3d8e`, window `e7ff65e` with 2 window tests, mounted in `dialogs.rs` `8b9f69d`; the higher-limits retry queue waits for pending-open state)
 - 🟡 `branch_ui` (`dialog_branch.rs`: model `139b4f8`, review window `ffe510e` with 2 window tests, mounted `848e867`; the rendered compare images and the branch-tab banner remain)
 - 🟡 `version_compare` (`dialog_version_compare.rs`: model `7787b01`, window `9bc2b87`, images `a62c88` with the now-public `Shot` (`0bc282`), overlay and layer outlines `8d3ea35`, mounted `e607f43`; the split slider's drag remains)
-- ⬜ `color_profile`, `updates_ui`, `variables_panel`
+- ✅ `color_profile` (`dialog_color_profile.rs`, 8 tests, mounted in `dialogs.rs` `bc9ba87`)
+- ⬜ `updates_ui`, `variables_panel`
 
 ## G. Present mode
 
