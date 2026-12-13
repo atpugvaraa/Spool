@@ -2538,6 +2538,35 @@ impl Render for AppShell {
                         });
                         return;
                     }
+                    // A BRANCH REVIEW IS THE SHELL'S DIALOG: the command asks
+                    // for the review of the branch it names (or the shown one).
+                    if id == "branch.review" {
+                        shell.update(cx, |shell, cx| {
+                            let opened = {
+                                let session = shell.session.borrow();
+                                ReviewView::open(
+                                    &session,
+                                    params.get("id").and_then(serde_json::Value::as_str),
+                                )
+                            };
+                            if let Some(view) = opened {
+                                *shell.branch_review.borrow_mut() = view;
+                                shell.dialogs.open(Dialog::BranchReview);
+                            }
+                            cx.notify();
+                        });
+                        return;
+                    }
+                    // COMPARING VERSIONS IS THE SHELL'S DIALOG TOO: its window
+                    // reads the two sides from the command's parameters.
+                    if id == "version.compare" {
+                        shell.update(cx, |shell, cx| {
+                            *shell.version_compare.borrow_mut() = CompareView::requested(&params);
+                            shell.dialogs.open(Dialog::VersionCompare);
+                            cx.notify();
+                        });
+                        return;
+                    }
                     engine_canvas.update(cx, |canvas, cx| {
                         canvas.run_engine_command(&id, params, cx);
                     });
