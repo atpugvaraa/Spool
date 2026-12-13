@@ -200,9 +200,9 @@ pub struct Presenter {
     /// The time of the last frame, for the callbacks the window runs.
     clock: f64,
     /// Video playback the actions set, per layer.
-    media: BTreeMap<NodeId, Media>,
+    pub(crate) media: BTreeMap<NodeId, Media>,
     /// How many times each video trigger had come round when last looked.
-    media_seen: BTreeMap<(NodeId, usize), u64>,
+    pub(crate) media_seen: BTreeMap<(NodeId, usize), u64>,
     /// The overlays open over the frame, in opening order.
     pub(crate) overlays: Vec<OverlayState>,
     /// Overlays animating out: when they started and their state.

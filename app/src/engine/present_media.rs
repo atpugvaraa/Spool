@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 use figcraft_doc::color::{ImagePaint, PaintKind, Playhead};
-use figcraft_doc::proto::MAX_VIDEO_SECS;
+use figcraft_doc::proto::{Trigger, VideoOp, MAX_VIDEO_SECS};
 use figcraft_doc::{Document, NodeId};
 
 use super::present::{OverlayState, Presenter};
@@ -91,6 +91,97 @@ impl Presenter {
             .chain(self.overlays.iter().map(|overlay| overlay.id))
             .collect()
     }
+
+    /// How many times interaction `k` of `id`, a video trigger, has come round at `now`: its
+    /// video ended, or reached its time (once at most when it doesn't loop). `None` for other
+    /// triggers and layers without a video.
+    pub fn media_count(&self, doc: &Document, id: NodeId, k: usize, now: f64) -> Option<u64> {
+        let mark = match doc.node(id)?.interactions.get(k)?.trigger {
+            Trigger::AfterVideoEnds => None,
+            Trigger::VideoTime { secs: s } => Some(secs(s)),
+            _ => return None,
+        };
+        let (img, total, _) = video(doc, id)?;
+        let mark = mark.unwrap_or(total);
+        let raw = media_of(&self.media, img, id)
+            .0
+            .time(self.media_clock(doc, id, now))
+            .max(0.0);
+        Some(match () {
+            _ if raw < mark => 0,
+            _ if !img.video.looping => 1,
+            _ => ((raw - mark) / total).floor().min(1e9) as u64 + 1,
+        })
+    }
+
+    /// Run video action `op` on layer `dest`'s video (`n`: the seconds a skip takes). False when
+    /// it has no video.
+    pub fn video_action(
+        &mut self,
+        doc: &Document,
+        dest: NodeId,
+        op: VideoOp,
+        n: f64,
+        now: f64,
+    ) -> bool {
+        let Some((img, total, _)) = video(doc, dest) else {
+            return false;
+        };
+        let t = self.media_clock(doc, dest, now);
+        let (playhead, muted) = media_of(&self.media, img, dest);
+        let mut m = self.media.get(&dest).copied().unwrap_or_default();
+        // It ran to its end and stopped there (it doesn't loop).
+        let ended = !img.video.looping && playhead.time(t) >= total;
+        let mut shown = img.clone();
+        shown.video.playhead = Some(playhead);
+        let Some((at, playing)) =
+            figcraft_render::images::video_at(&shown, doc.images.get(&img.image), t)
+        else {
+            return false;
+        };
+        let at = at.rem_euclid(total);
+        let n = secs(n);
+        let seek = |to: f64| to.clamp(0.0, total);
+        let (pos, play) = match op {
+            VideoOp::PlayPause => (at, !playing),
+            VideoOp::Play => (at, true),
+            // An ended video stays ended (Play starts it over), not held just before its end.
+            VideoOp::Pause => (if ended { total } else { at }, false),
+            VideoOp::SkipForward => (seek(at + n), playing),
+            VideoOp::SkipBackward => (seek(at - n), playing),
+            VideoOp::SkipTo => (seek(n), playing),
+            VideoOp::MuteUnmute | VideoOp::Mute | VideoOp::Unmute => {
+                m.muted = Some(match op {
+                    VideoOp::Mute => true,
+                    VideoOp::Unmute => false,
+                    _ => !muted,
+                });
+                self.media.insert(dest, m);
+                return true;
+            }
+        };
+        // Played again, a video that stopped at its end starts over; a skip goes where it says.
+        let pos = if play && ended && matches!(op, VideoOp::Play | VideoOp::PlayPause) {
+            0.0
+        } else {
+            pos
+        };
+        m.playhead = Some(Playhead {
+            offset: if play { pos - t } else { pos },
+            playing: play,
+        });
+        self.media.insert(dest, m);
+        // Where the action took it counts as seen: a skip past a trigger's time doesn't fire it.
+        if let Some(node) = doc.node(dest) {
+            for k in 0..node.interactions.len() {
+                if let Some(count) = self.media_count(doc, dest, k, now) {
+                    self.media_seen.insert((dest, k), count);
+                }
+            }
+        }
+        self.rev += 1;
+        true
+    }
 }
 
 #[cfg(test)]
@@ -161,5 +252,16 @@ mod tests {
             (presenter.media_clock(&doc, child, 13.0) - 1.005).abs() < 1e-9,
             "a closing overlay keeps its clock"
         );
+    }
+
+    #[test]
+    fn an_action_on_a_layer_without_a_video_does_nothing() {
+        let doc = Arc::new(Document::new("media"));
+        let page = doc.pages[0];
+        let mut presenter = Presenter::start(&doc, page, 0.0, Rc::new(NoHost));
+        assert!(!presenter.video_action(&doc, page, VideoOp::Play, 0.0, 0.0));
+        assert_eq!(presenter.media_count(&doc, page, 0, 0.0), None);
+        assert_eq!(presenter.rev, 0, "nothing changed");
+        assert!(presenter.media.is_empty());
     }
 }
