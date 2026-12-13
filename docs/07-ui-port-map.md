@@ -157,7 +157,7 @@ Reference: `dialogs.rs` + `dialogs/*`.
 - ✅ `menu_input` (`dialog_menu_input.rs`: model `267e6a0`, window `0fdb60f` with 5 window tests, mounted in `dialogs.rs` `a2b8c98`)
 - ✅ `import_report` (`dialog_import_report.rs`: model `b8c3d8e`, window `e7ff65e` with 2 window tests, mounted in `dialogs.rs` `8b9f69d`; the higher-limits retry queue waits for pending-open state)
 - 🟡 `branch_ui` (`dialog_branch.rs`: model `139b4f8`, review window `ffe510e` with 2 window tests, mounted `848e867`; the rendered compare images and the branch-tab banner remain)
-- 🟡 `version_compare` (`dialog_version_compare.rs` model `7787b01`: view, requested sides, subject/inside, summary; the window is not drawn)
+- 🟡 `version_compare` (`dialog_version_compare.rs`: model `7787b01`, window `9bc2b87` with 2 window tests (summary, list, From/To pickers, Close), mounted `e607f43`; the side-by-side images remain)
 - ⬜ `color_profile`, `updates_ui`, `variables_panel`
 
 ## G. Present mode
