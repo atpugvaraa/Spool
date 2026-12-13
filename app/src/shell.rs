@@ -2423,6 +2423,14 @@ impl Render for AppShell {
                 self.dialogs.open(Dialog::BatchRename);
             }
         }
+        // The Inspector's Check designs button opens the review.
+        if self
+            .inspector
+            .update(cx, |inspector, _| inspector.take_check_designs())
+        {
+            *self.check_designs.borrow_mut() = Shown::open();
+            self.dialogs.open(Dialog::CheckDesigns);
+        }
         // The open documents, in the strip under the top bar.
         let tabs_model = self.engine_canvas.read(cx).with_session(TabsModel::read);
         let tabs = crate::engine::tabs::tabs_strip(&tabs_model, &self.tabs, cx);

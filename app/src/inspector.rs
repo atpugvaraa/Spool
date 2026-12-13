@@ -1378,6 +1378,8 @@ pub struct Inspector {
     /// before it builds the engine canvas, so the two are joined afterwards by
     /// [`Inspector::set_engine_canvas`].
     engine: Option<Entity<EngineCanvas>>,
+    /// A Check designs click waiting for the shell, which owns the dialog.
+    check_designs_asked: bool,
     /// The effects section's own state. It is an ENTITY, because a field being
     /// typed into needs a focus handle and a keyboard.
     effects: Option<Entity<EffectsPanel>>,
@@ -1475,6 +1477,7 @@ impl Inspector {
     pub fn new() -> Self {
         Self {
             engine: None,
+            check_designs_asked: false,
             effects: None,
             components_state: Rc::new(RefCell::new(ComponentsPanelState::default())),
             export_state: Rc::new(RefCell::new(ExportPanelState::default())),
@@ -1506,6 +1509,51 @@ impl Inspector {
             menu: None,
             observations: Vec::new(),
         }
+    }
+
+    /// The Check designs click, once: the shell opens the review with it.
+    pub fn take_check_designs(&mut self) -> bool {
+        std::mem::take(&mut self.check_designs_asked)
+    }
+
+    /// Check designs: asks the shell for the hard-coded-values review.
+    fn check_designs_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px(px(12.0))
+            .py(px(8.0))
+            .border_t_1()
+            .border_color(rgb(theme::BORDER_SOFT))
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(theme::TEXT))
+                    .child("Check designs"),
+            )
+            .child(
+                div()
+                    .id("check-designs-button")
+                    .debug_selector(|| "check-designs-button".to_owned())
+                    .h(px(22.0))
+                    .px(px(8.0))
+                    .rounded_md()
+                    .flex()
+                    .items_center()
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT))
+                    .bg(rgb(theme::SURFACE_RAISED))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .child("Find hard-coded values")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.check_designs_asked = true;
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
     }
 
     /// Attach the engine canvas the Inspector reads and writes through.
@@ -2963,6 +3011,17 @@ impl Render for Inspector {
             2 => self.dev_mode_body(cx),
             3 => ai_body(),
             _ => self.design_body(&selected, cx),
+        };
+        // Check designs is the design tab's, at the end of the right panel.
+        let body = if self.tab == 0 {
+            div()
+                .flex()
+                .flex_col()
+                .child(body)
+                .child(self.check_designs_section(cx))
+                .into_any_element()
+        } else {
+            body
         };
 
         // The right menu draws over the sections, and nothing draws while no
