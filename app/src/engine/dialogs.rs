@@ -48,6 +48,7 @@ use gpui::{
 };
 
 use crate::engine::dialog_batch_rename::{batch_rename_dialog, BatchRenameHandle, BatchRenameHost};
+use crate::engine::dialog_branch::{branch_review_dialog, BranchHandle, BranchHost};
 use crate::engine::dialog_check_designs::{
     check_designs_dialog, CheckDesignsHandle, CheckDesignsHost,
 };
@@ -95,11 +96,13 @@ pub enum Dialog {
     MenuInput,
     /// What an import or export left out, drawn by [`crate::engine::dialog_import_report`].
     ImportReport,
+    /// A branch's review, drawn by [`crate::engine::dialog_branch`].
+    BranchReview,
 }
 
 impl Dialog {
     /// Every dialog, in the order the reference's `show` draws them.
-    pub const ALL: [Dialog; 9] = [
+    pub const ALL: [Dialog; 10] = [
         Dialog::Find,
         Dialog::Credits,
         Dialog::Export,
@@ -109,6 +112,7 @@ impl Dialog {
         Dialog::SampledColor,
         Dialog::MenuInput,
         Dialog::ImportReport,
+        Dialog::BranchReview,
     ];
 
     /// The dialog's stable id, for a registry key, a test or a control message.
@@ -123,6 +127,7 @@ impl Dialog {
             Dialog::SampledColor => "sampled-color",
             Dialog::MenuInput => "menu-input",
             Dialog::ImportReport => "import-report",
+            Dialog::BranchReview => "branch-review",
         }
     }
 
@@ -143,6 +148,7 @@ impl Dialog {
             Dialog::SampledColor => "Create from color",
             Dialog::MenuInput => "Menu input",
             Dialog::ImportReport => "Import report",
+            Dialog::BranchReview => "Review and merge",
         }
     }
 }
@@ -374,6 +380,7 @@ pub trait DialogsHost:
     + SampledColorHost
     + MenuInputHost
     + ImportReportHost
+    + BranchHost
 {
     /// The engine session the dialogs read and act on.
     fn session(&self) -> &Rc<RefCell<Session>>;
@@ -395,6 +402,8 @@ pub trait DialogsHost:
     fn menu_input(&self) -> &MenuInputHandle;
     /// Import report's state.
     fn import_report(&self) -> &ImportReportHandle;
+    /// The branch review's state.
+    fn branch_review(&self) -> &BranchHandle;
 }
 
 /// Draw the front-most open dialog, from the module that owns it.
@@ -424,6 +433,7 @@ pub fn show<T: DialogsHost>(
         }
         Dialog::MenuInput => menu_input_dialog(host.menu_input(), host.session(), window, cx),
         Dialog::ImportReport => import_report_dialog(host.import_report(), cx),
+        Dialog::BranchReview => branch_review_dialog(host.branch_review(), cx),
     };
     div()
         .id(SharedString::from(format!("dialog-open-{}", dialog.id())))
@@ -441,6 +451,7 @@ mod tests {
     use serde_json::Value;
 
     use crate::engine::dialog_batch_rename::BatchRenameState;
+    use crate::engine::dialog_branch::ReviewView;
     use crate::engine::dialog_check_designs::Shown;
     use crate::engine::dialog_credits::CreditsState;
     use crate::engine::dialog_export::{ExportDialogModel, ExportDialogState, ExportRequest};
@@ -574,6 +585,7 @@ mod tests {
         sampled_color: SampledColorHandle,
         menu_input: MenuInputHandle,
         import_report: ImportReportHandle,
+        branch_review: BranchHandle,
     }
 
     impl Surface {
@@ -607,6 +619,7 @@ mod tests {
                     Report::from_export("a.fig", &serde_json::json!({"warnings": ["x"]}))
                         .expect("a report"),
                 ))),
+                branch_review: Rc::new(RefCell::new(ReviewView::new(1, "b1".to_owned()))),
             }
         }
     }
@@ -633,6 +646,12 @@ mod tests {
     impl BatchRenameHost for Surface {
         fn close_batch_rename(&mut self, _cx: &mut Context<Self>) {}
         fn run_batch_rename(&mut self, _params: Value, _cx: &mut Context<Self>) {}
+    }
+
+    impl BranchHost for Surface {
+        fn close_branch_review(&mut self, _cx: &mut Context<Self>) {}
+
+        fn run_branch(&mut self, _command: &'static str, _params: Value, _cx: &mut Context<Self>) {}
     }
 
     impl ImportReportHost for Surface {
@@ -701,6 +720,9 @@ mod tests {
         fn import_report(&self) -> &ImportReportHandle {
             &self.import_report
         }
+        fn branch_review(&self) -> &BranchHandle {
+            &self.branch_review
+        }
     }
 
     impl Render for Surface {
@@ -726,6 +748,7 @@ mod tests {
             Dialog::SampledColor => "dialog-open-sampled-color",
             Dialog::MenuInput => "dialog-open-menu-input",
             Dialog::ImportReport => "dialog-open-import-report",
+            Dialog::BranchReview => "dialog-open-branch-review",
         }
     }
 
