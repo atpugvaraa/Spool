@@ -12,6 +12,8 @@ use figcraft_doc::proto::Transition;
 use figcraft_geom::{Point, Rect, Vec2};
 use gpui::{img, px, AnyElement, IntoElement, ParentElement, RenderImage, Styled};
 
+use super::present_transition::FramePlacement;
+
 /// Milliseconds a smart-animate frame may take to build and render, so the
 /// transition plays at close to the display's rate with room left for the rest
 /// of the frame.
@@ -141,6 +143,54 @@ pub fn frame_elements(
             Some(element.into_any_element())
         })
         .collect()
+}
+
+/// What an overlay draws at progress `raw`: its frame's rect and opacity, and the
+/// alpha of the background behind it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OverlayDraw {
+    /// Where its texture draws, in screen points.
+    pub rect: Rect,
+    /// Its opacity, 0 to 1.
+    pub alpha: f32,
+    /// The alpha of the background behind it (the raw progress, not eased).
+    pub background_alpha: f32,
+}
+
+/// An overlay's draw at progress `raw` with the placement its transition gives:
+/// `tex_rect` is its texture's rect on the screen, `texture` that texture's size
+/// in pixels, `orect` its layout rect (the transition's offsets are fractions of
+/// it) and `ppp` device pixels per point.
+pub fn overlay_draw(
+    raw: f64,
+    placement: FramePlacement,
+    tex_rect: Rect,
+    texture: (f32, f32),
+    ppp: f64,
+    orect: Rect,
+) -> OverlayDraw {
+    let r = sized_for(
+        moved(
+            tex_rect,
+            to_pixel(Point::new(tex_rect.x0, tex_rect.y0), ppp),
+        ),
+        texture,
+        ppp,
+    );
+    let offset = Vec2::new(
+        orect.width() * f64::from(placement.to_off.0),
+        orect.height() * f64::from(placement.to_off.1),
+    );
+    OverlayDraw {
+        rect: moved(r, offset),
+        alpha: placement.to_alpha,
+        background_alpha: raw as f32,
+    }
+}
+
+/// `r` moved by `v`.
+fn moved(r: Rect, v: Vec2) -> Rect {
+    Rect::new(r.x0 + v.x, r.y0 + v.y, r.x1 + v.x, r.y1 + v.y)
 }
 
 /// The parts of `clip` outside `hole` (up to four disjoint rectangles; `clip`
@@ -412,6 +462,40 @@ mod tests {
         assert_eq!(frame_elements(&draws, None, Some(&image)).len(), 1);
         assert_eq!(frame_elements(&draws, Some(&image), Some(&image)).len(), 2);
         assert!(frame_elements(&draws, None, None).is_empty());
+    }
+
+    #[test]
+    fn an_overlay_fades_in_where_its_rect_is() {
+        let r = Rect::new(0.0, 0.0, 100.0, 50.0);
+        let placement =
+            crate::engine::present_transition::transition_frames(Transition::Dissolve, 0.5);
+        let draw = overlay_draw(0.5, placement, r, (100.0, 50.0), 1.0, r);
+        assert_eq!(draw.rect, r);
+        assert_eq!(draw.alpha, 0.5, "a dissolve fades the frame in");
+        assert_eq!(draw.background_alpha, 0.5, "the background follows raw");
+        let done = overlay_draw(1.0, placement, r, (100.0, 50.0), 1.0, r);
+        assert_eq!(done.background_alpha, 1.0);
+    }
+
+    #[test]
+    fn an_overlay_offsets_by_its_layout_rect() {
+        use figcraft_doc::proto::Direction;
+
+        let orect = Rect::new(0.0, 0.0, 100.0, 50.0);
+        let tex_rect = Rect::new(10.0, 10.0, 60.0, 40.0);
+        let placement = crate::engine::present_transition::transition_frames(
+            Transition::MoveIn {
+                direction: Direction::Left,
+            },
+            0.5,
+        );
+        let draw = overlay_draw(0.5, placement, tex_rect, (50.0, 30.0), 1.0, orect);
+        assert_eq!(
+            draw.rect.x0,
+            tex_rect.x0 + 50.0,
+            "the offset is a fraction of the layout rect, not the texture"
+        );
+        assert_eq!(draw.alpha, 1.0, "a move does not fade");
     }
 
     #[test]
