@@ -1045,7 +1045,23 @@ fn paint(
         }
     }
     layout.paint_body(origin, window);
-    if let Some(pixmap) = figcraft_render::render_node_at(doc, frame, layout.scale, live) {
+    // A smart-animate frame renders at the detail resolution the last frame's cost chose.
+    let smart_detail = if smart.is_some() {
+        presenter
+            .and_then(|presenter| {
+                presenter
+                    .try_borrow()
+                    .ok()
+                    .map(|presenter| presenter.anim_detail)
+            })
+            .unwrap_or(1.0)
+    } else {
+        1.0
+    };
+    let started = std::time::Instant::now();
+    let pixmap = figcraft_render::render_node_at(doc, frame, layout.scale * smart_detail, live);
+    let cost_ms = started.elapsed().as_secs_f64() * 1000.0;
+    if let Some(pixmap) = pixmap {
         if let Some(image) = crate::canvas_render::to_render_image(&pixmap) {
             let ppp = f64::from(window.scale_factor());
             // The picture starts at the export bounds' top-left, which effects can push past
@@ -1118,6 +1134,14 @@ fn paint(
                     0,
                     false,
                 );
+            }
+        }
+    }
+    if smart.is_some() {
+        // The frame's cost lowers the next smart frame's resolution.
+        if let Some(presenter) = presenter {
+            if let Ok(mut presenter) = presenter.try_borrow_mut() {
+                presenter.note_anim_frame(now, Some(cost_ms));
             }
         }
     }

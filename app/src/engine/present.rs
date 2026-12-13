@@ -1607,6 +1607,12 @@ mod tests {
             window.debug_bounds("present-player").is_some(),
             "the interpolated screen is painted"
         );
+        let detail = window
+            .update(|_, app| view.read_with(app, |view, _| view.presenter.borrow().anim_detail));
+        assert!(
+            (crate::engine::present_draw::ANIM_DETAIL_MIN..=1.0).contains(&detail),
+            "the measured frame cost keeps the detail in range: {detail}"
+        );
     }
 
     #[test]
