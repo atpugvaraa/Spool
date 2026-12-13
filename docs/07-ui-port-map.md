@@ -4,6 +4,11 @@ The working agreement for how a slice is ported is `docs/06-ui-parity.md`. This
 file is the inventory: every reference surface, what Spool has, and the units
 the work splits into.
 
+Progress, counted from the state column below (2026-12-13): **77 ✅ / 10 🟡 /
+12 🔧 / 7 ⬜ / 2 ⛔**, plus the live/agents/chat surface deferred as a whole. The
+handoff's counts when this wave started were 66 ✅ / 23 🟡 / 13 🔧 / 8 ⬜ /
+3 ⛔ (113 units; the map has since merged a few rows, so 108 are counted now).
+
 ## Scale, measured
 
 | | files | lines |
