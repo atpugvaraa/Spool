@@ -1688,6 +1688,8 @@ pub struct EngineCanvas {
     reflow: Rc<RefCell<reflow::Reflow>>,
     /// What the mind handles layer remembers between frames.
     mind_state: Rc<RefCell<mind_handles::LayerState>>,
+    /// What the live text layer remembers between frames: where the canvas is.
+    live_state: Rc<RefCell<live_text::LiveTextState>>,
     /// What the frame-labels layer remembers between frames.
     frame_state: Rc<RefCell<frame_labels::FrameLabelsState>>,
     /// What the board bar remembers between frames.
@@ -1740,6 +1742,7 @@ impl EngineCanvas {
             autopan: Rc::new(RefCell::new(autopan::Autopan::new())),
             reflow: Rc::new(RefCell::new(reflow::Reflow::default())),
             mind_state: Rc::new(RefCell::new(mind_handles::LayerState::default())),
+            live_state: Rc::new(RefCell::new(live_text::LiveTextState::default())),
             frame_state: Rc::new(RefCell::new(frame_labels::FrameLabelsState::default())),
             board_state: Rc::new(RefCell::new(board_bar::BoardBarState::default())),
             stamp_state: Rc::new(RefCell::new(stamp_wheel::WheelState::default())),
@@ -4120,6 +4123,11 @@ impl Render for EngineCanvas {
                 )
                 .active(self.prototype_mode)
                 .element(),
+            )
+            // Other people's carets and selections in shared text.
+            .child(
+                live_text::LiveTextLayer::with_state(self.session.clone(), self.live_state.clone())
+                    .element(),
             )
             // The cursor: the pointer's glyph, and the system cursor it asks
             // for. Last, so it sits over every other layer.
