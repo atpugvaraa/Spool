@@ -91,6 +91,10 @@ use crate::engine::panel_effects::EffectsPanel;
 use crate::engine::panel_export::{
     self as panel_export, ExportAction, ExportHost, ExportModel, ExportPanelState,
 };
+use crate::engine::panel_frame_presets::{
+    self as panel_frame_presets, FramePresetAction, FramePresetsHost, FramePresetsModel,
+    FramePresetsState,
+};
 use crate::engine::panel_markdown::{
     self as panel_markdown, MarkdownAction, MarkdownDocument, MarkdownHost, MarkdownPanelState,
 };
@@ -1631,6 +1635,8 @@ pub struct Inspector {
     layout_settings: Option<gpui::Point<f32>>,
     /// The Markdown section's draft of the selected document's source.
     markdown_state: Rc<RefCell<MarkdownPanelState>>,
+    /// The Frame tool's preset panel: which categories are open.
+    frame_presets_state: Rc<RefCell<FramePresetsState>>,
     /// The Comments section's state: which menu is open, what the list is
     /// filtered by, and what is being typed into the search field.
     comments_state: Rc<RefCell<CommentsPanelState>>,
@@ -1717,6 +1723,7 @@ impl Inspector {
             property_copy: None,
             layout_settings: None,
             markdown_state: Rc::new(RefCell::new(MarkdownPanelState::new())),
+            frame_presets_state: Rc::new(RefCell::new(FramePresetsState::new())),
             typography_state: Rc::new(RefCell::new(TypographyPanelState::default())),
             color_state: Rc::new(RefCell::new(ColorPickerState::default())),
             tab: 0,
@@ -3275,6 +3282,15 @@ impl AssetsHost for Inspector {
     }
 }
 
+impl FramePresetsHost for Inspector {
+    /// Run one preset click through the engine.
+    fn run_frame_preset_action(&mut self, action: FramePresetAction, cx: &mut Context<Self>) {
+        for (command, params) in action.commands() {
+            self.run(&command, params, cx);
+        }
+    }
+}
+
 impl MarkdownHost for Inspector {
     /// Run a Markdown change through the engine.
     fn run_markdown_action(&mut self, action: MarkdownAction, cx: &mut Context<Self>) {
@@ -3505,6 +3521,15 @@ impl Render for Inspector {
             1 => self.prototype_body(cx),
             2 => self.dev_mode_body(cx),
             3 => ai_body(),
+            // The Frame tool shows its presets instead of the Design rows, as the
+            // reference's right panel does.
+            _ if self
+                .engine
+                .as_ref()
+                .is_some_and(|engine| engine.read(cx).active_tool() == "frame") =>
+            {
+                self.frame_presets_body(cx)
+            }
             _ => self.design_body(&selected, cx),
         };
         // Check designs is the design tab's, at the end of the right panel.
@@ -3675,6 +3700,21 @@ impl Inspector {
     }
 
     // ── Composition ─────────────────────────────────────────────────────────
+
+    /// The Frame tool's preset panel, in place of the Design rows.
+    fn frame_presets_body(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(engine) = self.engine.as_ref() else {
+            return div().into_any_element();
+        };
+        let model = engine.read(cx).with_session(|session| {
+            let doc = session.doc().ok()?;
+            Some(FramePresetsModel::read(doc, &session.selection()))
+        });
+        let Some(model) = model else {
+            return div().into_any_element();
+        };
+        panel_frame_presets::section(&model, &self.frame_presets_state, cx)
+    }
 
     fn design_body(&self, selected: &[model::DesignObject], cx: &mut Context<Self>) -> AnyElement {
         match selected {
@@ -7331,6 +7371,21 @@ mod tests {
         assert!(
             window.debug_bounds("markdown-field").is_some(),
             "the selected document's Markdown source is drawn"
+        );
+    }
+
+    #[gpui::test]
+    fn the_frame_tool_shows_the_frame_presets(cx: &mut gpui::TestAppContext) {
+        let (session, id) = session_with_a_selected_frame();
+        session
+            .borrow_mut()
+            .execute("tool.set", &serde_json::json!({"tool": "frame"}))
+            .expect("the frame tool is chosen");
+        let (root, window, _session, _id) = open_panel_over(cx, session, id);
+        draw(&root, window);
+        assert!(
+            window.debug_bounds("frame-new-from-selection").is_some(),
+            "the Frame tool's panel draws"
         );
     }
 
