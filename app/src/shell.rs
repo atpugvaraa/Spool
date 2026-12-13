@@ -805,7 +805,8 @@ impl AppShell {
             )
         };
         let state = commands::EscapeState {
-            panel: self.ai_open
+            panel: self.branch_review.borrow().review.is_some()
+                || self.ai_open
                 || self.share_open
                 || self.export_open
                 || self.zoom_open
@@ -822,6 +823,12 @@ impl AppShell {
         };
         match state.next() {
             Some(commands::Rung::Panel) => {
+                // The branch review is a dialog of its own: Escape closes it
+                // before anything under it.
+                if self.branch_review.borrow().review.is_some() {
+                    self.close_branch_review(cx);
+                    return true;
+                }
                 self.shortcuts.borrow_mut().hide();
                 self.ai_open = false;
                 self.share_open = false;
@@ -2250,6 +2257,7 @@ impl BranchHost for AppShell {
     /// Close the review.
     fn close_branch_review(&mut self, cx: &mut Context<Self>) {
         self.branch_review.borrow_mut().review = None;
+        self.dialogs.close(Dialog::BranchReview);
         cx.notify();
     }
 
@@ -2286,6 +2294,10 @@ impl AppShell {
     /// The branch-tab banner, when the shown document is a branch tab.
     fn branch_banner_over(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let banner = {
+            // The review dialog covers the banner's place while it is open.
+            if self.branch_review.borrow().review.is_some() {
+                return None;
+            }
             let session = self.engine_canvas.read(cx).session_handle();
             let session = session.borrow();
             let ds = session.ds().ok()?;
