@@ -171,6 +171,10 @@ pub struct IconsPanelState {
     pub choice: Choice,
     /// The search field's keyboard focus, made once.
     focus: Option<FocusHandle>,
+    /// The size field's keyboard focus, made once.
+    size_focus: Option<FocusHandle>,
+    /// The text of an open size edit, before it parses back into the model.
+    size_text: Option<String>,
 }
 
 impl Default for IconsPanelState {
@@ -178,6 +182,8 @@ impl Default for IconsPanelState {
         Self {
             choice: Choice::default(),
             focus: None,
+            size_focus: None,
+            size_text: None,
         }
     }
 }
@@ -208,6 +214,40 @@ fn edit_query<T: IconsHost>(
             None => return,
         },
     }
+    cx.notify();
+}
+
+/// Type into or delete from the size field; a parseable edit writes the size back,
+/// clamped as the reference clamps it.
+fn edit_size<T: IconsHost>(
+    state: &IconsHandle,
+    key: &str,
+    typed: Option<&str>,
+    cx: &mut Context<T>,
+) {
+    let mut state = state.borrow_mut();
+    let mut buffer = state
+        .size_text
+        .clone()
+        .unwrap_or_else(|| format!("{}", state.choice.size));
+    match key {
+        "backspace" => {
+            buffer.pop();
+        }
+        "escape" => {
+            state.size_text = None;
+            cx.notify();
+            return;
+        }
+        _ => match typed.filter(|typed| typed.chars().all(|c| c.is_ascii_digit() || c == '.')) {
+            Some(typed) => buffer.push_str(typed),
+            None => return,
+        },
+    }
+    if let Ok(value) = buffer.trim().parse::<f64>() {
+        state.choice.size = value.clamp(1.0, 4096.0);
+    }
+    state.size_text = Some(buffer);
     cx.notify();
 }
 
@@ -379,6 +419,29 @@ pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
         move |_host, key, typed, cx| edit_query(&search_state, key, typed, cx),
         cx,
     );
+    let size_focus = {
+        let mut state = state.borrow_mut();
+        state
+            .size_focus
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone()
+    };
+    let size_shown = {
+        let state = state.borrow();
+        state
+            .size_text
+            .clone()
+            .unwrap_or_else(|| format!("{}", state.choice.size))
+    };
+    let size_state = Rc::clone(state);
+    let size_field = text_field(
+        "icon-size",
+        &size_focus,
+        &size_shown,
+        "24",
+        move |_host, key, typed, cx| edit_size(&size_state, key, typed, cx),
+        cx,
+    );
     let installed: Vec<&'static Library> = icons::LIBRARIES
         .iter()
         .filter(|lib| icons::installed(lib))
@@ -394,6 +457,7 @@ pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
             .flex_col()
             .gap_1()
             .child(search)
+            .child(size_field)
             .child(
                 div()
                     .p(px(PAD))
@@ -472,6 +536,7 @@ pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
         .flex_col()
         .gap_1()
         .child(search)
+        .child(size_field)
         .child(library_picker(state, &installed, cx))
         .child(variant_picker(state, lib, cx))
         .child(grid)
@@ -572,6 +637,24 @@ mod tests {
             root.read_with(cx, |host, _| host.state.borrow().choice.query.clone()),
             "a",
             "the field edits the query"
+        );
+    }
+
+    #[gpui::test]
+    fn the_size_field_writes_the_size(cx: &mut gpui::TestAppContext) {
+        let (root, window) = cx.add_window_view(|_, _| Host {
+            state: Rc::new(RefCell::new(IconsPanelState::default())),
+        });
+        draw(&root, window);
+        click(window, "icon-size");
+        press(window, "backspace");
+        press(window, "backspace");
+        press(window, "5");
+        press(window, "0");
+        assert_eq!(
+            root.read_with(cx, |host, _| host.state.borrow().choice.size),
+            50.0,
+            "the field writes the size it shows"
         );
     }
 }
