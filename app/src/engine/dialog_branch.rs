@@ -7,14 +7,22 @@
 //! open review's state, the cache of what it worked out from, and the frame lookup the images
 //! use. The window is a GPUI element.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use figcraft_doc::{Document, NodeId};
-use figcraft_engine::branches::{Review, Side};
+use figcraft_engine::branches::{BranchState, Review, Side};
+use gpui::{
+    div, px, rgb, AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
+};
 use serde_json::{json, Value};
 
+use super::i18n::trn;
 use super::panel_dev_compare::{Mode, Shot};
+use crate::theme;
 
 /// The open review dialog.
 pub struct ReviewView {
@@ -30,6 +38,8 @@ pub struct ReviewView {
     selected: Option<NodeId>,
     hovered: Option<NodeId>,
     cache: Option<Cached>,
+    /// The review being shown, when one is open.
+    pub review: Option<Review>,
 }
 
 impl ReviewView {
@@ -44,6 +54,7 @@ impl ReviewView {
             selected: None,
             hovered: None,
             cache: None,
+            review: None,
         }
     }
 
@@ -83,6 +94,372 @@ pub fn frame_of(doc: &Document, id: NodeId) -> Option<NodeId> {
     None
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// The window
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// What a surface hosting the branch review must be able to do.
+pub trait BranchHost: Sized + 'static {
+    /// Close the review.
+    fn close_branch_review(&mut self, cx: &mut Context<Self>);
+    /// Run a branch command (`branch.updateFromMain`, `branch.merge`) with the
+    /// chosen resolutions.
+    fn run_branch(&mut self, command: &'static str, params: Value, cx: &mut Context<Self>);
+}
+
+/// The shared state a surface holds for the review.
+pub type BranchHandle = Rc<RefCell<ReviewView>>;
+
+/// How loud a button is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tone {
+    /// A secondary action.
+    Quiet,
+    /// The window's main action.
+    Primary,
+}
+
+/// One small text button: quiet until hovered, dimmed when it has no action.
+fn button<T: BranchHost>(
+    id: SharedString,
+    label: &str,
+    tone: Tone,
+    on_click: Option<impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static>,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let enabled = on_click.is_some();
+    let debug = id.clone();
+    let mut out = div()
+        .id(id)
+        .debug_selector(move || debug.to_string())
+        .h(px(22.0))
+        .px(px(8.0))
+        .rounded_md()
+        .flex()
+        .items_center()
+        .text_xs()
+        .text_color(rgb(if enabled {
+            theme::TEXT
+        } else {
+            theme::TEXT_MUTED
+        }))
+        .bg(rgb(match tone {
+            Tone::Quiet => theme::SURFACE_RAISED,
+            Tone::Primary => theme::ACCENT_WASH,
+        }))
+        .child(label.to_owned());
+    if let Some(on_click) = on_click {
+        out = out
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .on_click(cx.listener(move |host, _, window, cx| on_click(host, window, cx)));
+    }
+    out
+}
+
+/// One choice: a filled dot when on, its label, and the click that takes it.
+fn radio<T: BranchHost>(
+    id: SharedString,
+    on: bool,
+    label: &str,
+    on_click: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let debug = id.clone();
+    div()
+        .id(id)
+        .debug_selector(move || debug.to_string())
+        .flex()
+        .items_center()
+        .gap_1()
+        .px(px(28.0))
+        .text_xs()
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .cursor_pointer()
+        .child(
+            div()
+                .w(px(8.0))
+                .h(px(8.0))
+                .rounded_full()
+                .border_1()
+                .border_color(rgb(if on {
+                    theme::ACCENT
+                } else {
+                    theme::BORDER_SOFT
+                }))
+                .bg(rgb(if on { theme::ACCENT } else { theme::WINDOW })),
+        )
+        .child(label.to_owned())
+        .on_click(cx.listener(move |host, _, window, cx| on_click(host, window, cx)))
+}
+
+/// One line of muted text.
+fn note(text: &str) -> AnyElement {
+    div()
+        .px(px(16.0))
+        .py_1()
+        .text_xs()
+        .text_color(rgb(theme::TEXT_MUTED))
+        .child(text.to_owned())
+        .into_any_element()
+}
+
+/// A section title with its count.
+fn title(text: &str, n: usize) -> AnyElement {
+    div()
+        .h(px(32.0))
+        .flex()
+        .items_center()
+        .px(px(16.0))
+        .text_xs()
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(rgb(theme::TEXT))
+        .child(format!("{text} · {n}"))
+        .into_any_element()
+}
+
+/// The footer's status line for `review`, with `picks` chosen.
+fn status(review: &Review, picks: &BTreeMap<String, Side>) -> String {
+    let left = review
+        .conflicts
+        .iter()
+        .filter(|conflict| !picks.contains_key(&conflict.key))
+        .count();
+    match (review.state == BranchState::Active, left) {
+        (false, _) => "This branch was merged or archived.".to_owned(),
+        (true, 0) if review.conflicts.is_empty() => "No conflicts.".to_owned(),
+        (true, 0) => "Every conflict has a choice.".to_owned(),
+        (true, n) => trn("{n} conflicts to resolve", n, &[]),
+    }
+}
+
+/// The review window: conflicts with their choice, each side's changes, the
+/// status and Update from main / Merge / Close.
+///
+/// The rendered comparison of the two versions is not drawn yet: it needs a
+/// public constructor for Dev Mode's [`Shot`].
+pub fn branch_review_dialog<T: BranchHost>(
+    state: &BranchHandle,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let view = state.borrow();
+    let Some(review) = view.review.as_ref() else {
+        return div().into_any_element();
+    };
+    let (id, picks, selected) = (view.id.clone(), view.picks.clone(), view.selected);
+    let left = review
+        .conflicts
+        .iter()
+        .filter(|conflict| !picks.contains_key(&conflict.key))
+        .count();
+    let ready = review.state == BranchState::Active && left == 0;
+    let main_changed = !(review.main.layers.is_empty() && review.main.document.is_empty());
+
+    let mut list = div()
+        .id("branch-review-list")
+        .debug_selector(|| "branch-review-list".to_owned())
+        .flex()
+        .flex_col()
+        .max_h(px(420.0))
+        .overflow_y_scroll();
+    if !review.conflicts.is_empty() {
+        list = list.child(title("Conflicts", review.conflicts.len()));
+        for conflict in &review.conflicts {
+            let label = match conflict.deleted_by {
+                Some(Side::Branch) => format!("{} · deleted on the branch", conflict.name),
+                Some(Side::Main) => format!("{} · deleted on main", conflict.name),
+                None => format!("{} · {}", conflict.name, conflict.property),
+            };
+            let is_selected = conflict.id.is_some() && conflict.id == selected;
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!(
+                        "branch-conflict-{}",
+                        conflict.key
+                    )))
+                    .px(px(16.0))
+                    .py_1()
+                    .text_xs()
+                    .text_color(rgb(if is_selected {
+                        theme::TEXT
+                    } else {
+                        theme::TEXT_SECONDARY
+                    }))
+                    .child(label),
+            );
+            for (side, side_name, value) in [
+                (Side::Branch, "Branch", &conflict.branch),
+                (Side::Main, "Main", &conflict.main),
+            ] {
+                let pick_state = Rc::clone(state);
+                let key = conflict.key.clone();
+                let picked = picks.get(&conflict.key).copied() == Some(side);
+                list = list.child(radio(
+                    SharedString::from(format!("branch-pick-{}-{side_name}", conflict.key)),
+                    picked,
+                    &format!("{side_name}: {value}"),
+                    move |_: &mut T, _window: &mut Window, cx: &mut Context<T>| {
+                        pick_state.borrow_mut().picks.insert(key.clone(), side);
+                        cx.notify();
+                    },
+                    cx,
+                ));
+            }
+        }
+    }
+    for (label, side) in [
+        ("Changes on the branch", &review.branch),
+        ("Changes on main", &review.main),
+    ] {
+        list = list.child(title(label, side.layers.len() + side.document.len()));
+        if side.layers.is_empty() && side.document.is_empty() {
+            list = list.child(note("None."));
+        }
+        for change in &side.layers {
+            list = list.child(
+                div()
+                    .px(px(16.0))
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT))
+                    .child(format!(
+                        "{}{}",
+                        "  ".repeat(change.depth.saturating_sub(1)),
+                        change.name
+                    )),
+            );
+            for line in &change.properties {
+                list = list.child(
+                    div()
+                        .pl(px(28.0))
+                        .text_xs()
+                        .text_color(rgb(theme::TEXT_MUTED))
+                        .child(line.text.clone()),
+                );
+            }
+        }
+        for change in &side.document {
+            list = list.child(
+                div()
+                    .px(px(16.0))
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT))
+                    .child(change.what.clone()),
+            );
+        }
+        if side.truncated {
+            list = list.child(note("Only the first changed layers are listed."));
+        }
+    }
+
+    let merge = {
+        let state = Rc::clone(state);
+        let id = id.clone();
+        move |host: &mut T, _window: &mut Window, cx: &mut Context<T>| {
+            let resolutions = state.borrow().resolutions();
+            host.run_branch(
+                "branch.merge",
+                json!({ "id": id, "resolutions": resolutions }),
+                cx,
+            );
+            host.close_branch_review(cx);
+        }
+    };
+    let update = {
+        let state = Rc::clone(state);
+        move |host: &mut T, _window: &mut Window, cx: &mut Context<T>| {
+            let resolutions = state.borrow().resolutions();
+            host.run_branch(
+                "branch.updateFromMain",
+                json!({ "id": id, "resolutions": resolutions }),
+                cx,
+            );
+            state.borrow_mut().picks.clear();
+            cx.notify();
+        }
+    };
+    let close = |host: &mut T, _window: &mut Window, cx: &mut Context<T>| {
+        host.close_branch_review(cx);
+    };
+
+    div()
+        .id("branch-review-window")
+        .debug_selector(|| "branch-review-window".to_owned())
+        .flex()
+        .flex_col()
+        .w(px(560.0))
+        .gap(px(8.0))
+        .p(px(14.0))
+        .rounded_lg()
+        .bg(rgb(theme::SURFACE))
+        .border_1()
+        .border_color(rgb(theme::BORDER_SOFT))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rgb(theme::TEXT))
+                        .child("Review and merge"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(theme::TEXT_MUTED))
+                        .child(review.name.clone()),
+                ),
+        )
+        .child(list)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(if left > 0 {
+                            theme::TEXT
+                        } else {
+                            theme::TEXT_SECONDARY
+                        }))
+                        .child(status(review, &picks)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(button(
+                            "branch-update".into(),
+                            "Update from main",
+                            Tone::Quiet,
+                            (ready && main_changed).then_some(update),
+                            cx,
+                        ))
+                        .child(button(
+                            "branch-merge".into(),
+                            "Merge into main",
+                            Tone::Primary,
+                            ready.then_some(merge),
+                            cx,
+                        ))
+                        .child(button(
+                            "branch-close".into(),
+                            "Close",
+                            Tone::Quiet,
+                            Some(close),
+                            cx,
+                        )),
+                ),
+        )
+        .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,5 +497,130 @@ mod tests {
         view.picks.insert("k1".to_owned(), Side::Branch);
         view.picks.insert("k2".to_owned(), Side::Main);
         assert_eq!(view.resolutions(), json!({"k1": "branch", "k2": "main"}));
+    }
+
+    // ── The window, in a real window ─────────────────────────────────────────
+
+    use figcraft_engine::branches::{ConflictRow, SideChanges};
+    use gpui::{point, size, Entity, Modifiers, Render, VisualTestContext};
+
+    fn review() -> Review {
+        Review {
+            id: "b1".to_owned(),
+            name: "Branch one".to_owned(),
+            state: BranchState::Active,
+            branch: SideChanges {
+                layers: Vec::new(),
+                document: Vec::new(),
+                truncated: false,
+            },
+            main: SideChanges {
+                layers: Vec::new(),
+                document: Vec::new(),
+                truncated: false,
+            },
+            conflicts: Vec::new(),
+        }
+    }
+
+    /// A surface for the window to live on: it draws it and remembers what it
+    /// was asked to do.
+    struct Host {
+        state: BranchHandle,
+        asked: Rc<RefCell<Vec<(&'static str, Value)>>>,
+        closed: Rc<RefCell<bool>>,
+    }
+
+    impl Host {
+        fn new(review: Review) -> Self {
+            let state = Rc::new(RefCell::new(ReviewView::new(1, "b1".to_owned())));
+            state.borrow_mut().review = Some(review);
+            Self {
+                state,
+                asked: Rc::new(RefCell::new(Vec::new())),
+                closed: Rc::new(RefCell::new(false)),
+            }
+        }
+    }
+
+    impl BranchHost for Host {
+        fn close_branch_review(&mut self, cx: &mut Context<Self>) {
+            *self.closed.borrow_mut() = true;
+            cx.notify();
+        }
+
+        fn run_branch(&mut self, command: &'static str, params: Value, cx: &mut Context<Self>) {
+            self.asked.borrow_mut().push((command, params));
+            cx.notify();
+        }
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            branch_review_dialog(&self.state, cx)
+        }
+    }
+
+    /// Draw the window and settle.
+    fn draw(root: &Entity<Host>, window: &mut VisualTestContext) {
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(700.0), px(600.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+    }
+
+    /// Click an element the window draws.
+    fn click(window: &mut VisualTestContext, selector: &'static str) {
+        let bounds = window
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("the window draws {selector}"));
+        window.simulate_click(bounds.center(), Modifiers::none());
+        window.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn an_unconflicted_branch_merges(cx: &mut gpui::TestAppContext) {
+        let (root, window) = cx.add_window_view(|_, _| Host::new(review()));
+        draw(&root, window);
+        click(window, "branch-merge");
+        let asked = root.read_with(cx, |host, _| host.asked.borrow().clone());
+        assert_eq!(asked.len(), 1, "one command");
+        assert_eq!(asked[0].0, "branch.merge");
+        assert_eq!(asked[0].1["id"], "b1");
+        assert_eq!(asked[0].1["resolutions"], json!({}));
+        assert!(
+            root.read_with(cx, |host, _| *host.closed.borrow()),
+            "the window closes after the merge"
+        );
+    }
+
+    #[gpui::test]
+    fn a_conflict_needs_a_choice_before_merging(cx: &mut gpui::TestAppContext) {
+        let mut review = review();
+        review.conflicts.push(ConflictRow {
+            key: "k".to_owned(),
+            id: None,
+            name: "Rect".to_owned(),
+            property: "opacity".to_owned(),
+            branch: "0.5".to_owned(),
+            main: "1".to_owned(),
+            deleted_by: None,
+        });
+        let (root, window) = cx.add_window_view(|_, _| Host::new(review));
+        draw(&root, window);
+        // The first click is blocked by the conflict: only the second asks.
+        click(window, "branch-merge");
+        click(window, "branch-pick-k-Branch");
+        draw(&root, window);
+        click(window, "branch-merge");
+        let asked = root.read_with(cx, |host, _| host.asked.borrow().clone());
+        assert_eq!(asked.len(), 1, "a conflict blocks the merge");
+        assert_eq!(
+            asked[0].1["resolutions"],
+            json!({"k": "branch"}),
+            "the chosen side is the resolution"
+        );
     }
 }
