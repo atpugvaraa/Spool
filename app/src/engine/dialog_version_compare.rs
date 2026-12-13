@@ -14,9 +14,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use figcraft_doc::{Document, NodeId};
-use figcraft_engine::devcompare::Comparison;
+use figcraft_engine::devcompare::{compare_docs, ChangeKind, Comparison};
 use gpui::{
-    div, px, rgb, AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement,
+    div, img, px, rgb, AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement,
     SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
 };
 use serde_json::Value;
@@ -41,6 +41,8 @@ pub struct CompareView {
     pub versions: Vec<VersionRow>,
     /// The comparison shown, when both sides could be read.
     pub comparison: Option<Comparison>,
+    /// The frame the images show, and its renderings in the `from` and `to` documents.
+    shots: Option<(NodeId, Option<Shot>, Option<Shot>)>,
     /// Which version picker's menu is open.
     picker: Option<Picker>,
 }
@@ -58,8 +60,48 @@ impl CompareView {
             cache: None,
             versions: Vec::new(),
             comparison: None,
+            shots: None,
             picker: None,
         }
+    }
+
+    /// Compare `a` against `b` and work out the frame the images show: the chosen layer's
+    /// frame (or page), else the first changed layer's, else the first added or removed page,
+    /// rendered in both documents with the changed layers marked.
+    pub fn compared(&mut self, a: &Document, b: &Document) {
+        let cmp = compare_docs(a, b);
+        let target = self.selected.or_else(|| {
+            cmp.changes
+                .iter()
+                .find(|change| change.depth > 0)
+                .or(cmp.changes.first())
+                .map(|change| change.id)
+        });
+        let shown = target.and_then(|id| subject(a, b, id));
+        self.shots = shown.map(|frame| {
+            let marks = |doc: &Document, old: bool| {
+                cmp.changes
+                    .iter()
+                    .filter(|c| {
+                        c.depth > 0
+                            && (c.change == ChangeKind::Removed) == old
+                            && inside(doc, c.id, frame)
+                    })
+                    .map(|c| (c.id, c.change))
+                    .collect::<Vec<_>>()
+            };
+            (
+                frame,
+                Shot::new(a, frame, marks(a, true).into_iter()),
+                Shot::new(b, frame, marks(b, false).into_iter()),
+            )
+        });
+        self.comparison = Some(cmp);
+    }
+
+    /// The frame the images show, and its two renderings.
+    pub fn shots(&self) -> Option<&(NodeId, Option<Shot>, Option<Shot>)> {
+        self.shots.as_ref()
     }
 
     /// The view `version.compare {show}` (or `ui.set`) asks for: `data` holds the `from` and
@@ -242,6 +284,72 @@ fn side_name(versions: &[VersionRow], side: Option<&str>) -> String {
             || tr("Current version").to_owned(),
             |(_, name, _)| name.clone(),
         )
+}
+
+/// One version's image, fitted into a pane, with its label.
+fn pane(shot: &Shot, label: &str, selector: &'static str) -> AnyElement {
+    let (w, h) = shot.size();
+    let scale = (240.0 / w).min(180.0 / h).min(2.0);
+    let content = match shot.image() {
+        Some(image) => img(Arc::clone(image))
+            .w(px(w * scale))
+            .h(px(h * scale))
+            .into_any_element(),
+        None => div()
+            .w(px(w * scale))
+            .h(px(h * scale))
+            .bg(rgb(theme::WINDOW))
+            .border_1()
+            .border_color(rgb(theme::BORDER_SOFT))
+            .into_any_element(),
+    };
+    div()
+        .id(selector)
+        .debug_selector(move || selector.to_owned())
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_1()
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child(label.to_owned()),
+        )
+        .child(content)
+        .into_any_element()
+}
+
+/// A side the comparison has no rendering of: its label and an empty box.
+fn missing(label: &str, selector: &'static str) -> AnyElement {
+    div()
+        .id(selector)
+        .debug_selector(move || selector.to_owned())
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_1()
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(theme::TEXT_MUTED))
+                .child(label.to_owned()),
+        )
+        .child(
+            div()
+                .w(px(240.0))
+                .h(px(180.0))
+                .bg(rgb(theme::WINDOW))
+                .border_1()
+                .border_color(rgb(theme::BORDER_SOFT))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .text_color(rgb(theme::TEXT_MUTED))
+                .child("Not in this version"),
+        )
+        .into_any_element()
 }
 
 /// One row of a picker's menu.
@@ -448,6 +556,30 @@ pub fn version_compare_dialog<T: VersionCompareHost>(
                 .text_color(rgb(theme::TEXT))
                 .child("Compare versions"),
         )
+        .child(match view.shots.as_ref() {
+            Some((_, Some(from), Some(to))) => div()
+                .flex()
+                .items_start()
+                .gap_4()
+                .child(pane(from, &from_name, "version-compare-image-from"))
+                .child(pane(to, &to_name, "version-compare-image-to"))
+                .into_any_element(),
+            Some((_, from, to)) if from.is_some() || to.is_some() => {
+                let mut row = div().flex().items_start().gap_4();
+                match from {
+                    Some(shot) => {
+                        row = row.child(pane(shot, &from_name, "version-compare-image-from"))
+                    }
+                    None => row = row.child(missing(&from_name, "version-compare-image-from")),
+                }
+                match to {
+                    Some(shot) => row = row.child(pane(shot, &to_name, "version-compare-image-to")),
+                    None => row = row.child(missing(&to_name, "version-compare-image-to")),
+                }
+                row.into_any_element()
+            }
+            _ => note("No layer changes to show."),
+        })
         .child(list)
         .child(
             div()
@@ -606,22 +738,31 @@ mod tests {
     }
 
     /// Two documents that differ by one added layer.
-    fn changed_comparison() -> Comparison {
+    fn two_documents() -> (Document, Document) {
         let a = Document::new("a");
         let mut b = Document::new("b");
         let page = b.pages[0];
         b.create(page, NodeKind::Rectangle, "Rect", 0.0, 0.0, 10.0, 10.0)
             .expect("a layer");
-        figcraft_engine::devcompare::compare_docs(&a, &b)
+        (a, b)
     }
 
     #[gpui::test]
     fn the_window_lists_the_changes_and_closes(cx: &mut gpui::TestAppContext) {
+        let (a, b) = two_documents();
         let mut view = CompareView::new(None, None);
-        view.comparison = Some(changed_comparison());
+        view.compared(&a, &b);
         let (root, window) = cx.add_window_view(|_, _| Host::new(view));
         draw(&root, window);
         assert!(window.debug_bounds("version-compare-list").is_some());
+        assert!(
+            window.debug_bounds("version-compare-image-to").is_some(),
+            "the added layer renders in the newer version"
+        );
+        assert!(
+            window.debug_bounds("version-compare-image-from").is_some(),
+            "the older version shows the missing side"
+        );
         click(window, "version-compare-close");
         assert!(root.read_with(cx, |host, _| *host.closed.borrow()));
     }
