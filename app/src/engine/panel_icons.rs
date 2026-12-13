@@ -17,8 +17,8 @@ use std::rc::Rc;
 use figcraft_engine::icons::sketch::SketchError;
 use figcraft_engine::icons::{self, Library};
 use gpui::{
-    div, px, rgb, AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled,
+    div, px, rgb, AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled,
 };
 use serde_json::{json, Value};
 
@@ -165,15 +165,101 @@ pub trait IconsHost: Sized + 'static {
     fn insert_icon(&mut self, params: Value, cx: &mut Context<Self>);
 }
 
-/// The panel's own state: the controls.
-#[derive(Default)]
+/// The panel's own state: the controls and the search field's focus.
 pub struct IconsPanelState {
     /// The controls above the tiles.
     pub choice: Choice,
+    /// The search field's keyboard focus, made once.
+    focus: Option<FocusHandle>,
+}
+
+impl Default for IconsPanelState {
+    fn default() -> Self {
+        Self {
+            choice: Choice::default(),
+            focus: None,
+        }
+    }
 }
 
 /// The shared state a surface holds for the panel.
 pub type IconsHandle = Rc<RefCell<IconsPanelState>>;
+
+/// The search field's focus, made once.
+fn search_focus<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> FocusHandle {
+    let mut state = state.borrow_mut();
+    state.focus.get_or_insert_with(|| cx.focus_handle()).clone()
+}
+
+/// Type into or delete from the search field.
+fn edit_query<T: IconsHost>(
+    state: &IconsHandle,
+    key: &str,
+    typed: Option<&str>,
+    cx: &mut Context<T>,
+) {
+    let mut state = state.borrow_mut();
+    match key {
+        "backspace" => {
+            state.choice.query.pop();
+        }
+        _ => match typed.filter(|typed| typed.chars().count() == 1) {
+            Some(typed) => state.choice.query.push_str(typed),
+            None => return,
+        },
+    }
+    cx.notify();
+}
+
+/// The search field: its text or its hint, and the keys it takes.
+fn text_field<T: IconsHost>(
+    id: &'static str,
+    focus: &FocusHandle,
+    text: &str,
+    placeholder: &str,
+    on_key: impl Fn(&mut T, &str, Option<&str>, &mut Context<T>) + 'static,
+    cx: &mut Context<T>,
+) -> Stateful<gpui::Div> {
+    let empty = text.is_empty();
+    div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .flex()
+        .items_center()
+        .h(px(24.0))
+        .px(px(8.0))
+        .mx(px(PAD))
+        .rounded_md()
+        .bg(rgb(theme::WINDOW))
+        .border_1()
+        .border_color(rgb(theme::BORDER_SOFT))
+        .text_xs()
+        .text_color(rgb(if empty {
+            theme::TEXT_MUTED
+        } else {
+            theme::TEXT
+        }))
+        .cursor_text()
+        .track_focus(focus)
+        .child(if empty {
+            placeholder.to_owned()
+        } else {
+            text.to_owned()
+        })
+        .on_key_down(cx.listener(move |host, event: &KeyDownEvent, _window, cx| {
+            let key = event.keystroke.key.as_str();
+            let typed = if event.keystroke.modifiers.control || event.keystroke.modifiers.platform {
+                None
+            } else {
+                event
+                    .keystroke
+                    .key_char
+                    .clone()
+                    .or_else(|| (key.chars().count() == 1).then(|| key.to_owned()))
+            };
+            on_key(host, key, typed.as_deref(), cx);
+        }))
+}
 
 /// The Icons panel: the tiles of the chosen library and variant, and the
 /// download note when none is installed.
@@ -182,6 +268,17 @@ pub type IconsHandle = Rc<RefCell<IconsPanelState>>;
 /// the download offer are not drawn yet; the tiles are the reference's grid,
 /// glyphs and insert.
 pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> AnyElement {
+    let focus = search_focus(state, cx);
+    let query = state.borrow().choice.query.clone();
+    let search_state = Rc::clone(state);
+    let search = text_field(
+        "icon-search",
+        &focus,
+        &query,
+        "Search icons",
+        move |_host, key, typed, cx| edit_query(&search_state, key, typed, cx),
+        cx,
+    );
     let installed: Vec<&'static Library> = icons::LIBRARIES
         .iter()
         .filter(|lib| icons::installed(lib))
@@ -193,10 +290,19 @@ pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
         .copied()
     else {
         return div()
-            .p(px(PAD))
-            .text_xs()
-            .text_color(rgb(theme::TEXT_MUTED))
-            .child("Download an icon library to search its icons and place them in your design.")
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(search)
+            .child(
+                div()
+                    .p(px(PAD))
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT_MUTED))
+                    .child(
+                        "Download an icon library to search its icons and place them in your design.",
+                    ),
+            )
             .into_any_element();
     };
     let variant = {
@@ -261,7 +367,13 @@ pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
                 })),
         );
     }
-    grid.into_any_element()
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(search)
+        .child(grid)
+        .into_any_element()
 }
 
 #[cfg(test)]
@@ -298,5 +410,66 @@ mod tests {
             assert!(rows == 0 || (rows - 1) * cols < count);
             assert_eq!(rows, count.div_ceil(cols));
         }
+    }
+
+    // ── The panel, in a real window ──────────────────────────────────────────
+
+    use gpui::{point, size, Entity, Modifiers, Render, VisualTestContext, Window};
+
+    struct Host {
+        state: IconsHandle,
+    }
+
+    impl IconsHost for Host {
+        fn insert_icon(&mut self, _params: Value, _cx: &mut Context<Self>) {}
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            icons_panel(&self.state, cx)
+        }
+    }
+
+    /// Draw the panel and settle.
+    fn draw(root: &Entity<Host>, window: &mut VisualTestContext) {
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(264.0), px(500.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+    }
+
+    /// Click an element the panel draws.
+    fn click(window: &mut VisualTestContext, selector: &'static str) {
+        let bounds = window
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("the panel draws {selector}"));
+        window.simulate_click(bounds.center(), Modifiers::none());
+        window.run_until_parked();
+    }
+
+    /// One keystroke at whatever has the focus.
+    fn press(window: &mut VisualTestContext, key: &str) {
+        let keystroke = gpui::Keystroke::parse(key).expect("a keystroke");
+        window.update(|window, cx| window.dispatch_keystroke(keystroke, cx));
+        window.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn the_search_field_takes_typing(cx: &mut gpui::TestAppContext) {
+        let (root, window) = cx.add_window_view(|_, _| Host {
+            state: Rc::new(RefCell::new(IconsPanelState::default())),
+        });
+        draw(&root, window);
+        click(window, "icon-search");
+        press(window, "a");
+        press(window, "b");
+        press(window, "backspace");
+        assert_eq!(
+            root.read_with(cx, |host, _| host.state.borrow().choice.query.clone()),
+            "a",
+            "the field edits the query"
+        );
     }
 }
