@@ -29,7 +29,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use figcraft_doc::proto::{Action, ConditionalBlock, Interaction, Trigger};
+use figcraft_doc::proto::{Action, ConditionalBlock, Interaction, Trigger, VideoOp};
 use figcraft_doc::{Document, NodeId};
 use figcraft_engine::proto_run;
 use figcraft_geom::Rect;
@@ -112,6 +112,9 @@ pub struct PresentPlayer {
     pub arrived: f64,
     /// The after-delay interactions that already fired on this screen, as (layer, index).
     pub delays_fired: HashSet<(NodeId, usize)>,
+    /// Video actions interactions asked for, for the presenter to run on its media
+    /// (the player has no media state of its own).
+    pub videos: Vec<(NodeId, VideoOp, f64)>,
     /// The transition in flight, if any.
     pub anim: Option<Anim>,
     /// What the player shows around the prototype.
@@ -136,6 +139,7 @@ impl PresentPlayer {
             sections: HashMap::new(),
             arrived: now,
             delays_fired: HashSet::new(),
+            videos: Vec::new(),
             anim: None,
             view: View::default(),
             rev: 0,
@@ -224,6 +228,7 @@ impl PresentPlayer {
         self.sections.clear();
         self.history.clear();
         self.anim = None;
+        self.videos.clear();
         self.design = self.source.as_ref().map(|doc| Document::clone(doc));
         self.relayout();
         self.arrive(now);
@@ -280,6 +285,11 @@ impl PresentPlayer {
                 }
                 self.relayout();
                 Step::Variables
+            }
+            // The player has no media state: the presenter runs these on its media.
+            Action::Video { dest, op, secs } => {
+                self.videos.push((*dest, *op, *secs));
+                Step::None
             }
             _ => Step::None,
         }
@@ -477,6 +487,24 @@ mod tests {
             dest,
             preserve_scroll: false,
         }
+    }
+
+    #[test]
+    fn a_video_action_is_queued_for_the_presenter() {
+        let (_session, doc, a, _b) = two_frames();
+        let dest = NodeId(7);
+        let mut player = PresentPlayer::new(&doc, a, 0.0);
+        let action = Action::Video {
+            dest,
+            op: VideoOp::Play,
+            secs: 2.0,
+        };
+        assert_eq!(
+            player.step(&action, 1.0),
+            Step::None,
+            "the player has no media state"
+        );
+        assert_eq!(player.videos, vec![(dest, VideoOp::Play, 2.0)]);
     }
 
     #[test]

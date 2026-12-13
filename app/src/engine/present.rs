@@ -464,9 +464,28 @@ impl Presenter {
         self.clock
     }
 
-    /// Move the clock to `now` (the window calls this each frame).
-    pub fn tick(&mut self, now: f64) {
+    /// Move the clock to `now` (the window calls this each frame), running the video
+    /// triggers that came round on the screen and its overlays. Whether anything changed.
+    pub fn tick(&mut self, now: f64) -> bool {
         self.clock = now;
+        if !self.open || self.anim.is_some() {
+            return false;
+        }
+        let Some(doc) = self.player.borrow().doc().cloned() else {
+            return false;
+        };
+        let mut changed = false;
+        for root in self.media_roots() {
+            if self.fire_media(&doc, root, now) {
+                changed = true;
+                break;
+            }
+        }
+        self.run_videos(now);
+        if changed {
+            self.refresh();
+        }
+        changed
     }
 
     /// Whether the hotspot flash (after a click on nothing) still shows at `now`.
@@ -765,6 +784,7 @@ impl Presenter {
     /// `Space`, `K`): the player runs the screen's key interactions.
     pub fn key(&mut self, key: &str, now: f64) {
         self.player.borrow_mut().key(key, now);
+        self.run_videos(now);
         self.refresh();
     }
 
@@ -826,6 +846,20 @@ impl Presenter {
         };
         self.player.borrow_mut().go(frame, now);
         self.refresh();
+    }
+
+    /// Run the video actions interactions queued on the player, on the media.
+    fn run_videos(&mut self, now: f64) {
+        let videos = std::mem::take(&mut self.player.borrow_mut().videos);
+        if videos.is_empty() {
+            return;
+        }
+        let Some(doc) = self.player.borrow().doc().cloned() else {
+            return;
+        };
+        for (dest, op, secs) in videos {
+            self.video_action(&doc, dest, op, secs, now);
+        }
     }
 
     /// Read the page settings and the flow's frames off the player's copy.
@@ -1419,6 +1453,29 @@ mod tests {
         presenter.flash_until = 2.0;
         assert!(presenter.flashing(1.0));
         assert!(!presenter.flashing(2.0), "it ends at its time");
+    }
+
+    #[test]
+    fn a_tick_moves_the_clock_and_drains_queued_video_actions() {
+        use figcraft_doc::proto::VideoOp;
+
+        let doc = Arc::new(Document::new("videos"));
+        let mut presenter = Presenter::start(&doc, doc.pages[0], 0.0, Rc::new(TestHost::default()));
+        presenter
+            .player
+            .borrow_mut()
+            .videos
+            .push((doc.pages[0], VideoOp::Play, 0.0));
+        assert!(
+            !presenter.tick(3.0),
+            "no media trigger comes round on a frame without videos"
+        );
+        assert_eq!(presenter.clock(), 3.0);
+        assert!(
+            presenter.player.borrow().videos.is_empty(),
+            "the queued action is run and drained"
+        );
+        assert!(presenter.media.is_empty(), "the layer has no video");
     }
 
     #[test]
