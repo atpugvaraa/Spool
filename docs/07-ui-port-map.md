@@ -73,7 +73,7 @@ Reference: `canvas.rs` + `canvas/*`.
 | rulers | `canvas/rulers.rs` | `canvas.rs::paint_rulers` | ✅ |
 | selection spacing | `canvas/selection_spacing.rs` | `canvas/selection_spacing.rs` | ✅ model `3910a6c`, layer `0b31e15`/`47bf0ea` (9 tests), mounted `d2c2d59`; gap drag not ported |
 | stamp wheel | `canvas/stamp_wheel.rs` | `canvas/stamp_wheel.rs` | ✅ `dbb9375`/`b7a6a3e`/`18c16ea`/`ab96063` (11 tests), mounted in `canvas.rs` `cdaa524` (the layer and its keys) |
-| variant add | `canvas/variant_add.rs` | `variant_add.rs` | ⬜ |
+| variant add | `canvas/variant_add.rs` | `canvas/variant_add.rs` | ✅ ported `713fbd8` with its window test `d6c1139` (the button under a single selected variant, centred and hidden off canvas, adding a copy and naming it), mounted in `canvas.rs` `448f72d` |
 | widget bar | `canvas/widget_bar.rs` | `canvas/widget_bar.rs` | ✅ `c005639`/`da87058`/`42371cb` (10 tests), mounted in `canvas.rs` `cdaa524` |
 
 ## B. Inspector and panels
