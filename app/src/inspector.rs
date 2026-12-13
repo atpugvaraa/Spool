@@ -91,6 +91,9 @@ use crate::engine::panel_effects::EffectsPanel;
 use crate::engine::panel_export::{
     self as panel_export, ExportAction, ExportHost, ExportModel, ExportPanelState,
 };
+use crate::engine::panel_markdown::{
+    self as panel_markdown, MarkdownAction, MarkdownDocument, MarkdownHost, MarkdownPanelState,
+};
 use crate::engine::panel_menu::{
     menu_popup, Menu, MenuCommand, MenuHost, MenuState, Rect as MenuRect, Size,
 };
@@ -1626,6 +1629,8 @@ pub struct Inspector {
     property_copy: Option<Copied>,
     /// Where the layout settings popover was opened, while it is open.
     layout_settings: Option<gpui::Point<f32>>,
+    /// The Markdown section's draft of the selected document's source.
+    markdown_state: Rc<RefCell<MarkdownPanelState>>,
     /// The Comments section's state: which menu is open, what the list is
     /// filtered by, and what is being typed into the search field.
     comments_state: Rc<RefCell<CommentsPanelState>>,
@@ -1711,6 +1716,7 @@ impl Inspector {
             property_row: None,
             property_copy: None,
             layout_settings: None,
+            markdown_state: Rc::new(RefCell::new(MarkdownPanelState::new())),
             typography_state: Rc::new(RefCell::new(TypographyPanelState::default())),
             color_state: Rc::new(RefCell::new(ColorPickerState::default())),
             tab: 0,
@@ -3269,6 +3275,14 @@ impl AssetsHost for Inspector {
     }
 }
 
+impl MarkdownHost for Inspector {
+    /// Run a Markdown change through the engine.
+    fn run_markdown_action(&mut self, action: MarkdownAction, cx: &mut Context<Self>) {
+        let (command, params) = action.command();
+        self.run(&command, params, cx);
+    }
+}
+
 impl DesignMapHost for Inspector {
     /// Run a design map change through the engine: the selection, then the zoom.
     fn run_design_map_action(&mut self, action: DesignMapAction, cx: &mut Context<Self>) {
@@ -3495,10 +3509,23 @@ impl Render for Inspector {
         };
         // Check designs is the design tab's, at the end of the right panel.
         let body = if self.tab == 0 {
-            div()
-                .flex()
-                .flex_col()
-                .child(body)
+            let document = self.engine.as_ref().and_then(|engine| {
+                engine.read(cx).with_session(|session| {
+                    let doc = session.doc().ok()?;
+                    MarkdownDocument::read(doc, &session.selection())
+                })
+            });
+            let markdown = panel_markdown::markdown_section(
+                document.as_ref(),
+                &self.markdown_state,
+                window,
+                cx,
+            );
+            let mut column = div().flex().flex_col().child(body);
+            if let Some(markdown) = markdown {
+                column = column.child(markdown);
+            }
+            column
                 .child(self.color_profile_row(cx))
                 .child(self.check_designs_section(cx))
                 .into_any_element()
@@ -7285,6 +7312,26 @@ mod tests {
                 });
         });
         assert!(pasted, "the paste ran on the selection");
+    }
+
+    #[gpui::test]
+    fn a_markdown_document_shows_its_source_section(cx: &mut gpui::TestAppContext) {
+        let (session, id) = session_with_a_selected_frame();
+        {
+            let mut session = session.borrow_mut();
+            let ds = session.ds_mut().expect("a document");
+            let mut doc = (*ds.doc).clone();
+            doc.get_mut(figcraft_doc::NodeId(id))
+                .expect("the frame")
+                .markdown = Some(figcraft_doc::Shared::from("# Title".to_owned()));
+            ds.doc = std::sync::Arc::new(doc);
+        }
+        let (root, window, _session, _id) = open_panel_over(cx, session, id);
+        draw(&root, window);
+        assert!(
+            window.debug_bounds("markdown-field").is_some(),
+            "the selected document's Markdown source is drawn"
+        );
     }
 
     #[gpui::test]
