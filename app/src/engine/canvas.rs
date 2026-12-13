@@ -1569,6 +1569,9 @@ pub struct CanvasState {
     /// How many times the canvas has painted, so the diagnostics can be
     /// reported every so often rather than on every frame.
     pub paints: u64,
+    /// The share of the canvas the last paint left to the page colour alone
+    /// (no render covered it).
+    pub uncovered: f32,
 }
 
 impl Default for CanvasState {
@@ -1590,6 +1593,7 @@ impl Default for CanvasState {
 
             fault: None,
             paints: 0,
+            uncovered: 0.0,
         }
     }
 }
@@ -2695,10 +2699,16 @@ impl EngineCanvas {
             }
         }
 
-        ov.fill(bounds, background);
+        // The page colour goes only where the render does not reach: the render
+        // already carries it (and its alpha), and a translucent page shows the
+        // transparency grid behind it.
+        let rendered = frame
+            .as_ref()
+            .map(|f| blit_bounds(f, ov.view.origin(), ov.view.zoom, ov.viewport.origin));
+        self.state.uncovered = background::paint(ov.window, bounds, background, rendered, None);
         if let Some(f) = frame.as_ref() {
-            let place = blit_bounds(f, ov.view.origin(), ov.view.zoom, ov.viewport.origin);
             if let Some(image) = f.image.clone() {
+                let place = rendered.unwrap_or(bounds);
                 let _ =
                     ov.window
                         .paint_image(bounds, place, Corners::all(px(0.0)), image, 0, false);
