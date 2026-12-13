@@ -123,7 +123,7 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 | palette | `menus/palette.rs` | `engine/palette.rs` | ✅ |
 | menu clipboard / select-layer / tree | `menus/*` | | ⬜ |
 | shortcuts + keymap | `shortcuts.rs` | `engine/keymap.rs` | ✅ |
-| combo menu, popover, property rows | `combo_menu.rs`, `popover.rs`, `property_rows.rs` | | ⬜ |
+| combo menu, popover, property rows | `combo_menu.rs`, `popover.rs`, `property_rows.rs` | | ⬜; property rows' model is ported `b233de1` (`widget_property_rows.rs`: the kinds' commands and markers, the clipboard kind, the highlight and the copied property, the highlight following a reorder or removal, 4 tests); its drawing and key routing wait for the Inspector and shell to own them |
 
 ## D. App shell
 
