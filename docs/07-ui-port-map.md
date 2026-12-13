@@ -153,7 +153,7 @@ Reference: `dialogs.rs` + `dialogs/*`.
 - ✅ `missing_fonts` (`dialog_missing_fonts.rs`, model `051aa47`, drawing + 8 tests)
 - ✅ the dialogs base (`dialogs.rs`, registry + shared chrome + dispatch, `197b2f4`/`4842716`/`89d4946`, 6 tests); the shell still draws Find and Credits individually
 - ⛔ `plugins_ui` (the wasm plugin sandbox is deferred)
-- 🟡 `sampled_color` (model `9bdaf1f`: request, create params and next name; the window is not drawn)
+- 🟡 `sampled_color` (`dialog_sampled_color.rs`: model `9bdaf1f`, window `0ac4853` with 2 window tests; not mounted in `dialogs.rs`)
 - ⬜ `branch_ui`, `color_profile`, `import_report`, `menu_input`, `updates_ui`, `variables_panel`, `version_compare`
 
 ## G. Present mode
