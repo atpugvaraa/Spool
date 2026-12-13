@@ -1644,6 +1644,8 @@ pub struct EngineCanvas {
     drag_state: Rc<RefCell<drag_sprite::DragSpriteState>>,
     /// What the autopan remembers between frames: the pointer and the last frame's time.
     autopan: Rc<RefCell<autopan::Autopan>>,
+    /// The layout's gliding children: the document drawn while a layout move settles.
+    reflow: Rc<RefCell<reflow::Reflow>>,
     /// What the frame-labels layer remembers between frames.
     frame_state: Rc<RefCell<frame_labels::FrameLabelsState>>,
     /// What the board bar remembers between frames.
@@ -1694,6 +1696,7 @@ impl EngineCanvas {
             spacing_state: Rc::new(RefCell::new(selection_spacing::SpacingState::default())),
             drag_state: Rc::new(RefCell::new(drag_sprite::DragSpriteState::default())),
             autopan: Rc::new(RefCell::new(autopan::Autopan::new())),
+            reflow: Rc::new(RefCell::new(reflow::Reflow::default())),
             frame_state: Rc::new(RefCell::new(frame_labels::FrameLabelsState::default())),
             board_state: Rc::new(RefCell::new(board_bar::BoardBarState::default())),
             stamp_state: Rc::new(RefCell::new(stamp_wheel::WheelState::default())),
@@ -2115,8 +2118,15 @@ impl EngineCanvas {
         let request = {
             let session = self.session.borrow();
             let Ok(ds) = session.ds() else { return };
+            // A layout move still gliding draws the glided copy; everything else
+            // (hit-testing, edits, history) stays on the engine's document.
+            let doc = self
+                .reflow
+                .borrow()
+                .shown(&ds.doc)
+                .unwrap_or_else(|| ds.doc.clone());
             (
-                ds.doc.clone(),
+                doc,
                 ds.page,
                 ds.view.origin(),
                 ds.view.zoom,
@@ -2684,7 +2694,24 @@ impl EngineCanvas {
             }
         }
 
+        // Follow the document for one frame: children a layout move put elsewhere
+        // glide to their new places. Only the drawn document is glided; the
+        // engine's is what is hit-tested, edited and recorded in history.
+        let gliding = {
+            let mut reflow = self.reflow.borrow_mut();
+            reflow::step(
+                &mut reflow,
+                &self.session,
+                std::time::Instant::now(),
+                reflow::Motion::Animate,
+            )
+        };
         self.request_render(ratio);
+        // A glide still on its way needs frames: ask for the next one until it
+        // settles (the step reports when it has).
+        if gliding {
+            window.request_animation_frame();
+        }
         let frame = self.renderer.frame();
         // Which frame this paint is about to draw. A frame that arrives while
         // the canvas is painting is newer than this one, and the canvas asks
