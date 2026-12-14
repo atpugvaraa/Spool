@@ -7,7 +7,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::engine::channel::{ControlChannel, ViewportId};
 use crate::engine::clock::{ToastClock, TOAST_SECS};
+use crate::engine::control::{Inspect, PanelsInspect};
 use crate::engine::dialog_batch_rename::{
     BatchRenameHandle, BatchRenameHost, BatchRenameModel, BatchRenameState,
 };
@@ -35,10 +37,12 @@ use crate::engine::dialog_version_compare::{
     CompareView, VersionCompareHandle, VersionCompareHost,
 };
 use crate::engine::dialogs::{Dialog, DialogRegistry, DialogsHost};
+use crate::engine::framework::{InputBatch, Reply, Request};
 use crate::engine::home::{HomeHost, HomeModel, Section};
 use crate::engine::home_projects::{Favorite, Page, ProjectsHost, Toggle, View};
 use crate::engine::home_recents::{RecentsHost, Sort};
 use crate::engine::panel_shortcuts::ShortcutsState;
+use crate::engine::panel_variables::VariablesModel;
 use crate::engine::pending_open::{beside, ImportTarget, PendingOpen, PendingOpens};
 use crate::engine::present::{present_element, Host, Presenter};
 use crate::engine::tabs::{TabCommand, TabsHost, TabsModel, TabsState};
@@ -481,6 +485,8 @@ pub struct AppShell {
     /// When the next autosave checkpoint is due (UI clock, seconds): `None` until the first
     /// frame starts the clock.
     next_autosave: Option<f64>,
+    /// The control channel: input queued from outside, and the replies waiting for it.
+    control: ControlChannel,
     /// How long the last status message has shown.
     status_clock: ToastClock,
     /// The message the clock is counting, so a new one starts over.
@@ -793,6 +799,7 @@ impl AppShell {
             save_status: status,
             left_width: crate::engine::state::PANEL_DEFAULT,
             next_autosave: None,
+            control: ControlChannel::new(),
             status_clock: ToastClock::Raised,
             status_shown: None,
         }
@@ -1350,6 +1357,84 @@ impl AppShell {
         self.engine_canvas
             .update(cx, |canvas, cx| canvas.run_engine_command(id, params, cx));
         self.drain_ui_requests(cx);
+    }
+
+    /// One control request, as a line of JSON: its reply as JSON, or `None` when the request
+    /// only queued input (its acknowledgement comes when a frame takes it).
+    ///
+    /// The local channel's surface without a socket: inspect the UI state, inject input. The
+    /// input it queues is not yet played into the canvas - that is the next slice.
+    fn control(&mut self, line: &str, cx: &mut Context<Self>) -> Option<serde_json::Value> {
+        let request = match Request::parse(line) {
+            Ok(request) => request,
+            Err(error) => return Some(Reply::bad_json(error).to_json()),
+        };
+        match request.method.as_str() {
+            "ui.inspect" => {
+                let answer = {
+                    let tool = self.engine_canvas.read(cx).active_tool();
+                    let session = self.session.borrow();
+                    let variables = session
+                        .doc()
+                        .ok()
+                        .map(|doc| VariablesModel::read(doc, &session.selection()));
+                    let presenter = self.present.as_ref().map(|present| present.borrow());
+                    Inspect {
+                        presenter: presenter.as_deref(),
+                        variables: variables.as_ref(),
+                        tool: Some(tool),
+                        panels: PanelsInspect {
+                            left: self.left_width,
+                            right: self.inspector.read(cx).width(),
+                            left_collapsed: false,
+                        },
+                        status: self
+                            .status_shown
+                            .as_ref()
+                            .map(|(message, _)| message.as_str()),
+                        ..Inspect::default()
+                    }
+                    .json()
+                };
+                Some(Reply::ok(request.id.clone(), answer).to_json())
+            }
+            "ui.input" => {
+                let batch = match InputBatch::parse(&request.params) {
+                    Ok(batch) => batch,
+                    Err(error) => return Some(Reply::error(request.id.clone(), error).to_json()),
+                };
+                let doc = {
+                    let session = self.session.borrow();
+                    session.ds().ok().map(|ds| ds.uid)
+                };
+                self.control.push_control_input(
+                    doc,
+                    ViewportId(0),
+                    request.id.clone(),
+                    batch.events,
+                );
+                None
+            }
+            other => Some(
+                Reply::error(request.id.clone(), format!("unknown method `{other}`")).to_json(),
+            ),
+        }
+    }
+
+    /// One control request, for the window-level tests.
+    #[cfg(test)]
+    pub fn test_control(
+        &mut self,
+        line: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<serde_json::Value> {
+        self.control(line, cx)
+    }
+
+    /// The events the control channel has queued, for the window-level tests.
+    #[cfg(test)]
+    pub fn test_queued_input(&self) -> usize {
+        self.control.pending_input().len()
     }
 
     /// Answer the engine's requests for the shell after a command: the Inspector's tabs and

@@ -1037,6 +1037,40 @@ fn copy_as_svg_and_png_reach_the_clipboard(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_control_inspect_answers_from_the_shell(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    let reply = window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.test_control(r#"{"id":1,"method":"ui.inspect"}"#, cx)
+        })
+    });
+    let reply = reply.expect("inspect answers");
+    assert_eq!(reply["id"], serde_json::json!(1));
+    assert_eq!(reply["ok"], serde_json::json!(true));
+    assert_eq!(reply["result"]["tool"], serde_json::json!("move"));
+    assert!(reply["result"]["panels"]["right"].is_number());
+}
+
+#[gpui::test]
+fn a_control_input_batch_is_queued(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    let reply = window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.test_control(
+                r#"{"id":2,"method":"ui.input","params":{"events":[{"move":[10,20]}]}}"#,
+                cx,
+            )
+        })
+    });
+    assert!(
+        reply.is_none(),
+        "input is acknowledged when a frame takes it, not by the call"
+    );
+    let queued = window.update(|_, cx| shell.read_with(cx, |shell, _| shell.test_queued_input()));
+    assert_eq!(queued, 1);
+}
+
+#[gpui::test]
 fn an_engine_panel_request_opens_the_inspectors_tab(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     window.update(|_, cx| {
