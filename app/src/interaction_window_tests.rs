@@ -959,6 +959,34 @@ fn a_copy_as_request_reaches_the_system_clipboard(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_autosave_checkpoints_the_document(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    // Autosave checkpoints only when the preference is on.
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.test_run_engine_command("pref.autoSave", serde_json::json!({"on": true}), cx);
+        });
+    });
+    create_engine_rectangle(&shell, window, 40.0, 40.0);
+    // The first tick only starts the clock.
+    redraw(&shell, window);
+    window.update(|_, cx| shell.update(cx, |shell, cx| shell.test_age_autosave(cx)));
+    redraw(&shell, window);
+    let versions = window.update(|_, cx| {
+        shell.read_with(cx, |shell, cx| {
+            let session = shell.engine_canvas().read(cx).session_handle();
+            let versions = session
+                .borrow()
+                .ds()
+                .map(|ds| ds.versions.len())
+                .unwrap_or(0);
+            versions
+        })
+    });
+    assert_eq!(versions, 1, "the changed document got a checkpoint");
+}
+
+#[gpui::test]
 fn an_engine_panel_request_opens_the_inspectors_tab(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     window.update(|_, cx| {

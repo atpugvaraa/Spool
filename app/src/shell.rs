@@ -478,6 +478,9 @@ pub struct AppShell {
     save_status: Option<(SharedString, bool)>,
     /// The left panel's width, fitted to the window.
     left_width: f32,
+    /// When the next autosave checkpoint is due (UI clock, seconds): `None` until the first
+    /// frame starts the clock.
+    next_autosave: Option<f64>,
     /// How long the last status message has shown.
     status_clock: ToastClock,
     /// The message the clock is counting, so a new one starts over.
@@ -789,6 +792,7 @@ impl AppShell {
             present_focus: cx.focus_handle(),
             save_status: status,
             left_width: crate::engine::state::PANEL_DEFAULT,
+            next_autosave: None,
             status_clock: ToastClock::Raised,
             status_shown: None,
         }
@@ -1407,6 +1411,44 @@ impl AppShell {
             let session = canvas.session_handle();
             session.borrow_mut().ui_requests.extend(unanswered);
         }
+    }
+
+    /// A checkpoint of every open document every [`AUTOSAVE_SECS`], as the reference ticks it:
+    /// the first tick only starts the clock, a pending vector click delays it, and each open
+    /// document is checkpointed through the engine's `version.autosave`.
+    ///
+    /// There is no delayed wake-up here, so the checkpoint lands on the next frame after it is
+    /// due rather than exactly on time.
+    fn autosave_tick(&mut self) {
+        let now = now_seconds();
+        if self.next_autosave.is_some_and(|next| now < next) {
+            return;
+        }
+        if self.next_autosave.is_some() && self.session.borrow().click_pending() {
+            return;
+        }
+        if self.next_autosave.is_some() {
+            let (active, count) = {
+                let session = self.session.borrow();
+                (session.active, session.docs.len())
+            };
+            for index in 0..count {
+                self.session.borrow_mut().active = index;
+                let _ = self
+                    .session
+                    .borrow_mut()
+                    .execute("version.autosave", &serde_json::json!({}));
+            }
+            self.session.borrow_mut().active = active;
+        }
+        self.next_autosave = Some(now + crate::engine::clock::AUTOSAVE_SECS);
+    }
+
+    /// Ages the autosave clock past its deadline, for the window tests.
+    #[cfg(test)]
+    pub fn test_age_autosave(&mut self, cx: &mut Context<Self>) {
+        self.next_autosave = Some(now_seconds() - 1.0);
+        cx.notify();
     }
 
     /// Run an engine command and its requests, for the window-level tests.
@@ -2777,6 +2819,7 @@ impl Render for AppShell {
             }
         }
         self.open_pending(cx);
+        self.autosave_tick();
         // Both panels are fitted to the window: they give way before the canvas
         // does.
         let avail = f32::from(window.viewport_size().width);
