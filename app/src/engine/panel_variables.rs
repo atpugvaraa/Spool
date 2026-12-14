@@ -83,6 +83,7 @@ use std::rc::Rc;
 
 use figcraft_doc::color::Color;
 use figcraft_doc::{Document, Node, NodeId, Variable, VariableType, VariableValue};
+use figcraft_engine::cmd::variables::{tidy_name, NAME_MAX};
 use gpui::{div, prelude::*, px, rgb, rgba, AnyElement, Context, Div, SharedString};
 use serde_json::{json, Value};
 
@@ -785,7 +786,72 @@ pub fn step_move(
     Some(json!({ "variables": [variable], "before": after }))
 }
 
-/// The path a duplicated group takes: its leaf with the first number no group beside it uses.
+/// Whether `name` is longer than a variable's name can be: `variable.update` would cut it, so a
+/// drop refuses it instead.
+fn too_long(name: &str) -> bool {
+    name.chars().count() > NAME_MAX
+}
+
+/// Where dropping group `group` onto `onto` (a group path, `""` for the top level) takes it:
+/// the group's new path and each moved variable's (id, new name), or `None` when the drop
+/// changes nothing or cannot be made.
+pub fn group_drop(
+    members: &[&VariableEntry],
+    group: &str,
+    onto: &str,
+) -> Option<(String, Vec<(String, String)>)> {
+    fn group_of(name: &str) -> &str {
+        name.rsplit_once('/').map_or("", |(group, _)| group)
+    }
+    if onto == group || onto.starts_with(&format!("{group}/")) || group_of(group) == onto {
+        return None;
+    }
+    // As the names are kept: ` b ` and `b` are then one place, whose groups the name must not join.
+    let path = |name: &str| tidy_name(&format!("{onto}/{name}"));
+    let leaf = tidy_name(group.rsplit('/').next().unwrap_or(group));
+    if leaf.is_empty() || path(&leaf) == group {
+        return None;
+    }
+    let leaf = unique_name(&leaf, |name| {
+        [format!("{onto}/{name}"), path(name)].iter().any(|full| {
+            let inside = format!("{full}/");
+            members
+                .iter()
+                .any(|variable| variable.name == *full || variable.name.starts_with(&inside))
+        })
+    });
+    let to = path(&leaf);
+    let prefix = format!("{group}/");
+    let mut moved: Vec<(&VariableEntry, &str)> = members
+        .iter()
+        .filter_map(|variable| Some((*variable, variable.name.strip_prefix(&prefix)?)))
+        .collect();
+    if moved.is_empty() || moved.iter().any(|(variable, _)| variable.inherited()) {
+        return None;
+    }
+    // Renamed deepest first: a variable moving into the group's own new path never takes a
+    // name another moved variable still holds.
+    moved.sort_by_key(|(_, rest)| std::cmp::Reverse(rest.len()));
+    let mut moves: Vec<(String, String)> = Vec::new();
+    for (variable, rest) in moved {
+        let name = tidy_name(&format!("{to}/{rest}"));
+        // Each variable stays in its subgroup, as `variable.update` keeps the name (each part
+        // trimmed): `A/g/sub/` moved onto `B` would be `B/g/sub`, in `B/g` and out of `sub`.
+        if group_of(&name) != tidy_name(&format!("{to}/{}", group_of(rest))) || too_long(&name) {
+            return None;
+        }
+        moves.push((variable.id.clone(), name));
+    }
+    let distinct = moves
+        .iter()
+        .map(|(_, name)| name)
+        .collect::<std::collections::HashSet<_>>()
+        .len()
+        == moves.len();
+    distinct.then_some((to, moves))
+}
+
+
 pub fn duplicated_path(group: &str, groups: &[String], member_names: &[&str]) -> String {
     let (parent, leaf) = group.rsplit_once('/').map_or(("", group), |(p, l)| (p, l));
     let leaf = unique_name(leaf, |name| {
@@ -882,6 +948,15 @@ pub enum VariablesAction {
         variable: String,
         /// The variable it goes before; `None` for the end.
         before: Option<String>,
+    },
+    /// Move a group onto another (or the top level): each variable renamed, in one batch.
+    MoveGroup {
+        /// The group's path.
+        group: String,
+        /// Its new path.
+        to: String,
+        /// Each variable's id and new name.
+        moves: Vec<(String, String)>,
     },
     /// Duplicate a group: its variables copied under a free name beside it.
     DuplicateGroup {
@@ -1086,6 +1161,22 @@ impl VariablesAction {
                     params["before"] = json!(before);
                 }
                 ("variable.move".to_owned(), params)
+            }
+            Self::MoveGroup {
+                group: _,
+                to: _,
+                moves,
+            } => {
+                let steps: Vec<Value> = moves
+                    .iter()
+                    .map(|(id, name)| {
+                        json!({"command": "variable.update", "params": {"variable": id, "name": name}})
+                    })
+                    .collect();
+                (
+                    "command.batch".to_owned(),
+                    json!({"label": "Move group", "commands": steps}),
+                )
             }
             Self::DuplicateGroup {
                 group,
@@ -2002,6 +2093,33 @@ fn group_menu<T: VariablesHost>(
         },
         cx,
     ));
+    // Where a drop would take it: the top level and the other groups.
+    let onto = std::iter::once(String::new()).chain(groups.iter().cloned());
+    for target in onto {
+        let Some((to, moves)) = group_drop(&members, &group, &target) else {
+            continue;
+        };
+        let label = if target.is_empty() {
+            "Move to All variables".to_owned()
+        } else {
+            format!("Move to {target}")
+        };
+        let slug = if target.is_empty() {
+            "all".to_owned()
+        } else {
+            target.replace('/', "-")
+        };
+        menu = menu.child(menu_item(
+            &format!("variables-group-{group}-move-to-{slug}"),
+            &label,
+            VariablesAction::MoveGroup {
+                group: group.clone(),
+                to,
+                moves,
+            },
+            cx,
+        ));
+    }
     for (label, descending) in [("Sort A to Z", false), ("Sort Z to A", true)] {
         menu = menu.child(menu_item(
             &format!("variables-group-{group}-sort-{descending}"),
@@ -4447,6 +4565,18 @@ mod tests {
         .command();
         assert!(params.get("before").is_none(), "no `before`: the end");
 
+        let (id, params) = VariablesAction::MoveGroup {
+            group: "a".to_owned(),
+            to: "b/a".to_owned(),
+            moves: vec![("v1".to_owned(), "b/a/one".to_owned())],
+        }
+        .command();
+        assert_eq!(id, "command.batch");
+        assert_eq!(params["label"], json!("Move group"));
+        assert_eq!(params["commands"][0]["command"], json!("variable.update"));
+        assert_eq!(params["commands"][0]["params"]["variable"], json!("v1"));
+        assert_eq!(params["commands"][0]["params"]["name"], json!("b/a/one"));
+
         let (id, params) = VariablesAction::AddMode {
             collection: "c1".to_owned(),
             name: "High contrast".to_owned(),
@@ -4628,6 +4758,54 @@ mod tests {
         .command();
         assert_eq!(id, "variable.setMode");
         assert!(params["mode"].is_null());
+    }
+
+    #[test]
+    fn a_group_drops_onto_another() {
+        let (doc, id) = document_with();
+        let mut doc = doc;
+        doc.variables = Variables {
+            collections: vec![collection("c1", "Theme", &["Light"])],
+            variables: vec![
+                variable("v1", "a/one", "c1", VariableType::Number, &[]),
+                variable("v2", "a/two", "c1", VariableType::Number, &[]),
+                variable("v3", "b/other", "c1", VariableType::Number, &[]),
+            ],
+        };
+        let model = VariablesModel::read(&doc, &[id]);
+        let members: Vec<&VariableEntry> = model.variables_in("c1");
+        let (to, mut moves) = group_drop(&members, "a", "b").expect("a can move onto b");
+        assert_eq!(to, "b/a");
+        moves.sort();
+        assert_eq!(
+            moves,
+            vec![
+                ("v1".to_owned(), "b/a/one".to_owned()),
+                ("v2".to_owned(), "b/a/two".to_owned())
+            ]
+        );
+        // Onto itself, into itself or onto its own parent: nothing.
+        assert!(group_drop(&members, "a", "a").is_none());
+        assert!(group_drop(&members, "a", "a/inside").is_none());
+        assert!(
+            group_drop(&members, "a", "").is_none(),
+            "its parent is the top level"
+        );
+
+        // A taken name steps aside.
+        let (doc, id) = document_with();
+        let mut doc = doc;
+        doc.variables = Variables {
+            collections: vec![collection("c1", "Theme", &["Light"])],
+            variables: vec![
+                variable("v1", "a/one", "c1", VariableType::Number, &[]),
+                variable("v2", "b/a/other", "c1", VariableType::Number, &[]),
+            ],
+        };
+        let model = VariablesModel::read(&doc, &[id]);
+        let members: Vec<&VariableEntry> = model.variables_in("c1");
+        let (to, _) = group_drop(&members, "a", "b").expect("it still moves");
+        assert_eq!(to, "b/a 2", "the taken name steps aside");
     }
 
     #[test]
