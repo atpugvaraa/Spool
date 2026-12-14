@@ -1446,6 +1446,26 @@ fn layout_availability(state: &LayoutState, frames: bool) -> Availability {
     }
 }
 
+/// The word the strokes setting shows for its value.
+fn strokes_word(value: Fold<bool>) -> &'static str {
+    match value {
+        Fold::One(true) => "Included",
+        Fold::One(false) => "Excluded",
+        Fold::Mixed => MIXED,
+        Fold::Unset => NOT_SET,
+    }
+}
+
+/// The word the canvas stacking setting shows for its value.
+fn stacking_word(value: Fold<bool>) -> &'static str {
+    match value {
+        Fold::One(true) => "First on top",
+        Fold::One(false) => "Last on top",
+        Fold::Mixed => MIXED,
+        Fold::Unset => NOT_SET,
+    }
+}
+
 /// Which layout menu is open, if any.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LayoutMenu {
@@ -4765,37 +4785,118 @@ impl Inspector {
         }
         chip
     }
-    /// The layout's advanced settings: whether the inside stroke takes space,
-    /// and which end of the stack draws first.
+    /// The layout's advanced settings, grouped as the reference groups them:
+    /// the strokes and the canvas stacking as labelled rows with their own
+    /// menus, and the text baselines under them (a horizontal stack only).
     fn layout_settings(
         &self,
         state: &LayoutState,
         availability: Availability,
+        selected: &[model::DesignObject],
         cx: &mut Context<Self>,
     ) -> Div {
         let enabled = availability.is_editable();
+        let ids: Vec<model::EngineObjectId> = selected.iter().map(|object| object.id).collect();
         let strokes = state.strokes_included == Fold::One(true);
-        let reverse = state.reverse_z == Fold::One(true);
-        div()
+        let stacking = state.reverse_z == Fold::One(true);
+        let mut body = column().gap_2();
+        body = body.child(setting_row(
+            "Strokes",
+            self.setting_menu(
+                "inspector-layout-strokes",
+                strokes_word(state.strokes_included),
+                enabled,
+                Menu::new()
+                    .check(
+                        strokes,
+                        "Included in layout",
+                        "",
+                        layout_menu_command(model::LayoutEdit::StrokesIncluded(true), &ids),
+                    )
+                    .check(
+                        !strokes,
+                        "Excluded from layout",
+                        "",
+                        layout_menu_command(model::LayoutEdit::StrokesIncluded(false), &ids),
+                    ),
+                cx,
+            ),
+        ));
+        body = body.child(setting_row(
+            "Canvas stacking",
+            self.setting_menu(
+                "inspector-layout-reverse",
+                stacking_word(state.reverse_z),
+                enabled,
+                Menu::new()
+                    .check(
+                        !stacking,
+                        "Last on top",
+                        "",
+                        layout_menu_command(model::LayoutEdit::ReverseZ(false), &ids),
+                    )
+                    .check(
+                        stacking,
+                        "First on top",
+                        "",
+                        layout_menu_command(model::LayoutEdit::ReverseZ(true), &ids),
+                    ),
+                cx,
+            ),
+        ));
+        // Text baselines only mean something on a horizontal stack.
+        if matches!(state.mode, Fold::One(model::LayoutMode::Horizontal)) {
+            body = body.child(self.layout_baselines(state, availability, cx));
+        }
+        body
+    }
+
+    /// A layout setting's dropdown: the word for its value, opening `menu`
+    /// under it in the panel's one menu.
+    fn setting_menu(
+        &self,
+        selector: &'static str,
+        label: &'static str,
+        enabled: bool,
+        menu: Menu,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let trigger = div()
+            .id(SharedString::from(selector))
+            .debug_selector(move || selector.to_owned())
             .flex()
             .items_center()
+            .justify_between()
             .gap_2()
-            .child(self.setting_chip(
-                "inspector-layout-strokes",
-                "Strokes",
-                strokes,
-                enabled,
-                model::LayoutEdit::StrokesIncluded(!strokes),
-                cx,
-            ))
-            .child(self.setting_chip(
-                "inspector-layout-reverse",
-                "First on top",
-                reverse,
-                enabled,
-                model::LayoutEdit::ReverseZ(!reverse),
-                cx,
-            ))
+            .w(px(120.0))
+            .px(px(8.0))
+            .py(px(5.0))
+            .rounded_md()
+            .bg(rgb(theme::WINDOW))
+            .border_1()
+            .border_color(rgb(theme::BORDER_SOFT))
+            .text_xs()
+            .text_color(rgb(theme::TEXT_SECONDARY))
+            .child(SharedString::from(label))
+            .child(div().text_color(rgb(theme::TEXT_MUTED)).child("▾"));
+        if !enabled {
+            return trigger.opacity(0.55);
+        }
+        trigger
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                let at = event.position();
+                this.menu = Some(menu.clone());
+                this.menu_state.borrow_mut().toggle(
+                    "inspector-menu",
+                    MenuRect::new(f32::from(at.x), f32::from(at.y), 0.0, 0.0),
+                );
+                if !this.menu_state.borrow().is_open("inspector-menu") {
+                    this.menu = None;
+                }
+                cx.notify();
+            }))
     }
 
     /// The button that opens the layout settings where it is clicked.
@@ -4843,7 +4944,7 @@ impl Inspector {
         let state = LayoutState::read(&selected);
         let frames = !selected.is_empty() && selected.iter().all(|object| object.frame_like);
         let availability = layout_availability(&state, frames);
-        let content = self.layout_settings(&state, availability, cx);
+        let content = self.layout_settings(&state, availability, &selected, cx);
         let screen = figcraft_geom::Rect::new(
             0.0,
             0.0,
@@ -4967,49 +5068,6 @@ impl Inspector {
         chip
     }
 
-    /// One layout setting: its name, lit when on, and a click that turns it over.
-    fn setting_chip(
-        &self,
-        selector: &'static str,
-        label: &'static str,
-        on: bool,
-        enabled: bool,
-        edit: model::LayoutEdit,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let mut chip = div()
-            .id(SharedString::from(selector))
-            .debug_selector(move || selector.to_owned())
-            .flex()
-            .items_center()
-            .justify_center()
-            .h(px(24.0))
-            .px(px(6.0))
-            .rounded_sm()
-            .bg(rgb(if on {
-                theme::ACCENT_WASH
-            } else {
-                theme::WINDOW
-            }))
-            .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
-            .text_xs()
-            .text_color(rgb(if on {
-                theme::ACCENT
-            } else {
-                theme::TEXT_SECONDARY
-            }))
-            .child(label);
-        if enabled {
-            chip = chip
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.commit_layout(edit, cx);
-                }));
-        }
-        chip
-    }
-
     /// The alignment of the items, and the gap between them.
     fn layout_alignment(
         &self,
@@ -5017,52 +5075,74 @@ impl Inspector {
         availability: Availability,
         cx: &mut Context<Self>,
     ) -> Div {
-        let mut body = column().gap_2();
-        body = body.child(
-            div()
-                .flex()
-                .gap_2()
-                .child(self.alignment_picker(state, availability, cx))
-                .child(self.gap_column(state, availability, cx)),
-        );
-        // Text baselines: a horizontal stack only, because a vertical one
-        // stacks the text on top of itself.
-        if matches!(state.mode, Fold::One(model::LayoutMode::Horizontal)) {
-            body = body.child(self.layout_baselines(state, availability, cx));
-        }
-        body
+        div()
+            .flex()
+            .gap_2()
+            .child(self.alignment_picker(state, availability, cx))
+            .child(self.gap_column(state, availability, cx))
     }
 
-    /// The text baselines toggle.
+    /// The text baselines setting: the reference's checkbox row, in the
+    /// settings popover. A horizontal stack only, because a vertical one
+    /// stacks the text on top of itself.
     fn layout_baselines(
         &self,
         state: &LayoutState,
         availability: Availability,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> Stateful<Div> {
         let enabled = availability.is_editable();
         let on = state.cross_align == Fold::One(model::CrossAlign::Baseline);
-        let word = if state.cross_align.is_mixed() {
-            Some(MIXED)
+        let mut row = div()
+            .id("inspector-layout-baselines")
+            .debug_selector(|| "inspector-layout-baselines".to_owned())
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(14.0))
+                    .h(px(14.0))
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(rgb(if on { theme::ACCENT } else { theme::BORDER }))
+                    .bg(rgb(if on { theme::ACCENT } else { theme::WINDOW }))
+                    .text_xs()
+                    .text_color(rgb(if on { theme::WINDOW } else { theme::TEXT }))
+                    .child(if on { "✓" } else { "" }),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .child("Align text baselines"),
+            );
+        if state.cross_align.is_mixed() {
+            row = row.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT_MUTED))
+                    .child(MIXED),
+            );
+        }
+        if enabled {
+            row = row
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let align = if on {
+                        model::CrossAlign::Min
+                    } else {
+                        model::CrossAlign::Baseline
+                    };
+                    this.commit_layout(model::LayoutEdit::CrossAlign(align), cx);
+                }));
         } else {
-            None
-        };
-        segmented(
-            "inspector-layout-baselines",
-            &[("Align text baselines", enabled)],
-            if on { Some(0) } else { None },
-            word,
-            false,
-            move |_, this: &mut Inspector, cx: &mut Context<Inspector>| {
-                let align = if on {
-                    model::CrossAlign::Min
-                } else {
-                    model::CrossAlign::Baseline
-                };
-                this.commit_layout(model::LayoutEdit::CrossAlign(align), cx);
-            },
-            cx,
-        )
+            row = row.opacity(0.55);
+        }
+        row
     }
 
     /// The alignment picker: the main axis across, the cross axis down.
@@ -5844,6 +5924,28 @@ fn section_body() -> Div {
 /// Two fields side by side.
 fn field_pair(left: impl IntoElement, right: impl IntoElement) -> Div {
     div().flex().gap_2().child(left).child(right)
+}
+
+/// A setting's row: its name on the left, its control on the right.
+fn setting_row(name: &'static str, control: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child(name),
+        )
+        .child(control)
+}
+
+/// The command a layout settings menu row runs.
+fn layout_menu_command(edit: model::LayoutEdit, ids: &[model::EngineObjectId]) -> MenuCommand {
+    let (command, params) = model::layout_command(&edit, ids);
+    MenuCommand::new(command, params)
 }
 
 /// The shape every labelled field shares: a label on the left, a value on the
@@ -7325,11 +7427,18 @@ mod tests {
         // The settings live in a popover now: open it from its chip.
         click(window, "inspector-layout-settings");
         draw(&root, window);
-        let strokes = window
-            .debug_bounds("inspector-layout-strokes")
-            .expect("the strokes toggle");
-        window.simulate_click(strokes.center(), gpui::Modifiers::none());
-        window.run_until_parked();
+        // The strokes setting is a labelled row with a menu, not a chip: open
+        // the menu and pick the state that flips the current one.
+        click(window, "inspector-layout-strokes");
+        draw(&root, window);
+        click(
+            window,
+            if strokes_before {
+                "inspector-menu-1"
+            } else {
+                "inspector-menu-0"
+            },
+        );
         {
             let session = session.borrow();
             let strokes_after = session

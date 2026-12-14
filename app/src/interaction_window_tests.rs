@@ -685,6 +685,75 @@ fn a_mixed_selection_shows_mixed_in_the_layout_panel(cx: &mut TestAppContext) {
     );
 }
 
+#[gpui::test]
+fn the_layout_settings_group_the_advanced_options(cx: &mut TestAppContext) {
+    // The reference groups the layout's advanced settings in one popover: the
+    // strokes, the canvas stacking, and the text baselines. The panel has to
+    // show them as that group rather than as chips on the layout's own rows.
+    let (shell, window) = open_shell(cx);
+    create_engine_frame(&shell, window, 40.0, 40.0);
+    click_engine_node(&shell, window, 1, Modifiers::none());
+    redraw(&shell, window);
+    let add = window
+        .debug_bounds("inspector-layout-add")
+        .expect("the panel offers to add an auto layout");
+    window.simulate_click(add.center(), Modifiers::none());
+    window.run_until_parked();
+    // A horizontal stack is the flow that can align text baselines.
+    redraw(&shell, window);
+    let horizontal = window
+        .debug_bounds("inspector-layout-direction-1")
+        .expect("the panel offers the horizontal direction");
+    window.simulate_click(horizontal.center(), Modifiers::none());
+    window.run_until_parked();
+    redraw(&shell, window);
+    // The advanced settings open from their chip, as one grouped popover.
+    let settings = window
+        .debug_bounds("inspector-layout-settings")
+        .expect("the panel shows the settings chip");
+    window.simulate_click(settings.center(), Modifiers::none());
+    window.run_until_parked();
+    redraw(&shell, window);
+    for (selector, what) in [
+        ("inspector-layout-strokes", "the strokes setting"),
+        ("inspector-layout-reverse", "the canvas stacking setting"),
+        ("inspector-layout-baselines", "the text baselines setting"),
+    ] {
+        assert!(
+            window.debug_bounds(selector).is_some(),
+            "the settings popover groups {what}"
+        );
+    }
+    // They are in the popover, not rows of the panel behind it: the card holds them.
+    let card = window
+        .debug_bounds("popover-card")
+        .expect("the settings popover is drawn");
+    for selector in [
+        "inspector-layout-strokes",
+        "inspector-layout-reverse",
+        "inspector-layout-baselines",
+    ] {
+        let row = window
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"));
+        assert!(
+            card.contains(&row.center()),
+            "{selector} is inside the settings popover"
+        );
+    }
+    // The chip closes it again, and the grouped rows go with it.
+    let settings = window
+        .debug_bounds("inspector-layout-settings")
+        .expect("the chip is still there");
+    window.simulate_click(settings.center(), Modifiers::none());
+    window.run_until_parked();
+    redraw(&shell, window);
+    assert!(
+        window.debug_bounds("inspector-layout-baselines").is_none(),
+        "the text baselines live in the popover, not on the panel's own rows"
+    );
+}
+
 /// A session with two frames, each with an auto layout, and one gap of its
 /// own.
 fn session_with_two_frames() -> (
