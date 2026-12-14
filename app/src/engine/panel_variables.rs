@@ -3133,26 +3133,63 @@ fn modes_strip<T: VariablesHost>(
             .text_xs()
             .text_color(rgb(theme::TEXT_SECONDARY));
         let name = mode.name.clone();
-        let shared = Rc::clone(state);
-        let mode_id = mode.id.clone();
-        let collection_id = collection.id.clone();
-        let draft_text = name.clone();
-        chip = chip
-            .child(name)
-            .on_click(cx.listener(move |_host, _event, _window, cx| {
-                {
-                    let mut state = shared.borrow_mut();
-                    state.draft = Some(VariableDraft {
-                        field: VariableField::ModeName,
-                        text: draft_text.clone(),
-                        collection: Some(collection_id.clone()),
-                        mode: Some(mode_id.clone()),
-                        ..VariableDraft::default()
-                    });
-                    state.menu = None;
-                }
-                cx.notify();
-            }));
+        let renaming = {
+            let state = state.borrow();
+            state
+                .draft
+                .as_ref()
+                .filter(|draft| {
+                    draft.field == VariableField::ModeName
+                        && draft.collection.as_deref() == Some(collection.id.as_str())
+                        && draft.mode.as_deref() == Some(mode.id.as_str())
+                })
+                .map(|draft| draft.text.clone())
+        };
+        if let Some(text) = renaming {
+            // The rename, drawn where the name was: the field takes the keys.
+            chip = chip.child(draft_field(
+                format!("variables-mode-{}-rename-field", mode.id),
+                text,
+                state,
+                cx,
+            ));
+        } else {
+            let shared = Rc::clone(state);
+            let mode_id = mode.id.clone();
+            let collection_id = collection.id.clone();
+            let draft_text = name.clone();
+            chip = chip.child(
+                div()
+                    .id(SharedString::from(format!(
+                        "variables-mode-{}-name",
+                        mode.id
+                    )))
+                    .debug_selector(move || format!("variables-mode-{}-name", mode.id))
+                    .child(name)
+                    // A double click renames, as the reference's mode header does.
+                    .on_click(
+                        cx.listener(move |host, event: &gpui::ClickEvent, window, cx| {
+                            if event.click_count() < 2 {
+                                return;
+                            }
+                            shared.borrow_mut().menu = None;
+                            open_rename(
+                                host,
+                                &shared,
+                                VariableDraft {
+                                    field: VariableField::ModeName,
+                                    text: draft_text.clone(),
+                                    collection: Some(collection_id.clone()),
+                                    mode: Some(mode_id.clone()),
+                                    ..VariableDraft::default()
+                                },
+                                window,
+                                cx,
+                            );
+                        }),
+                    ),
+            );
+        }
         // The way to change the mode: rename it, duplicate it, move it, delete
         // it, or make it the default.
         chip = chip.child(menu_button(
@@ -6891,6 +6928,39 @@ mod tests {
                 name: "color/new".to_owned()
             }),
             "the typed name is asked for, under the group the row showed it in"
+        );
+    }
+
+    #[gpui::test]
+    fn a_mode_renames_in_place(cx: &mut gpui::TestAppContext) {
+        // The mode chip renames on a double click, as the reference's mode
+        // header does, and Enter asks the engine for the typed name.
+        let (doc, id) = document_with_variables();
+        let model = VariablesModel::read(&doc, &[id]);
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        let name = bounds(window, "variables-mode-c1/mode1-name");
+        double_click(window, name.center());
+        window.run_until_parked();
+        draw(&root, window);
+        assert!(
+            window
+                .debug_bounds("variables-mode-c1/mode1-rename-field")
+                .is_some(),
+            "the field is drawn where the name was"
+        );
+        window.simulate_keystrokes("n e w enter");
+        window.run_until_parked();
+        let asked =
+            window.update(|_, cx| root.read_with(cx, |host, _| host.asked.borrow().clone()));
+        assert_eq!(
+            asked.last(),
+            Some(&VariablesAction::RenameMode {
+                collection: "c1".to_owned(),
+                mode: "c1/mode1".to_owned(),
+                name: "new".to_owned()
+            }),
+            "the typed name is asked for"
         );
     }
 
