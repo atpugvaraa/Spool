@@ -1095,6 +1095,22 @@ fn a_queued_input_batch_is_played_and_acknowledged(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_status_message_joins_the_notice_log(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    let canvas = window
+        .debug_bounds("engine-canvas")
+        .expect("the canvas is laid out");
+    window.simulate_click(canvas.center(), Modifiers::none());
+    window.run_until_parked();
+    window.simulate_keystrokes("cmd-s");
+    window.run_until_parked();
+    redraw(&shell, window);
+    let unread =
+        window.update(|_, cx| shell.read_with(cx, |shell, _| shell.test_notices().unread()));
+    assert_eq!(unread, 1, "the status message is kept in the log");
+}
+
+#[gpui::test]
 fn a_queued_scroll_is_played(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     let at = window

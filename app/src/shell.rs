@@ -508,6 +508,8 @@ pub struct AppShell {
     next_autosave: Option<f64>,
     /// The control channel: input queued from outside, and the replies waiting for it.
     control: ControlChannel,
+    /// Every message the window showed, for the session.
+    notices: crate::engine::notices::Notices,
     /// How long the last status message has shown.
     status_clock: ToastClock,
     /// The message the clock is counting, so a new one starts over.
@@ -821,6 +823,7 @@ impl AppShell {
             left_width: crate::engine::state::PANEL_DEFAULT,
             next_autosave: None,
             control: ControlChannel::new(),
+            notices: crate::engine::notices::Notices::new(),
             status_clock: ToastClock::Raised,
             status_shown: None,
         }
@@ -1286,6 +1289,12 @@ impl AppShell {
     #[cfg(test)]
     pub fn test_left_width(&self) -> f32 {
         self.left_width
+    }
+
+    /// The session's message log, for the window tests.
+    #[cfg(test)]
+    pub fn test_notices(&self) -> &crate::engine::notices::Notices {
+        &self.notices
     }
 
     #[cfg(test)]
@@ -2426,10 +2435,18 @@ impl AppShell {
             .bg(rgb(theme::CANVAS))
             .child(self.engine_canvas.clone());
 
-        // A new message starts the toast over; one that has shown its seconds goes.
+        // A new message starts the toast over and joins the session's log; one that has
+        // shown its seconds goes.
         if self.save_status != self.status_shown {
             self.status_shown = self.save_status.clone();
             self.status_clock = ToastClock::Raised;
+            if let Some((message, _)) = &self.save_status {
+                let at = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|since| since.as_secs())
+                    .unwrap_or_default();
+                self.notices.push(message, at);
+            }
         }
         let showing = if self.save_status.is_some() {
             let shows = self.status_clock.shows(now_seconds());
