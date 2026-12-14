@@ -5250,7 +5250,34 @@ fn details<T: VariablesHost>(
     cx: &mut Context<T>,
 ) -> AnyElement {
     let mut column = div().flex().flex_col().gap_1();
-    column = column.child(caption("Edit variable"));
+    // The details window closes from its own header, as the reference's window does.
+    let close_state = Rc::clone(state);
+    column = column.child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(caption("Edit variable"))
+            .child(
+                div()
+                    .id(SharedString::from(format!(
+                        "variables-details-{}-close",
+                        variable.id
+                    )))
+                    .debug_selector(move || format!("variables-details-{}-close", variable.id))
+                    .px(px(4.0))
+                    .rounded_sm()
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT_MUTED))
+                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .cursor_pointer()
+                    .child("×")
+                    .on_click(cx.listener(move |_host, _event, _window, cx| {
+                        close_state.borrow_mut().details = None;
+                        cx.notify();
+                    })),
+            ),
+    );
     column = column.child(label_field(
         "Name",
         variable.name.clone(),
@@ -7018,6 +7045,28 @@ mod tests {
             Some("second"),
             "and the new one is open"
         );
+    }
+
+    #[gpui::test]
+    fn the_details_window_closes(cx: &mut gpui::TestAppContext) {
+        let (doc, id) = document_with_variables();
+        let model = VariablesModel::read(&doc, &[id]);
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        let menu = bounds(window, "variables-row-v1-menu");
+        window.simulate_click(menu.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        draw(&root, window);
+        let open = bounds(window, "variables-row-v1-details");
+        window.simulate_click(open.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        draw(&root, window);
+        let close = bounds(window, "variables-details-v1-close");
+        window.simulate_click(close.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let details = window
+            .update(|_, cx| root.read_with(cx, |host, _| host.state.borrow().details.clone()));
+        assert!(details.is_none(), "the details window closes");
     }
 
     #[gpui::test]
