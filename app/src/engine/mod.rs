@@ -144,3 +144,6 @@ pub mod widget_property_rows;
 pub mod widget_popover;
 pub mod widget_field_wheel;
 pub mod widget_video_fill;
+pub mod framework;
+pub mod channel;
+pub mod control;
