@@ -287,6 +287,70 @@ pub struct VariableGroup {
     pub count: usize,
 }
 
+/// The order the variable table is in within its groups.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sort {
+    /// By name, A to Z.
+    Name,
+    /// By name, Z to A.
+    NameDescending,
+}
+
+impl Sort {
+    /// The word the sort control shows.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Name => "A→Z",
+            Self::NameDescending => "Z→A",
+        }
+    }
+
+    /// Whether it orders Z to A.
+    pub fn descending(self) -> bool {
+        matches!(self, Self::NameDescending)
+    }
+
+    /// The order after a click: the stored order, A to Z, Z to A, and round again.
+    pub fn next(sort: Option<Self>) -> Option<Self> {
+        match sort {
+            None => Some(Self::Name),
+            Some(Self::Name) => Some(Self::NameDescending),
+            Some(Self::NameDescending) => None,
+        }
+    }
+}
+
+/// Text order with digit runs read as numbers: "a2" comes before "a10".
+pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    let (mut a, mut b) = (a, b);
+    loop {
+        let digits = |text: &str| {
+            let end = text
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(text.len());
+            (end, text[..end].parse::<u128>().unwrap_or(u128::MAX))
+        };
+        let number = |text: &str| text.starts_with(|c: char| c.is_ascii_digit());
+        if number(a) && number(b) {
+            let ((end_a, a_value), (end_b, b_value)) = (digits(a), digits(b));
+            if a_value != b_value {
+                return a_value.cmp(&b_value);
+            }
+            a = &a[end_a..];
+            b = &b[end_b..];
+        } else {
+            let (a_char, b_char) = (a.chars().next(), b.chars().next());
+            match (a_char, b_char) {
+                (Some(a_char), Some(b_char)) if a_char == b_char => {
+                    a = &a[a_char.len_utf8()..];
+                    b = &b[b_char.len_utf8()..];
+                }
+                (a_char, b_char) => return a_char.cmp(&b_char),
+            }
+        }
+    }
+}
+
 /// The mode a collection is set to on the selection.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ModeChoice {
@@ -490,6 +554,26 @@ impl VariablesModel {
             .collect();
         list.sort_by(|a, b| a.group().cmp(b.group()));
         list
+    }
+
+    /// The rows as `sort` orders them, within each group: by name, natural so "2" comes before
+    /// "10", the other way round when descending. `None` keeps the stored order.
+    pub fn sort_rows(list: &mut [&VariableEntry], sort: Option<Sort>) {
+        let Some(sort) = sort else {
+            return;
+        };
+        let flip = |ordering: std::cmp::Ordering| {
+            if sort.descending() {
+                ordering.reverse()
+            } else {
+                ordering
+            }
+        };
+        list.sort_by(|a, b| {
+            a.group()
+                .cmp(b.group())
+                .then_with(|| flip(natural_cmp(a.leaf(), b.leaf())))
+        });
     }
 
     /// The name a new collection gets: the first "Collection" no collection
@@ -850,7 +934,6 @@ pub fn group_drop(
         == moves.len();
     distinct.then_some((to, moves))
 }
-
 
 pub fn duplicated_path(group: &str, groups: &[String], member_names: &[&str]) -> String {
     let (parent, leaf) = group.rsplit_once('/').map_or(("", group), |(p, l)| (p, l));
@@ -1519,6 +1602,8 @@ pub struct VariablesPanelState {
     pub menu: Option<VariablesMenu>,
     /// The field being typed into, if any.
     pub draft: Option<VariableDraft>,
+    /// The order the table is in, if not the stored one.
+    pub sort: Option<Sort>,
 }
 
 impl VariablesPanelState {
@@ -2288,11 +2373,19 @@ fn table<T: VariablesHost>(
     cx: &mut Context<T>,
 ) -> AnyElement {
     let mut column = div().flex().flex_col().gap_2();
-    column = column.child(search_field(state, cx));
+    column = column.child(
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().flex_1().child(search_field(state, cx)))
+            .child(sort_chip(state, cx)),
+    );
     column = column.child(modes_strip(model, collection, state, cx));
     let query = state.borrow().filter().to_owned();
     let group = state.borrow().group.clone();
-    let variables = model.visible_variables(&collection.id, group.as_deref(), &query);
+    let mut variables = model.visible_variables(&collection.id, group.as_deref(), &query);
+    VariablesModel::sort_rows(&mut variables, state.borrow().sort);
     if variables.is_empty() && !query.trim().is_empty() {
         let selector = format!("variables-empty-{NO_MATCHING_VARIABLES}");
         column = column.child(
@@ -2377,6 +2470,33 @@ fn search_field<T: VariablesHost>(
             cx.notify();
         }))
         .into_any_element()
+}
+
+/// The order button: the table's order, and a click for the next.
+fn sort_chip<T: VariablesHost>(
+    state: &Rc<RefCell<VariablesPanelState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let sort = state.borrow().sort;
+    let word = sort.map_or("Custom", Sort::label);
+    let shared = Rc::clone(state);
+    div()
+        .id(SharedString::from("variables-sort"))
+        .debug_selector(|| "variables-sort".to_owned())
+        .px(px(6.0))
+        .py(px(5.0))
+        .rounded_sm()
+        .bg(rgb(theme::WINDOW))
+        .text_xs()
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .child(word)
+        .on_click(cx.listener(move |_host, _, _, cx| {
+            let next = Sort::next(shared.borrow().sort);
+            shared.borrow_mut().sort = next;
+            cx.notify();
+        }))
 }
 
 /// The modes: figcraft's header row, as a strip of the collection's modes.
@@ -4806,6 +4926,58 @@ mod tests {
         let members: Vec<&VariableEntry> = model.variables_in("c1");
         let (to, _) = group_drop(&members, "a", "b").expect("it still moves");
         assert_eq!(to, "b/a 2", "the taken name steps aside");
+    }
+
+    #[test]
+    fn a_natural_order_reads_numbers_as_numbers() {
+        use std::cmp::Ordering;
+
+        assert_eq!(natural_cmp("a2", "a10"), Ordering::Less);
+        assert_eq!(natural_cmp("a10", "a2"), Ordering::Greater);
+        assert_eq!(natural_cmp("a1", "a1"), Ordering::Equal);
+        assert_eq!(natural_cmp("a", "a1"), Ordering::Less);
+        assert_eq!(natural_cmp("1", "x"), Ordering::Less, "digit runs first");
+        assert_eq!(natural_cmp("", "a"), Ordering::Less);
+        assert_eq!(
+            natural_cmp("a01", "a1"),
+            Ordering::Equal,
+            "leading zeroes read the same"
+        );
+    }
+
+    #[test]
+    fn the_table_sorts_within_its_groups() {
+        let (mut doc, id) = document_with();
+        doc.variables = Variables {
+            collections: vec![collection("c1", "Theme", &["Light"])],
+            variables: vec![
+                variable("v1", "a/one", "c1", VariableType::Number, &[]),
+                variable("v2", "a/two", "c1", VariableType::Number, &[]),
+                variable("v3", "a/three", "c1", VariableType::Number, &[]),
+                variable("v4", "b/other", "c1", VariableType::Number, &[]),
+            ],
+        };
+        let model = VariablesModel::read(&doc, &[id]);
+        let leaves = |rows: &[&VariableEntry]| -> Vec<String> {
+            rows.iter()
+                .map(|variable| variable.leaf().to_owned())
+                .collect()
+        };
+        let mut rows: Vec<&VariableEntry> = model.variables_in("c1");
+        VariablesModel::sort_rows(&mut rows, Some(Sort::Name));
+        assert_eq!(leaves(&rows), ["one", "three", "two", "other"]);
+        assert_eq!(
+            rows.last().map(|v| v.group()),
+            Some("b"),
+            "groups stay together"
+        );
+        VariablesModel::sort_rows(&mut rows, Some(Sort::NameDescending));
+        let a: Vec<&VariableEntry> = rows.iter().copied().filter(|v| v.group() == "a").collect();
+        assert_eq!(leaves(&a), ["two", "three", "one"]);
+        // The stored order is what a `None` sort leaves.
+        let mut rows: Vec<&VariableEntry> = model.variables_in("c1");
+        VariablesModel::sort_rows(&mut rows, None);
+        assert_eq!(leaves(&rows), ["one", "two", "three", "other"]);
     }
 
     #[test]
