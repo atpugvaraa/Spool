@@ -685,6 +685,78 @@ fn a_mixed_selection_shows_mixed_in_the_layout_panel(cx: &mut TestAppContext) {
     );
 }
 
+/// Render the shell at `size`, the window's own size too: a narrow layout is
+/// read from the window's viewport, and hit testing from the drawn frame, so the
+/// two must agree.
+fn redraw_at(
+    shell: &Entity<AppShell>,
+    window: &mut VisualTestContext,
+    size: gpui::Size<gpui::Pixels>,
+) {
+    window.update(|window, cx| {
+        window.resize(size);
+        window.bounds_changed(cx);
+    });
+    window.draw(point(px(0.0), px(0.0)), size, |_, _| {
+        shell.clone().into_any_element()
+    });
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn a_narrow_window_shows_one_panel_at_a_time(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    assert!(
+        window.debug_bounds("left-sidebar").is_some(),
+        "wide: the left panel sits beside the canvas"
+    );
+    assert!(
+        window.debug_bounds("mobile-panels").is_none(),
+        "wide: no strip of panel buttons"
+    );
+    redraw_at(&shell, window, size(px(700.0), px(900.0)));
+    assert!(
+        window.debug_bounds("left-sidebar").is_none(),
+        "narrow: no panel until its button asks"
+    );
+    let layers = window
+        .debug_bounds("mobile-panel-left")
+        .expect("narrow: the layers button");
+    window.simulate_click(layers.center(), Modifiers::none());
+    window.run_until_parked();
+    redraw_at(&shell, window, size(px(700.0), px(900.0)));
+    assert!(
+        window.debug_bounds("left-sidebar").is_some(),
+        "the layers button opens the left panel"
+    );
+    let panel = window.update(|_, cx| shell.read_with(cx, |shell, _| shell.test_mobile_panel()));
+    assert_eq!(
+        panel,
+        Some(crate::engine::state::MobilePanel::Left),
+        "the left panel is the one shown"
+    );
+    let design = window
+        .debug_bounds("mobile-panel-right")
+        .expect("narrow: the design button");
+    window.simulate_click(design.center(), Modifiers::none());
+    window.run_until_parked();
+    redraw_at(&shell, window, size(px(700.0), px(900.0)));
+    let panel = window.update(|_, cx| shell.read_with(cx, |shell, _| shell.test_mobile_panel()));
+    assert_eq!(
+        panel,
+        Some(crate::engine::state::MobilePanel::Right),
+        "the design button opens the design panel"
+    );
+    assert!(
+        window.debug_bounds("left-sidebar").is_none(),
+        "one panel at a time: the design panel replaced the layers one"
+    );
+    // Wide again: both panels return and the strip goes.
+    redraw_at(&shell, window, size(px(1480.0), px(960.0)));
+    assert!(window.debug_bounds("left-sidebar").is_some());
+    assert!(window.debug_bounds("mobile-panels").is_none());
+}
+
 #[gpui::test]
 fn the_layout_settings_group_the_advanced_options(cx: &mut TestAppContext) {
     // The reference groups the layout's advanced settings in one popover: the

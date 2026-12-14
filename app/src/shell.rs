@@ -503,6 +503,10 @@ pub struct AppShell {
     save_status: Option<(SharedString, bool)>,
     /// The left panel's width, fitted to the window.
     left_width: f32,
+    /// Whether the window is too narrow for both side panels beside the canvas.
+    narrow: bool,
+    /// Which side panel a narrow window shows, if any.
+    mobile_panel: Option<crate::engine::state::MobilePanel>,
     /// When the next autosave checkpoint is due (UI clock, seconds): `None` until the first
     /// frame starts the clock.
     next_autosave: Option<f64>,
@@ -821,6 +825,8 @@ impl AppShell {
             present_focus: cx.focus_handle(),
             save_status: status,
             left_width: crate::engine::state::PANEL_DEFAULT,
+            narrow: false,
+            mobile_panel: None,
             next_autosave: None,
             control: ControlChannel::new(),
             notices: crate::engine::notices::Notices::new(),
@@ -1289,6 +1295,12 @@ impl AppShell {
     #[cfg(test)]
     pub fn test_left_width(&self) -> f32 {
         self.left_width
+    }
+
+    /// Which side panel a narrow window shows, for the window tests.
+    #[cfg(test)]
+    pub fn test_mobile_panel(&self) -> Option<crate::engine::state::MobilePanel> {
+        self.mobile_panel
     }
 
     /// The session's message log, for the window tests.
@@ -2271,6 +2283,8 @@ impl AppShell {
         let tree = self.engine_layers.clone();
 
         div()
+            .id("left-sidebar")
+            .debug_selector(|| "left-sidebar".to_owned())
             .flex()
             .flex_col()
             .w(px(self.left_width))
@@ -2618,17 +2632,73 @@ impl AppShell {
     }
 
     fn render_body(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .flex()
-            .flex_1()
-            .overflow_hidden()
-            .child(self.left_sidebar(cx))
+        let mut body = div().flex().flex_1().overflow_hidden();
+        if self.narrow {
+            // One panel at a time, opened from the strip of buttons.
+            body = body.child(self.mobile_panel_buttons(cx));
+            if self.mobile_panel == Some(crate::engine::state::MobilePanel::Left) {
+                body = body.child(self.left_sidebar(cx));
+            }
+            body = body.child(self.canvas_area(cx));
+            if self.mobile_panel == Some(crate::engine::state::MobilePanel::Right) {
+                body = body.child(self.inspector.clone());
+            }
+            return body;
+        }
+        body.child(self.left_sidebar(cx))
             .child(self.canvas_area(cx))
             // The Inspector is its own view: it reads the canvas, holds its own
             // interaction state, and repaints itself when the document changes.
             // Mounting it is the whole integration — the shell has no say in
             // what a property row looks like or what a drag means.
             .child(self.inspector.clone())
+    }
+
+    /// A narrow window's two buttons for the side panels; the open one closes again.
+    fn mobile_panel_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::engine::state::MobilePanel;
+        let mut strip = div()
+            .id("mobile-panels")
+            .debug_selector(|| "mobile-panels".to_owned())
+            .flex()
+            .flex_col()
+            .items_center()
+            .flex_shrink_0()
+            .w(px(crate::engine::state::MOBILE_STRIP))
+            .pt(px(8.0))
+            .gap_1();
+        for (side, icon, selector) in [
+            (MobilePanel::Left, "▤", "mobile-panel-left"),
+            (MobilePanel::Right, "◫", "mobile-panel-right"),
+        ] {
+            let open = self.mobile_panel == Some(side);
+            strip = strip.child(
+                div()
+                    .id(selector)
+                    .debug_selector(move || selector.to_owned())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(40.0))
+                    .h(px(40.0))
+                    .rounded_md()
+                    .border_1()
+                    .border_color(rgb(theme::BORDER_SOFT))
+                    .bg(rgb(if open { theme::ACCENT } else { theme::SURFACE }))
+                    .text_color(rgb(if open {
+                        theme::WINDOW
+                    } else {
+                        theme::TEXT_SECONDARY
+                    }))
+                    .cursor_pointer()
+                    .child(icon)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.mobile_panel = if open { None } else { Some(side) };
+                        cx.notify();
+                    })),
+            );
+        }
+        strip
     }
 }
 
@@ -3074,13 +3144,26 @@ impl Render for AppShell {
         self.play_control_input(window, cx);
         self.autosave_tick();
         // Both panels are fitted to the window: they give way before the canvas
-        // does.
+        // does. A window too narrow for both shows one at a time instead, with
+        // the strip of buttons beside it.
         let avail = f32::from(window.viewport_size().width);
-        let (left, right) =
-            crate::engine::state::fit_panels(avail, Some(self.left_width), Some(264.0));
-        self.left_width = left;
-        self.inspector
-            .update(cx, |inspector, _| inspector.set_width(right));
+        self.narrow = avail < crate::engine::state::NARROW_WIDTH;
+        if self.narrow {
+            let (left, right) = crate::engine::state::narrow_widths(avail, self.mobile_panel);
+            if let Some(left) = left {
+                self.left_width = left;
+            }
+            if let Some(right) = right {
+                self.inspector
+                    .update(cx, |inspector, _| inspector.set_width(right));
+            }
+        } else {
+            let (left, right) =
+                crate::engine::state::fit_panels(avail, Some(self.left_width), Some(264.0));
+            self.left_width = left;
+            self.inspector
+                .update(cx, |inspector, _| inspector.set_width(right));
+        }
         // The open documents, in the strip under the top bar.
         let tabs_model = self.engine_canvas.read(cx).with_session(TabsModel::read);
         let tabs = crate::engine::tabs::tabs_strip(&tabs_model, &self.tabs, cx);
