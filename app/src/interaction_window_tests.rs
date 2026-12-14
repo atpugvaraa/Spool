@@ -737,6 +737,19 @@ fn session_with_two_frames() -> (
 }
 
 #[gpui::test]
+fn an_engine_panel_request_opens_the_inspectors_tab(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.test_run_engine_command("view.prototype", serde_json::json!({}), cx);
+        });
+    });
+    let tab =
+        window.update(|_, cx| shell.read_with(cx, |shell, cx| shell.inspector().read(cx).tab()));
+    assert_eq!(tab, 1, "the prototype panel request opened its tab");
+}
+
+#[gpui::test]
 fn the_shell_renders_and_lays_out_a_window(cx: &mut TestAppContext) {
     // The smallest possible proof that this facility works for Spool at all, and
     // the reason the tests below can be believed: if the real shell could not be

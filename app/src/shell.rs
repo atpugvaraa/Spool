@@ -1247,6 +1247,67 @@ impl AppShell {
     fn run_engine_command(&mut self, id: &str, params: serde_json::Value, cx: &mut Context<Self>) {
         self.engine_canvas
             .update(cx, |canvas, cx| canvas.run_engine_command(id, params, cx));
+        self.drain_ui_requests(cx);
+    }
+
+    /// Answer the engine's requests for the shell after a command: the Inspector's tabs and
+    /// Dev Mode, the shortcut sheet, the version compare window.
+    ///
+    /// Taken in one statement so no borrow is held across a handler; a request no surface here
+    /// owns is put back rather than dropped, since another panel may own it.
+    fn drain_ui_requests(&mut self, cx: &mut Context<Self>) {
+        let requests = {
+            let canvas = self.engine_canvas.read(cx);
+            let session = canvas.session_handle();
+            let requests = std::mem::take(&mut session.borrow_mut().ui_requests);
+            requests
+        };
+        let mut unanswered = Vec::new();
+        for request in requests {
+            match request.kind.as_str() {
+                "panel.design" => {
+                    self.inspector
+                        .update(cx, |inspector, cx| inspector.open_tab(0, cx));
+                }
+                "panel.prototype" => {
+                    self.inspector
+                        .update(cx, |inspector, cx| inspector.open_tab(1, cx));
+                }
+                "panel.designPrototype" => self.inspector.update(cx, |inspector, cx| {
+                    let next = if inspector.tab() == 1 { 0 } else { 1 };
+                    inspector.open_tab(next, cx);
+                }),
+                "panel.devMode" => self
+                    .inspector
+                    .update(cx, |inspector, cx| inspector.toggle_dev_mode(cx)),
+                "panel.shortcuts" => {
+                    self.shortcuts.borrow_mut().show();
+                    cx.notify();
+                }
+                "view.versionCompare" => {
+                    *self.version_compare.borrow_mut() = CompareView::requested(&request.data);
+                    self.dialogs.open(Dialog::VersionCompare);
+                    cx.notify();
+                }
+                _ => unanswered.push(request),
+            }
+        }
+        if !unanswered.is_empty() {
+            let canvas = self.engine_canvas.read(cx);
+            let session = canvas.session_handle();
+            session.borrow_mut().ui_requests.extend(unanswered);
+        }
+    }
+
+    /// Run an engine command and its requests, for the window-level tests.
+    #[cfg(test)]
+    pub fn test_run_engine_command(
+        &mut self,
+        id: &str,
+        params: serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_engine_command(id, params, cx);
     }
 
     /// Open a rename on the selection — `Enter` or `F2`.
@@ -2779,8 +2840,8 @@ impl Render for AppShell {
                         });
                         return;
                     }
-                    engine_canvas.update(cx, |canvas, cx| {
-                        canvas.run_engine_command(&id, params, cx);
+                    shell.update(cx, |shell, cx| {
+                        shell.run_engine_command(&id, params, cx);
                     });
                 }
             })

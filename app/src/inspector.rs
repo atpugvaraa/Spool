@@ -2840,6 +2840,11 @@ impl Inspector {
         panel_assets::assets_section(&model, &state, cx).into_any_element()
     }
 
+    /// The tab it shows.
+    pub fn tab(&self) -> usize {
+        self.tab
+    }
+
     /// Open one of the Inspector's tabs.
     ///
     /// The Prototype tab is a MODE as well as a panel: the canvas draws the
