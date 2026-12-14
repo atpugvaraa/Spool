@@ -500,6 +500,74 @@ impl VariablesModel {
         self.modes.iter().find(|mode| mode.collection == collection)
     }
 
+    /// Whether every one of `ids` is hidden from publishing: `Some(true)` all, `Some(false)`
+    /// none, `None` mixed.
+    pub fn bulk_hidden(&self, ids: &[String]) -> Option<bool> {
+        let mut values = ids
+            .iter()
+            .filter_map(|id| self.variable(id))
+            .map(|variable| variable.hidden_from_publishing);
+        let first = values.next()?;
+        values.all(|value| value == first).then_some(first)
+    }
+
+    /// Whether every one of `ids` has `scope`: `Some(true)` all, `Some(false)` none, `None`
+    /// mixed. A variable with no scope list supports every property of its kind.
+    pub fn bulk_scope(&self, ids: &[String], scope: &str) -> Option<bool> {
+        let has = |variable: &VariableEntry| match &variable.scopes {
+            None => figcraft_doc::scopes_for(variable.kind)
+                .iter()
+                .any(|(id, _)| *id == scope),
+            Some(list) => list.iter().any(|id| id == scope),
+        };
+        let mut values = ids.iter().filter_map(|id| self.variable(id)).map(has);
+        let first = values.next()?;
+        values.all(|value| value == first).then_some(first)
+    }
+
+    /// The batch that hides or shows `ids`: one undo step.
+    pub fn hidden_steps(ids: &[String], hidden: bool) -> Vec<(String, Value)> {
+        ids.iter()
+            .map(|id| {
+                (
+                    "variable.update".to_owned(),
+                    json!({ "variable": id, "hiddenFromPublishing": hidden }),
+                )
+            })
+            .collect()
+    }
+
+    /// The batch that adds (`on`) or removes `scope` for `ids`: one undo step.
+    pub fn scope_toggle_steps(
+        &self,
+        ids: &[String],
+        scope: &str,
+        on: bool,
+    ) -> Vec<(String, Value)> {
+        ids.iter()
+            .filter_map(|id| {
+                let variable = self.variable(id)?;
+                let mut list: Vec<String> = variable.scopes.clone().unwrap_or_else(|| {
+                    figcraft_doc::scopes_for(variable.kind)
+                        .iter()
+                        .map(|(id, _)| (*id).to_owned())
+                        .collect()
+                });
+                if on {
+                    if !list.iter().any(|id| id == scope) {
+                        list.push(scope.to_owned());
+                    }
+                } else {
+                    list.retain(|id| id != scope);
+                }
+                Some((
+                    "variable.update".to_owned(),
+                    json!({ "variable": id, "scopes": list }),
+                ))
+            })
+            .collect()
+    }
+
     /// The batch that sets the scopes of `ids` to `scopes` (`None`: every supported property,
     /// `Some(&[])`: hidden from pickers): one undo step.
     pub fn scope_steps(&self, ids: &[String], scopes: Option<&[&str]>) -> Vec<(String, Value)> {
@@ -1715,6 +1783,8 @@ pub struct VariablesPanelState {
     pub selected: Vec<String>,
     /// The row a Shift click extends from.
     pub anchor: Option<String>,
+    /// The variables the bulk details editor is open on.
+    pub bulk_edit: Option<Vec<String>>,
     /// What the variable picker is narrowed by.
     pub picker_query: String,
 }
@@ -3083,6 +3153,33 @@ fn variable_menu<T: VariablesHost>(
             },
             cx,
         ));
+        let shared = Rc::clone(state);
+        let editing = bulk.clone();
+        let selector = format!("variables-row-{}-bulk-edit", variable.id);
+        menu = menu.child(
+            div()
+                .id(SharedString::from(selector.clone()))
+                .debug_selector({
+                    let selector = selector.clone();
+                    move || selector.clone()
+                })
+                .px(px(6.0))
+                .py(px(5.0))
+                .rounded_sm()
+                .text_xs()
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .cursor_pointer()
+                .child("Edit variables")
+                .on_click(cx.listener(move |_host, _, _, cx| {
+                    {
+                        let mut state = shared.borrow_mut();
+                        state.bulk_edit = Some(editing.clone());
+                        state.menu = None;
+                    }
+                    cx.notify();
+                })),
+        );
         for group in model.groups(&collection.id) {
             let steps = model.move_steps(&bulk, Some(&group.path));
             if steps.is_empty() {
@@ -3778,11 +3875,128 @@ fn selection_block<T: VariablesHost>(
     if let Some(field) = picking {
         column = column.child(bind_variable_menu(model, &field, state, cx));
     }
+    if state.borrow().bulk_edit.is_some() {
+        column = column.child(bulk_details(model, state, cx));
+    }
     column = column.child(caption("Mode"));
     for mode in &model.modes {
         column = column.child(collection_mode_row(model, mode, state, cx));
     }
     column.into_any_element()
+}
+
+/// The bulk details of a multi-selection: hide it from publishing, or scope it.
+fn bulk_details<T: VariablesHost>(
+    model: &VariablesModel,
+    state: &Rc<RefCell<VariablesPanelState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let Some(ids) = state.borrow().bulk_edit.clone() else {
+        return div().into_any_element();
+    };
+    let mut column = div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .px(px(6.0))
+        .py(px(6.0))
+        .rounded_md()
+        .bg(rgb(theme::SURFACE))
+        .border_1()
+        .border_color(rgb(theme::BORDER_SOFT));
+    column = column.child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .text_xs()
+            .text_color(rgb(theme::TEXT))
+            .child(format!("Edit {} variables", ids.len()))
+            .child(
+                div()
+                    .id("variables-bulk-close")
+                    .debug_selector(|| "variables-bulk-close".to_owned())
+                    .cursor_pointer()
+                    .child("×")
+                    .on_click({
+                        let close = Rc::clone(state);
+                        cx.listener(move |_host, _, _, cx| {
+                            close.borrow_mut().bulk_edit = None;
+                            cx.notify();
+                        })
+                    }),
+            ),
+    );
+    let hidden = model.bulk_hidden(&ids);
+    column = column.child(bulk_row(
+        "variables-bulk-hidden".to_owned(),
+        "Hide from publishing".to_owned(),
+        hidden,
+        VariablesAction::Batch {
+            label: "Hide from publishing".to_owned(),
+            steps: VariablesModel::hidden_steps(&ids, !matches!(hidden, Some(true))),
+        },
+        cx,
+    ));
+    column = column.child(caption("Scoping: where pickers offer it"));
+    for (scope, label) in model.bulk_scopes(&ids) {
+        let on = model.bulk_scope(&ids, scope);
+        column = column.child(bulk_row(
+            format!("variables-bulk-scope-{scope}"),
+            label.to_owned(),
+            on,
+            VariablesAction::Batch {
+                label: "Change scope".to_owned(),
+                steps: model.scope_toggle_steps(&ids, scope, !matches!(on, Some(true))),
+            },
+            cx,
+        ));
+    }
+    column = column.child(bulk_row(
+        "variables-bulk-scope-none".to_owned(),
+        "Hidden from pickers".to_owned(),
+        None,
+        VariablesAction::Batch {
+            label: "Change scope".to_owned(),
+            steps: model.scope_steps(&ids, Some(&[])),
+        },
+        cx,
+    ));
+    column.into_any_element()
+}
+
+/// One bulk details row: its tri-state mark, its name, and the batch a click runs.
+fn bulk_row<T: VariablesHost>(
+    selector: String,
+    label: String,
+    value: Option<bool>,
+    action: VariablesAction,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let mark = match value {
+        Some(true) => "☑",
+        Some(false) => "☐",
+        None => "◩",
+    };
+    let debug = selector.clone();
+    div()
+        .id(SharedString::from(selector))
+        .debug_selector(move || debug.clone())
+        .flex()
+        .items_center()
+        .gap_2()
+        .px(px(6.0))
+        .py(px(4.0))
+        .rounded_md()
+        .text_xs()
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .cursor_pointer()
+        .child(format!("{mark} {label}"))
+        .on_click(cx.listener(move |host, _, _, cx| {
+            host.run_variables_action(action.clone(), cx);
+        }))
+        .into_any_element()
 }
 
 /// The fields a variable can be bound to on the selection.
@@ -5435,6 +5649,22 @@ mod tests {
             json!([scope]),
             "just one"
         );
+        // The tri-state of what the selection shares, and the rows that change it.
+        assert_eq!(model.bulk_hidden(&ids), Some(false), "none hidden");
+        assert_eq!(model.bulk_scope(&ids, scope), Some(true), "all support it");
+        let hidden = VariablesModel::hidden_steps(&ids, true);
+        assert_eq!(hidden.len(), 3);
+        assert_eq!(hidden[0].1["hiddenFromPublishing"], json!(true));
+        let toggled = model.scope_toggle_steps(&ids, scope, false);
+        assert_eq!(toggled.len(), 3);
+        assert!(
+            !toggled[0].1["scopes"]
+                .as_array()
+                .expect("a list")
+                .iter()
+                .any(|shown| shown == scope),
+            "the scope is off"
+        );
     }
 
     #[test]
@@ -5946,6 +6176,34 @@ mod tests {
         let selected = window
             .update(|_, cx| root.read_with(cx, |host, _| host.state.borrow().selected.clone()));
         assert_eq!(selected, [variable]);
+    }
+
+    #[gpui::test]
+    fn a_bulk_detail_row_asks_for_its_batch(cx: &mut gpui::TestAppContext) {
+        let (doc, id) = document_with_variables();
+        let model = VariablesModel::read(&doc, &[id]);
+        let ids: Vec<String> = model
+            .variables_in("c1")
+            .iter()
+            .map(|variable| variable.id.clone())
+            .collect();
+        let (root, window) = open_section(cx, model);
+        window.update(|_, cx| {
+            root.update(cx, |host, cx| {
+                host.state.borrow_mut().bulk_edit = Some(ids.clone());
+                cx.notify();
+            });
+        });
+        draw(&root, window);
+        let row = bounds(window, "variables-bulk-hidden");
+        window.simulate_click(row.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let asked =
+            window.update(|_, cx| root.read_with(cx, |host, _| host.asked.borrow().clone()));
+        assert!(
+            matches!(asked.last(), Some(VariablesAction::Batch { .. })),
+            "{asked:?}"
+        );
     }
 
     #[gpui::test]
