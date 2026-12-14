@@ -2260,6 +2260,53 @@ impl EngineCanvas {
         }) == input::SpaceRole::Keep;
     }
 
+    /// Play a scroll injected through the control channel, as a mouse wheel at `at`.
+    pub fn control_scroll(
+        &mut self,
+        dx: f64,
+        dy: f64,
+        at: GPoint<f32>,
+        mods: Mods,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.wheel(at, dx as f32, dy as f32, mods, true, cx);
+    }
+
+    /// Play a key injected through the control channel, as the platform would send it.
+    pub fn control_key(
+        &mut self,
+        key: &str,
+        modifiers: gpui::Modifiers,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let keystroke = gpui::Keystroke {
+            modifiers,
+            key: key.to_owned(),
+            key_char: None,
+        };
+        self.handle_key(&keystroke, cx);
+    }
+
+    /// Play a key release injected through the control channel: the one key the canvas
+    /// tracks being held is Space.
+    pub fn control_key_up(
+        &mut self,
+        key: &str,
+        _modifiers: gpui::Modifiers,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if key == "space" {
+            self.state.space_pan = false;
+            cx.notify();
+        }
+    }
+
+    /// Play text injected through the control channel: through the one writer of characters,
+    /// as typed text arrives.
+    pub fn control_text(&mut self, text: &str, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        EntityInputHandler::replace_text_in_range(self, None, text, window, cx);
+    }
+
     /// Play one pointer event injected through the control channel at window point `at`:
     /// the engine's pointer path, with the button state the event implies.
     pub fn control_pointer(
@@ -2773,6 +2820,19 @@ impl EngineCanvas {
         let at = f32_point(event.position);
         let (dx, dy) = wheel_pixels(event.delta);
         let mouse = input::is_mouse_wheel(event.delta);
+        self.wheel(at, dx, dy, m, mouse, cx);
+    }
+
+    /// The wheel at `at`: Cmd/Ctrl zooms about it, a plain wheel pans, as the preferences say.
+    fn wheel(
+        &mut self,
+        at: GPoint<f32>,
+        dx: f32,
+        dy: f32,
+        m: Mods,
+        mouse: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let mut session = self.session.borrow_mut();
         let (wheel_zoom, invert) = (session.prefs.scroll_wheel_zoom, session.prefs.invert_zoom);
         let Ok(ds) = session.ds_mut() else { return };

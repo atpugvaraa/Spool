@@ -382,6 +382,27 @@ impl Host for ShellHost {
     }
 }
 
+/// The GPUI modifiers a control event's modifiers are.
+fn control_modifiers(modifiers: crate::engine::framework::Modifiers) -> gpui::Modifiers {
+    gpui::Modifiers {
+        shift: modifiers.shift,
+        alt: modifiers.alt,
+        control: modifiers.ctrl,
+        platform: modifiers.cmd,
+        function: false,
+    }
+}
+
+/// The canvas's modifiers a control event's modifiers are.
+fn control_mods(modifiers: crate::engine::framework::Modifiers) -> crate::engine::canvas::Mods {
+    crate::engine::canvas::Mods {
+        shift: modifiers.shift,
+        alt: modifiers.alt,
+        cmd: modifiers.cmd,
+        ctrl: modifiers.ctrl,
+    }
+}
+
 /// The presenter's clock: seconds since the shell first asked for one.
 ///
 /// Monotonic, because the presenter compares it with stored timestamps (when
@@ -1548,7 +1569,7 @@ impl AppShell {
 
     /// Play the pointer events the control channel queued, and answer the batch once a frame
     /// has fed them to the engine. Keys, text, touches and scrolls are queued but not played yet.
-    fn play_control_input(&mut self, cx: &mut Context<Self>) {
+    fn play_control_input(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
         let events = self.control.take_input();
         if events.is_empty() {
             return;
@@ -1569,6 +1590,33 @@ impl AppShell {
                     y,
                     button: crate::engine::framework::PointerButton::Primary,
                 } => self.control_pointer(figcraft_engine::tools::PointerKind::Up, x, y, cx),
+                crate::engine::framework::InputEvent::KeyPress { key, modifiers } => {
+                    let modifiers = control_modifiers(modifiers);
+                    self.engine_canvas
+                        .update(cx, |canvas, cx| canvas.control_key(&key, modifiers, cx));
+                }
+                crate::engine::framework::InputEvent::KeyRelease { key, modifiers } => {
+                    let modifiers = control_modifiers(modifiers);
+                    self.engine_canvas
+                        .update(cx, |canvas, cx| canvas.control_key_up(&key, modifiers, cx));
+                }
+                crate::engine::framework::InputEvent::Text { text } => {
+                    self.engine_canvas
+                        .update(cx, |canvas, cx| canvas.control_text(&text, window, cx));
+                }
+                crate::engine::framework::InputEvent::Scroll { dx, dy, modifiers } => {
+                    // A control scroll carries no position: it acts at the canvas origin
+                    // (a pan does not care, a zoom anchors there).
+                    self.engine_canvas.update(cx, |canvas, cx| {
+                        canvas.control_scroll(
+                            dx,
+                            dy,
+                            gpui::point(0.0, 0.0),
+                            control_mods(modifiers),
+                            cx,
+                        )
+                    });
+                }
                 _ => {}
             }
         }
@@ -3006,7 +3054,7 @@ impl Render for AppShell {
             }
         }
         self.open_pending(cx);
-        self.play_control_input(cx);
+        self.play_control_input(window, cx);
         self.autosave_tick();
         // Both panels are fitted to the window: they give way before the canvas
         // does.

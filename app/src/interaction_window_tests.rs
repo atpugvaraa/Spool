@@ -1095,6 +1095,63 @@ fn a_queued_input_batch_is_played_and_acknowledged(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_queued_scroll_is_played(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    let at = window
+        .debug_bounds("engine-canvas")
+        .expect("the canvas is laid out")
+        .center();
+    let view = |shell: &Entity<AppShell>, window: &mut VisualTestContext| {
+        window.update(|_, cx| {
+            shell.read_with(cx, |shell, cx| {
+                let session = shell.engine_canvas().read(cx).session_handle();
+                let view = session
+                    .borrow()
+                    .ds()
+                    .map(|ds| (ds.view.cx, ds.view.cy))
+                    .unwrap_or_default();
+                view
+            })
+        })
+    };
+    let before = view(&shell, window);
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            let line = format!(
+                r#"{{"id":8,"method":"ui.input","params":{{"events":[{{"move":[{},{}]}},{{"scroll":[0,40]}}]}}}}"#,
+                f32::from(at.x),
+                f32::from(at.y)
+            );
+            assert!(shell.test_control(&line, cx).is_none());
+        });
+    });
+    redraw(&shell, window);
+    assert_ne!(
+        before,
+        view(&shell, window),
+        "the injected scroll moved the view"
+    );
+}
+
+#[gpui::test]
+fn a_queued_text_is_typed(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    open_a_text_session(&shell, window, "Base");
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            let line = r#"{"id":9,"method":"ui.input","params":{"events":[{"text":" more"}]}}"#;
+            assert!(shell.test_control(line, cx).is_none());
+        });
+    });
+    redraw(&shell, window);
+    let text = engine_last_text(&shell, window).unwrap_or_default();
+    assert!(
+        text.contains(" more"),
+        "the queued text was typed: {text:?}"
+    );
+}
+
+#[gpui::test]
 fn an_engine_panel_request_opens_the_inspectors_tab(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     window.update(|_, cx| {
