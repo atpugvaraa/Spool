@@ -1572,6 +1572,8 @@ pub struct CanvasState {
     pub last_pointer: Option<Point>,
     /// The pointer was over the canvas last frame (leaving it clears what it hovered).
     pub hovering: bool,
+    /// The images waiting to be placed, with the pointer overlay they draw.
+    pub placing: Option<place_queue::PlaceQueue>,
     /// Space is held: a drag pans.
     pub space_pan: bool,
     /// Space held while layers are moved: they keep their parent (the engine reads it as the
@@ -1620,6 +1622,7 @@ impl Default for CanvasState {
             dragging: false,
             last_pointer: None,
             hovering: false,
+            placing: None,
             space_pan: false,
             space_keep: false,
             middle_pan: None,
@@ -1854,6 +1857,22 @@ impl EngineCanvas {
     /// draws the annotations' callouts, and the engine measures distances on
     /// hover without Alt held -- `tool.dev_mode`, which is what
     /// `figcraft_engine::distance::hover_lines` answers.
+    pub fn set_placing(
+        &mut self,
+        placing: Option<place_queue::PlaceQueue>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.state.placing = placing;
+        cx.notify();
+    }
+
+    /// Whether a place queue is set, for the window tests: its paint draws no element a test
+    /// could find, so the mount is checked by its guard and by not failing in the paint.
+    #[cfg(test)]
+    pub fn test_placing(&self) -> bool {
+        self.state.placing.is_some()
+    }
+
     pub fn set_dev_mode(&mut self, active: bool, cx: &mut gpui::Context<Self>) {
         if self.dev_mode != active {
             self.dev_mode = active;
@@ -3155,6 +3174,17 @@ impl EngineCanvas {
         // frames that clip it, which a frame-by-frame pass cannot see.
         if !gridded.is_empty() {
             grid_clip::all_layout_grids(ov, doc, &gridded, view.zoom);
+        }
+
+        // The images waiting to be placed: the next one's box follows the pointer, and the
+        // shape a click would fill is outlined.
+        if self.state.hovering {
+            if let (Some(queue), Some(at)) = (self.state.placing.as_ref(), self.state.last_pointer)
+            {
+                let at = page_to_screen(view, ov.viewport, at.x, at.y);
+                let session = self.session.borrow();
+                place_queue::draw(ov, &session, doc, s.page, queue, at);
+            }
         }
 
         // Hover outline (measuring outlines the measured box instead).

@@ -1325,6 +1325,57 @@ fn a_status_message_joins_the_notice_log(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_place_queue_paints_over_the_canvas(cx: &mut TestAppContext) {
+    // The queue's paint draws no element (it paints paths and a badge), so this pins the
+    // mount's guard and that the paint runs: a redraw with a queue under the pointer must
+    // not fail, and clearing it must take the overlay away.
+    let (shell, window) = open_shell(cx);
+    let at = window
+        .debug_bounds("engine-canvas")
+        .expect("the canvas is laid out")
+        .center();
+    window.simulate_mouse_move(at, None, Modifiers::none());
+    window.run_until_parked();
+    let uid = window.update(|_, cx| {
+        shell.read_with(cx, |shell, cx| {
+            shell
+                .engine_canvas()
+                .read(cx)
+                .with_session(|session| session.ds().map(|ds| ds.uid).ok())
+        })
+    });
+    let Some(uid) = uid else {
+        panic!("the shell has a document");
+    };
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            let canvas = shell.engine_canvas().clone();
+            canvas.update(cx, |canvas, cx| {
+                let queue = crate::engine::canvas::place_queue::PlaceQueue::new(
+                    uid,
+                    vec![serde_json::json!({ "path": "/tmp/one.png" })],
+                );
+                assert!(queue.is_some(), "a queue is made");
+                canvas.set_placing(queue, cx);
+                assert!(canvas.test_placing(), "the canvas holds the queue");
+            });
+        });
+    });
+    redraw(&shell, window);
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            assert!(
+                shell.engine_canvas().read(cx).test_placing(),
+                "the paint kept the queue"
+            );
+            let canvas = shell.engine_canvas().clone();
+            canvas.update(cx, |canvas, cx| canvas.set_placing(None, cx));
+        })
+    });
+    redraw(&shell, window);
+}
+
+#[gpui::test]
 fn a_queued_scroll_is_played(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     let at = window
