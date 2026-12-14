@@ -49,6 +49,8 @@ use super::widget_font_preview::{self, FontPreviewCache};
 
 use crate::theme;
 
+use super::widget_combo_menu::ComboMenu;
+
 // ═══════════════════════════════════════════════════════════════════════════
 // The measurements
 // ═══════════════════════════════════════════════════════════════════════════
@@ -798,18 +800,8 @@ pub fn font_picker<T: FontPickerHost>(
     let rows = Rc::new(model.rows(&query, filter));
     let focus = state.borrow_mut().focus_handle(cx);
 
-    let mut menu = div()
-        .id("font-picker")
-        .debug_selector(|| "font-picker".to_owned())
-        .flex()
-        .flex_col()
-        .gap_1()
-        .p(px(7.0))
-        .min_w(px(width))
-        .rounded_md()
-        .bg(rgb(theme::WINDOW))
-        .border_1()
-        .border_color(rgb(theme::BORDER));
+    // The header stays put while the list scrolls (the combo menu does that).
+    let mut header = div().flex().flex_col().gap_1();
 
     // The search field.
     let empty = query.is_empty();
@@ -900,7 +892,7 @@ pub fn font_picker<T: FontPickerHost>(
                 cx.notify();
             }
         }));
-    menu = menu.child(search);
+    header = header.child(search);
 
     // The filter dropdown.
     let mut filters = div().flex().flex_col().gap_1();
@@ -986,16 +978,14 @@ pub fn font_picker<T: FontPickerHost>(
         }
         filters = filters.child(list);
     }
-    menu = menu.child(filters);
+    header = header.child(filters);
 
     // The list.
     let mut list = div()
         .id("font-picker-list")
         .debug_selector(|| "font-picker-list".to_owned())
         .flex()
-        .flex_col()
-        .max_h(px(LIST_HEIGHT))
-        .overflow_y_scroll();
+        .flex_col();
     if rows.is_empty() {
         list = list.child(
             div()
@@ -1027,9 +1017,11 @@ pub fn font_picker<T: FontPickerHost>(
             }
         }
     }
-    menu = menu.child(list);
-
-    menu.into_any_element()
+    ComboMenu::new(width)
+        .height(MENU_HEIGHT)
+        .header(header)
+        .element(list)
+        .into_any_element()
 }
 
 /// A heading between groups of families.
