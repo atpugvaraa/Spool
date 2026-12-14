@@ -1829,6 +1829,28 @@ pub enum VariablesMenu {
     Alpha(String, String),
 }
 
+/// A number cell being scrubbed sideways: the value it started from and how far
+/// it has been pulled, in steps.
+#[derive(Clone, Debug)]
+pub struct Scrub {
+    /// The variable and mode the cell edits.
+    pub variable: String,
+    pub mode: String,
+    /// Where the pointer was, for the next delta.
+    pub last_x: f32,
+    /// The value the scrub started from.
+    pub from: f64,
+    /// How many `step`s the pointer has pulled.
+    pub steps: f64,
+}
+
+impl Scrub {
+    /// The value as it stands: the start plus whole steps.
+    pub fn value(&self) -> f64 {
+        self.from + self.steps.round()
+    }
+}
+
 /// The panel's own state.
 ///
 /// Presentation only: never in the document.
@@ -1854,6 +1876,10 @@ pub struct VariablesPanelState {
     pub anchor: Option<String>,
     /// The variables the bulk details editor is open on.
     pub bulk_edit: Option<Vec<String>>,
+    /// The number cell being scrubbed, if one is.
+    pub scrub: Option<Scrub>,
+    /// A scrub just ended on a cell: its click is that release, not an open draft.
+    pub scrub_consumed: bool,
     /// The row drag, kept across frames.
     pub drag: Option<ListDrag>,
     /// The pointer as the table last saw it.
@@ -4139,11 +4165,26 @@ fn value_cell<T: VariablesHost>(
                         && draft.mode.as_deref() == Some(mode.id.as_str())
                 })
                 .map(|draft| draft.text.clone());
-            let shown = draft.unwrap_or_else(|| text.clone());
+            // A scrub in progress on this cell shows the value it has reached.
+            let scrubbing = state
+                .borrow()
+                .scrub
+                .clone()
+                .filter(|scrub| scrub.variable == variable.id && scrub.mode == mode.id);
+            let shown = match &scrubbing {
+                Some(scrub) => figcraft_doc::trim_num(scrub.value()),
+                None => draft.unwrap_or_else(|| text.clone()),
+            };
             let shared = Rc::clone(state);
+            let down_state = Rc::clone(state);
+            let move_state = Rc::clone(state);
+            let up_state = Rc::clone(state);
+            let down_variable = variable.id.clone();
+            let down_mode = mode.id.clone();
             let variable_id = variable.id.clone();
             let mode_id = mode.id.clone();
             let current = VariableValue::Number(*number);
+            let from = *number;
             row = row.child(
                 div()
                     .id(SharedString::from(selector.clone()))
@@ -4158,9 +4199,63 @@ fn value_cell<T: VariablesHost>(
                     .text_color(rgb(theme::TEXT_SECONDARY))
                     .cursor_text()
                     .child(shown.clone())
+                    // Sideways, the cell scrubs: half a step a point, as the reference's field.
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |_host, event: &gpui::MouseDownEvent, _window, cx| {
+                            let mut state = down_state.borrow_mut();
+                            state.scrub = Some(Scrub {
+                                variable: down_variable.clone(),
+                                mode: down_mode.clone(),
+                                last_x: f32::from(event.position.x),
+                                from,
+                                steps: 0.0,
+                            });
+                            state.scrub_consumed = false;
+                            cx.notify();
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(
+                        move |_host, event: &gpui::MouseMoveEvent, _window, cx| {
+                            let mut state = move_state.borrow_mut();
+                            let Some(scrub) = state.scrub.as_mut() else {
+                                return;
+                            };
+                            let x = f32::from(event.position.x);
+                            scrub.steps += f64::from(x - scrub.last_x) * 0.5;
+                            scrub.last_x = x;
+                            cx.notify();
+                        },
+                    ))
+                    .on_mouse_up(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |host, _event, _window, cx| {
+                            let mut state = up_state.borrow_mut();
+                            let Some(scrub) = state.scrub.take() else {
+                                return;
+                            };
+                            if scrub.steps.round() == 0.0 {
+                                return;
+                            }
+                            state.scrub_consumed = true;
+                            drop(state);
+                            host.run_variables_action(
+                                VariablesAction::SetValue {
+                                    variable: scrub.variable.clone(),
+                                    mode: Some(scrub.mode.clone()),
+                                    value: VariableValue::Number(scrub.value()),
+                                },
+                                cx,
+                            );
+                        }),
+                    )
                     .on_click(cx.listener(move |_host, _event, _window, cx| {
                         {
                             let mut state = shared.borrow_mut();
+                            if state.scrub_consumed {
+                                state.scrub_consumed = false;
+                                return;
+                            }
                             state.draft = Some(VariableDraft {
                                 field: VariableField::Value,
                                 text: shown.clone(),
@@ -6914,6 +7009,51 @@ mod tests {
             state.draft.as_ref().map(|draft| draft.text.as_str()),
             Some("second"),
             "and the new one is open"
+        );
+    }
+
+    #[gpui::test]
+    fn a_number_cell_scrubs(cx: &mut gpui::TestAppContext) {
+        // A sideways drag on a number cell pulls its value: half a step a point
+        // (10 points are 5 steps), committed once on release.
+        let (mut doc, id) = document_with();
+        doc.variables = Variables {
+            collections: vec![collection("c1", "Theme", &["Light"])],
+            variables: vec![variable(
+                "v1",
+                "size/gap",
+                "c1",
+                VariableType::Number,
+                &[("c1/mode1", VariableValue::Number(10.0))],
+            )],
+        };
+        let model = VariablesModel::read(&doc, &[id]);
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        let cell = bounds(window, "variables-value-v1-c1/mode1");
+        let at = cell.center();
+        window.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+        window.simulate_mouse_move(
+            at + gpui::point(px(10.0), px(0.0)),
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        window.simulate_mouse_up(
+            at + gpui::point(px(10.0), px(0.0)),
+            gpui::MouseButton::Left,
+            gpui::Modifiers::none(),
+        );
+        window.run_until_parked();
+        let asked =
+            window.update(|_, cx| root.read_with(cx, |host, _| host.asked.borrow().clone()));
+        assert_eq!(
+            asked.last(),
+            Some(&VariablesAction::SetValue {
+                variable: "v1".to_owned(),
+                mode: Some("c1/mode1".to_owned()),
+                value: VariableValue::Number(15.0)
+            }),
+            "ten points are five steps"
         );
     }
 
