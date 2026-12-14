@@ -609,6 +609,9 @@ fn read_bindings(nodes: &[&Node]) -> Vec<BoundVariable> {
 fn read_modes(collections: &[VariableCollection], nodes: &[&Node]) -> Vec<CollectionMode> {
     collections
         .iter()
+        // A collection with one mode offers no choice: as the reference's mode picker,
+        // this lists only the ones with several.
+        .filter(|collection| collection.modes.len() > 1)
         .map(|collection| CollectionMode {
             collection: collection.id.clone(),
             value: Fold::from_values(nodes.iter().map(|node| {
@@ -3895,6 +3898,29 @@ mod tests {
         assert_eq!(
             model.collection_mode("c1").map(|mode| &mode.value),
             Some(&Fold::One(ModeChoice::Mode("c1/mode2".to_owned())))
+        );
+    }
+
+    #[test]
+    fn a_collection_with_one_mode_offers_no_choice() {
+        let (mut doc, id) = document_with();
+        doc.variables = Variables {
+            collections: vec![
+                collection("c1", "Theme", &["Light"]),
+                collection("c2", "Size", &["S", "M"]),
+            ],
+            variables: Vec::new(),
+        };
+        let model = VariablesModel::read(&doc, &[id]);
+        let listed: Vec<&str> = model
+            .modes
+            .iter()
+            .map(|row| row.collection.as_str())
+            .collect();
+        assert_eq!(
+            listed,
+            ["c2"],
+            "only the collection with a choice is listed"
         );
     }
 
