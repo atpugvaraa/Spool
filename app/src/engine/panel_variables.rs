@@ -4222,7 +4222,15 @@ fn value_cell<T: VariablesHost>(
                                 return;
                             };
                             let x = f32::from(event.position.x);
-                            scrub.steps += f64::from(x - scrub.last_x) * 0.5;
+                            // Shift pulls ten times as far, Alt a tenth (the reference's rates).
+                            let rate = if event.modifiers.shift {
+                                10.0
+                            } else if event.modifiers.alt {
+                                0.1
+                            } else {
+                                1.0
+                            };
+                            scrub.steps += f64::from(x - scrub.last_x) * 0.5 * rate;
                             scrub.last_x = x;
                             cx.notify();
                         },
@@ -7054,6 +7062,33 @@ mod tests {
                 value: VariableValue::Number(15.0)
             }),
             "ten points are five steps"
+        );
+        // Shift pulls ten times as far: ten more points are fifty steps.
+        window.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+        window.simulate_mouse_move(
+            at + gpui::point(px(10.0), px(0.0)),
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers {
+                shift: true,
+                ..gpui::Modifiers::none()
+            },
+        );
+        window.simulate_mouse_up(
+            at + gpui::point(px(10.0), px(0.0)),
+            gpui::MouseButton::Left,
+            gpui::Modifiers::none(),
+        );
+        window.run_until_parked();
+        let asked =
+            window.update(|_, cx| root.read_with(cx, |host, _| host.asked.borrow().clone()));
+        assert_eq!(
+            asked.last(),
+            Some(&VariablesAction::SetValue {
+                variable: "v1".to_owned(),
+                mode: Some("c1/mode1".to_owned()),
+                value: VariableValue::Number(60.0)
+            }),
+            "Shift is ten times the rate: ten points are fifty steps from 10"
         );
     }
 
