@@ -82,6 +82,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use figcraft_doc::color::Color;
+use figcraft_doc::proto::Easing;
 use figcraft_doc::{Document, Node, NodeId, Variable, VariableType, VariableValue};
 use figcraft_engine::cmd::variables::{tidy_name, NAME_MAX};
 use gpui::{
@@ -1822,6 +1823,8 @@ pub enum VariablesMenu {
     SetMode(String),
     /// The table's order.
     Sort,
+    /// The easings a value can be: the variable and its mode.
+    Easing(String, String),
 }
 
 /// The panel's own state.
@@ -4131,12 +4134,57 @@ fn value_cell<T: VariablesHost>(
                     })),
             );
         }
-        // An easing preset and a colour calculation are shown, not edited:
-        // the panel has no picker for them (figcraft's editor has one for
-        // easings; a calculation is read-only there too).
-        VariableValue::Easing(_)
-        | VariableValue::ColorAlpha { .. }
-        | VariableValue::ColorMix { .. } => {
+        // An easing picks from the reference's presets. A colour calculation
+        // is shown, not edited: it is read-only in the reference too.
+        VariableValue::Easing(easing) => {
+            let selector = format!("variables-value-{}-{}", variable.id, mode.id);
+            let open = state.borrow().menu
+                == Some(VariablesMenu::Easing(variable.id.clone(), mode.id.clone()));
+            let shared = Rc::clone(state);
+            let variable_id = variable.id.clone();
+            let mode_id = mode.id.clone();
+            row = row.child(
+                div()
+                    .id(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector.clone())
+                    .flex_1()
+                    .px(px(6.0))
+                    .py(px(4.0))
+                    .rounded_md()
+                    .bg(rgb(theme::SURFACE))
+                    .border_1()
+                    .border_color(rgb(theme::BORDER_SOFT))
+                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .cursor_pointer()
+                    .child(easing.label())
+                    .on_click(cx.listener(move |_host, _event, _window, cx| {
+                        let mut state = shared.borrow_mut();
+                        state.menu = if open {
+                            None
+                        } else {
+                            Some(VariablesMenu::Easing(variable_id.clone(), mode_id.clone()))
+                        };
+                        cx.notify();
+                    })),
+            );
+            if open {
+                let mut menu = menu_box();
+                for (index, easing) in Easing::ALL.into_iter().enumerate() {
+                    menu = menu.child(menu_item(
+                        &format!("variables-easing-{}-{}-{index}", variable.id, mode.id),
+                        easing.label(),
+                        VariablesAction::SetValue {
+                            variable: variable.id.clone(),
+                            mode: Some(mode.id.clone()),
+                            value: VariableValue::Easing(easing),
+                        },
+                        cx,
+                    ));
+                }
+                row = row.child(menu);
+            }
+        }
+        VariableValue::ColorAlpha { .. } | VariableValue::ColorMix { .. } => {
             let shown = value.display_with(&|id| {
                 model.variable(id).map_or_else(
                     || MISSING_VARIABLE.to_owned(),
@@ -7099,6 +7147,47 @@ mod tests {
                 name: "new".to_owned()
             }),
             "the typed name is asked for"
+        );
+    }
+
+    #[gpui::test]
+    fn an_easing_value_picks_from_the_menu(cx: &mut gpui::TestAppContext) {
+        // An easing value was read-only; its cell now opens the reference's
+        // presets and asks for the one picked.
+        let (mut doc, id) = document_with();
+        doc.variables = Variables {
+            collections: vec![collection("c1", "Theme", &["Light"])],
+            variables: vec![variable(
+                "v1",
+                "motion/out",
+                "c1",
+                VariableType::Easing,
+                &[(
+                    "c1/mode1",
+                    VariableValue::Easing(figcraft_doc::proto::Easing::EaseOut),
+                )],
+            )],
+        };
+        let model = VariablesModel::read(&doc, &[id]);
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        let cell = bounds(window, "variables-value-v1-c1/mode1");
+        window.simulate_click(cell.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        draw(&root, window);
+        let option = bounds(window, "variables-easing-v1-c1/mode1-1");
+        window.simulate_click(option.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let asked =
+            window.update(|_, cx| root.read_with(cx, |host, _| host.asked.borrow().clone()));
+        assert_eq!(
+            asked.last(),
+            Some(&VariablesAction::SetValue {
+                variable: "v1".to_owned(),
+                mode: Some("c1/mode1".to_owned()),
+                value: VariableValue::Easing(figcraft_doc::proto::Easing::ALL[1]),
+            }),
+            "the picked preset is asked for"
         );
     }
 
