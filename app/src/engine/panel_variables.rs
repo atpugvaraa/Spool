@@ -752,6 +752,28 @@ pub(crate) fn unique_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
         .unwrap_or_else(|| base.to_owned())
 }
 
+/// The path a duplicated group takes: its leaf with the first number no group beside it uses.
+pub fn duplicated_path(group: &str, groups: &[String], member_names: &[&str]) -> String {
+    let (parent, leaf) = group.rsplit_once('/').map_or(("", group), |(p, l)| (p, l));
+    let leaf = unique_name(leaf, |name| {
+        let full = if parent.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{parent}/{name}")
+        };
+        full == group
+            || groups.contains(&full)
+            || member_names
+                .iter()
+                .any(|name| name.starts_with(&format!("{full}/")))
+    });
+    if parent.is_empty() {
+        leaf
+    } else {
+        format!("{parent}/{leaf}")
+    }
+}
+
 /// A variable type's name, as the panel shows it and as a new variable is
 /// named.
 ///
@@ -820,6 +842,15 @@ pub enum VariablesAction {
     SortCollections {
         /// Z to A.
         descending: bool,
+    },
+    /// Duplicate a group: its variables copied under a free name beside it.
+    DuplicateGroup {
+        /// The group's path.
+        group: String,
+        /// The new path.
+        copy: String,
+        /// Its variables: id and name.
+        members: Vec<(String, String)>,
     },
     /// Add a mode to a collection.
     AddMode {
@@ -1009,6 +1040,31 @@ impl VariablesAction {
                 "variable.sortCollections".to_owned(),
                 json!({ "descending": descending }),
             ),
+            Self::DuplicateGroup {
+                group,
+                copy,
+                members,
+            } => {
+                let prefix = format!("{group}/");
+                let mut steps = Vec::new();
+                for (index, (id, name)) in members.iter().enumerate() {
+                    let tag = format!("copy{index}");
+                    steps.push(json!({
+                        "command": "variable.duplicate",
+                        "params": {"variable": id},
+                        "as": tag.clone(),
+                    }));
+                    let rest = name.strip_prefix(&prefix).unwrap_or(name);
+                    steps.push(json!({
+                        "command": "variable.update",
+                        "params": {"variable": {"$ref": tag}, "name": format!("{copy}/{rest}")},
+                    }));
+                }
+                (
+                    "command.batch".to_owned(),
+                    json!({"label": "Duplicate group", "commands": steps}),
+                )
+            }
             Self::AddMode {
                 collection,
                 name,
@@ -1876,6 +1932,29 @@ fn group_menu<T: VariablesHost>(
                 cx.notify();
             })),
     );
+    let groups: Vec<String> = model
+        .groups(&collection.id)
+        .into_iter()
+        .map(|group| group.path)
+        .collect();
+    let names: Vec<&str> = members
+        .iter()
+        .map(|variable| variable.name.as_str())
+        .collect();
+    let copy = duplicated_path(&group, &groups, &names);
+    menu = menu.child(menu_item(
+        &format!("variables-group-{group}-duplicate"),
+        "Duplicate group",
+        VariablesAction::DuplicateGroup {
+            group: group.clone(),
+            copy,
+            members: members
+                .iter()
+                .map(|variable| (variable.id.clone(), variable.name.clone()))
+                .collect(),
+        },
+        cx,
+    ));
     for (label, descending) in [("Sort A to Z", false), ("Sort Z to A", true)] {
         menu = menu.child(menu_item(
             &format!("variables-group-{group}-sort-{descending}"),
@@ -4258,6 +4337,28 @@ mod tests {
         assert_eq!(id, "variable.sortCollections");
         assert_eq!(params["descending"], json!(false));
 
+        let (id, params) = VariablesAction::DuplicateGroup {
+            group: "theme".to_owned(),
+            copy: "theme 2".to_owned(),
+            members: vec![("v1".to_owned(), "theme/brand".to_owned())],
+        }
+        .command();
+        assert_eq!(id, "command.batch");
+        assert_eq!(params["label"], json!("Duplicate group"));
+        assert_eq!(
+            params["commands"][0]["command"],
+            json!("variable.duplicate")
+        );
+        assert_eq!(params["commands"][0]["params"]["variable"], json!("v1"));
+        assert_eq!(
+            params["commands"][1]["params"]["variable"]["$ref"],
+            json!("copy0")
+        );
+        assert_eq!(
+            params["commands"][1]["params"]["name"],
+            json!("theme 2/brand")
+        );
+
         let (id, params) = VariablesAction::AddMode {
             collection: "c1".to_owned(),
             name: "High contrast".to_owned(),
@@ -4439,6 +4540,21 @@ mod tests {
         .command();
         assert_eq!(id, "variable.setMode");
         assert!(params["mode"].is_null());
+    }
+
+    #[test]
+    fn a_duplicated_group_takes_the_first_free_name() {
+        let groups = vec!["theme".to_owned(), "theme 2".to_owned()];
+        assert_eq!(duplicated_path("theme", &groups, &[]), "theme 3");
+        assert_eq!(
+            duplicated_path("color/theme", &["color/theme".to_owned()], &[]),
+            "color/theme 2"
+        );
+        // A variable under the candidate's name makes it taken too.
+        assert_eq!(
+            duplicated_path("theme", &groups[..1], &["theme 2/x"]),
+            "theme 3"
+        );
     }
 
     #[test]
