@@ -70,6 +70,11 @@ impl Notices {
         self.list.clear();
     }
 
+    /// The messages, newest first, for the list.
+    pub fn recent(&self) -> impl Iterator<Item = &Notice> {
+        self.list.iter().rev()
+    }
+
     /// The control channel's view (`ui.inspect` → `notices`), newest first.
     pub fn inspect(&self) -> Value {
         let items: Vec<Value> = self

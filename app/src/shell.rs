@@ -2145,8 +2145,98 @@ impl AppShell {
                     .child(present)
                     .child(share)
                     .child(export)
-                    .child(agent),
+                    .child(agent)
+                    .child(self.notices_button(cx)),
             )
+    }
+
+    /// The bell: the session's messages, with a dot while some are unread. The list marks them
+    /// read when it closes, as the reference's does.
+    fn notices_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let unread = self.notices.unread();
+        let open = self.notices.is_open();
+        let mut bell = div().relative().child(
+            div()
+                .id("alerts-button")
+                .debug_selector(|| "alerts-button".to_owned())
+                .flex()
+                .items_center()
+                .gap_2()
+                .px(px(10.0))
+                .py(px(8.0))
+                .rounded_md()
+                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .text_xs()
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.notices.set_open(!this.notices.is_open());
+                    cx.notify();
+                }))
+                .child("Alerts")
+                .when(unread > 0, |button| {
+                    button.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .min_w(px(14.0))
+                            .h(px(14.0))
+                            .rounded_full()
+                            .bg(rgb(theme::ACCENT))
+                            .text_color(rgb(theme::WINDOW))
+                            .text_size(px(9.0))
+                            .child(unread.to_string()),
+                    )
+                }),
+        );
+        if open {
+            let mut list = div()
+                .id("alerts-list")
+                .debug_selector(|| "alerts-list".to_owned())
+                .absolute()
+                .top(px(40.0))
+                .right(px(0.0))
+                .flex()
+                .flex_col()
+                .w(px(320.0))
+                .max_h(px(360.0))
+                .overflow_y_scroll()
+                .rounded_lg()
+                .bg(rgb(theme::SURFACE_RAISED))
+                .border_1()
+                .border_color(rgb(theme::BORDER))
+                .shadow_lg();
+            let mut any = false;
+            for (index, notice) in self.notices.recent().enumerate() {
+                any = true;
+                list = list.child(
+                    div()
+                        .id(SharedString::from(format!("alert-{index}")))
+                        .debug_selector(move || format!("alert-{index}"))
+                        .px(px(14.0))
+                        .py(px(8.0))
+                        .text_xs()
+                        .text_color(rgb(if notice.read {
+                            theme::TEXT_SECONDARY
+                        } else {
+                            theme::TEXT
+                        }))
+                        .child(notice.text.clone()),
+                );
+            }
+            if !any {
+                list = list.child(
+                    div()
+                        .px(px(14.0))
+                        .py(px(8.0))
+                        .text_xs()
+                        .text_color(rgb(theme::TEXT_MUTED))
+                        .child("Nothing yet."),
+                );
+            }
+            bell = bell.child(list);
+        }
+        bell
     }
 
     fn zoom_control(&self, cx: &mut Context<Self>) -> impl IntoElement {

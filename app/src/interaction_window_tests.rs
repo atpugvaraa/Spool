@@ -1249,6 +1249,28 @@ fn a_status_message_joins_the_notice_log(cx: &mut TestAppContext) {
     let unread =
         window.update(|_, cx| shell.read_with(cx, |shell, _| shell.test_notices().unread()));
     assert_eq!(unread, 1, "the status message is kept in the log");
+    // The bell opens the list; closing it marks the message read.
+    let bell = window
+        .debug_bounds("alerts-button")
+        .expect("the bell is in the top bar");
+    window.simulate_click(bell.center(), Modifiers::none());
+    window.run_until_parked();
+    redraw(&shell, window);
+    assert!(
+        window.debug_bounds("alerts-list").is_some(),
+        "the bell opens the list"
+    );
+    assert!(
+        window.debug_bounds("alert-0").is_some(),
+        "the message is listed"
+    );
+    window.simulate_click(bell.center(), Modifiers::none());
+    window.run_until_parked();
+    redraw(&shell, window);
+    let unread =
+        window.update(|_, cx| shell.read_with(cx, |shell, _| shell.test_notices().unread()));
+    assert_eq!(unread, 0, "closing the list marks it read");
+    assert!(window.debug_bounds("alerts-list").is_none());
 }
 
 #[gpui::test]
