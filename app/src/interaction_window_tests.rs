@@ -899,6 +899,16 @@ fn copying_a_text_layer_mirrors_it_to_the_system_clipboard(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn both_panels_are_fitted_to_the_window(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    let left = window.update(|_, cx| shell.read_with(cx, |shell, _| shell.test_left_width()));
+    assert_eq!(
+        left, 240.0,
+        "the left panel takes the least the fitting model gives it"
+    );
+}
+
+#[gpui::test]
 fn an_engine_panel_request_opens_the_inspectors_tab(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     window.update(|_, cx| {

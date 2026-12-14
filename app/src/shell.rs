@@ -476,6 +476,8 @@ pub struct AppShell {
     /// and left the starter scene on screen, would each look identical to one
     /// that succeeded.
     save_status: Option<(SharedString, bool)>,
+    /// The left panel's width, fitted to the window.
+    left_width: f32,
     /// How long the last status message has shown.
     status_clock: ToastClock,
     /// The message the clock is counting, so a new one starts over.
@@ -786,6 +788,7 @@ impl AppShell {
             present_actions: Rc::new(RefCell::new(Vec::new())),
             present_focus: cx.focus_handle(),
             save_status: status,
+            left_width: crate::engine::state::PANEL_DEFAULT,
             status_clock: ToastClock::Raised,
             status_shown: None,
         }
@@ -1247,6 +1250,12 @@ impl AppShell {
     }
 
     /// Ages the status toast past its seconds, for the window tests.
+    /// The left panel's fitted width, for the window tests.
+    #[cfg(test)]
+    pub fn test_left_width(&self) -> f32 {
+        self.left_width
+    }
+
     #[cfg(test)]
     pub fn test_age_status(&mut self) {
         self.status_clock = ToastClock::Since(now_seconds() - TOAST_SECS - 1.0);
@@ -1936,7 +1945,7 @@ impl AppShell {
         div()
             .flex()
             .flex_col()
-            .w(px(204.0))
+            .w(px(self.left_width))
             .flex_shrink_0()
             .bg(rgb(theme::SURFACE))
             .border_r_1()
@@ -2726,10 +2735,12 @@ impl Render for AppShell {
             }
         }
         self.open_pending(cx);
-        // The right panel is fitted to the window: it gives way before the canvas
-        // does. The left panel joins when its width is a fitted value too.
+        // Both panels are fitted to the window: they give way before the canvas
+        // does.
         let avail = f32::from(window.viewport_size().width);
-        let (_, right) = crate::engine::state::fit_panels(avail, None, Some(264.0));
+        let (left, right) =
+            crate::engine::state::fit_panels(avail, Some(self.left_width), Some(264.0));
+        self.left_width = left;
         self.inspector
             .update(cx, |inspector, _| inspector.set_width(right));
         // The open documents, in the strip under the top bar.

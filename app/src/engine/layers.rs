@@ -2550,6 +2550,8 @@ impl Render for LayersPanel {
         // above it, and the panel takes the rest.
         let root = div()
             .id("layers_panel")
+            // A test looks the panel up by name. A no-op in a release build.
+            .debug_selector(|| "layers_panel".to_owned())
             .flex()
             .size_full()
             .bg(rgb(theme::SURFACE))
