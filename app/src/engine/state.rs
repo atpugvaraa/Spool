@@ -47,9 +47,38 @@ pub fn fit_panels(avail: f32, left: Option<f32>, right: Option<f32>) -> (f32, f3
     )
 }
 
+/// The widths a narrow window draws its panels at: one at a time, and the strip stays for the
+/// buttons. `None` is a panel that is not shown.
+pub fn narrow_widths(avail: f32, mobile: Option<MobilePanel>) -> (Option<f32>, Option<f32>) {
+    let width = (avail - MOBILE_STRIP).max(0.0);
+    match mobile {
+        Some(MobilePanel::Left) => (Some(width), None),
+        Some(MobilePanel::Right) => (None, Some(width)),
+        None => (None, None),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_narrow_window_shows_one_panel_and_keeps_the_strip() {
+        assert_eq!(
+            narrow_widths(700.0, Some(MobilePanel::Left)),
+            (Some(652.0), None)
+        );
+        assert_eq!(
+            narrow_widths(700.0, Some(MobilePanel::Right)),
+            (None, Some(652.0))
+        );
+        assert_eq!(narrow_widths(700.0, None), (None, None));
+        assert_eq!(
+            narrow_widths(40.0, Some(MobilePanel::Left)),
+            (Some(0.0), None),
+            "nothing left is nothing, not a negative width"
+        );
+    }
 
     #[test]
     fn a_wide_window_keeps_both_panels_as_asked() {
