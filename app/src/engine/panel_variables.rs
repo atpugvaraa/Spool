@@ -2503,6 +2503,40 @@ fn collection_menu<T: VariablesHost>(
     menu.into_any_element()
 }
 
+/// The draft that renames group `group`: its last part edits, and every variable
+/// under it moves with it.
+fn group_rename_draft(
+    model: &VariablesModel,
+    collection: &VariableCollection,
+    group: &str,
+    label: &str,
+) -> VariableDraft {
+    let prefix = format!("{group}/");
+    let renames = model
+        .variables_in(&collection.id)
+        .into_iter()
+        .filter(|variable| variable.name.starts_with(&prefix))
+        .map(|variable| {
+            (
+                variable.id.clone(),
+                variable
+                    .name
+                    .strip_prefix(&prefix)
+                    .unwrap_or(&variable.name)
+                    .to_owned(),
+            )
+        })
+        .collect();
+    VariableDraft {
+        field: VariableField::GroupName,
+        text: label.to_owned(),
+        collection: Some(collection.id.clone()),
+        mode: Some(group.to_owned()),
+        renames,
+        ..VariableDraft::default()
+    }
+}
+
 /// The actions on a group: rename it, or delete it.
 fn group_menu<T: VariablesHost>(
     model: &VariablesModel,
@@ -2535,7 +2569,7 @@ fn group_menu<T: VariablesHost>(
     let group = group.to_owned();
     let label = group.rsplit('/').next().unwrap_or(&group).to_owned();
     let selector_group = group.clone();
-    let renamed_group = group.clone();
+    let rename_draft = group_rename_draft(model, collection, &group, &label);
     menu = menu.child(
         div()
             .id(SharedString::from(format!(
@@ -2554,14 +2588,7 @@ fn group_menu<T: VariablesHost>(
                 {
                     let mut state = shared.borrow_mut();
                     state.menu = None;
-                    state.draft = Some(VariableDraft {
-                        field: VariableField::GroupName,
-                        text: label.clone(),
-                        collection: Some(collection_id.clone()),
-                        mode: Some(renamed_group.clone()),
-                        renames: renames.clone(),
-                        ..VariableDraft::default()
-                    });
+                    state.draft = Some(rename_draft.clone());
                 }
                 cx.notify();
             })),
@@ -2719,13 +2746,59 @@ fn group_row<T: VariablesHost>(
         .cursor_pointer();
     let shared = Rc::clone(state);
     let chosen = group.clone();
-    row = row
-        .child(
+    let renaming = {
+        let state = state.borrow();
+        state
+            .draft
+            .as_ref()
+            .filter(|draft| {
+                draft.field == VariableField::GroupName
+                    && draft.collection.as_deref() == Some(collection.id.as_str())
+                    && draft.mode.as_deref() == group.as_deref()
+            })
+            .map(|draft| draft.text.clone())
+    };
+    if let Some(text) = renaming {
+        // The rename, drawn where the name was: the field takes the keys.
+        row = row.child(draft_field(
+            format!("variables-group-{key}-rename-field"),
+            text,
+            state,
+            cx,
+        ));
+    } else if let Some(path) = group.clone() {
+        let shared = Rc::clone(state);
+        let draft = group_rename_draft(model, collection, &path, label);
+        let name_key = key.clone();
+        row = row.child(
+            div()
+                .id(SharedString::from(format!(
+                    "variables-group-{name_key}-name"
+                )))
+                .debug_selector(move || format!("variables-group-{name_key}-name"))
+                .flex_1()
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child(label.to_owned())
+                // A double click renames, as the reference's list does.
+                .on_click(
+                    cx.listener(move |host, event: &gpui::ClickEvent, window, cx| {
+                        if event.click_count() < 2 {
+                            return;
+                        }
+                        shared.borrow_mut().menu = None;
+                        open_rename(host, &shared, draft.clone(), window, cx);
+                    }),
+                ),
+        );
+    } else {
+        row = row.child(
             div()
                 .flex_1()
                 .text_color(rgb(theme::TEXT_SECONDARY))
                 .child(label.to_owned()),
-        )
+        );
+    }
+    row = row
         .child(
             div()
                 .id(SharedString::from(format!("variables-group-{key}-count")))
@@ -6928,6 +7001,39 @@ mod tests {
                 name: "color/new".to_owned()
             }),
             "the typed name is asked for, under the group the row showed it in"
+        );
+    }
+
+    #[gpui::test]
+    fn a_group_renames_in_place(cx: &mut gpui::TestAppContext) {
+        // The last of the four rename sites: a double click on the group row
+        // edits its last part, and every variable under it moves with it.
+        let (doc, id) = document_with_variables();
+        let model = VariablesModel::read(&doc, &[id]);
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        let name = bounds(window, "variables-group-color-name");
+        double_click(window, name.center());
+        window.run_until_parked();
+        draw(&root, window);
+        assert!(
+            window
+                .debug_bounds("variables-group-color-rename-field")
+                .is_some(),
+            "the field is drawn where the name was"
+        );
+        window.simulate_keystrokes("n e w enter");
+        window.run_until_parked();
+        let asked =
+            window.update(|_, cx| root.read_with(cx, |host, _| host.asked.borrow().clone()));
+        assert_eq!(
+            asked.last(),
+            Some(&VariablesAction::RenameGroup {
+                collection: "c1".to_owned(),
+                group: "color".to_owned(),
+                renames: vec![("v1".to_owned(), "new/brand".to_owned())]
+            }),
+            "the typed name is asked for, with every variable under it"
         );
     }
 
