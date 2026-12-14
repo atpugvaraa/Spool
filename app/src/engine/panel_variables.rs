@@ -288,6 +288,32 @@ pub struct VariableGroup {
     pub count: usize,
 }
 
+/// How a table row was clicked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClickMode {
+    /// Nothing held: only this row.
+    Plain,
+    /// Shift: the rows from the anchor to this one, in place of the selection.
+    Range,
+    /// Shift with Cmd/Ctrl: the same range, added to the selection.
+    RangeAdd,
+    /// Cmd/Ctrl: this row on or off.
+    Toggle,
+}
+
+impl ClickMode {
+    /// The mode of a click with `modifiers`.
+    pub fn of(modifiers: gpui::Modifiers) -> Self {
+        let command = modifiers.platform || modifiers.control;
+        match (modifiers.shift, command) {
+            (true, true) => Self::RangeAdd,
+            (true, false) => Self::Range,
+            (false, true) => Self::Toggle,
+            (false, false) => Self::Plain,
+        }
+    }
+}
+
 /// The order the variable table is in within its groups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sort {
@@ -472,6 +498,32 @@ impl VariablesModel {
     /// The mode one collection is set to on the selection.
     pub fn collection_mode(&self, collection: &str) -> Option<&CollectionMode> {
         self.modes.iter().find(|mode| mode.collection == collection)
+    }
+
+    /// The batch that deletes `ids`: one undo step.
+    pub fn delete_steps(ids: &[String]) -> Vec<(String, Value)> {
+        ids.iter()
+            .map(|id| ("variable.delete".to_owned(), json!({"variable": id})))
+            .collect()
+    }
+
+    /// The batch that moves `ids` into `group` (`None`: out of any group), each keeping its
+    /// leaf name: the steps that change a name, for one undo step.
+    pub fn move_steps(&self, ids: &[String], group: Option<&str>) -> Vec<(String, Value)> {
+        ids.iter()
+            .filter_map(|id| {
+                let variable = self.variable(id)?;
+                let short = variable.leaf();
+                let name =
+                    group.map_or_else(|| short.to_owned(), |group| format!("{group}/{short}"));
+                (name != variable.name).then(|| {
+                    (
+                        "variable.update".to_owned(),
+                        json!({"variable": id, "name": name}),
+                    )
+                })
+            })
+            .collect()
     }
 
     /// The variables of one collection, in the engine's order.
@@ -1026,6 +1078,13 @@ pub enum VariablesAction {
         /// Z to A.
         descending: bool,
     },
+    /// Several changes as one undo step.
+    Batch {
+        /// What history calls it.
+        label: String,
+        /// The engine commands, in order.
+        steps: Vec<(String, Value)>,
+    },
     /// Move a variable up or down among its group.
     MoveVariable {
         /// The variable.
@@ -1246,6 +1305,16 @@ impl VariablesAction {
                 }
                 ("variable.move".to_owned(), params)
             }
+            Self::Batch { label, steps } => (
+                "command.batch".to_owned(),
+                json!({
+                    "label": label,
+                    "commands": steps
+                        .iter()
+                        .map(|(id, params)| json!({"command": id, "params": params}))
+                        .collect::<Vec<_>>(),
+                }),
+            ),
             Self::MoveGroup {
                 group: _,
                 to: _,
@@ -1607,6 +1676,10 @@ pub struct VariablesPanelState {
     pub draft: Option<VariableDraft>,
     /// The order the table is in, if not the stored one.
     pub sort: Option<Sort>,
+    /// The variables selected in the table.
+    pub selected: Vec<String>,
+    /// The row a Shift click extends from.
+    pub anchor: Option<String>,
     /// What the variable picker is narrowed by.
     pub picker_query: String,
 }
@@ -1627,6 +1700,48 @@ impl VariablesPanelState {
             Some(draft) if draft.field == VariableField::Search => &draft.text,
             _ => &self.query,
         }
+    }
+
+    /// A click on variable `id` of the rows `order`: plain selects only it, Shift extends from
+    /// the anchor through the rows (added to the selection with Cmd/Ctrl), Cmd/Ctrl toggles it -
+    /// the reference's `select_clicked`.
+    pub fn select_clicked(&mut self, order: &[String], id: &str, mode: ClickMode) {
+        let position = |wanted: &str| order.iter().position(|row| row == wanted);
+        let anchor = self
+            .anchor
+            .as_deref()
+            .filter(|anchor| self.selected.iter().any(|row| row == anchor))
+            .and_then(position);
+        if matches!(mode, ClickMode::Range | ClickMode::RangeAdd) {
+            if let (Some(anchor), Some(to)) = (anchor, position(id)) {
+                let (low, high) = (anchor.min(to), anchor.max(to));
+                let mut selected = if mode == ClickMode::RangeAdd {
+                    std::mem::take(&mut self.selected)
+                } else {
+                    Vec::new()
+                };
+                for row in order.get(low..=high).unwrap_or_default() {
+                    if !selected.contains(row) {
+                        selected.push(row.clone());
+                    }
+                }
+                self.selected = selected;
+                return;
+            }
+        }
+        // Toggle, or a range click with no anchor to extend from: one row on or off.
+        if mode != ClickMode::Plain {
+            match self.selected.iter().position(|row| row == id) {
+                Some(index) => {
+                    self.selected.remove(index);
+                }
+                None => self.selected.push(id.to_owned()),
+            }
+            self.anchor = Some(id.to_owned());
+            return;
+        }
+        self.selected = vec![id.to_owned()];
+        self.anchor = Some(id.to_owned());
     }
 
     /// Whether the section is part-way through something.
@@ -2407,6 +2522,10 @@ fn table<T: VariablesHost>(
                 .child(NO_MATCHING_VARIABLES.to_owned()),
         );
     }
+    let order: Vec<String> = variables
+        .iter()
+        .map(|variable| variable.id.clone())
+        .collect();
     let mut group_seen: Option<&str> = None;
     for variable in variables {
         let group = variable.group();
@@ -2427,7 +2546,9 @@ fn table<T: VariablesHost>(
                 );
             }
         }
-        column = column.child(variable_card(model, collection, variable, state, cx));
+        column = column.child(variable_card(
+            model, collection, variable, &order, state, cx,
+        ));
     }
     column = column.child(create_variable_row(model, collection, state, cx));
     column.into_any_element()
@@ -2722,6 +2843,7 @@ fn variable_card<T: VariablesHost>(
     model: &VariablesModel,
     collection: &VariableCollection,
     variable: &VariableEntry,
+    order: &[String],
     state: &Rc<RefCell<VariablesPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
@@ -2734,10 +2856,26 @@ fn variable_card<T: VariablesHost>(
         .px(px(8.0))
         .py(px(7.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(if state.borrow().selected.contains(&variable.id) {
+            theme::ACCENT_WASH
+        } else {
+            theme::WINDOW
+        }))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs();
+    // A click selects the row (Shift a range, Cmd/Ctrl one more), as the reference's table.
+    {
+        let shared = Rc::clone(state);
+        let rows = order.to_vec();
+        let id = variable.id.clone();
+        card = card.on_click(cx.listener(move |_host, event: &gpui::ClickEvent, _, cx| {
+            shared
+                .borrow_mut()
+                .select_clicked(&rows, &id, ClickMode::of(event.modifiers()));
+            cx.notify();
+        }));
+    }
     let mut header = div().flex().items_center().gap_2();
     header = header.child(kind_glyph(variable));
     let name = variable.leaf().to_owned();
@@ -2890,6 +3028,54 @@ fn variable_menu<T: VariablesHost>(
         },
         cx,
     ));
+    // The rows a bulk menu acts on: the selection, when this row is part of several.
+    let bulk: Vec<String> = {
+        let state = state.borrow();
+        if state.selected.len() >= 2 && state.selected.contains(&variable.id) {
+            state.selected.clone()
+        } else {
+            Vec::new()
+        }
+    };
+    if !bulk.is_empty() {
+        let count = bulk.len();
+        menu = menu.child(menu_item(
+            &format!("variables-row-{}-bulk-delete", variable.id),
+            &format!("Delete {count} variables"),
+            VariablesAction::Batch {
+                label: "Delete variables".to_owned(),
+                steps: VariablesModel::delete_steps(&bulk),
+            },
+            cx,
+        ));
+        for group in model.groups(&collection.id) {
+            let steps = model.move_steps(&bulk, Some(&group.path));
+            if steps.is_empty() {
+                continue;
+            }
+            menu = menu.child(menu_item(
+                &format!("variables-row-{}-bulk-{}", variable.id, group.path),
+                &format!("Move to group {}", group.path),
+                VariablesAction::Batch {
+                    label: "Move variables".to_owned(),
+                    steps,
+                },
+                cx,
+            ));
+        }
+        let steps = model.move_steps(&bulk, None);
+        if !steps.is_empty() {
+            menu = menu.child(menu_item(
+                &format!("variables-row-{}-bulk-out", variable.id),
+                "Move out of any group",
+                VariablesAction::Batch {
+                    label: "Move variables".to_owned(),
+                    steps,
+                },
+                cx,
+            ));
+        }
+    }
     // Up and down among the variable's own group, in the order the list shows.
     let order: Vec<String> = model
         .visible_variables(&collection.id, None, "")
@@ -4866,6 +5052,16 @@ mod tests {
         assert_eq!(params["commands"][0]["params"]["variable"], json!("v1"));
         assert_eq!(params["commands"][0]["params"]["name"], json!("b/a/one"));
 
+        let (id, params) = VariablesAction::Batch {
+            label: "Delete variables".to_owned(),
+            steps: vec![("variable.delete".to_owned(), json!({"variable": "v1"}))],
+        }
+        .command();
+        assert_eq!(id, "command.batch");
+        assert_eq!(params["label"], json!("Delete variables"));
+        assert_eq!(params["commands"][0]["command"], json!("variable.delete"));
+        assert_eq!(params["commands"][0]["params"]["variable"], json!("v1"));
+
         let (id, params) = VariablesAction::AddMode {
             collection: "c1".to_owned(),
             name: "High contrast".to_owned(),
@@ -5095,6 +5291,64 @@ mod tests {
         let members: Vec<&VariableEntry> = model.variables_in("c1");
         let (to, _) = group_drop(&members, "a", "b").expect("it still moves");
         assert_eq!(to, "b/a 2", "the taken name steps aside");
+    }
+
+    #[test]
+    fn a_click_selects_a_row_a_range_or_one_more() {
+        let order: Vec<String> = ["a", "b", "c", "d"]
+            .iter()
+            .map(|id| (*id).to_owned())
+            .collect();
+        let mut state = VariablesPanelState::new();
+        state.select_clicked(&order, "b", ClickMode::Plain);
+        assert_eq!(state.selected, ["b"]);
+        assert_eq!(state.anchor.as_deref(), Some("b"));
+        // Shift extends from the anchor through the rows.
+        state.select_clicked(&order, "d", ClickMode::Range);
+        assert_eq!(state.selected, ["b", "c", "d"]);
+        // Cmd toggles one more on, then off.
+        state.select_clicked(&order, "a", ClickMode::Toggle);
+        assert_eq!(state.selected, ["b", "c", "d", "a"]);
+        state.select_clicked(&order, "c", ClickMode::Toggle);
+        assert_eq!(state.selected, ["b", "d", "a"]);
+        // Shift with Cmd adds a range to what is selected, from an anchor still selected.
+        state.select_clicked(&order, "d", ClickMode::Plain);
+        state.select_clicked(&order, "b", ClickMode::Toggle);
+        assert_eq!(state.selected, ["d", "b"]);
+        state.select_clicked(&order, "c", ClickMode::RangeAdd);
+        assert_eq!(state.selected, ["d", "b", "c"]);
+        // A plain click starts over.
+        state.select_clicked(&order, "d", ClickMode::Plain);
+        assert_eq!(state.selected, ["d"]);
+    }
+
+    #[test]
+    fn a_bulk_move_keeps_each_leaf_name() {
+        let (mut doc, id) = document_with();
+        doc.variables = Variables {
+            collections: vec![collection("c1", "Theme", &["Light"])],
+            variables: vec![
+                variable("v1", "a/one", "c1", VariableType::Number, &[]),
+                variable("v2", "b/two", "c1", VariableType::Number, &[]),
+                variable("v3", "three", "c1", VariableType::Number, &[]),
+            ],
+        };
+        let model = VariablesModel::read(&doc, &[id]);
+        let ids: Vec<String> = model
+            .variables_in("c1")
+            .iter()
+            .map(|variable| variable.id.clone())
+            .collect();
+        let steps = model.move_steps(&ids, Some("g"));
+        assert_eq!(steps.len(), 3);
+        assert_eq!(steps[0].1["name"], json!("g/one"));
+        assert_eq!(steps[1].1["name"], json!("g/two"));
+        assert_eq!(steps[2].1["name"], json!("g/three"));
+        // Already there: no step.
+        assert!(model.move_steps(&["v1".to_owned()], Some("a")).is_empty());
+        let deletes = VariablesModel::delete_steps(&ids);
+        assert_eq!(deletes.len(), 3);
+        assert_eq!(deletes[0].0, "variable.delete");
     }
 
     #[test]
@@ -5589,6 +5843,23 @@ mod tests {
                 .is_some(),
             "and offers the way to create one"
         );
+    }
+
+    #[gpui::test]
+    fn a_row_click_selects_it(cx: &mut gpui::TestAppContext) {
+        let (doc, id) = document_with_variables();
+        let model = VariablesModel::read(&doc, &[id]);
+        let variable = model.variables_in("c1")[0].id.clone();
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        let selector: &'static str =
+            Box::leak(format!("variables-row-{variable}").into_boxed_str());
+        let row = bounds(window, selector);
+        window.simulate_click(row.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let selected = window
+            .update(|_, cx| root.read_with(cx, |host, _| host.state.borrow().selected.clone()));
+        assert_eq!(selected, [variable]);
     }
 
     #[gpui::test]
