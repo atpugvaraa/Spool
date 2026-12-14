@@ -4,8 +4,8 @@ The working agreement for how a slice is ported is `docs/06-ui-parity.md`. This
 file is the inventory: every reference surface, what Spool has, and the units
 the work splits into.
 
-Progress, counted from the state column below (2026-12-14): **84 ✅ / 6 🟡 /
-9 🔧 / 7 ⬜ / 2 ⛔**, plus the live/agents/chat surface deferred as a whole. The
+Progress, counted from the state column below (2026-12-14): **85 ✅ / 7 🟡 /
+9 🔧 / 5 ⬜ / 2 ⛔**, plus the live/agents/chat surface deferred as a whole. The
 handoff's counts when this wave started were 66 ✅ / 23 🟡 / 13 🔧 / 8 ⬜ /
 3 ⛔ (113 units; the map has merged a few rows, so 108 are counted now).
 
@@ -92,7 +92,7 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 | icons panel | `panels/icons_panel.rs` | `panel_icons.rs` | ✅ mounted in the layers panel `0316155` (the Icons rail tab); `3579815` model, tile grid `a7f6b23`, tiles element `e1de816` (grid, glyphs and insert), search field `df7c208` with a window test, library and variant pickers `72c6f2f`, size field `47dad79`, colour field `c50a319` (each with a window test), download offer `c9338dd` (progress, Try again, failure text), sketch pad `54faf75` (drag capture through `on_drag`/`on_drag_move` bounds, ranking through `icons::sketch`, toggle and ranking-gate window tests; the stroke drag itself cannot be simulated - this GPUI has no mouse down/up in tests) |
 | list drag | `panels/list_drag.rs` | `panel_list_drag.rs` | 🟡 `f33be80` (11 tests); ported but not mounted - nothing outside its file uses it (found by a module-reference sweep) |
 | markdown panel | `panels/markdown_panel.rs` | `panel_markdown.rs` | ✅ `e95e88b` (8 tests, 2 ignored on the blur-commit path), mounted in the Inspector's Design tab `24ad84e` (a selected document's Markdown source, with a window test) |
-| mind outline | `panels/mind_outline.rs` | `panel_mind_outline.rs` | 🟡 `c8a74b6`; ported but not mounted - nothing outside its file uses it |
+| mind outline | `panels/mind_outline.rs` | `panel_mind_outline.rs` | ✅ `c8a74b6`, mounted in the Inspector's Design tab `b014b0b` (the selected mind node's outline; a board fixture made with `file.newBoard` and `board.mindMap` in a window test sees it) |
 | proto media | `panels/proto_media.rs` | `panel_proto_media.rs` | ✅ `9c31222` |
 | selection colors | `panels/selection_colors.rs` | `panel_selection_colors.rs` | ✅ model `fc56b23`, drawing + 13 tests `136fae3`, mounted `2904a1e` (picker actions not wired) |
 | usage chart | `panels/usage_chart.rs` | `panel_usage_chart.rs` | 🟡 `f9ab2c2`/`a1570b0`/`b086a65` (13 tests); the reference's only host is the libraries detail view, and Spool has no libraries (no source for them), so it waits |
