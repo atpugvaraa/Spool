@@ -32,6 +32,27 @@ pub enum ToastClock {
     Since(f64),
 }
 
+impl ToastClock {
+    /// Whether the toast still shows at `now` (UI clock, seconds), moving the clock along.
+    ///
+    /// Raised is the frame it was set in (it shows, and is Drawn next); Drawn is the first
+    /// frame it is on screen (the count starts now); Since is when it started, and it is gone
+    /// [`TOAST_SECS`] later.
+    pub fn shows(&mut self, now: f64) -> bool {
+        match *self {
+            Self::Raised => {
+                *self = Self::Drawn;
+                true
+            }
+            Self::Drawn => {
+                *self = Self::Since(now);
+                true
+            }
+            Self::Since(since) => now - since < TOAST_SECS,
+        }
+    }
+}
+
 /// How long to wait before drawing another frame, when that is a real time.
 ///
 /// The reference calls egui's `request_repaint_after`; with no context here, the wait is the
@@ -106,5 +127,19 @@ mod tests {
         assert_ne!(ToastClock::Raised, ToastClock::Drawn);
         assert_eq!(ToastClock::Since(1.5), ToastClock::Since(1.5));
         assert_ne!(ToastClock::Since(1.5), ToastClock::Since(2.0));
+    }
+
+    #[test]
+    fn a_toast_shows_for_its_seconds() {
+        let mut clock = ToastClock::Raised;
+        assert!(clock.shows(1.0), "the frame it is raised in");
+        assert_eq!(clock, ToastClock::Drawn);
+        assert!(
+            clock.shows(2.0),
+            "the first frame on screen starts the count"
+        );
+        assert_eq!(clock, ToastClock::Since(2.0));
+        assert!(clock.shows(2.0 + TOAST_SECS - 0.1), "still within its time");
+        assert!(!clock.shows(2.0 + TOAST_SECS), "and gone at the end");
     }
 }

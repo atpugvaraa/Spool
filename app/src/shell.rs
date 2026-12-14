@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::engine::clock::{ToastClock, TOAST_SECS};
 use crate::engine::dialog_batch_rename::{
     BatchRenameHandle, BatchRenameHost, BatchRenameModel, BatchRenameState,
 };
@@ -475,6 +476,10 @@ pub struct AppShell {
     /// and left the starter scene on screen, would each look identical to one
     /// that succeeded.
     save_status: Option<(SharedString, bool)>,
+    /// How long the last status message has shown.
+    status_clock: ToastClock,
+    /// The message the clock is counting, so a new one starts over.
+    status_shown: Option<(SharedString, bool)>,
     /// Repaint subscriptions that must outlive this function.
     ///
     /// A dropped `Subscription` detaches its observer, so the shell keeps them
@@ -705,6 +710,8 @@ impl AppShell {
             present_actions: Rc::new(RefCell::new(Vec::new())),
             present_focus: cx.focus_handle(),
             save_status: status,
+            status_clock: ToastClock::Raised,
+            status_shown: None,
         }
     }
 
@@ -1161,6 +1168,12 @@ impl AppShell {
         self.save_status
             .as_ref()
             .map(|(message, failed)| (message.to_string(), *failed))
+    }
+
+    /// Ages the status toast past its seconds, for the window tests.
+    #[cfg(test)]
+    pub fn test_age_status(&mut self) {
+        self.status_clock = ToastClock::Since(now_seconds() - TOAST_SECS - 1.0);
     }
 
     /// Carry out one editor-wide command.
@@ -1999,7 +2012,7 @@ impl AppShell {
         palette
     }
 
-    fn canvas_area(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn canvas_area(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut content = div()
             .flex()
             .flex_col()
@@ -2009,20 +2022,41 @@ impl AppShell {
             .bg(rgb(theme::CANVAS))
             .child(self.engine_canvas.clone());
 
-        if let Some((message, failed)) = &self.save_status {
-            content = content.child(
-                div()
-                    .absolute()
-                    .left(px(16.0))
-                    .bottom(px(16.0))
-                    .rounded_md()
-                    .px(px(10.0))
-                    .py(px(6.0))
-                    .bg(rgb(0x1b1e24))
-                    .text_color(rgb(if *failed { 0xff8a8a } else { 0xd8dbe2 }))
-                    .text_xs()
-                    .child(message.clone()),
-            );
+        // A new message starts the toast over; one that has shown its seconds goes.
+        if self.save_status != self.status_shown {
+            self.status_shown = self.save_status.clone();
+            self.status_clock = ToastClock::Raised;
+        }
+        let showing = if self.save_status.is_some() {
+            let shows = self.status_clock.shows(now_seconds());
+            if shows {
+                // The toast goes by itself: keep drawing until it does (the
+                // reference asks for a repaint after the time left).
+                cx.notify();
+            } else {
+                self.save_status = None;
+                self.status_shown = None;
+            }
+            shows
+        } else {
+            false
+        };
+        if showing {
+            if let Some((message, failed)) = &self.save_status {
+                content = content.child(
+                    div()
+                        .absolute()
+                        .left(px(16.0))
+                        .bottom(px(16.0))
+                        .rounded_md()
+                        .px(px(10.0))
+                        .py(px(6.0))
+                        .bg(rgb(0x1b1e24))
+                        .text_color(rgb(if *failed { 0xff8a8a } else { 0xd8dbe2 }))
+                        .text_xs()
+                        .child(message.clone()),
+                );
+            }
         }
 
         if self.ai_open {
@@ -2162,7 +2196,7 @@ impl AppShell {
         self.project_root.is_none() && !cfg!(test)
     }
 
-    fn render_body(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_body(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
             .flex_1()

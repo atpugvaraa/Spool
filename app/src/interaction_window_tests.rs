@@ -737,6 +737,34 @@ fn session_with_two_frames() -> (
 }
 
 #[gpui::test]
+fn a_status_message_shows_then_expires(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    // The canvas takes the keyboard, as after any click on it.
+    let canvas = window
+        .debug_bounds("engine-canvas")
+        .expect("the canvas is laid out");
+    window.simulate_click(canvas.center(), Modifiers::none());
+    window.run_until_parked();
+    // Saving with no project open raises the message.
+    window.simulate_keystrokes("cmd-s");
+    window.run_until_parked();
+    redraw(&shell, window);
+    let message = window.update(|_, cx| shell.read_with(cx, |shell, _| shell.status_message()));
+    assert_eq!(
+        message.map(|(message, _)| message),
+        Some("No project open".to_owned()),
+        "the status is raised"
+    );
+    // Two draws: the frame it is raised in, then the one that starts its clock.
+    redraw(&shell, window);
+    redraw(&shell, window);
+    window.update(|_, cx| shell.update(cx, |shell, _| shell.test_age_status()));
+    redraw(&shell, window);
+    let message = window.update(|_, cx| shell.read_with(cx, |shell, _| shell.status_message()));
+    assert_eq!(message, None, "and it expires after its seconds");
+}
+
+#[gpui::test]
 fn copying_a_text_layer_mirrors_it_to_the_system_clipboard(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     create_engine_node(
