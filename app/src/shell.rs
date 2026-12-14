@@ -1387,6 +1387,18 @@ impl AppShell {
                     self.dialogs.open(Dialog::VersionCompare);
                     cx.notify();
                 }
+                // The copy-as menu ids: the shell puts what they name on the
+                // system clipboard.
+                "edit.copyAsText" => {
+                    if let Some(text) = self.copy_as_text(cx) {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                    }
+                }
+                "edit.copyAsCss" => {
+                    if let Some(code) = self.copy_as_css(cx) {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(code));
+                    }
+                }
                 _ => unanswered.push(request),
             }
         }
@@ -1406,6 +1418,36 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.run_engine_command(id, params, cx);
+    }
+
+    /// The selected text layers' characters, one per line: what Copy as text puts on the
+    /// clipboard.
+    fn copy_as_text(&self, cx: &App) -> Option<String> {
+        let session = self.engine_canvas.read(cx).session_handle();
+        let session = session.borrow();
+        let doc = session.doc().ok()?;
+        let texts: Vec<String> = session
+            .selection()
+            .iter()
+            .filter_map(|id| doc.node(*id))
+            .filter_map(|node| node.kind.text().map(|text| text.characters.clone()))
+            .collect();
+        Some(texts.join("\n"))
+    }
+
+    /// The first selected layer's code as CSS puts on the clipboard.
+    fn copy_as_css(&self, cx: &App) -> Option<String> {
+        use figcraft_engine::codegen::CodeLang;
+
+        let session = self.engine_canvas.read(cx).session_handle();
+        let session = session.borrow();
+        let doc = session.doc().ok()?;
+        let first = *session.selection().first()?;
+        Some(figcraft_engine::codegen::code_for(
+            doc,
+            first,
+            CodeLang::Css,
+        ))
     }
 
     /// Open a rename on the selection — `Enter` or `F2`.

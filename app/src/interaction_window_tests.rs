@@ -909,6 +909,56 @@ fn both_panels_are_fitted_to_the_window(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_copy_as_request_reaches_the_system_clipboard(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    create_engine_node(
+        &shell,
+        window,
+        EngineNode {
+            kind: "text",
+            x: 40.0,
+            y: 40.0,
+            width: 120.0,
+            height: 30.0,
+            name: "Copy me",
+        },
+    );
+    let id = engine_nodes(&shell, window)[1];
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.engine_canvas().update(cx, |canvas, cx| {
+                canvas.run_engine_command(
+                    "node.set",
+                    serde_json::json!({"ids": [id.0], "props": {"characters": "Copied as text"}}),
+                    cx,
+                );
+            });
+            {
+                let canvas = shell.engine_canvas().read(cx);
+                let session = canvas.session_handle();
+                session
+                    .borrow_mut()
+                    .ui_requests
+                    .push(figcraft_engine::UiRequest {
+                        kind: "edit.copyAsText".to_owned(),
+                        data: serde_json::json!({}),
+                    });
+            }
+            shell.test_run_engine_command("select.set", serde_json::json!({"ids": [id.0]}), cx);
+        });
+    });
+    let copied = window.update(|_, cx| {
+        cx.read_from_clipboard().and_then(|item| {
+            item.entries.into_iter().find_map(|entry| match entry {
+                gpui::ClipboardEntry::String(string) => Some(string.text),
+                _ => None,
+            })
+        })
+    });
+    assert_eq!(copied.as_deref(), Some("Copied as text"));
+}
+
+#[gpui::test]
 fn an_engine_panel_request_opens_the_inspectors_tab(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     window.update(|_, cx| {
