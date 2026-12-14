@@ -5,7 +5,11 @@ file is the inventory: every reference surface, what Spool has, and the units
 the work splits into.
 
 Progress, counted from the state column below (2026-12-14): **86 ✅ / 7 🟡 /
-9 🔧 / 4 ⬜ / 2 ⛔**, plus the live/agents/chat surface deferred as a whole. The
+9 🔧 / 4 ⬜ / 2 ⛔**, plus the live/agents/chat surface deferred as a whole. No
+row has flipped since `1fa26f6b7`: the units after it (the notices log, the
+narrow layout, the baked English catalog, timer music, the layout settings
+popover, the branch footer, the canvas input leftovers) are progress inside rows
+that were already open, and each row below carries its own hashes. The
 handoff's counts when this wave started were 66 ✅ / 23 🟡 / 13 🔧 / 8 ⬜ /
 3 ⛔ (113 units; the map has merged a few rows, so 108 are counted now).
 
