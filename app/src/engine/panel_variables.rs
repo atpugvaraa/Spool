@@ -2324,13 +2324,63 @@ fn collection_row<T: VariablesHost>(
     let name = collection.name.clone();
     let shared = Rc::clone(state);
     let id = collection.id.clone();
-    row = row
-        .child(
+    let renaming = {
+        let state = state.borrow();
+        state
+            .draft
+            .as_ref()
+            .filter(|draft| {
+                draft.field == VariableField::CollectionName
+                    && draft.collection.as_deref() == Some(collection.id.as_str())
+            })
+            .map(|draft| draft.text.clone())
+    };
+    if let Some(text) = renaming {
+        // The rename, drawn where the name was: the field takes the keys.
+        row = row.child(draft_field(
+            format!("variables-collection-{}-rename-field", collection.id),
+            text,
+            state,
+            cx,
+        ));
+    } else {
+        let shared = Rc::clone(state);
+        let collection_id = collection.id.clone();
+        let seed = name.clone();
+        row = row.child(
             div()
+                .id(SharedString::from(format!(
+                    "variables-collection-{}-name",
+                    collection.id
+                )))
+                .debug_selector(move || format!("variables-collection-{}-name", collection.id))
                 .flex_1()
                 .text_color(rgb(theme::TEXT))
-                .child(name.clone()),
-        )
+                .child(name.clone())
+                // A double click renames, as the reference's list does.
+                .on_click(
+                    cx.listener(move |host, event: &gpui::ClickEvent, window, cx| {
+                        if event.click_count() < 2 {
+                            return;
+                        }
+                        shared.borrow_mut().menu = None;
+                        open_rename(
+                            host,
+                            &shared,
+                            VariableDraft {
+                                field: VariableField::CollectionName,
+                                text: seed.clone(),
+                                collection: Some(collection_id.clone()),
+                                ..VariableDraft::default()
+                            },
+                            window,
+                            cx,
+                        );
+                    }),
+                ),
+        );
+    }
+    row = row
         .child(
             div()
                 .id(SharedString::from(format!(
@@ -6841,6 +6891,38 @@ mod tests {
                 name: "color/new".to_owned()
             }),
             "the typed name is asked for, under the group the row showed it in"
+        );
+    }
+
+    #[gpui::test]
+    fn a_collection_renames_in_place(cx: &mut gpui::TestAppContext) {
+        // The same field as a variable's name, on the collection row: a double
+        // click opens it, and Enter asks the engine for the typed name.
+        let (doc, id) = document_with_variables();
+        let model = VariablesModel::read(&doc, &[id]);
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        let name = bounds(window, "variables-collection-c1-name");
+        double_click(window, name.center());
+        window.run_until_parked();
+        draw(&root, window);
+        assert!(
+            window
+                .debug_bounds("variables-collection-c1-rename-field")
+                .is_some(),
+            "the field is drawn where the name was"
+        );
+        window.simulate_keystrokes("n e w enter");
+        window.run_until_parked();
+        let asked =
+            window.update(|_, cx| root.read_with(cx, |host, _| host.asked.borrow().clone()));
+        assert_eq!(
+            asked.last(),
+            Some(&VariablesAction::RenameCollection {
+                collection: "c1".to_owned(),
+                name: "new".to_owned()
+            }),
+            "the typed name is asked for"
         );
     }
 
