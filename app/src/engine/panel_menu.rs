@@ -423,6 +423,8 @@ pub struct MenuState {
     /// The side the open menu settled on: kept while it is open, so a menu that shrinks or
     /// grows does not jump to the other side.
     side: Option<Side>,
+    /// The submenu levels open under the menu, by path.
+    tree: MenuTree,
 }
 
 impl MenuState {
@@ -438,6 +440,7 @@ impl MenuState {
         });
         self.hovered = None;
         self.side = None;
+        self.tree = MenuTree::default();
     }
 
     /// Open `id`, or close it when it is the open menu already.
@@ -454,6 +457,17 @@ impl MenuState {
         self.open = None;
         self.hovered = None;
         self.side = None;
+        self.tree = MenuTree::default();
+    }
+
+    /// The submenu levels open under the menu.
+    pub fn tree(&self) -> &MenuTree {
+        &self.tree
+    }
+
+    /// The submenu levels, to open or close one.
+    pub fn tree_mut(&mut self) -> &mut MenuTree {
+        &mut self.tree
     }
 
     /// The side the open menu of `menu` shows on beside `anchor` in `viewport`: decided the
@@ -682,6 +696,7 @@ pub fn menu_popup<T: MenuHost>(
             entry,
             &state,
             cx,
+            "",
         ));
     }
     Some(column.into_any_element())
@@ -697,6 +712,7 @@ fn entry_row<T: MenuHost>(
     entry: &MenuEntry,
     state: &Rc<RefCell<MenuState>>,
     cx: &mut Context<T>,
+    path: &str,
 ) -> AnyElement {
     match entry {
         MenuEntry::Separator => div()
@@ -705,9 +721,9 @@ fn entry_row<T: MenuHost>(
             .mx(px(MENU_PAD))
             .bg(rgb(theme::BORDER_SOFT))
             .into_any_element(),
-        MenuEntry::Item(item) => item_row(id, hover_index, item, state, cx),
+        MenuEntry::Item(item) => item_row(id, hover_index, item, state, cx, path),
         MenuEntry::Submenu { label, items } => {
-            submenu_row(id, menu_width, hover_index, label, items, state, cx)
+            submenu_row(id, menu_width, hover_index, label, items, state, cx, path)
         }
     }
 }
@@ -718,6 +734,7 @@ fn item_row<T: MenuHost>(
     item: &MenuItem,
     state: &Rc<RefCell<MenuState>>,
     cx: &mut Context<T>,
+    path: &str,
 ) -> AnyElement {
     let lit = hover_index.is_some_and(|index| state.borrow().hovered() == Some(index));
     let mut row = div()
@@ -768,24 +785,33 @@ fn item_row<T: MenuHost>(
                 .child(shortcut.clone()),
         );
     }
-    if let Some(index) = hover_index {
-        let hover_state = state.clone();
-        let preview = item.preview;
-        row = row.on_hover(cx.listener(move |host, hovered: &bool, _window, cx| {
-            if *hovered {
-                hover_state.borrow_mut().hover(Some(index));
-                if let Some(blend) = preview {
-                    host.preview_blend(blend, cx);
-                }
-            } else {
+    let key = id.to_string();
+    let hover_path = path.to_owned();
+    let hover_state = state.clone();
+    let hover_key = key.clone();
+    let preview = item.preview;
+    row = row.on_hover(cx.listener(move |host, hovered: &bool, _window, cx| {
+        if *hovered {
+            {
                 let mut state = hover_state.borrow_mut();
-                if state.hovered() == Some(index) {
-                    state.hover(None);
+                if let Some(index) = hover_index {
+                    state.hover(Some(index));
                 }
+                // The row under the pointer is this level's open one: a submenu
+                // opened before is forgotten with its levels.
+                state.tree_mut().set_open(&hover_path, Some(&hover_key));
             }
-            cx.notify();
-        }));
-    }
+            if let Some(blend) = preview {
+                host.preview_blend(blend, cx);
+            }
+        } else if let Some(index) = hover_index {
+            let mut state = hover_state.borrow_mut();
+            if state.hovered() == Some(index) {
+                state.hover(None);
+            }
+        }
+        cx.notify();
+    }));
     if item.enabled {
         let click_state = state.clone();
         let command = item.command.clone();
@@ -806,8 +832,11 @@ fn submenu_row<T: MenuHost>(
     items: &[MenuEntry],
     state: &Rc<RefCell<MenuState>>,
     cx: &mut Context<T>,
+    path: &str,
 ) -> AnyElement {
-    let lit = hover_index.is_some_and(|index| state.borrow().hovered() == Some(index));
+    let key = id.to_string();
+    // Open when the tree says this row's submenu is: a hovered row sets it.
+    let lit = state.borrow().tree().open(path) == Some(key.as_str());
     let mut row = div()
         .relative()
         .flex()
@@ -841,6 +870,19 @@ fn submenu_row<T: MenuHost>(
                 cx.notify();
             }
         }));
+    } else {
+        let hover_state = state.clone();
+        let hover_path = path.to_owned();
+        let hover_key = key.clone();
+        row = row.on_hover(cx.listener(move |_host, hovered: &bool, _window, cx| {
+            if *hovered {
+                hover_state
+                    .borrow_mut()
+                    .tree_mut()
+                    .set_open(&hover_path, Some(&hover_key));
+                cx.notify();
+            }
+        }));
     }
     if lit {
         let width = (rows_width(items) + 2.0 * MENU_INSET).max(MENU_MIN_W);
@@ -859,7 +901,12 @@ fn submenu_row<T: MenuHost>(
             .shadow_lg()
             .text_size(px(LABEL_PX))
             .text_color(rgb(theme::TEXT))
-            .id(SharedString::from(format!("{id}-submenu")));
+            .id(SharedString::from(format!("{id}-submenu")))
+            // A test looks a flyout up by its row. A no-op in a release build.
+            .debug_selector({
+                let flyout = format!("{id}-submenu");
+                move || flyout.clone()
+            });
         if let Some(index) = hover_index {
             let keep_open = state.clone();
             flyout = flyout.on_hover(cx.listener(move |_host, hovered: &bool, _window, cx| {
@@ -871,7 +918,7 @@ fn submenu_row<T: MenuHost>(
         }
         for (child_index, entry) in items.iter().enumerate() {
             let child_id = SharedString::from(format!("{id}-{child_index}"));
-            flyout = flyout.child(entry_row(&child_id, width, None, entry, state, cx));
+            flyout = flyout.child(entry_row(&child_id, width, None, entry, state, cx, &key));
         }
         row = row.child(flyout);
     }

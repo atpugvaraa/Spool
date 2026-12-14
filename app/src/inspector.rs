@@ -7430,6 +7430,43 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_nested_submenu_opens_from_the_tree(cx: &mut gpui::TestAppContext) {
+        let (root, window, _session, _id) = open_panel(cx);
+        window.update(|_, cx| {
+            root.read_with(cx, |panel, _| panel.0.clone())
+                .update(cx, |inspector, cx| {
+                    inspector.menu = Some(Menu::new().submenu(
+                        "Outer",
+                        Menu::new().submenu(
+                            "Inner",
+                            Menu::new().item(
+                                "Leaf",
+                                MenuCommand::new("select.all", serde_json::json!({})),
+                            ),
+                        ),
+                    ));
+                    let mut state = inspector.menu_state.borrow_mut();
+                    state.open("inspector-menu", MenuRect::new(10.0, 10.0, 100.0, 20.0));
+                    state.tree_mut().set_open("", Some("inspector-menu-0"));
+                    state
+                        .tree_mut()
+                        .set_open("inspector-menu-0", Some("inspector-menu-0-0"));
+                    drop(state);
+                    cx.notify();
+                });
+        });
+        draw(&root, window);
+        assert!(
+            window.debug_bounds("inspector-menu-0-submenu").is_some(),
+            "the first flyout draws"
+        );
+        assert!(
+            window.debug_bounds("inspector-menu-0-0-submenu").is_some(),
+            "and the one under it"
+        );
+    }
+
+    #[gpui::test]
     fn the_layout_rows_fit_inside_the_panel(cx: &mut gpui::TestAppContext) {
         // The panel is 264 points wide and the layout rows are the widest
         // thing in it. A row that runs off the edge is a row the user cannot
