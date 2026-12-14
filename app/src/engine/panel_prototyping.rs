@@ -908,6 +908,21 @@ pub enum ProtoAction {
         /// The fields to change, in the engine's own spelling.
         patch: Value,
     },
+    /// Replace one action of an interaction.
+    ///
+    /// The interaction is addressed by index and the action by its path in
+    /// it: `[i]` is action `i`, and `[i, block, j]` will be action `j` of a
+    /// conditional block once conditionals are edited here too.
+    SetAction {
+        /// The layers it is changed on.
+        ids: Vec<NodeId>,
+        /// The interaction's index.
+        index: usize,
+        /// The action's path in the interaction.
+        path: Vec<usize>,
+        /// The action to put there.
+        action: Action,
+    },
     /// Add a flow starting point.
     AddFlow {
         /// The top-level frame the flow starts at.
@@ -1012,6 +1027,20 @@ impl ProtoAction {
                 }
                 ("proto.interaction.set".to_owned(), params)
             }
+            Self::SetAction {
+                ids,
+                index,
+                path,
+                action,
+            } => (
+                "proto.action.set".to_owned(),
+                json!({
+                    "ids": ids,
+                    "index": index,
+                    "path": path,
+                    "action": serde_json::to_value(action).unwrap_or(Value::Null),
+                }),
+            ),
             Self::AddFlow { start } => ("proto.flow.add".to_owned(), json!({ "start": start })),
             Self::RenameFlow {
                 start,
@@ -1125,12 +1154,12 @@ pub enum ProtoMenu {
     DeviceColor,
     /// The trigger picker of one interaction.
     Trigger(usize),
-    /// The action picker of one interaction.
-    ActionKind(usize),
-    /// The destination picker of one interaction.
-    Destination(usize),
-    /// The overlay position picker of one interaction.
-    OverlayPosition(usize),
+    /// The action picker of one action of an interaction.
+    ActionKind { index: usize, action: usize },
+    /// The destination picker of one action of an interaction.
+    Destination { index: usize, action: usize },
+    /// The overlay position picker of one action of an interaction.
+    OverlayPosition { index: usize, action: usize },
     /// The transition picker of one interaction.
     Transition(usize),
     /// The easing picker of one interaction.
@@ -1156,8 +1185,16 @@ pub enum ProtoField {
     /// An interaction's link, and whether it opens in a new tab.
     ///
     /// Both live in one action, and the command replaces the action whole: a
-    /// patch without `newTab` would put the engine's default back.
-    Url { index: usize, new_tab: bool },
+    /// patch without `new_tab` would put the engine's default back (`newTab` is only an alias
+    /// the engine reads).
+    Url {
+        /// The interaction's index.
+        index: usize,
+        /// The action's index in the interaction.
+        action: usize,
+        /// Whether the link opens in a new tab.
+        new_tab: bool,
+    },
     /// The prototype's background, as hex.
     Background,
     /// An interaction's duration, in milliseconds.
@@ -1177,6 +1214,8 @@ pub enum ProtoField {
     ScrollOffset {
         /// The interaction's index.
         index: usize,
+        /// The action's index in the interaction.
+        action: usize,
         /// The layer the action scrolls to.
         dest: NodeId,
         /// The action's offset on both axes.
@@ -1310,16 +1349,18 @@ impl ProtoPanelState {
                     },
                 })
             }
-            ProtoField::Url { index, new_tab } => Some(ProtoAction::PatchInteraction {
+            ProtoField::Url {
+                index,
+                action,
+                new_tab,
+            } => Some(ProtoAction::SetAction {
                 ids: draft.ids,
                 index,
-                patch: json!({
-                    "action": {
-                        "type": "openUrl",
-                        "url": draft.text.trim(),
-                        "newTab": new_tab,
-                    }
-                }),
+                path: vec![action],
+                action: Action::OpenUrl {
+                    url: draft.text.trim().to_owned(),
+                    new_tab,
+                },
             }),
             ProtoField::Duration(_) => {
                 let index = draft.index?;
@@ -1390,6 +1431,7 @@ impl ProtoPanelState {
             }
             ProtoField::ScrollOffset {
                 index,
+                action,
                 dest,
                 offset,
                 axis,
@@ -1403,13 +1445,11 @@ impl ProtoPanelState {
                     return None;
                 };
                 *slot = value.clamp(-100_000.0, 100_000.0).round();
-                let action = Action::ScrollTo { dest, offset };
-                Some(ProtoAction::PatchInteraction {
+                Some(ProtoAction::SetAction {
                     ids: draft.ids,
                     index,
-                    patch: json!({
-                        "action": serde_json::to_value(&action).unwrap_or(Value::Null)
-                    }),
+                    path: vec![action],
+                    action: Action::ScrollTo { dest, offset },
                 })
             }
         }
@@ -2029,66 +2069,19 @@ fn interaction_editor<T: ProtoHost>(
         _ => {}
     }
 
-    // ── The action ──
+    // ── The actions ──
     block = block.child(separator());
-    let action = interaction.actions.first().cloned();
-    let action_label = action
-        .as_ref()
-        .map(|action| action.label().to_owned())
-        .unwrap_or_else(|| "None".to_owned());
     block = block.child(sublabel(if interaction.actions.len() > 1 {
         "Actions"
     } else {
         "Action"
     }));
-    let open = state.borrow().open == Some(ProtoMenu::ActionKind(index));
-    let shared = Rc::clone(state);
-    let control = dropdown(
-        &action_label,
-        format!("proto-interaction-action-{index}"),
-        open,
-    )
-    .on_click(cx.listener(move |_host, _event, _window, cx| {
-        {
-            let mut state = shared.borrow_mut();
-            state.open = if state.open == Some(ProtoMenu::ActionKind(index)) {
-                None
-            } else {
-                Some(ProtoMenu::ActionKind(index))
-            };
-            state.draft = None;
-        }
-        cx.notify();
-    }));
-    block = block.child(control);
-    if open {
-        let ids = model.targets.clone();
-        let mut list = menu_box();
-        for kind in ACTION_KINDS {
-            let Some(next) = model.action_of(kind, &action) else {
-                continue;
-            };
-            list = list.child(menu_item(
-                kind,
-                &format!("proto-interaction-action-option-{index}-{kind}"),
-                ProtoAction::PatchInteraction {
-                    ids: ids.clone(),
-                    index,
-                    patch: json!({ "action": serde_json::to_value(&next).unwrap_or(Value::Null) }),
-                },
-                cx,
-            ));
-        }
-        block = block.child(list);
-    }
-
-    // The action's own fields.
-    if let Some(action) = action.clone() {
-        block = block.child(action_fields(model, index, &action, state, cx));
+    for (action_index, action) in interaction.actions.iter().enumerate() {
+        block = block.child(action_editor(model, index, action_index, action, state, cx));
     }
 
     // ── The animation ──
-    if action.as_ref().is_some_and(animates) {
+    if interaction.actions.iter().any(animates) {
         block = block.child(separator());
         block = block.child(sublabel("Animation"));
         let open = state.borrow().open == Some(ProtoMenu::Transition(index));
@@ -2247,6 +2240,72 @@ fn interaction_editor<T: ProtoHost>(
     block.into_any_element()
 }
 
+/// One action of an interaction: its kind (a menu that replaces it) and its
+/// own fields.
+///
+/// `action_index` is the action's place in the interaction's list, and it is
+/// what every edit here addresses: `proto.action.set` takes the interaction's
+/// index and the action's path, so an edit of the second action cannot land on
+/// the first.
+fn action_editor<T: ProtoHost>(
+    model: &ProtoModel,
+    index: usize,
+    action_index: usize,
+    action: &Action,
+    state: &Rc<RefCell<ProtoPanelState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let mut block = div().flex().flex_col().gap_2();
+    let menu = ProtoMenu::ActionKind {
+        index,
+        action: action_index,
+    };
+    let open = state.borrow().open == Some(menu);
+    let shared = Rc::clone(state);
+    let control = dropdown(
+        action.label(),
+        format!("proto-interaction-action-{index}-{action_index}"),
+        open,
+    )
+    .on_click(cx.listener(move |_host, _event, _window, cx| {
+        {
+            let mut state = shared.borrow_mut();
+            state.open = if state.open == Some(menu) {
+                None
+            } else {
+                Some(menu)
+            };
+            state.draft = None;
+        }
+        cx.notify();
+    }));
+    block = block.child(control);
+    if open {
+        let ids = model.targets.clone();
+        let current = Some(action.clone());
+        let mut list = menu_box();
+        for kind in ACTION_KINDS {
+            let Some(next) = model.action_of(kind, &current) else {
+                continue;
+            };
+            list = list.child(menu_item(
+                kind,
+                &format!("proto-interaction-action-option-{index}-{action_index}-{kind}"),
+                ProtoAction::SetAction {
+                    ids: ids.clone(),
+                    index,
+                    path: vec![action_index],
+                    action: next,
+                },
+                cx,
+            ));
+        }
+        block = block.child(list);
+    }
+    block = block.child(action_fields(model, index, action_index, action, state, cx));
+    block
+}
+
 /// The height of the easing curve preview, in points.
 const CURVE_H: f32 = 72.0;
 /// The curve's inset inside its box.
@@ -2380,9 +2439,13 @@ fn animates(action: &Action) -> bool {
 }
 
 /// The action's own fields: where it goes, and what else it does.
+///
+/// `action_index` is the action's place in the interaction's list: every edit
+/// here replaces that action and no other.
 fn action_fields<T: ProtoHost>(
     model: &ProtoModel,
     index: usize,
+    action_index: usize,
     action: &Action,
     state: &Rc<RefCell<ProtoPanelState>>,
     cx: &mut Context<T>,
@@ -2393,21 +2456,27 @@ fn action_fields<T: ProtoHost>(
             dest,
             preserve_scroll,
         } => {
-            block = block.child(destination_field(model, index, action, *dest, state, cx));
+            block = block.child(destination_field(
+                model,
+                index,
+                action_index,
+                action,
+                *dest,
+                state,
+                cx,
+            ));
             block = block.child(checkbox_row(
                 "Preserve scroll position",
                 *preserve_scroll,
-                &format!("proto-interaction-preserve-scroll-{index}"),
-                ProtoAction::PatchInteraction {
+                &format!("proto-interaction-preserve-scroll-{index}-{action_index}"),
+                ProtoAction::SetAction {
                     ids: model.targets.clone(),
                     index,
-                    patch: json!({
-                        "action": {
-                            "type": "navigate",
-                            "dest": dest,
-                            "preserveScroll": !preserve_scroll,
-                        }
-                    }),
+                    path: vec![action_index],
+                    action: Action::Navigate {
+                        dest: *dest,
+                        preserve_scroll: !preserve_scroll,
+                    },
                 },
                 cx,
             ));
@@ -2420,22 +2489,34 @@ fn action_fields<T: ProtoHost>(
             let Some(dest) = action.dest() else {
                 return block.into_any_element();
             };
-            block = block.child(destination_field(model, index, action, dest, state, cx));
+            block = block.child(destination_field(
+                model,
+                index,
+                action_index,
+                action,
+                dest,
+                state,
+                cx,
+            ));
             block = block.child(sublabel("Overlay position"));
-            let open = state.borrow().open == Some(ProtoMenu::OverlayPosition(index));
+            let menu = ProtoMenu::OverlayPosition {
+                index,
+                action: action_index,
+            };
+            let open = state.borrow().open == Some(menu);
             let shared = Rc::clone(state);
             let control = dropdown(
                 position.label(),
-                format!("proto-interaction-overlay-position-{index}"),
+                format!("proto-interaction-overlay-position-{index}-{action_index}"),
                 open,
             )
             .on_click(cx.listener(move |_host, _event, _window, cx| {
                 {
                     let mut state = shared.borrow_mut();
-                    state.open = if state.open == Some(ProtoMenu::OverlayPosition(index)) {
+                    state.open = if state.open == Some(menu) {
                         None
                     } else {
-                        Some(ProtoMenu::OverlayPosition(index))
+                        Some(menu)
                     };
                     state.draft = None;
                 }
@@ -2450,42 +2531,55 @@ fn action_fields<T: ProtoHost>(
                     list = list.child(menu_item(
                         candidate.label(),
                         &format!(
-                            "proto-interaction-overlay-position-option-{index}-{}",
+                            "proto-interaction-overlay-position-option-{index}-{action_index}-{}",
                             candidate.label()
                         ),
-                        ProtoAction::PatchInteraction {
+                        ProtoAction::SetAction {
                             ids: ids.clone(),
                             index,
-                            patch: json!({
-                                "action": serde_json::to_value(&next).unwrap_or(Value::Null)
-                            }),
+                            path: vec![action_index],
+                            action: next,
                         },
                         cx,
                     ));
                 }
                 block = block.child(list);
             }
-            let next = with_close_on_outside(action);
             block = block.child(checkbox_row(
                 "Close when clicking outside",
                 *close_on_outside,
-                &format!("proto-interaction-close-on-outside-{index}"),
-                ProtoAction::PatchInteraction {
+                &format!("proto-interaction-close-on-outside-{index}-{action_index}"),
+                ProtoAction::SetAction {
                     ids: model.targets.clone(),
                     index,
-                    patch: json!({
-                        "action": serde_json::to_value(&next).unwrap_or(Value::Null)
-                    }),
+                    path: vec![action_index],
+                    action: with_close_on_outside(action),
                 },
                 cx,
             ));
         }
         Action::SwapOverlay { dest } | Action::ChangeTo { dest } => {
-            block = block.child(destination_field(model, index, action, *dest, state, cx));
+            block = block.child(destination_field(
+                model,
+                index,
+                action_index,
+                action,
+                *dest,
+                state,
+                cx,
+            ));
         }
         Action::ScrollTo { dest, offset } => {
             let (dest, offset) = (*dest, *offset);
-            block = block.child(destination_field(model, index, action, dest, state, cx));
+            block = block.child(destination_field(
+                model,
+                index,
+                action_index,
+                action,
+                dest,
+                state,
+                cx,
+            ));
             // Where the layer ends up from the top-left of what scrolls (room
             // for a fixed header).
             block = block.child(sublabel("Offset"));
@@ -2496,11 +2590,12 @@ fn action_fields<T: ProtoHost>(
                     label,
                     &value,
                     format!(
-                        "proto-interaction-scroll-{}-{index}",
+                        "proto-interaction-scroll-{}-{index}-{action_index}",
                         label.to_ascii_lowercase()
                     ),
                     ProtoField::ScrollOffset {
                         index,
+                        action: action_index,
                         dest,
                         offset,
                         axis,
@@ -2519,9 +2614,10 @@ fn action_fields<T: ProtoHost>(
             block = block.child(field_row(
                 "Link",
                 url,
-                format!("proto-interaction-url-{index}"),
+                format!("proto-interaction-url-{index}-{action_index}"),
                 ProtoField::Url {
                     index,
+                    action: action_index,
                     new_tab: *new_tab,
                 },
                 url.clone(),
@@ -2534,17 +2630,15 @@ fn action_fields<T: ProtoHost>(
             block = block.child(checkbox_row(
                 "Open in new tab",
                 *new_tab,
-                &format!("proto-interaction-new-tab-{index}"),
-                ProtoAction::PatchInteraction {
+                &format!("proto-interaction-new-tab-{index}-{action_index}"),
+                ProtoAction::SetAction {
                     ids: model.targets.clone(),
                     index,
-                    patch: json!({
-                        "action": {
-                            "type": "openUrl",
-                            "url": url,
-                            "newTab": !new_tab,
-                        }
-                    }),
+                    path: vec![action_index],
+                    action: Action::OpenUrl {
+                        url: url.clone(),
+                        new_tab: !new_tab,
+                    },
                 },
                 cx,
             ));
@@ -2566,6 +2660,7 @@ fn action_fields<T: ProtoHost>(
 fn destination_field<T: ProtoHost>(
     model: &ProtoModel,
     index: usize,
+    action_index: usize,
     action: &Action,
     dest: NodeId,
     state: &Rc<RefCell<ProtoPanelState>>,
@@ -2577,20 +2672,24 @@ fn destination_field<T: ProtoHost>(
         .find(|choice| choice.id == dest)
         .map(|choice| choice.name.clone())
         .unwrap_or_else(|| NOT_SET.to_owned());
-    let open = state.borrow().open == Some(ProtoMenu::Destination(index));
+    let menu = ProtoMenu::Destination {
+        index,
+        action: action_index,
+    };
+    let open = state.borrow().open == Some(menu);
     let shared = Rc::clone(state);
     let control = dropdown(
         &current,
-        format!("proto-interaction-destination-{index}"),
+        format!("proto-interaction-destination-{index}-{action_index}"),
         open,
     )
     .on_click(cx.listener(move |_host, _event, _window, cx| {
         {
             let mut state = shared.borrow_mut();
-            state.open = if state.open == Some(ProtoMenu::Destination(index)) {
+            state.open = if state.open == Some(menu) {
                 None
             } else {
-                Some(ProtoMenu::Destination(index))
+                Some(menu)
             };
             state.draft = None;
         }
@@ -2612,13 +2711,14 @@ fn destination_field<T: ProtoHost>(
             list = list.child(menu_item(
                 &choice.name,
                 &format!(
-                    "proto-interaction-destination-option-{index}-{}",
+                    "proto-interaction-destination-option-{index}-{action_index}-{}",
                     choice.id.0
                 ),
-                ProtoAction::PatchInteraction {
+                ProtoAction::SetAction {
                     ids: ids.clone(),
                     index,
-                    patch: json!({ "action": serde_json::to_value(&next).unwrap_or(Value::Null) }),
+                    path: vec![action_index],
+                    action: next,
                 },
                 cx,
             ));
@@ -4170,6 +4270,7 @@ mod tests {
         state.draft = Some(ProtoDraft {
             field: ProtoField::ScrollOffset {
                 index: 0,
+                action: 0,
                 dest: NodeId(9),
                 offset: [10.0, 60.0],
                 axis: 0,
@@ -4184,13 +4285,88 @@ mod tests {
             .handle_key("enter")
             .expect("Enter commits the offset")
             .command();
-        assert_eq!(command, "proto.interaction.set");
+        assert_eq!(command, "proto.action.set");
         assert_eq!(params["ids"], json!([7]));
         assert_eq!(params["index"], json!(0));
+        assert_eq!(params["path"], json!([0]));
         assert_eq!(
             params["action"],
             json!({ "type": "scrollTo", "dest": 9, "offset": [25.0, 60.0] }),
             "the action is replaced whole, so the destination and Y survive an X edit"
+        );
+    }
+
+    #[test]
+    fn a_field_edit_on_the_second_action_addresses_it_and_leaves_the_first_alone() {
+        let mut fixture = fixture();
+        fixture
+            .session
+            .execute(
+                "proto.interaction.add",
+                &json!({
+                    "ids": [fixture.button],
+                    "trigger": { "type": "onClick" },
+                    "actions": [
+                        { "type": "navigate", "dest": fixture.second },
+                        { "type": "openUrl", "url": "https://example.com", "newTab": true },
+                    ],
+                }),
+            )
+            .expect("the button gets two actions");
+        // The second action's link field, edited the way the panel opens it.
+        let mut state = ProtoPanelState::new();
+        state.draft = Some(ProtoDraft {
+            field: ProtoField::Url {
+                index: 0,
+                action: 1,
+                new_tab: false,
+            },
+            text: "https://spool.example".to_owned(),
+            select_all: true,
+            ids: vec![fixture.button],
+            index: Some(0),
+            trigger: None,
+        });
+        let (command, params) = state
+            .handle_key("enter")
+            .expect("Enter commits the link")
+            .command();
+        assert_eq!(command, "proto.action.set");
+        assert_eq!(params["index"], json!(0), "the interaction's index");
+        assert_eq!(
+            params["path"],
+            json!([1]),
+            "the second action is addressed by its path"
+        );
+        assert_eq!(
+            params["action"],
+            json!({ "type": "openUrl", "url": "https://spool.example", "new_tab": false })
+        );
+
+        // The engine takes it, and the first action is left alone.
+        fixture
+            .session
+            .execute(&command, &params)
+            .expect("the engine takes the command");
+        let doc = fixture.doc();
+        let actions = doc.node(fixture.button).expect("the button").interactions[0]
+            .actions
+            .clone();
+        assert_eq!(actions.len(), 2);
+        assert_eq!(
+            actions[0],
+            Action::Navigate {
+                dest: fixture.second,
+                preserve_scroll: false,
+            },
+            "the first action is untouched"
+        );
+        assert_eq!(
+            actions[1],
+            Action::OpenUrl {
+                url: "https://spool.example".to_owned(),
+                new_tab: false,
+            }
         );
     }
 
@@ -4590,13 +4766,13 @@ mod tests {
         window.run_until_parked();
         assert!(
             window
-                .debug_bounds("proto-interaction-scroll-x-0")
+                .debug_bounds("proto-interaction-scroll-x-0-0")
                 .is_some(),
             "the offset's X field is drawn beside the destination"
         );
         assert!(
             window
-                .debug_bounds("proto-interaction-scroll-y-0")
+                .debug_bounds("proto-interaction-scroll-y-0-0")
                 .is_some(),
             "and its Y field"
         );
