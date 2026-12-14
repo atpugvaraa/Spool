@@ -28,7 +28,8 @@ use std::rc::Rc;
 
 use figcraft_engine::Session;
 use gpui::{
-    div, prelude::*, px, rgb, AnyElement, Context, FocusHandle, IntoElement, ParentElement, Styled,
+    div, prelude::*, px, rgb, AnyElement, Context, FocusHandle, IntoElement, ParentElement,
+    SharedString, Styled,
 };
 use serde_json::Value;
 
@@ -44,6 +45,8 @@ pub struct VariablesDialogState {
     pub panel: Rc<RefCell<VariablesPanelState>>,
     /// The keyboard focus, held while a field is being typed into.
     pub focus: Option<FocusHandle>,
+    /// Whether the export format menu is open.
+    pub export_open: bool,
 }
 
 /// The Variables window's handle.
@@ -110,18 +113,70 @@ pub fn variables_dialog<T: VariablesDialogHost>(
         this.close_variables(cx);
     });
 
-    // The window's own commands: the whole file out to the clipboard, or in
-    // from it (there is no file picker to ask for a path).
-    let export = cx.listener(|this, _, _, cx| {
-        let answer = this.run_variables_command(
-            "variable.export",
-            serde_json::json!({"format": "json"}),
-            cx,
-        );
-        if let Some(text) = answer.as_ref().and_then(|answer| answer["text"].as_str()) {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
-        }
+    // The window's own commands: the whole file out to the clipboard in one of
+    // the engine's formats, or in from it (there is no file picker to ask for a
+    // path).
+    let toggle_state = Rc::clone(state);
+    let export = cx.listener(move |_this, _, _, cx| {
+        let mut state = toggle_state.borrow_mut();
+        state.export_open = !state.export_open;
         cx.notify();
+    });
+    let export_menu = state.borrow().export_open.then(|| {
+        let mut menu = div()
+            .id("variables-dialog-export-menu")
+            .debug_selector(|| "variables-dialog-export-menu".to_owned())
+            .absolute()
+            .top(px(24.0))
+            .right(px(0.0))
+            .flex()
+            .flex_col()
+            .w(px(200.0))
+            .p(px(4.0))
+            .rounded_md()
+            .bg(rgb(theme::SURFACE_RAISED))
+            .border_1()
+            .border_color(rgb(theme::BORDER))
+            .shadow_lg();
+        for (label, format) in [
+            ("Variables JSON", "json"),
+            ("Design tokens (DTCG)", "dtcg"),
+            ("CSS custom properties", "css"),
+            ("Dart constants", "dart"),
+            ("Uno theme resources", "uno"),
+        ] {
+            let entry_state = Rc::clone(state);
+            menu = menu.child(
+                div()
+                    .id(SharedString::from(format!(
+                        "variables-dialog-export-{format}"
+                    )))
+                    .debug_selector(move || format!("variables-dialog-export-{format}"))
+                    .px(px(8.0))
+                    .py(px(4.0))
+                    .rounded_sm()
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .cursor_pointer()
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        entry_state.borrow_mut().export_open = false;
+                        let answer = this.run_variables_command(
+                            "variable.export",
+                            serde_json::json!({ "format": format }),
+                            cx,
+                        );
+                        if let Some(text) =
+                            answer.as_ref().and_then(|answer| answer["text"].as_str())
+                        {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        menu
     });
     let import = cx.listener(|this, _, _, cx| {
         let text = cx.read_from_clipboard().and_then(|item| {
@@ -161,17 +216,22 @@ pub fn variables_dialog<T: VariablesDialogHost>(
                 .gap_1()
                 .child(
                     div()
-                        .id("variables-dialog-export")
-                        .debug_selector(|| "variables-dialog-export".to_owned())
-                        .px(px(6.0))
-                        .py(px(3.0))
-                        .rounded_sm()
-                        .cursor_pointer()
-                        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
-                        .text_xs()
-                        .text_color(rgb(theme::TEXT_SECONDARY))
-                        .child("Export")
-                        .on_click(export),
+                        .relative()
+                        .child(
+                            div()
+                                .id("variables-dialog-export")
+                                .debug_selector(|| "variables-dialog-export".to_owned())
+                                .px(px(6.0))
+                                .py(px(3.0))
+                                .rounded_sm()
+                                .cursor_pointer()
+                                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                                .text_xs()
+                                .text_color(rgb(theme::TEXT_SECONDARY))
+                                .child("Export")
+                                .on_click(export),
+                        )
+                        .children(export_menu),
                 )
                 .child(
                     div()
@@ -440,6 +500,17 @@ mod tests {
             .expect("the window exports");
         window.simulate_click(export.center(), Modifiers::none());
         window.run_until_parked();
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(1200.0), px(900.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let json = window
+            .debug_bounds("variables-dialog-export-json")
+            .expect("the menu offers JSON");
+        window.simulate_click(json.center(), Modifiers::none());
+        window.run_until_parked();
         let text = window
             .update(|_, cx| {
                 cx.read_from_clipboard().and_then(|item| {
@@ -488,5 +559,56 @@ mod tests {
             })
         });
         assert!(names.contains(&"Theme".to_owned()), "{names:?}");
+    }
+    #[gpui::test]
+    fn the_export_menu_offers_every_format(cx: &mut TestAppContext) {
+        // The engine writes five formats; the window's menu is their only way in.
+        let (root, window, _closed) = open(cx);
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(1200.0), px(900.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let export = window
+            .debug_bounds("variables-dialog-export")
+            .expect("the window exports");
+        window.simulate_click(export.center(), Modifiers::none());
+        window.run_until_parked();
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(1200.0), px(900.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        for format in ["json", "dtcg", "css", "dart", "uno"] {
+            assert!(
+                window
+                    .debug_bounds(Box::leak(
+                        format!("variables-dialog-export-{format}").into_boxed_str()
+                    ))
+                    .is_some(),
+                "the menu offers {format}"
+            );
+        }
+        let css = window
+            .debug_bounds("variables-dialog-export-css")
+            .expect("the menu offers CSS");
+        window.simulate_click(css.center(), Modifiers::none());
+        window.run_until_parked();
+        let text = window
+            .update(|_, cx| {
+                cx.read_from_clipboard().and_then(|item| {
+                    item.entries.into_iter().find_map(|entry| match entry {
+                        gpui::ClipboardEntry::String(string) => Some(string.text),
+                        _ => None,
+                    })
+                })
+            })
+            .expect("the exported CSS is on the clipboard");
+        assert!(
+            text.contains("--"),
+            "it is custom properties, not JSON: {text}"
+        );
     }
 }
