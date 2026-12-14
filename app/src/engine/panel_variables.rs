@@ -807,6 +807,20 @@ pub enum VariablesAction {
         /// The collection it goes before; `None` for the end.
         before: Option<String>,
     },
+    /// Sort a group's variables by name.
+    SortVariables {
+        /// The collection.
+        collection: String,
+        /// The group's path (`""` for the top level).
+        group: String,
+        /// Z to A.
+        descending: bool,
+    },
+    /// Sort this file's collections by name.
+    SortCollections {
+        /// Z to A.
+        descending: bool,
+    },
     /// Add a mode to a collection.
     AddMode {
         /// The collection.
@@ -983,6 +997,18 @@ impl VariablesAction {
                 }
                 ("variable.moveCollection".to_owned(), params)
             }
+            Self::SortVariables {
+                collection,
+                group,
+                descending,
+            } => (
+                "variable.sort".to_owned(),
+                json!({ "collection": collection, "group": group, "descending": descending }),
+            ),
+            Self::SortCollections { descending } => (
+                "variable.sortCollections".to_owned(),
+                json!({ "descending": descending }),
+            ),
             Self::AddMode {
                 collection,
                 name,
@@ -1567,6 +1593,35 @@ fn collections_block<T: VariablesHost>(
             .child("Collections"),
     );
     let new_name = model.next_collection_name();
+    // The header sorts this file's collections: A to Z, then Z to A.
+    let names: Vec<&str> = model.collections.iter().map(|c| c.name.as_str()).collect();
+    let ascending = names.windows(2).all(|pair| pair[0] <= pair[1]);
+    let descending = !ascending && names.windows(2).all(|pair| pair[0] >= pair[1]);
+    let sort_word = if ascending {
+        "A→Z"
+    } else if descending {
+        "Z→A"
+    } else {
+        "Sort"
+    };
+    header = header.child(
+        div()
+            .id(SharedString::from("variables-sort-collections"))
+            .debug_selector(|| "variables-sort-collections".to_owned())
+            .text_xs()
+            .text_color(rgb(theme::TEXT_MUTED))
+            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .cursor_pointer()
+            .child(sort_word)
+            .on_click(cx.listener(move |host, _, _, cx| {
+                host.run_variables_action(
+                    VariablesAction::SortCollections {
+                        descending: ascending,
+                    },
+                    cx,
+                );
+            })),
+    );
     header = header.child(
         div()
             .id(SharedString::from("variables-create-collection"))
@@ -1821,6 +1876,18 @@ fn group_menu<T: VariablesHost>(
                 cx.notify();
             })),
     );
+    for (label, descending) in [("Sort A to Z", false), ("Sort Z to A", true)] {
+        menu = menu.child(menu_item(
+            &format!("variables-group-{group}-sort-{descending}"),
+            label,
+            VariablesAction::SortVariables {
+                collection: collection.id.clone(),
+                group: group.clone(),
+                descending,
+            },
+            cx,
+        ));
+    }
     menu = menu.child(menu_item(
         &format!("variables-group-{group}-delete"),
         "Delete group",
@@ -4176,6 +4243,21 @@ mod tests {
         .command();
         assert!(params.get("before").is_none());
 
+        let (id, params) = VariablesAction::SortVariables {
+            collection: "c1".to_owned(),
+            group: "brand".to_owned(),
+            descending: true,
+        }
+        .command();
+        assert_eq!(id, "variable.sort");
+        assert_eq!(params["collection"], json!("c1"));
+        assert_eq!(params["group"], json!("brand"));
+        assert_eq!(params["descending"], json!(true));
+
+        let (id, params) = VariablesAction::SortCollections { descending: false }.command();
+        assert_eq!(id, "variable.sortCollections");
+        assert_eq!(params["descending"], json!(false));
+
         let (id, params) = VariablesAction::AddMode {
             collection: "c1".to_owned(),
             name: "High contrast".to_owned(),
@@ -4479,6 +4561,20 @@ mod tests {
             .expect("the collection moves");
         let doc = session.doc().expect("a document");
         assert_eq!(doc.variables.collections[0].id, extended);
+
+        let (command, params) = VariablesAction::SortVariables {
+            collection: collection.clone(),
+            group: String::new(),
+            descending: true,
+        }
+        .command();
+        session
+            .execute(&command, &params)
+            .expect("the variables sort");
+        let (command, params) = VariablesAction::SortCollections { descending: false }.command();
+        session
+            .execute(&command, &params)
+            .expect("the collections sort");
     }
 
     // ── The panel's own state ────────────────────────────────────────────────
