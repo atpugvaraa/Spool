@@ -2260,6 +2260,24 @@ impl EngineCanvas {
         }) == input::SpaceRole::Keep;
     }
 
+    /// Play one pointer event injected through the control channel at window point `at`:
+    /// the engine's pointer path, with the button state the event implies.
+    pub fn control_pointer(
+        &mut self,
+        kind: PointerKind,
+        at: GPoint<f32>,
+        mods: Mods,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        match kind {
+            PointerKind::Down => self.state.dragging = true,
+            PointerKind::Up => self.state.dragging = false,
+            _ => {}
+        }
+        self.forward(kind, at, mods, None);
+        cx.notify();
+    }
+
     fn forward(&mut self, kind: PointerKind, at: GPoint<f32>, m: Mods, pressure: Option<f32>) {
         // The engine's own gesture work, on the UI thread: the document preview
         // it builds for a drag is the whole cost of a pointer move, and it is

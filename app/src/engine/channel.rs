@@ -131,6 +131,11 @@ impl ControlChannel {
         self.acks = kept;
     }
 
+    /// Put a reply in the outbox, for the connection to write.
+    pub fn push_reply(&mut self, reply: Reply) {
+        self.outbox.push(reply);
+    }
+
     /// Take the replies waiting to be written to their connections.
     pub fn drain_outbox(&mut self) -> Vec<Reply> {
         std::mem::take(&mut self.outbox)

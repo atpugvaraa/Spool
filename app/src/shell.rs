@@ -1546,6 +1546,61 @@ impl AppShell {
         cx.notify();
     }
 
+    /// Play the pointer events the control channel queued, and answer the batch once a frame
+    /// has fed them to the engine. Keys, text, touches and scrolls are queued but not played yet.
+    fn play_control_input(&mut self, cx: &mut Context<Self>) {
+        let events = self.control.take_input();
+        if events.is_empty() {
+            return;
+        }
+        let queued = events.len();
+        for event in events {
+            match event {
+                crate::engine::framework::InputEvent::Move { x, y } => {
+                    self.control_pointer(figcraft_engine::tools::PointerKind::Move, x, y, cx);
+                }
+                crate::engine::framework::InputEvent::ButtonDown {
+                    x,
+                    y,
+                    button: crate::engine::framework::PointerButton::Primary,
+                } => self.control_pointer(figcraft_engine::tools::PointerKind::Down, x, y, cx),
+                crate::engine::framework::InputEvent::ButtonUp {
+                    x,
+                    y,
+                    button: crate::engine::framework::PointerButton::Primary,
+                } => self.control_pointer(figcraft_engine::tools::PointerKind::Up, x, y, cx),
+                _ => {}
+            }
+        }
+        // The frame took the batch: its acknowledgement goes out.
+        for ack in self.control.take_input_acks(ViewportId(0)) {
+            self.control.push_reply(crate::engine::framework::Reply::ok(
+                ack.id.clone(),
+                serde_json::json!({ "queued": queued }),
+            ));
+        }
+    }
+
+    /// One injected pointer event, at a window point.
+    fn control_pointer(
+        &mut self,
+        kind: figcraft_engine::tools::PointerKind,
+        x: f64,
+        y: f64,
+        cx: &mut Context<Self>,
+    ) {
+        let at = gpui::point(x as f32, y as f32);
+        self.engine_canvas.update(cx, |canvas, cx| {
+            canvas.control_pointer(kind, at, crate::engine::canvas::Mods::default(), cx)
+        });
+    }
+
+    /// The replies the control channel has ready, for the window-level tests.
+    #[cfg(test)]
+    pub fn test_outbox(&mut self) -> Vec<crate::engine::framework::Reply> {
+        self.control.drain_outbox()
+    }
+
     /// Run an engine command and its requests, for the window-level tests.
     #[cfg(test)]
     pub fn test_run_engine_command(
@@ -2951,6 +3006,7 @@ impl Render for AppShell {
             }
         }
         self.open_pending(cx);
+        self.play_control_input(cx);
         self.autosave_tick();
         // Both panels are fitted to the window: they give way before the canvas
         // does.

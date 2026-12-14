@@ -1071,6 +1071,30 @@ fn a_control_input_batch_is_queued(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_queued_input_batch_is_played_and_acknowledged(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    let at = window
+        .debug_bounds("engine-canvas")
+        .expect("the canvas is laid out")
+        .center();
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            let line = format!(
+                r#"{{"id":7,"method":"ui.input","params":{{"events":[{{"move":[{},{}]}}]}}}}"#,
+                f32::from(at.x),
+                f32::from(at.y)
+            );
+            assert!(shell.test_control(&line, cx).is_none());
+        });
+    });
+    redraw(&shell, window);
+    let replies = window.update(|_, cx| shell.update(cx, |shell, _| shell.test_outbox()));
+    assert_eq!(replies.len(), 1, "the batch is acknowledged");
+    assert_eq!(replies[0].id, serde_json::json!(7));
+    assert_eq!(replies[0].result, Ok(serde_json::json!({"queued": 1})));
+}
+
+#[gpui::test]
 fn an_engine_panel_request_opens_the_inspectors_tab(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     window.update(|_, cx| {
