@@ -84,9 +84,13 @@ use std::rc::Rc;
 use figcraft_doc::color::Color;
 use figcraft_doc::{Document, Node, NodeId, Variable, VariableType, VariableValue};
 use figcraft_engine::cmd::variables::{tidy_name, NAME_MAX};
-use gpui::{div, prelude::*, px, rgb, rgba, AnyElement, Context, Div, SharedString};
+use gpui::{canvas, div, prelude::*, px, rgb, rgba, AnyElement, Context, Div, SharedString};
 use serde_json::{json, Value};
 
+use super::panel_list_drag::{
+    self as panel_list_drag, drop_slot, insertion_line, InsertionLine, ListDrag, ListMove,
+    ListOrder, Pointer, PointerState, RowExtent,
+};
 use super::widget_combo_menu::ComboMenu;
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
@@ -596,6 +600,21 @@ impl VariablesModel {
                 ))
             })
             .collect()
+    }
+
+    /// What a drop `moved` in the shown `order` asks for: the variable that moved, and the one
+    /// it goes before (`None`: the end).
+    pub fn moved_action(order: &[String], moved: ListMove) -> Option<VariablesAction> {
+        let variable = order.get(moved.from)?.clone();
+        // The row after it once it is out of the list is the one it goes before.
+        let before = order
+            .get(if moved.to >= moved.from {
+                moved.to + 1
+            } else {
+                moved.to
+            })
+            .cloned();
+        Some(VariablesAction::MoveVariable { variable, before })
     }
 
     /// The batch that sets the scopes of `ids` to `scopes` (`None`: every supported property,
@@ -1820,6 +1839,12 @@ pub struct VariablesPanelState {
     pub anchor: Option<String>,
     /// The variables the bulk details editor is open on.
     pub bulk_edit: Option<Vec<String>>,
+    /// The row drag, kept across frames.
+    pub drag: Option<ListDrag>,
+    /// The pointer as the table last saw it.
+    pub drag_at: Option<gpui::Point<gpui::Pixels>>,
+    /// The rows recorded by the last frame: shown index and bounds.
+    pub drag_rows: Vec<RowExtent>,
     /// What the variable picker is narrowed by.
     pub picker_query: String,
 }
@@ -2094,6 +2119,45 @@ pub fn variables_section<T: VariablesHost>(
     cx: &mut Context<T>,
 ) -> AnyElement {
     let mut column = div().flex().flex_col().gap_2().px(px(14.0)).py(px(12.0));
+    let up_state = Rc::clone(state);
+    let up_model = model.clone();
+    column = column.on_mouse_up(
+        gpui::MouseButton::Left,
+        cx.listener(move |host, event: &gpui::MouseUpEvent, _window, cx| {
+            let moved = {
+                let mut state = up_state.borrow_mut();
+                let rows = state.drag_rows.clone();
+                let Some(drag) = state.drag.as_mut() else {
+                    return;
+                };
+                let Some(from) = drag.dragging() else {
+                    return;
+                };
+                let target = drop_slot(&rows, from, event.position, ListOrder::Model);
+                drag.cancel();
+                target.map(|(to, _)| ListMove { from, to })
+            };
+            if let Some(moved) = moved {
+                // The order the table showed: the collection's visible rows as sorted.
+                let order: Vec<String> = {
+                    let collection = current_collection(&up_model, &up_state)
+                        .map(|collection| collection.id.clone())
+                        .unwrap_or_default();
+                    let state = up_state.borrow();
+                    let mut shown = up_model.visible_variables(
+                        &collection,
+                        state.group.as_deref(),
+                        &state.filter(),
+                    );
+                    VariablesModel::sort_rows(&mut shown, state.sort.as_ref());
+                    shown.iter().map(|variable| variable.id.clone()).collect()
+                };
+                if let Some(action) = VariablesModel::moved_action(&order, moved) {
+                    host.run_variables_action(action, cx);
+                }
+            }
+        }),
+    );
     column = column.child(collections_block(model, state, cx));
     match current_collection(model, state) {
         Some(collection) => column = column.child(table(model, collection, state, cx)),
@@ -2669,14 +2733,52 @@ fn table<T: VariablesHost>(
         .iter()
         .map(|variable| variable.id.clone())
         .collect();
+    // The row drag: the pointer the rows' listeners kept, and the line a drop would show.
+    let drop_line = {
+        let mut state = state.borrow_mut();
+        let at = state.drag_at;
+        let rows = std::mem::take(&mut state.drag_rows);
+        let mut drag = state
+            .drag
+            .take()
+            .unwrap_or_else(|| ListDrag::in_order("variables"));
+        drag.begin_frame(Pointer {
+            position: at,
+            state: if drag.dragging().is_some() {
+                PointerState::Down
+            } else {
+                PointerState::Up
+            },
+        });
+        let dragging = drag.dragging();
+        state.drag = Some(drag);
+        dragging.and_then(|from| {
+            let (_, y) = drop_slot(&rows, from, at?, ListOrder::Model)?;
+            let span = rows
+                .iter()
+                .map(|(_, row)| *row)
+                .reduce(|a, b| a.union(&b))?;
+            Some(InsertionLine {
+                x0: span.left() + px(8.0),
+                x1: span.right() - px(8.0),
+                y: y - span.top(),
+            })
+        })
+    };
+    let mut rows_column = div()
+        .id("variables-rows")
+        .flex()
+        .flex_col()
+        .gap_1()
+        .relative();
     let mut group_seen: Option<&str> = None;
-    for variable in variables {
+    for (index, variable) in variables.into_iter().enumerate() {
         let group = variable.group();
         if group_seen != Some(group) {
             group_seen = Some(group);
             if !group.is_empty() {
                 let selector = format!("variables-group-header-{group}");
-                column = column.child(
+                rows_column = rows_column.child(
                     div()
                         .id(SharedString::from(selector.clone()))
                         .debug_selector(move || selector.clone())
@@ -2689,12 +2791,71 @@ fn table<T: VariablesHost>(
                 );
             }
         }
-        column = column.child(variable_card(
-            model, collection, variable, &order, state, cx,
-        ));
+        let card = variable_card(model, collection, variable, &order, state, cx);
+        // The row is what a drag starts on, and it records its bounds for the drop.
+        let down_state = Rc::clone(state);
+        let up_state = Rc::clone(state);
+        let extent_state = Rc::clone(state);
+        let name = variable.name.clone();
+        let move_order = order.clone();
+        rows_column = rows_column.child(
+            div()
+                .relative()
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |_host, event: &gpui::MouseDownEvent, _window, _cx| {
+                        let mut state = down_state.borrow_mut();
+                        state.drag_at = Some(event.position);
+                        if let Some(drag) = state.drag.as_mut() {
+                            drag.begin(index);
+                        }
+                    }),
+                )
+                .child(card)
+                .child(
+                    canvas(
+                        move |bounds, _window, _app| {
+                            let mut state = extent_state.borrow_mut();
+                            state.drag_rows.push((index, bounds));
+                            if let Some(drag) = state.drag.as_mut() {
+                                drag.row_by(index, bounds, || name.clone());
+                            }
+                            bounds
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                ),
+        );
     }
+    if let Some(line) = drop_line {
+        rows_column = rows_column.child(insertion_line(line));
+    }
+    let move_state = Rc::clone(state);
+    let up_state = Rc::clone(state);
+    let move_order = order.clone();
+    rows_column = rows_column.on_mouse_move(cx.listener(
+        move |_host, event: &gpui::MouseMoveEvent, _window, _cx| {
+            move_state.borrow_mut().drag_at = Some(event.position);
+        },
+    ));
+    column = column.child(rows_column);
     column = column.child(create_variable_row(model, collection, state, cx));
     column.into_any_element()
+}
+
+/// A drag's own preview: the insertion line is the preview, so the carried element is empty.
+struct DragGhost;
+
+impl gpui::Render for DragGhost {
+    fn render(
+        &mut self,
+        _window: &mut gpui::Window,
+        _cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        div()
+    }
 }
 
 /// The search field.
@@ -6349,6 +6510,78 @@ mod tests {
         let selected = window
             .update(|_, cx| root.read_with(cx, |host, _| host.state.borrow().selected.clone()));
         assert_eq!(selected, [variable]);
+    }
+
+    #[test]
+    fn a_drop_asks_for_the_move() {
+        let order: Vec<String> = ["a", "b", "c"].iter().map(|id| (*id).to_owned()).collect();
+        let action = |moved| VariablesModel::moved_action(&order, moved);
+        assert_eq!(
+            action(ListMove { from: 0, to: 2 }),
+            Some(VariablesAction::MoveVariable {
+                variable: "a".to_owned(),
+                before: None,
+            }),
+            "moved to the end"
+        );
+        assert_eq!(
+            action(ListMove { from: 2, to: 0 }),
+            Some(VariablesAction::MoveVariable {
+                variable: "c".to_owned(),
+                before: Some("a".to_owned()),
+            })
+        );
+        assert_eq!(
+            action(ListMove { from: 1, to: 2 }),
+            Some(VariablesAction::MoveVariable {
+                variable: "b".to_owned(),
+                before: None,
+            })
+        );
+    }
+
+    #[gpui::test]
+    fn a_row_drag_asks_for_the_move(cx: &mut gpui::TestAppContext) {
+        let (mut doc, id) = document_with_variables();
+        doc.variables.variables.push(variable(
+            "v2",
+            "color/second",
+            "c1",
+            VariableType::Color,
+            &[],
+        ));
+        doc.variables.variables.push(variable(
+            "v3",
+            "color/third",
+            "c1",
+            VariableType::Color,
+            &[],
+        ));
+        let model = VariablesModel::read(&doc, &[id]);
+        let first = model.variables_in("c1")[0].id.clone();
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        let selector: &'static str = Box::leak(format!("variables-row-{first}").into_boxed_str());
+        let row = bounds(window, selector);
+        let at = row.center();
+        window.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+        // The middle of the last row is a slot the first row can drop on.
+        let target = window.update(|_, cx| {
+            root.read_with(cx, |host, _| {
+                let state = host.state.borrow();
+                let last = state.drag_rows.last().expect("rows").1;
+                gpui::point(last.center().x, last.center().y)
+            })
+        });
+        window.simulate_mouse_move(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+        window.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+        window.run_until_parked();
+        let asked =
+            window.update(|_, cx| root.read_with(cx, |host, _| host.asked.borrow().clone()));
+        assert!(
+            matches!(asked.last(), Some(VariablesAction::MoveVariable { .. })),
+            "{asked:?}"
+        );
     }
 
     #[gpui::test]
