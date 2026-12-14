@@ -1825,6 +1825,8 @@ pub enum VariablesMenu {
     Sort,
     /// The easings a value can be: the variable and its mode.
     Easing(String, String),
+    /// The alpha of a colour value: the variable and its mode.
+    Alpha(String, String),
 }
 
 /// The panel's own state.
@@ -3992,7 +3994,12 @@ fn value_cell<T: VariablesHost>(
                             cx.notify();
                         })),
                 )
-                .child(
+                .child({
+                    let alpha_open = state.borrow().menu
+                        == Some(VariablesMenu::Alpha(variable.id.clone(), mode.id.clone()));
+                    let shared = Rc::clone(state);
+                    let variable_id = variable.id.clone();
+                    let mode_id = mode.id.clone();
                     div()
                         .id(SharedString::from(format!(
                             "variables-value-{}-{}-alpha",
@@ -4003,8 +4010,61 @@ fn value_cell<T: VariablesHost>(
                         })
                         .flex_none()
                         .text_color(rgb(theme::TEXT_MUTED))
-                        .child(alpha),
-                );
+                        .cursor_pointer()
+                        .child(alpha)
+                        .on_click(cx.listener(move |_host, _event, _window, cx| {
+                            let mut state = shared.borrow_mut();
+                            state.menu = if alpha_open {
+                                None
+                            } else {
+                                Some(VariablesMenu::Alpha(variable_id.clone(), mode_id.clone()))
+                            };
+                            cx.notify();
+                        }))
+                });
+            // The alpha is a rail of tenths (GPUI has no slider): a segment is its value.
+            let alpha_open = state.borrow().menu
+                == Some(VariablesMenu::Alpha(variable.id.clone(), mode.id.clone()));
+            if alpha_open {
+                let mut rail = div().flex().items_center().gap(px(1.0)).w(px(120.0));
+                for step in 0..=10 {
+                    let color = *color;
+                    let variable_id = variable.id.clone();
+                    let mode_id = mode.id.clone();
+                    rail = rail.child(
+                        div()
+                            .id(SharedString::from(format!(
+                                "variables-alpha-{}-{}-{step}",
+                                variable.id, mode.id
+                            )))
+                            .debug_selector(move || {
+                                format!("variables-alpha-{}-{}-{step}", variable.id, mode.id)
+                            })
+                            .flex_1()
+                            .h(px(8.0))
+                            .rounded_full()
+                            .bg(rgb(if step as f32 / 10.0 <= color.a {
+                                theme::ACCENT
+                            } else {
+                                theme::BORDER_SOFT
+                            }))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |host, _event, _window, cx| {
+                                host.run_variables_action(
+                                    VariablesAction::SetValue {
+                                        variable: variable_id.clone(),
+                                        mode: Some(mode_id.clone()),
+                                        value: VariableValue::Color(
+                                            color.with_alpha(step as f32 / 10.0),
+                                        ),
+                                    },
+                                    cx,
+                                );
+                            })),
+                    );
+                }
+                row = row.child(rail);
+            }
         }
         VariableValue::Number(number) => {
             let selector = format!("variables-value-{}-{}", variable.id, mode.id);
@@ -7188,6 +7248,40 @@ mod tests {
                 value: VariableValue::Easing(figcraft_doc::proto::Easing::ALL[1]),
             }),
             "the picked preset is asked for"
+        );
+    }
+
+    #[gpui::test]
+    fn a_colour_alpha_picks_from_its_rail(cx: &mut gpui::TestAppContext) {
+        // The alpha was text only: its rail's fifth segment is 50%, and the
+        // colour keeps its rgb while the alpha changes.
+        let (doc, id) = document_with_variables();
+        let model = VariablesModel::read(&doc, &[id]);
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        let alpha = bounds(window, "variables-value-v1-c1/mode1-alpha");
+        window.simulate_click(alpha.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        draw(&root, window);
+        let half = bounds(window, "variables-alpha-v1-c1/mode1-5");
+        window.simulate_click(half.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let asked =
+            window.update(|_, cx| root.read_with(cx, |host, _| host.asked.borrow().clone()));
+        let Some(VariablesAction::SetValue {
+            variable,
+            mode,
+            value: VariableValue::Color(color),
+        }) = asked.last()
+        else {
+            panic!("a colour was asked for: {asked:?}");
+        };
+        assert_eq!(variable, "v1");
+        assert_eq!(mode.as_deref(), Some("c1/mode1"));
+        assert!(
+            (color.a - 0.5).abs() < f32::EPSILON,
+            "the fifth segment is half: {}",
+            color.a
         );
     }
 
