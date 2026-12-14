@@ -3443,6 +3443,25 @@ impl VariablesDialogHost for Inspector {
         self.variables_dialog = None;
         cx.notify();
     }
+
+    /// Run one of the window's commands on the engine.
+    fn run_variables_command(
+        &mut self,
+        id: &str,
+        params: serde_json::Value,
+        cx: &mut Context<Self>,
+    ) -> Option<serde_json::Value> {
+        let engine = self.engine.clone()?;
+        engine.update(cx, |canvas, cx| {
+            canvas.with_session_mut(cx, |session| match session.execute(id, &params) {
+                Ok(answer) => Some(answer),
+                Err(error) => {
+                    eprintln!("spool_engine_command_failed id={id} error={error}");
+                    None
+                }
+            })
+        })
+    }
 }
 
 impl TypographyHost for Inspector {

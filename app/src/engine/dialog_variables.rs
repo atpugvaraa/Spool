@@ -30,6 +30,7 @@ use figcraft_engine::Session;
 use gpui::{
     div, prelude::*, px, rgb, AnyElement, Context, FocusHandle, IntoElement, ParentElement, Styled,
 };
+use serde_json::Value;
 
 use super::panel_variables::{
     self as panel_variables, VariablesHost, VariablesModel, VariablesPanelState,
@@ -69,6 +70,14 @@ pub fn place(size: (f32, f32), viewport: (f32, f32)) -> (f32, f32) {
 pub trait VariablesDialogHost: VariablesHost + Sized + 'static {
     /// Close the window.
     fn close_variables(&mut self, cx: &mut Context<Self>);
+
+    /// Run one of the window's engine commands and give back its answer.
+    fn run_variables_command(
+        &mut self,
+        id: &str,
+        params: Value,
+        cx: &mut Context<Self>,
+    ) -> Option<Value>;
 }
 
 /// The Variables window over `session`.
@@ -101,6 +110,35 @@ pub fn variables_dialog<T: VariablesDialogHost>(
         this.close_variables(cx);
     });
 
+    // The window's own commands: the whole file out to the clipboard, or in
+    // from it (there is no file picker to ask for a path).
+    let export = cx.listener(|this, _, _, cx| {
+        let answer = this.run_variables_command(
+            "variable.export",
+            serde_json::json!({"format": "json"}),
+            cx,
+        );
+        if let Some(text) = answer.as_ref().and_then(|answer| answer["text"].as_str()) {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
+        }
+        cx.notify();
+    });
+    let import = cx.listener(|this, _, _, cx| {
+        let text = cx.read_from_clipboard().and_then(|item| {
+            item.entries.into_iter().find_map(|entry| match entry {
+                gpui::ClipboardEntry::String(string) => Some(string.text),
+                _ => None,
+            })
+        });
+        if let Some(text) = text {
+            this.run_variables_command(
+                "variable.import",
+                serde_json::json!({ "variables": text }),
+                cx,
+            );
+        }
+        cx.notify();
+    });
     let header = div()
         .flex()
         .items_center()
@@ -118,19 +156,53 @@ pub fn variables_dialog<T: VariablesDialogHost>(
         )
         .child(
             div()
-                .id("variables-dialog-close")
-                .debug_selector(|| "variables-dialog-close".to_owned())
                 .flex()
                 .items_center()
-                .justify_center()
-                .w(px(20.0))
-                .h(px(20.0))
-                .rounded_sm()
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
-                .text_color(rgb(theme::TEXT_SECONDARY))
-                .child("×")
-                .on_click(close),
+                .gap_1()
+                .child(
+                    div()
+                        .id("variables-dialog-export")
+                        .debug_selector(|| "variables-dialog-export".to_owned())
+                        .px(px(6.0))
+                        .py(px(3.0))
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                        .text_xs()
+                        .text_color(rgb(theme::TEXT_SECONDARY))
+                        .child("Export")
+                        .on_click(export),
+                )
+                .child(
+                    div()
+                        .id("variables-dialog-import")
+                        .debug_selector(|| "variables-dialog-import".to_owned())
+                        .px(px(6.0))
+                        .py(px(3.0))
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                        .text_xs()
+                        .text_color(rgb(theme::TEXT_SECONDARY))
+                        .child("Import")
+                        .on_click(import),
+                )
+                .child(
+                    div()
+                        .id("variables-dialog-close")
+                        .debug_selector(|| "variables-dialog-close".to_owned())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .w(px(20.0))
+                        .h(px(20.0))
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                        .text_color(rgb(theme::TEXT_SECONDARY))
+                        .child("×")
+                        .on_click(close),
+                ),
         );
 
     // A key goes to the open draft first; what it commits runs on the host.
@@ -205,6 +277,17 @@ mod tests {
     impl VariablesDialogHost for Host {
         fn close_variables(&mut self, _cx: &mut Context<Self>) {
             *self.closed.borrow_mut() += 1;
+        }
+
+        fn run_variables_command(
+            &mut self,
+            id: &str,
+            params: Value,
+            cx: &mut Context<Self>,
+        ) -> Option<Value> {
+            let session = self.canvas.read(cx).session_handle();
+            let answer = session.borrow_mut().execute(id, &params).ok();
+            answer
         }
     }
 
@@ -341,5 +424,69 @@ mod tests {
         window.simulate_click(close.center(), Modifiers::none());
         window.run_until_parked();
         assert_eq!(*closed.borrow(), 1, "the host was asked to close it");
+    }
+
+    #[gpui::test]
+    fn export_and_import_go_through_the_engine(cx: &mut TestAppContext) {
+        let (root, window, _closed) = open(cx);
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(1200.0), px(900.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let export = window
+            .debug_bounds("variables-dialog-export")
+            .expect("the window exports");
+        window.simulate_click(export.center(), Modifiers::none());
+        window.run_until_parked();
+        let text = window
+            .update(|_, cx| {
+                cx.read_from_clipboard().and_then(|item| {
+                    item.entries.into_iter().find_map(|entry| match entry {
+                        gpui::ClipboardEntry::String(string) => Some(string.text),
+                        _ => None,
+                    })
+                })
+            })
+            .expect("the exported JSON is on the clipboard");
+        assert!(text.contains("Theme"), "the collection is in it: {text}");
+
+        // What it exports comes back in: delete the collection, then import the text.
+        window.update(|_, cx| {
+            root.read_with(cx, |host, cx| {
+                let session = host.canvas.read(cx).session_handle();
+                session
+                    .borrow_mut()
+                    .execute(
+                        "variable.deleteCollection",
+                        &serde_json::json!({"collection": "Theme"}),
+                    )
+                    .expect("the collection goes");
+            });
+        });
+        let import = window
+            .debug_bounds("variables-dialog-import")
+            .expect("the window imports");
+        window.simulate_click(import.center(), Modifiers::none());
+        window.run_until_parked();
+        let names = window.update(|_, cx| {
+            root.read_with(cx, |host, cx| {
+                let session = host.canvas.read(cx).session_handle();
+                let names: Vec<String> = session
+                    .borrow()
+                    .doc()
+                    .map(|doc| {
+                        doc.variables
+                            .collections
+                            .iter()
+                            .map(|c| c.name.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                names
+            })
+        });
+        assert!(names.contains(&"Theme".to_owned()), "{names:?}");
     }
 }
