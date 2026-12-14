@@ -1,3 +1,345 @@
-//! The Variables dialog
+//! The Variables window: the whole variable editor as a dialog.
 //!
-//! Ported from figcraft's `ui-egui/src/dialogs/variables_panel.rs`. Slice in progress.
+//! Ported from figcraft's `ui-egui/src/dialogs/variables_panel.rs`. The body is the
+//! Inspector's variables section ([`panel_variables::variables_section`]): the same
+//! collections, modes, rows, value cells and engine commands, so there is one
+//! implementation of a variable edit and this window is only its frame. The
+//! reference's wide per-mode table is the section's mode strip with mode-named
+//! value cells, the Inspector's documented adaptation.
+//!
+//! # What this module owns
+//!
+//! 1. **The window's state** ([`VariablesDialogState`]): the section's own state and
+//!    the keyboard focus.
+//! 2. **The host** ([`VariablesDialogHost`]): the surface that runs the edits and
+//!    closes the window.
+//! 3. **The card** ([`variables_dialog`]): the title, the close, and the scrolling
+//!    body.
+//!
+//! # The source cannot carry a variable yet
+//!
+//! `lamine.yaml` reads variables but nothing writes them back today, so a value
+//! edited here changes the engine's document and does not survive a save. The
+//! section says so where the values are (its save-path note); the window keeps
+//! that note rather than hiding it.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use figcraft_engine::Session;
+use gpui::{
+    div, prelude::*, px, rgb, AnyElement, Context, FocusHandle, IntoElement, ParentElement, Styled,
+};
+
+use super::panel_variables::{
+    self as panel_variables, VariablesHost, VariablesModel, VariablesPanelState,
+};
+use crate::theme;
+
+/// The Variables window's shared state.
+#[derive(Default)]
+pub struct VariablesDialogState {
+    /// The section's own state: the shown collection, the query, the open draft.
+    pub panel: Rc<RefCell<VariablesPanelState>>,
+    /// The keyboard focus, held while a field is being typed into.
+    pub focus: Option<FocusHandle>,
+}
+
+/// The Variables window's handle.
+pub type VariablesDialogHandle = Rc<RefCell<VariablesDialogState>>;
+
+/// The window's size in a viewport: 1120 by 700, at least 560 by 320, never past the
+/// viewport less 64 by 96 (the reference's limits).
+pub fn window_size(viewport: (f32, f32)) -> (f32, f32) {
+    (
+        1120.0_f32.min(viewport.0 - 64.0).max(560.0),
+        700.0_f32.min(viewport.1 - 96.0).max(320.0),
+    )
+}
+
+/// Where a window of `size` goes in `viewport`: centred, and never off its top-left.
+pub fn place(size: (f32, f32), viewport: (f32, f32)) -> (f32, f32) {
+    (
+        ((viewport.0 - size.0) / 2.0).max(0.0),
+        ((viewport.1 - size.1) / 2.0).max(0.0),
+    )
+}
+
+/// What a surface hosting the Variables window must be able to do.
+pub trait VariablesDialogHost: VariablesHost + Sized + 'static {
+    /// Close the window.
+    fn close_variables(&mut self, cx: &mut Context<Self>);
+}
+
+/// The Variables window over `session`.
+///
+/// The session is read for the document and the selection; every change goes
+/// back through the host, which owns the engine.
+pub fn variables_dialog<T: VariablesDialogHost>(
+    state: &VariablesDialogHandle,
+    session: &Rc<RefCell<Session>>,
+    viewport: (f32, f32),
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let model = {
+        let session = session.borrow();
+        let Ok(doc) = session.doc() else {
+            return div().into_any_element();
+        };
+        VariablesModel::read(doc, &session.selection())
+    };
+    let focus = {
+        let mut state = state.borrow_mut();
+        state.focus.get_or_insert_with(|| cx.focus_handle()).clone()
+    };
+    let panel = Rc::clone(&state.borrow().panel);
+
+    let close_state = Rc::clone(state);
+    let close = cx.listener(move |this, _, _, cx| {
+        // A draft left open goes with the window.
+        close_state.borrow_mut().panel.borrow_mut().cancel();
+        this.close_variables(cx);
+    });
+
+    let header = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .h(px(36.0))
+        .px(px(12.0))
+        .border_b_1()
+        .border_color(rgb(theme::BORDER_SOFT))
+        .child(
+            div()
+                .text_sm()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(rgb(theme::TEXT))
+                .child("Local variables"),
+        )
+        .child(
+            div()
+                .id("variables-dialog-close")
+                .debug_selector(|| "variables-dialog-close".to_owned())
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(20.0))
+                .h(px(20.0))
+                .rounded_sm()
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child("×")
+                .on_click(close),
+        );
+
+    // A key goes to the open draft first; what it commits runs on the host.
+    let key_panel = Rc::clone(&panel);
+    let key_host = cx.entity().downgrade();
+    let body = div()
+        .id("variables-dialog-body")
+        .debug_selector(|| "variables-dialog-body".to_owned())
+        .flex_1()
+        .min_h(px(0.0))
+        .overflow_y_scroll()
+        .track_focus(&focus)
+        .on_key_down(move |event, _window, cx| {
+            let action = key_panel.borrow_mut().handle_key(&event.keystroke.key);
+            if let Some(action) = action {
+                if let Some(host) = key_host.upgrade() {
+                    host.update(cx, |host, cx| host.run_variables_action(action, cx));
+                }
+            }
+        })
+        .child(panel_variables::variables_section(&model, &panel, cx));
+
+    let (width, height) = window_size(viewport);
+    let at = place((width, height), viewport);
+    div()
+        .id("variables-dialog")
+        .debug_selector(|| "variables-dialog".to_owned())
+        .absolute()
+        .left(px(at.0))
+        .top(px(at.1))
+        .w(px(width))
+        .h(px(height))
+        .flex()
+        .flex_col()
+        .rounded_md()
+        .bg(rgb(theme::WINDOW))
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+        .child(header)
+        .child(body)
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use figcraft_engine::Session;
+    use gpui::{point, size, Modifiers, Render, TestAppContext, Window};
+
+    use super::*;
+    use crate::engine::canvas::EngineCanvas;
+    use crate::engine::panel_variables::VariablesAction;
+
+    /// A host over one session, recording what it was asked.
+    struct Host {
+        canvas: gpui::Entity<EngineCanvas>,
+        state: VariablesDialogHandle,
+        closed: Rc<RefCell<usize>>,
+    }
+
+    impl VariablesHost for Host {
+        fn run_variables_action(&mut self, action: VariablesAction, cx: &mut Context<Self>) {
+            let (command, params) = action.command();
+            self.canvas.update(cx, |canvas, cx| {
+                canvas.run_engine_command(&command, params, cx)
+            });
+        }
+    }
+
+    impl VariablesDialogHost for Host {
+        fn close_variables(&mut self, _cx: &mut Context<Self>) {
+            *self.closed.borrow_mut() += 1;
+        }
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let session = self.canvas.read(cx).session_handle();
+            variables_dialog(&self.state, &session, (1200.0, 900.0), cx)
+        }
+    }
+
+    /// A session with one collection and one colour variable, and a window over it.
+    fn open(
+        cx: &mut TestAppContext,
+    ) -> (
+        gpui::Entity<Host>,
+        &mut gpui::VisualTestContext,
+        Rc<RefCell<usize>>,
+    ) {
+        let mut doc = figcraft_doc::Document::new("Variables");
+        let page = doc.pages[0];
+        let id = doc
+            .create(
+                page,
+                figcraft_doc::NodeKind::Rectangle,
+                "Card",
+                0.0,
+                0.0,
+                100.0,
+                100.0,
+            )
+            .expect("a layer");
+        let session = Rc::new(RefCell::new(Session::with_document(doc)));
+        {
+            let mut session = session.borrow_mut();
+            session
+                .execute(
+                    "variable.createCollection",
+                    &serde_json::json!({"name": "Theme", "modes": ["Light"]}),
+                )
+                .expect("a collection");
+            session
+                .execute(
+                    "variable.create",
+                    &serde_json::json!({
+                        "collection": "Theme",
+                        "name": "brand",
+                        "type": "color",
+                        "value": "#2266CC",
+                    }),
+                )
+                .expect("a variable");
+            session
+                .execute("select.set", &serde_json::json!({"ids": [id.0]}))
+                .expect("a selection");
+        }
+        let closed = Rc::new(RefCell::new(0));
+        let recorded = Rc::clone(&closed);
+        let (root, window) = cx.add_window_view(move |_, cx| {
+            let canvas = cx.new(|cx| EngineCanvas::from_handle(Rc::clone(&session), cx));
+            Host {
+                canvas,
+                state: Rc::new(RefCell::new(VariablesDialogState::default())),
+                closed: recorded,
+            }
+        });
+        (root, window, closed)
+    }
+
+    #[test]
+    fn the_window_fits_its_viewport() {
+        assert_eq!(
+            window_size((1600.0, 1000.0)),
+            (1120.0, 700.0),
+            "its size when there is room"
+        );
+        assert_eq!(
+            window_size((300.0, 300.0)),
+            (560.0, 320.0),
+            "its least on a small screen"
+        );
+        assert_eq!(
+            window_size((800.0, 700.0)),
+            (736.0, 604.0),
+            "shrunk to the viewport less its margin"
+        );
+        assert_eq!(
+            place((200.0, 100.0), (400.0, 300.0)),
+            (100.0, 100.0),
+            "centred"
+        );
+        assert_eq!(
+            place((600.0, 400.0), (400.0, 300.0)),
+            (0.0, 0.0),
+            "never off the top-left"
+        );
+    }
+
+    #[gpui::test]
+    fn the_window_frames_the_variables_section(cx: &mut TestAppContext) {
+        let (root, window, _closed) = open(cx);
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(1200.0), px(900.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        assert!(
+            window.debug_bounds("variables-dialog").is_some(),
+            "the window is drawn"
+        );
+        assert!(
+            window.debug_bounds("variables-dialog-body").is_some(),
+            "its body is the section"
+        );
+        // The section draws the engine's collection.
+        assert!(
+            window.debug_bounds("variables-collections-title").is_some(),
+            "the section's collections are in the window"
+        );
+    }
+
+    #[gpui::test]
+    fn the_close_asks_the_host(cx: &mut TestAppContext) {
+        let (root, window, closed) = open(cx);
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(1200.0), px(900.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let close = window
+            .debug_bounds("variables-dialog-close")
+            .expect("the window has its close");
+        window.simulate_click(close.center(), Modifiers::none());
+        window.run_until_parked();
+        assert_eq!(*closed.borrow(), 1, "the host was asked to close it");
+    }
+}

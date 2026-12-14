@@ -63,6 +63,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::engine::canvas::EngineCanvas;
+use crate::engine::dialog_variables::{
+    variables_dialog, VariablesDialogHandle, VariablesDialogHost, VariablesDialogState,
+};
 use crate::engine::inspector_model as model;
 use crate::engine::panel_a11y::{
     self as panel_a11y, A11yAction, A11yHost, A11yModel, A11yPanelState,
@@ -1636,6 +1639,8 @@ pub struct Inspector {
     layout_settings: Option<gpui::Point<f32>>,
     /// The Markdown section's draft of the selected document's source.
     markdown_state: Rc<RefCell<MarkdownPanelState>>,
+    /// The Variables window, while it is open.
+    variables_dialog: Option<VariablesDialogHandle>,
     /// The Frame tool's preset panel: which categories are open.
     frame_presets_state: Rc<RefCell<FramePresetsState>>,
     /// The mind map outline of the selected mind node, when the engine is there.
@@ -1728,6 +1733,7 @@ impl Inspector {
             property_copy: None,
             layout_settings: None,
             markdown_state: Rc::new(RefCell::new(MarkdownPanelState::new())),
+            variables_dialog: None,
             frame_presets_state: Rc::new(RefCell::new(FramePresetsState::new())),
             mind_outline: None,
             typography_state: Rc::new(RefCell::new(TypographyPanelState::default())),
@@ -2961,7 +2967,39 @@ impl Inspector {
             VariablesModel::read(doc, &session.selection())
         });
         let state = self.variables_state.clone();
-        panel_variables::variables_section(&model, &state, cx).into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .child(self.open_variables_button(cx)),
+            )
+            .child(panel_variables::variables_section(&model, &state, cx))
+            .into_any_element()
+    }
+
+    /// The button that opens the Variables window.
+    fn open_variables_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id("variables-open-window")
+            .debug_selector(|| "variables-open-window".to_owned())
+            .px(px(6.0))
+            .py(px(3.0))
+            .rounded_sm()
+            .text_xs()
+            .text_color(rgb(theme::TEXT_SECONDARY))
+            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .cursor_pointer()
+            .child("⤢")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.variables_dialog =
+                    Some(Rc::new(RefCell::new(VariablesDialogState::default())));
+                cx.notify();
+            }))
+            .into_any_element()
     }
 
     /// The typography section: the selection's text layers and their type.
@@ -3399,6 +3437,14 @@ impl VariablesHost for Inspector {
     }
 }
 
+impl VariablesDialogHost for Inspector {
+    /// Close the Variables window.
+    fn close_variables(&mut self, cx: &mut Context<Self>) {
+        self.variables_dialog = None;
+        cx.notify();
+    }
+}
+
 impl TypographyHost for Inspector {
     /// Run a typography change through the engine.
     fn run_typography_action(&mut self, action: TypographyAction, cx: &mut Context<Self>) {
@@ -3662,12 +3708,24 @@ impl Render for Inspector {
             .child(
                 div()
                     .id("inspector-scroll")
+                    .debug_selector(|| "inspector-scroll".to_owned())
                     .flex()
                     .flex_col()
                     .flex_1()
                     .overflow_y_scroll()
                     .child(body),
             );
+        // The Variables window, over the panel while it is open.
+        if let Some(state) = &self.variables_dialog {
+            if let Some(engine) = self.engine.clone() {
+                let session = engine.read(cx).session_handle();
+                let viewport = (
+                    f32::from(window.viewport_size().width),
+                    f32::from(window.viewport_size().height),
+                );
+                root = root.child(variables_dialog(state, &session, viewport, cx));
+            }
+        }
         // The layout settings float over the panel (and the canvas beside it).
         root = root.child(self.settings_popover(window, cx));
         if let Some(menu) = menu {
@@ -7472,6 +7530,39 @@ mod tests {
         assert!(
             window.debug_bounds("mind-outline-add").is_some(),
             "the mind node's outline is drawn"
+        );
+    }
+
+    #[gpui::test]
+    fn the_variables_window_opens_and_closes(cx: &mut gpui::TestAppContext) {
+        let (root, window, _session, _id) = open_panel(cx);
+        // The section is far down the panel, below what a window shows, so the
+        // opener is set directly; the window it opens and its close are drawn.
+        window.update(|_, cx| {
+            root.read_with(cx, |panel, _| panel.0.clone())
+                .update(cx, |inspector, cx| {
+                    inspector.variables_dialog =
+                        Some(Rc::new(RefCell::new(VariablesDialogState::default())));
+                    cx.notify();
+                });
+        });
+        let shown = size(px(1200.0), px(900.0));
+        window.draw(point(px(0.0), px(0.0)), shown, |_, _| {
+            root.clone().into_any_element()
+        });
+        window.run_until_parked();
+        assert!(
+            window.debug_bounds("variables-dialog").is_some(),
+            "the Variables window opens"
+        );
+        click(window, "variables-dialog-close");
+        window.draw(point(px(0.0), px(0.0)), shown, |_, _| {
+            root.clone().into_any_element()
+        });
+        window.run_until_parked();
+        assert!(
+            window.debug_bounds("variables-dialog").is_none(),
+            "and closes"
         );
     }
 
