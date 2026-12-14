@@ -1,11 +1,14 @@
-//! Canvas input: the wheel's zoom and scroll arithmetic, ported from figcraft's
-//! `ui-egui/src/canvas/input.rs`.
+//! Canvas input: the wheel's zoom and scroll arithmetic and the pointer's drop and keyboard
+//! selection rules, ported from figcraft's `ui-egui/src/canvas/input.rs`.
 //!
-//! The pointer and key routing itself is inline in [`super::EngineCanvas`]; these are the
-//! wheel rules it reads, kept pure so they can be tested without a window.
+//! The pointer and key routing itself is inline in [`super::EngineCanvas`]; these are the rules
+//! it reads, kept pure so they can be tested without a window.
 
 use std::time::Instant;
 
+use figcraft_doc::{BoardItem, NodeId};
+use figcraft_engine::Session;
+use figcraft_geom::Point;
 use gpui::ScrollDelta;
 
 /// The zoom factor for the opposite direction (Preferences ▸ Invert zoom direction): its
@@ -85,11 +88,41 @@ pub fn swap_wheel(wheel: (f32, f32), zoom: f32, shift: bool, speed: f32) -> ((f3
     (wheel, zoom)
 }
 
+/// The one selected layer, when it is a mind map node on a board and a drop at `hover` (the
+/// page point, from [`super::page_point`]) lands on it.
+pub fn mind_drop_target(session: &Session, hover: Option<Point>) -> Option<NodeId> {
+    let at = hover?;
+    let ds = session.ds().ok()?;
+    let [node] = ds.selection[..] else {
+        return None;
+    };
+    if !figcraft_engine::board::is_board(&ds.doc)
+        || !matches!(ds.doc.node(node)?.board, Some(BoardItem::MindNode { .. }))
+    {
+        return None;
+    }
+    ds.doc.world_bounds(node)?.contains(at).then_some(node)
+}
+
+/// A press ends the keyboard selection box and pick select: the pointer takes over from the
+/// keyboard.
+///
+/// `key_box` is the selection box the keyboard draws (`[x0, y0, x1, y1]` in page space) and
+/// `pick` is pick select (the document and the layer it points at). The reference reads egui's
+/// `pointer.any_pressed()` itself; a GPUI canvas calls this from its mouse-down handler, which
+/// is the press.
+pub fn end_keyboard_box(key_box: &mut Option<[f64; 4]>, pick: &mut Option<(u64, NodeId)>) {
+    *key_box = None;
+    *pick = None;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    use figcraft_doc::{Document, NodeKind};
     use gpui::{point, px};
+    use serde_json::json;
 
     #[test]
     fn an_inverted_zoom_is_its_reciprocal() {
@@ -161,5 +194,116 @@ mod tests {
             ((40.0, 0.0), 1.0)
         );
         assert_eq!(swap_wheel((0.0, 0.0), 1.0, false, speed), ((0.0, 0.0), 1.0));
+    }
+
+    /// A board with a mind map on it: `board.mindMap` leaves the map's first node selected.
+    fn board_with_mind_map() -> (Session, NodeId) {
+        let mut session = Session::new();
+        session
+            .execute("file.newBoard", &json!({ "name": "Ideas" }))
+            .expect("a board opens");
+        let out = session
+            .execute("board.mindMap", &json!({ "x": 100.0, "y": 100.0 }))
+            .expect("a mind map is made");
+        let node = NodeId(out["id"].as_u64().expect("the first node's id"));
+        (session, node)
+    }
+
+    /// The centre of `node`'s box on the page.
+    fn centre(session: &Session, node: NodeId) -> Point {
+        let b = session
+            .doc()
+            .expect("the session has a document")
+            .world_bounds(node)
+            .expect("the node has bounds");
+        Point::new((b.x0 + b.x1) / 2.0, (b.y0 + b.y1) / 2.0)
+    }
+
+    #[test]
+    fn a_drop_on_the_selected_mind_node_lands_on_it() {
+        let (session, node) = board_with_mind_map();
+        assert_eq!(
+            mind_drop_target(&session, Some(centre(&session, node))),
+            Some(node)
+        );
+    }
+
+    #[test]
+    fn a_drop_off_the_mind_node_or_with_no_pointer_misses_it() {
+        let (session, node) = board_with_mind_map();
+        let b = session
+            .doc()
+            .expect("the session has a document")
+            .world_bounds(node)
+            .expect("the node has bounds");
+        let off = Point::new(b.x1 + 10.0, b.y1 + 10.0);
+        assert_eq!(mind_drop_target(&session, Some(off)), None);
+        assert_eq!(
+            mind_drop_target(&session, None),
+            None,
+            "no pointer, no target"
+        );
+    }
+
+    #[test]
+    fn only_one_selected_mind_node_is_a_drop_target() {
+        let (mut session, node) = board_with_mind_map();
+        let at = centre(&session, node);
+        let text = session
+            .doc()
+            .expect("the session has a document")
+            .node(node)
+            .and_then(|n| n.children.first().copied())
+            .expect("the node has its text");
+
+        session
+            .execute("select.set", &json!({ "ids": [] }))
+            .expect("nothing can be selected");
+        assert_eq!(
+            mind_drop_target(&session, Some(at)),
+            None,
+            "nothing selected"
+        );
+
+        session
+            .execute("select.set", &json!({ "ids": [text] }))
+            .expect("the text can be selected");
+        assert_eq!(
+            mind_drop_target(&session, Some(at)),
+            None,
+            "the text is not a mind node"
+        );
+
+        session
+            .execute("select.set", &json!({ "ids": [node, text] }))
+            .expect("both can be selected");
+        assert_eq!(mind_drop_target(&session, Some(at)), None, "two selected");
+
+        session
+            .execute("select.set", &json!({ "ids": [node] }))
+            .expect("the node can be selected");
+        assert_eq!(mind_drop_target(&session, Some(at)), Some(node));
+    }
+
+    #[test]
+    fn a_mind_node_is_a_drop_target_only_on_a_board() {
+        let mut doc = Document::new("not-a-board");
+        let page = doc.first_page().expect("a new document has a page");
+        let id = doc
+            .create(page, NodeKind::Frame, "Node", 10.0, 10.0, 100.0, 40.0)
+            .expect("a frame can be created");
+        doc.node_mut(id).expect("the frame is there").board = Some(BoardItem::MindNode {
+            folded: false,
+            kept_hidden: Default::default(),
+        });
+        let mut session = Session::with_document(doc);
+        session
+            .execute("select.set", &json!({ "ids": [id] }))
+            .expect("the frame can be selected");
+        assert_eq!(
+            mind_drop_target(&session, Some(Point::new(50.0, 30.0))),
+            None,
+            "a mind node outside a board is no drop target"
+        );
     }
 }
