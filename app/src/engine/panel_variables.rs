@@ -3045,21 +3045,49 @@ fn bind_field_menu<T: VariablesHost>(
 ///
 /// The engine's own rules again: a variable of a kind the field does not take
 /// would be refused, so it is not offered.
+/// The variables a bind menu offers for `field`, grouped by collection: the collection's name
+/// and the variables of it that take the field's kind. A collection with nothing to offer is
+/// left out, as the reference's `groups` leaves empty ones out.
+pub fn bind_groups<'a>(
+    model: &'a VariablesModel,
+    field: &str,
+) -> Vec<(&'a str, Vec<&'a VariableEntry>)> {
+    let Some(bindable) = model.fields.iter().find(|entry| entry.field == field) else {
+        return Vec::new();
+    };
+    model
+        .collections
+        .iter()
+        .filter_map(|collection| {
+            let offered: Vec<&VariableEntry> = collection
+                .variables
+                .iter()
+                .filter(|variable| bindable.takes(variable.kind))
+                .collect();
+            (!offered.is_empty()).then_some((collection.name.as_str(), offered))
+        })
+        .collect()
+}
+
 fn bind_variable_menu<T: VariablesHost>(
     model: &VariablesModel,
     field: &str,
     cx: &mut Context<T>,
 ) -> AnyElement {
     let mut menu = menu_box();
-    let Some(bindable) = model.fields.iter().find(|entry| entry.field == field) else {
-        return menu.into_any_element();
-    };
     let current = model.binding(field).map(|binding| binding.value.clone());
-    for collection in &model.collections {
-        for variable in &collection.variables {
-            if !bindable.takes(variable.kind) {
-                continue;
-            }
+    for (collection, variables) in bind_groups(model, field) {
+        menu = menu.child(
+            div()
+                .px(px(6.0))
+                .pt(px(6.0))
+                .pb(px(2.0))
+                .text_size(px(10.0))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(theme::TEXT_MUTED))
+                .child(collection.to_owned()),
+        );
+        for variable in variables {
             let action = VariablesAction::Bind {
                 ids: model.ids.clone(),
                 field: field.to_owned(),
@@ -3771,6 +3799,37 @@ mod tests {
             Some(&Fold::One(ModeChoice::Auto)),
             "a layer with no explicit mode follows its parent"
         );
+    }
+
+    #[test]
+    fn a_bind_menu_groups_by_collection_and_leaves_empty_ones_out() {
+        let (mut doc, id) = document_with_variables();
+        doc.variables
+            .collections
+            .push(collection("c2", "Size", &["S"]));
+        doc.variables
+            .variables
+            .push(variable("v2", "space/sm", "c2", VariableType::Number, &[]));
+        doc.variables
+            .collections
+            .push(collection("c3", "Empty", &["Only"]));
+        let model = VariablesModel::read(&doc, &[id]);
+        let field = model
+            .fields
+            .iter()
+            .find(|field| field.takes(VariableType::Color))
+            .expect("a rectangle has a colour field")
+            .field
+            .clone();
+        let groups = bind_groups(&model, &field);
+        assert_eq!(
+            groups.len(),
+            1,
+            "the empty collection and the one with no matching kind are left out"
+        );
+        assert_eq!(groups[0].0, "Theme");
+        assert_eq!(groups[0].1.len(), 1);
+        assert_eq!(groups[0].1[0].id, "v1");
     }
 
     #[test]
