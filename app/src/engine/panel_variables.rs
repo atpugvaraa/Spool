@@ -752,6 +752,39 @@ pub(crate) fn unique_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
         .unwrap_or_else(|| base.to_owned())
 }
 
+/// The `variable.move` params moving `variable` up or down among its group's rows in the
+/// displayed `order`, or `None` when it is at an end of them.
+///
+/// Down puts it right after the next row: before whatever follows that row in the collection,
+/// else last.
+pub fn step_move(
+    order: &[String],
+    collection: &VariableCollection,
+    variable: &str,
+    down: bool,
+) -> Option<Value> {
+    let entry = |id: &str| collection.variables.iter().find(|entry| entry.id == id);
+    let group = entry(variable)?.group().to_owned();
+    let rows: Vec<&str> = order
+        .iter()
+        .map(String::as_str)
+        .filter(|id| entry(id).is_some_and(|entry| entry.group() == group))
+        .collect();
+    let index = rows.iter().position(|id| *id == variable)?;
+    if !down {
+        let before = rows.get(index.checked_sub(1)?)?;
+        return Some(json!({ "variables": [variable], "before": before }));
+    }
+    let next = rows.get(index + 1)?;
+    let after = collection
+        .variables
+        .iter()
+        .position(|entry| entry.id == *next)
+        .and_then(|at| collection.variables.get(at + 1))
+        .map(|entry| &entry.id);
+    Some(json!({ "variables": [variable], "before": after }))
+}
+
 /// The path a duplicated group takes: its leaf with the first number no group beside it uses.
 pub fn duplicated_path(group: &str, groups: &[String], member_names: &[&str]) -> String {
     let (parent, leaf) = group.rsplit_once('/').map_or(("", group), |(p, l)| (p, l));
@@ -842,6 +875,13 @@ pub enum VariablesAction {
     SortCollections {
         /// Z to A.
         descending: bool,
+    },
+    /// Move a variable up or down among its group.
+    MoveVariable {
+        /// The variable.
+        variable: String,
+        /// The variable it goes before; `None` for the end.
+        before: Option<String>,
     },
     /// Duplicate a group: its variables copied under a free name beside it.
     DuplicateGroup {
@@ -1040,6 +1080,13 @@ impl VariablesAction {
                 "variable.sortCollections".to_owned(),
                 json!({ "descending": descending }),
             ),
+            Self::MoveVariable { variable, before } => {
+                let mut params = json!({ "variables": [variable] });
+                if let Some(before) = before {
+                    params["before"] = json!(before);
+                }
+                ("variable.move".to_owned(), params)
+            }
             Self::DuplicateGroup {
                 group,
                 copy,
@@ -2486,7 +2533,7 @@ fn variable_card<T: VariablesHost>(
     let variable_menu_open =
         state.borrow().menu == Some(VariablesMenu::Variable(variable.id.clone()));
     if variable_menu_open {
-        header = header.child(variable_menu(variable, state, cx));
+        header = header.child(variable_menu(model, collection, variable, state, cx));
     }
     card = card.child(header);
     for mode in &collection.modes {
@@ -2507,6 +2554,8 @@ fn variable_card<T: VariablesHost>(
 /// either; and "Reset overrides" is only there when there is an override to
 /// reset.
 fn variable_menu<T: VariablesHost>(
+    model: &VariablesModel,
+    collection: &VariableCollection,
     variable: &VariableEntry,
     state: &Rc<RefCell<VariablesPanelState>>,
     cx: &mut Context<T>,
@@ -2593,6 +2642,30 @@ fn variable_menu<T: VariablesHost>(
         },
         cx,
     ));
+    // Up and down among the variable's own group, in the order the list shows.
+    let order: Vec<String> = model
+        .visible_variables(&collection.id, None, "")
+        .iter()
+        .map(|variable| variable.id.clone())
+        .collect();
+    for (label, down) in [("Move up", false), ("Move down", true)] {
+        if let Some(params) = step_move(&order, collection, &variable.id, down) {
+            let before = params["before"].as_str().map(str::to_owned);
+            menu = menu.child(menu_item(
+                &format!(
+                    "variables-row-{}-move-{}",
+                    variable.id,
+                    if down { "down" } else { "up" }
+                ),
+                label,
+                VariablesAction::MoveVariable {
+                    variable: variable.id.clone(),
+                    before,
+                },
+                cx,
+            ));
+        }
+    }
     if !variable.inherited() {
         menu = menu.child(menu_item(
             &format!("variables-row-{}-delete", variable.id),
@@ -4359,6 +4432,21 @@ mod tests {
             json!("theme 2/brand")
         );
 
+        let (id, params) = VariablesAction::MoveVariable {
+            variable: "v1".to_owned(),
+            before: Some("v2".to_owned()),
+        }
+        .command();
+        assert_eq!(id, "variable.move");
+        assert_eq!(params["variables"], json!(["v1"]));
+        assert_eq!(params["before"], json!("v2"));
+        let (_, params) = VariablesAction::MoveVariable {
+            variable: "v1".to_owned(),
+            before: None,
+        }
+        .command();
+        assert!(params.get("before").is_none(), "no `before`: the end");
+
         let (id, params) = VariablesAction::AddMode {
             collection: "c1".to_owned(),
             name: "High contrast".to_owned(),
@@ -4540,6 +4628,49 @@ mod tests {
         .command();
         assert_eq!(id, "variable.setMode");
         assert!(params["mode"].is_null());
+    }
+
+    #[test]
+    fn a_variable_moves_among_its_group() {
+        let (mut doc, id) = document_with();
+        doc.variables = Variables {
+            collections: vec![collection("c1", "Theme", &["Light"])],
+            variables: vec![
+                variable("v1", "a/one", "c1", VariableType::Number, &[]),
+                variable("v2", "a/two", "c1", VariableType::Number, &[]),
+                variable("v3", "a/three", "c1", VariableType::Number, &[]),
+                variable("v4", "b/other", "c1", VariableType::Number, &[]),
+            ],
+        };
+        let model = VariablesModel::read(&doc, &[id]);
+        let collection = &model.collections[0];
+        let order: Vec<String> = model
+            .variables_in("c1")
+            .iter()
+            .map(|variable| variable.id.clone())
+            .collect();
+        let before = |params: Value| params["before"].as_str().map(str::to_owned);
+        assert_eq!(
+            before(step_move(&order, collection, "v2", false).expect("moves up")),
+            Some("v1".to_owned())
+        );
+        assert_eq!(
+            before(step_move(&order, collection, "v2", true).expect("moves down")),
+            Some("v4".to_owned()),
+            "after v3 comes v4"
+        );
+        assert!(
+            step_move(&order, collection, "v1", false).is_none(),
+            "the first cannot move up"
+        );
+        assert!(
+            step_move(&order, collection, "v3", true).is_none(),
+            "the last of the group cannot move down"
+        );
+        assert!(
+            step_move(&order, collection, "v4", true).is_none(),
+            "a group of one cannot move"
+        );
     }
 
     #[test]
