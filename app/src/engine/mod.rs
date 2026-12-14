@@ -148,3 +148,4 @@ pub mod widget_video_fill;
 pub mod framework;
 pub mod channel;
 pub mod control;
+pub mod timer_music;
