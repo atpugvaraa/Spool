@@ -566,9 +566,11 @@ fn resolve_one(want: &str) -> Option<usize> {
             .any(|t| subtags.iter().any(|s| s.eq_ignore_ascii_case(t)))
     };
     let find = |t: &str| LANGS.iter().position(|l| l.code.eq_ignore_ascii_case(t));
+    // A language the UI can't draw doesn't count (CJK on the web without built-in faces).
+    let show = |i: usize| crate::engine::cjk::can_show(LANGS[i].code).then_some(i);
     if base.eq_ignore_ascii_case("zh") {
         let traditional = has(&["Hant"]) || (!has(&["Hans"]) && has(&["TW", "HK", "MO"]));
-        return find(if traditional { "zh-Hant" } else { "zh-Hans" });
+        return find(if traditional { "zh-Hant" } else { "zh-Hans" }).and_then(show);
     }
     let alias = (base.eq_ignore_ascii_case("es") && has(LATIN_AMERICA))
         .then(|| find("es-419"))
@@ -586,6 +588,7 @@ fn resolve_one(want: &str) -> Option<usize> {
         .or_else(|| find(&tag))
         .or_else(|| find(base))
         .or_else(regional)
+        .and_then(show)
 }
 
 /// Look `key` up in one of the sorted catalog tables.
