@@ -341,14 +341,16 @@ fn rows_width(entries: &[MenuEntry]) -> f32 {
         .fold(0.0_f32, |widest, width| widest.max(width))
 }
 
+/// A row's height.
+fn entry_height(entry: &MenuEntry) -> f32 {
+    match entry {
+        MenuEntry::Separator => SEPARATOR_H,
+        MenuEntry::Item(_) | MenuEntry::Submenu { .. } => MENU_ROW_H,
+    }
+}
+
 fn rows_height(entries: &[MenuEntry]) -> f32 {
-    entries
-        .iter()
-        .map(|entry| match entry {
-            MenuEntry::Separator => SEPARATOR_H,
-            MenuEntry::Item(_) | MenuEntry::Submenu { .. } => MENU_ROW_H,
-        })
-        .sum()
+    entries.iter().map(entry_height).sum()
 }
 
 // ---------------------------------------------------------------------------
@@ -651,10 +653,106 @@ pub trait MenuHost: Sized + 'static {
     fn preview_blend(&mut self, _blend: BlendMode, _cx: &mut Context<Self>) {}
 }
 
+/// One level of the open menu tree, as drawn.
+struct OpenLevel<'a> {
+    /// The path that opened this level: "" for the menu itself, else the row that opened it.
+    path: String,
+    /// The rows this level shows.
+    entries: &'a [MenuEntry],
+    /// The level's panel in the popup's space.
+    rect: Rect,
+}
+
+/// The id prefix of a level's rows: the menu's id at the top, else the path that opened it.
+fn rows_id(menu_id: &str, path: &str) -> SharedString {
+    SharedString::from(if path.is_empty() {
+        menu_id.to_owned()
+    } else {
+        path.to_owned()
+    })
+}
+
+/// The id of row `index` of the level whose rows are `rows`.
+fn row_id(rows: &SharedString, index: usize) -> SharedString {
+    SharedString::from(format!("{rows}-{index}"))
+}
+
+/// The height of a level's rows before `index`: a flyout opens at its row's top.
+fn rows_before(entries: &[MenuEntry], index: usize) -> f32 {
+    entries.iter().take(index).map(entry_height).sum()
+}
+
+/// The panel of the flyout beside `parent` at row `index`: right of the parent when
+/// `viewport` has room, else over it, and kept inside the viewport like the menu itself.
+fn flyout_rect(
+    parent: Rect,
+    index: usize,
+    entries: &[MenuEntry],
+    items: &[MenuEntry],
+    viewport: Size,
+) -> Rect {
+    let size = Size {
+        width: (rows_width(items) + 2.0 * MENU_INSET)
+            .max(MENU_MIN_W)
+            .ceil(),
+        height: rows_height(items) + 2.0 * MENU_INSET,
+    };
+    let max_x = (viewport.width - size.width - MENU_WINDOW_GAP).max(MENU_WINDOW_GAP);
+    let max_y = (viewport.height - size.height - MENU_WINDOW_GAP).max(MENU_WINDOW_GAP);
+    Rect::new(
+        parent.max_x().min(max_x),
+        (parent.y + rows_before(entries, index)).clamp(MENU_WINDOW_GAP, max_y),
+        size.width,
+        size.height,
+    )
+}
+
+/// The open levels of `menu` under `tree`, top first: the menu, then each submenu the tree
+/// has open, each beside the row that opened it.
+fn open_levels<'a>(
+    menu: &'a Menu,
+    tree: &MenuTree,
+    root: Rect,
+    menu_id: &str,
+    viewport: Size,
+) -> Vec<OpenLevel<'a>> {
+    let mut levels = vec![OpenLevel {
+        path: String::new(),
+        entries: menu.entries(),
+        rect: root,
+    }];
+    loop {
+        let Some(parent) = levels.last() else { break };
+        let path = parent.path.clone();
+        let entries = parent.entries;
+        let rect = parent.rect;
+        let Some(key) = tree.open(&path) else { break };
+        let rows = rows_id(menu_id, &path);
+        let mut next = None;
+        for (index, entry) in entries.iter().enumerate() {
+            let MenuEntry::Submenu { items, .. } = entry else {
+                continue;
+            };
+            if row_id(&rows, index).as_ref() == key {
+                next = Some(OpenLevel {
+                    path: key.to_owned(),
+                    entries: items,
+                    rect: flyout_rect(rect, index, entries, items, viewport),
+                });
+                break;
+            }
+        }
+        let Some(level) = next else { break };
+        levels.push(level);
+    }
+    levels
+}
+
 /// Draw the open menu `id` over the Inspector, or nothing when it is not open.
 ///
 /// `viewport` is the area the popup must stay inside, in the same coordinate space as the
-/// anchor (the Inspector's root, not the window).
+/// anchor (the Inspector's root, not the window). Every level the tree has open is drawn as
+/// its own panel, a flyout beside the level above it and at the row that opened it.
 pub fn menu_popup<T: MenuHost>(
     id: impl Into<SharedString>,
     menu: &Menu,
@@ -672,13 +770,51 @@ pub fn menu_popup<T: MenuHost>(
     };
     let side = state.borrow_mut().side(anchor, menu.size(), viewport);
     let rect = place_on(anchor, menu.size(), viewport, side);
-    let mut column = div()
+    let levels = {
+        let state = state.borrow();
+        open_levels(menu, state.tree(), rect, &id, viewport)
+    };
+    let mut popup = div()
         .absolute()
         .left(px(rect.x))
         .top(px(rect.y))
         .w(px(rect.width))
+        .h(px(rect.height));
+    for level in &levels {
+        let rows = rows_id(&id, &level.path);
+        popup = popup.child(level_panel(
+            &rows,
+            level,
+            gpui::point(level.rect.x - rect.x, level.rect.y - rect.y),
+            &state,
+            cx,
+        ));
+    }
+    Some(popup.into_any_element())
+}
+
+/// One level's panel: its rows in a column, at `offset` in the popup. The menu's own level
+/// is the popup; a flyout's level carries the id its row is looked up by (`"{row}-submenu"`).
+fn level_panel<T: MenuHost>(
+    rows: &SharedString,
+    level: &OpenLevel<'_>,
+    offset: gpui::Point<f32>,
+    state: &Rc<RefCell<MenuState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let panel_id = if level.path.is_empty() {
+        SharedString::from(format!("{rows}-popup"))
+    } else {
+        SharedString::from(format!("{}-submenu", level.path))
+    };
+    let debug = panel_id.clone();
+    let mut panel = div()
+        .absolute()
+        .left(px(offset.x))
+        .top(px(offset.y))
         .flex()
         .flex_col()
+        .w(px(level.rect.width))
         .p(px(MENU_INSET))
         .rounded_md()
         .border_1()
@@ -686,20 +822,24 @@ pub fn menu_popup<T: MenuHost>(
         .bg(rgb(theme::SURFACE_RAISED))
         .shadow_lg()
         .text_size(px(LABEL_PX))
-        .text_color(rgb(theme::TEXT));
-    for (index, entry) in menu.entries().iter().enumerate() {
-        let row_id = SharedString::from(format!("{id}-{index}"));
-        column = column.child(entry_row(
-            &row_id,
-            rect.width,
-            Some(index),
+        .text_color(rgb(theme::TEXT))
+        .id(panel_id);
+    if !level.path.is_empty() {
+        // A test looks a flyout up by its row. A no-op in a release build.
+        panel = panel.debug_selector(move || debug.to_string());
+    }
+    for (index, entry) in level.entries.iter().enumerate() {
+        let hover_index = level.path.is_empty().then_some(index);
+        panel = panel.child(entry_row(
+            &row_id(rows, index),
+            hover_index,
             entry,
-            &state,
+            state,
             cx,
-            "",
+            &level.path,
         ));
     }
-    Some(column.into_any_element())
+    panel
 }
 
 /// One menu row. `hover_index` is the row the shared hover state tracks: `Some` for a
@@ -707,7 +847,6 @@ pub fn menu_popup<T: MenuHost>(
 /// submenu open but does not own the state.
 fn entry_row<T: MenuHost>(
     id: &SharedString,
-    menu_width: f32,
     hover_index: Option<usize>,
     entry: &MenuEntry,
     state: &Rc<RefCell<MenuState>>,
@@ -722,9 +861,7 @@ fn entry_row<T: MenuHost>(
             .bg(rgb(theme::BORDER_SOFT))
             .into_any_element(),
         MenuEntry::Item(item) => item_row(id, hover_index, item, state, cx, path),
-        MenuEntry::Submenu { label, items } => {
-            submenu_row(id, menu_width, hover_index, label, items, state, cx, path)
-        }
+        MenuEntry::Submenu { label, .. } => submenu_row(id, hover_index, label, state, cx, path),
     }
 }
 
@@ -826,10 +963,8 @@ fn item_row<T: MenuHost>(
 
 fn submenu_row<T: MenuHost>(
     id: &SharedString,
-    menu_width: f32,
     hover_index: Option<usize>,
     label: &SharedString,
-    items: &[MenuEntry],
     state: &Rc<RefCell<MenuState>>,
     cx: &mut Context<T>,
     path: &str,
@@ -838,7 +973,6 @@ fn submenu_row<T: MenuHost>(
     // Open when the tree says this row's submenu is: a hovered row sets it.
     let lit = state.borrow().tree().open(path) == Some(key.as_str());
     let mut row = div()
-        .relative()
         .flex()
         .items_center()
         .h(px(MENU_ROW_H))
@@ -884,50 +1018,13 @@ fn submenu_row<T: MenuHost>(
             }
         }));
     }
-    if lit {
-        let width = (rows_width(items) + 2.0 * MENU_INSET).max(MENU_MIN_W);
-        let mut flyout = div()
-            .absolute()
-            .left(px(menu_width - 2.0 * MENU_INSET - 1.0))
-            .top(px(-MENU_INSET))
-            .w(px(width))
-            .flex()
-            .flex_col()
-            .p(px(MENU_INSET))
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(theme::BORDER))
-            .bg(rgb(theme::SURFACE_RAISED))
-            .shadow_lg()
-            .text_size(px(LABEL_PX))
-            .text_color(rgb(theme::TEXT))
-            .id(SharedString::from(format!("{id}-submenu")))
-            // A test looks a flyout up by its row. A no-op in a release build.
-            .debug_selector({
-                let flyout = format!("{id}-submenu");
-                move || flyout.clone()
-            });
-        if let Some(index) = hover_index {
-            let keep_open = state.clone();
-            flyout = flyout.on_hover(cx.listener(move |_host, hovered: &bool, _window, cx| {
-                if *hovered {
-                    keep_open.borrow_mut().hover(Some(index));
-                    cx.notify();
-                }
-            }));
-        }
-        for (child_index, entry) in items.iter().enumerate() {
-            let child_id = SharedString::from(format!("{id}-{child_index}"));
-            flyout = flyout.child(entry_row(&child_id, width, None, entry, state, cx, &key));
-        }
-        row = row.child(flyout);
-    }
     row.into_any_element()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::{point, size, Render, TestAppContext, Window};
     use serde_json::json;
 
     fn items(menu: &Menu) -> Vec<&MenuItem> {
@@ -1334,5 +1431,70 @@ mod tests {
             .separator()
             .item("B", MenuCommand::bare("b"));
         assert!(two_rows.size().height > short.size().height + MENU_ROW_H);
+    }
+
+    struct MenuHostView {
+        state: Rc<RefCell<MenuState>>,
+    }
+
+    impl MenuHost for MenuHostView {
+        fn run_menu_command(&mut self, _command: MenuCommand, _cx: &mut Context<Self>) {}
+    }
+
+    impl Render for MenuHostView {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let menu = Menu::new().submenu(
+                "Outer",
+                Menu::new().submenu(
+                    "Inner",
+                    Menu::new().item("Leaf", MenuCommand::bare("select.all")),
+                ),
+            );
+            div().relative().w(px(300.0)).h(px(200.0)).child(
+                menu_popup(
+                    "test-menu",
+                    &menu,
+                    self.state.clone(),
+                    Size {
+                        width: 300.0,
+                        height: 200.0,
+                    },
+                    cx,
+                )
+                .expect("the menu is open"),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn the_popup_draws_every_open_level_of_the_tree(cx: &mut TestAppContext) {
+        let state = Rc::new(RefCell::new(MenuState::new()));
+        state
+            .borrow_mut()
+            .open("test-menu", Rect::new(10.0, 10.0, 100.0, 20.0));
+        state
+            .borrow_mut()
+            .tree_mut()
+            .set_open("", Some("test-menu-0"));
+        state
+            .borrow_mut()
+            .tree_mut()
+            .set_open("test-menu-0", Some("test-menu-0-0"));
+        let host_state = state.clone();
+        let (view, window) = cx.add_window_view(|_, _| MenuHostView { state: host_state });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(200.0)),
+            |_, _| view.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        assert!(
+            window.debug_bounds("test-menu-0-submenu").is_some(),
+            "the first flyout draws"
+        );
+        assert!(
+            window.debug_bounds("test-menu-0-0-submenu").is_some(),
+            "and the one under it"
+        );
     }
 }
