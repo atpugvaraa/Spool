@@ -541,6 +541,50 @@ pub fn place(anchor: Rect, menu: Size, viewport: Size) -> Rect {
     place_on(anchor, menu, viewport, side_for(anchor, menu, viewport))
 }
 
+/// How far past a panel's edge the aiming triangle reaches.
+const AIM_EDGE_SLOP: f32 = 8.0;
+
+/// Whether `p` is in the triangle `a`, `b`, `c` (either winding, edges included).
+pub fn in_triangle(
+    p: gpui::Point<f32>,
+    a: gpui::Point<f32>,
+    b: gpui::Point<f32>,
+    c: gpui::Point<f32>,
+) -> bool {
+    let side = |u: gpui::Point<f32>, v: gpui::Point<f32>| {
+        (v.x - u.x) * (p.y - u.y) - (v.y - u.y) * (p.x - u.x)
+    };
+    let (d1, d2, d3) = (side(a, b), side(b, c), side(c, a));
+    let neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
+    let pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
+    !(neg && pos)
+}
+
+/// Whether a pointer that moved from `from` to `p` is heading for `panel`: `p` is inside the
+/// triangle from `from` to the panel's near edge, so it got nearer the panel without leaving
+/// the rows' way to it. Straight up or down (or away) isn't.
+///
+/// Ported from figcraft's `menus/tree.rs`: an open submenu stays open while the pointer aims
+/// at it across the rows between.
+pub fn heading_for(from: gpui::Point<f32>, p: gpui::Point<f32>, panel: Rect) -> bool {
+    if ![from.x, from.y, p.x, p.y].iter().all(|v| v.is_finite()) {
+        return false;
+    }
+    let edge = if panel.x >= from.x {
+        panel.x
+    } else if panel.max_x() <= from.x {
+        panel.max_x()
+    } else {
+        return false;
+    };
+    in_triangle(
+        p,
+        from,
+        gpui::point(edge, panel.y - AIM_EDGE_SLOP),
+        gpui::point(edge, panel.y + panel.height + AIM_EDGE_SLOP),
+    )
+}
+
 // ---------------------------------------------------------------------------
 // Drawing
 // ---------------------------------------------------------------------------
@@ -1062,6 +1106,43 @@ mod tests {
             Side::Below,
             "a fresh menu decides again"
         );
+    }
+
+    #[test]
+    fn a_point_in_the_triangle_counts_either_winding() {
+        let (a, b, c) = (
+            gpui::point(0.0, 0.0),
+            gpui::point(10.0, 0.0),
+            gpui::point(0.0, 10.0),
+        );
+        assert!(in_triangle(gpui::point(1.0, 1.0), a, b, c));
+        assert!(
+            in_triangle(gpui::point(1.0, 1.0), a, c, b),
+            "the other winding"
+        );
+        assert!(
+            in_triangle(gpui::point(0.0, 5.0), a, b, c),
+            "an edge counts"
+        );
+        assert!(!in_triangle(gpui::point(9.0, 9.0), a, b, c));
+    }
+
+    #[test]
+    fn a_pointer_aiming_at_a_submenu_across_the_rows() {
+        let panel = Rect::new(200.0, 0.0, 100.0, 100.0);
+        let from = gpui::point(10.0, 50.0);
+        // Heading right, through the panel's near edge: in.
+        assert!(heading_for(from, gpui::point(190.0, 60.0), panel));
+        // Straight up: out.
+        assert!(!heading_for(from, gpui::point(100.0, 10.0), panel));
+        // From inside the panel's x range the pointer already passed the edge.
+        assert!(!heading_for(
+            gpui::point(250.0, 50.0),
+            gpui::point(260.0, 60.0),
+            panel
+        ));
+        // A non-finite point never aims.
+        assert!(!heading_for(from, gpui::point(f32::NAN, 60.0), panel));
     }
 
     #[test]
