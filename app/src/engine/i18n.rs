@@ -64,33 +64,13 @@ impl Lang {
     }
 }
 
-/// The English catalog: the identity mapping for plain strings (the key is the English text), and
-/// the English plural forms behind the keys the code counts with.
-const EN_UI: &[(&str, Text)] = &[
-    ("Canvas", Text::Plain("Canvas")),
-    ("Component", Text::Plain("Component")),
-    ("Constraints", Text::Plain("Constraints")),
-    ("Delete {name}", Text::Plain("Delete {name}")),
-    ("Export", Text::Plain("Export")),
-    ("Fill", Text::Plain("Fill")),
-    ("Frame", Text::Plain("Frame")),
-    ("Layers", Text::Plain("Layers")),
-    ("Prototype", Text::Plain("Prototype")),
-    ("Stroke", Text::Plain("Stroke")),
-    ("Version", Text::Plain("Version")),
-    (
-        "{n} layers",
-        Text::Plural(&Forms {
-            one: Some("{n} layer"),
-            few: None,
-            many: None,
-            other: "{n} layers",
-        }),
-    ),
-];
+// The English catalog is baked from `locales/en.toml` by `build.rs`: the reference's file is
+// the source, so a key it has is a key Spool has.
+include!(concat!(env!("OUT_DIR"), "/en_catalog.rs"));
 
 const ES_UI: &[(&str, Text)] = &[
-    ("Delete {name}", Text::Plain("Eliminar {name}")),
+    ("Canvas", Text::Plain("Lienzo")),
+    ("Layers", Text::Plain("Capas")),
     (
         "{n} layers",
         Text::Plural(&Forms {
@@ -973,12 +953,14 @@ mod tests {
     #[test]
     fn a_known_key_reads_in_every_language() {
         for (i, lang) in LANGS.iter().enumerate() {
+            // Every language resolves it: the chain ends at English.
             let found = super::chain(i)
                 .find_map(|l| find(l.ui(), "Canvas"))
                 .unwrap_or_else(|| panic!("{}: Canvas", lang.code));
-            let want = find(lang.ui(), "Canvas")
-                .unwrap_or_else(|| find(english().ui(), "Canvas").unwrap());
-            assert!(std::ptr::eq(found, want), "{}", lang.code);
+            // And a catalog with its own row reads that row, not the one it overlays.
+            if let Some(own) = find(lang.ui(), "Canvas") {
+                assert!(std::ptr::eq(found, own), "{}: its own row", lang.code);
+            }
         }
         // Every catalog row reads back in its own language.
         for (i, lang) in LANGS.iter().enumerate() {
@@ -1433,27 +1415,22 @@ mod tests {
         }
         assert_eq!(plural("es", 0), Plural::Other);
         assert_eq!(plural("es", 1), Plural::One);
-        // Their catalogs translate every English plural with a `many` form, and 1,000,000 picks it.
-        let english_plurals: Vec<_> = LANGS[0]
-            .ui()
-            .iter()
-            .filter(|(_, t)| matches!(t, Text::Plural(_)))
-            .map(|(k, _)| *k)
-            .collect();
-        assert!(!english_plurals.is_empty());
+        // A catalog's own `many` form is what 1,000,000 picks.
         for code in ["fr", "es", "pt-BR"] {
-            for key in &english_plurals {
-                let many = match find(LANGS[at(code)].ui(), key) {
-                    Some(Text::Plural(Forms {
+            let lang = at(code);
+            let many: Vec<_> = LANGS[lang]
+                .ui()
+                .iter()
+                .filter_map(|(key, text)| match text {
+                    Text::Plural(Forms {
                         many: Some(many), ..
-                    })) => *many,
-                    _ => panic!("{code}: {key:?} has no plural entry with a `many` form"),
-                };
-                assert_eq!(
-                    super::counted(at(code), key, 1_000_000),
-                    many,
-                    "{code}: {key}"
-                );
+                    }) => Some((*key, *many)),
+                    _ => None,
+                })
+                .collect();
+            assert!(!many.is_empty(), "{code}: no plural with a `many` form");
+            for (key, form) in many {
+                assert_eq!(super::counted(lang, key, 1_000_000), form, "{code}: {key}");
             }
         }
         let layers = |code: &str| {
@@ -1655,10 +1632,12 @@ mod tests {
         set("es", None);
         assert_eq!(current_code(), "es");
         assert_eq!(current().map(|l| l.code), Some("es"));
-        assert_eq!(tr("Delete {name}"), "Eliminar {name}");
+        assert_eq!(tr("Canvas"), "Lienzo");
+        assert_eq!(tr("Layers"), "Capas");
         assert_eq!(
-            trf("Delete {name}", &[("name", &"Frame")]),
-            "Eliminar Frame"
+            trf("Delete the folder {name}?", &[("name", &"Frame")]),
+            "Delete the folder Frame?",
+            "a key Spanish lacks reads English"
         );
         assert_eq!(trn("{n} layers", 2, &[]), "2 capas");
         assert_eq!(trn_decimal("{n} layers", 1.5, 1, &[]), "1,5 capas");
@@ -1674,7 +1653,7 @@ mod tests {
         assert_eq!(tr("Layers"), "Layers");
         set("xx-YY", None);
         assert_eq!(current_code(), "en");
-        assert_eq!(tr("Delete {name}"), "Delete {name}");
+        assert_eq!(tr("Canvas"), "Canvas");
         assert_eq!(trn("{n} layers", 1, &[]), "1 layer");
         assert!(!right_to_left());
     }
