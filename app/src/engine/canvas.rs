@@ -1822,7 +1822,14 @@ impl EngineCanvas {
         let result = self.session.borrow_mut().execute(id, &params);
         cx.notify();
         match result {
-            Ok(_) => true,
+            Ok(_) => {
+                // What the engine copied is mirrored on the system clipboard, so it
+                // can be pasted into another app (as the reference's app does).
+                if matches!(id, "edit.copy" | "edit.cut") {
+                    self.mirror_clipboard(cx);
+                }
+                true
+            }
             Err(error) => {
                 eprintln!("spool_engine_command_failed id={id} error={error}");
                 false
@@ -2389,6 +2396,36 @@ impl EngineCanvas {
             // editor-wide chords. Without this the canvas is a dead end for
             // every key it does not itself use.
             cx.propagate();
+        }
+    }
+
+    /// Put what the engine just copied on the system clipboard: copied text layers'
+    /// characters, else a marker naming the kind of copy (so pasting it elsewhere never
+    /// makes a text layer of a paint).
+    fn mirror_clipboard(&mut self, cx: &mut gpui::Context<Self>) {
+        let text = {
+            let session = self.session.borrow();
+            let clipboard = &session.clipboard;
+            if let Some((fills, _)) = &clipboard.paint {
+                Some(if *fills {
+                    "figcraft://clipboard/fill".to_owned()
+                } else {
+                    "figcraft://clipboard/stroke".to_owned()
+                })
+            } else if clipboard.effect.is_some() {
+                Some("figcraft://clipboard/effect".to_owned())
+            } else {
+                let texts: Vec<&str> = clipboard
+                    .nodes
+                    .iter()
+                    .flat_map(|(_, nodes)| nodes.iter())
+                    .filter_map(|node| node.kind.text().map(|text| text.characters.as_str()))
+                    .collect();
+                (!texts.is_empty()).then(|| texts.join("\n"))
+            }
+        };
+        if let Some(text) = text {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }
     }
 

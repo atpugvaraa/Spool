@@ -737,6 +737,51 @@ fn session_with_two_frames() -> (
 }
 
 #[gpui::test]
+fn copying_a_text_layer_mirrors_it_to_the_system_clipboard(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    create_engine_node(
+        &shell,
+        window,
+        EngineNode {
+            kind: "text",
+            x: 40.0,
+            y: 40.0,
+            width: 120.0,
+            height: 30.0,
+            name: "Copy me",
+        },
+    );
+    let id = engine_nodes(&shell, window)[1];
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.engine_canvas().update(cx, |canvas, cx| {
+                canvas.run_engine_command(
+                    "node.set",
+                    serde_json::json!({"ids": [id.0], "props": {"characters": "Mirrored text"}}),
+                    cx,
+                );
+            });
+        });
+    });
+    click_engine_node(&shell, window, 1, Modifiers::none());
+    window.simulate_keystrokes("cmd-c");
+    window.run_until_parked();
+    let copied = window.update(|_, cx| {
+        cx.read_from_clipboard().and_then(|item| {
+            item.entries.into_iter().find_map(|entry| match entry {
+                gpui::ClipboardEntry::String(string) => Some(string.text),
+                _ => None,
+            })
+        })
+    });
+    assert_eq!(
+        copied.as_deref(),
+        Some("Mirrored text"),
+        "the copied text layer is on the system clipboard"
+    );
+}
+
+#[gpui::test]
 fn an_engine_panel_request_opens_the_inspectors_tab(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     window.update(|_, cx| {
