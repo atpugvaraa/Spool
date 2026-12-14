@@ -87,6 +87,7 @@ use figcraft_engine::cmd::variables::{tidy_name, NAME_MAX};
 use gpui::{div, prelude::*, px, rgb, rgba, AnyElement, Context, Div, SharedString};
 use serde_json::{json, Value};
 
+use super::widget_combo_menu::ComboMenu;
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
@@ -1509,6 +1510,8 @@ pub enum VariableField {
     Value,
     /// A group's name.
     GroupName,
+    /// The variable picker's search field.
+    PickerSearch,
 }
 
 /// A value being typed into a field.
@@ -1604,6 +1607,8 @@ pub struct VariablesPanelState {
     pub draft: Option<VariableDraft>,
     /// The order the table is in, if not the stored one.
     pub sort: Option<Sort>,
+    /// What the variable picker is narrowed by.
+    pub picker_query: String,
 }
 
 impl VariablesPanelState {
@@ -1671,6 +1676,11 @@ impl VariablesPanelState {
             // filter, so it lands in the state.
             VariableField::Search => {
                 self.query = draft.text;
+                None
+            }
+            // The picker's search is not an edit either: it narrows the picker.
+            VariableField::PickerSearch => {
+                self.picker_query = draft.text;
                 None
             }
             VariableField::CollectionName => {
@@ -3508,6 +3518,15 @@ fn selection_block<T: VariablesHost>(
         bind = bind.child(bind_field_menu(model, state, cx));
     }
     column = column.child(bind);
+    // A field picked from that menu has no row of its own yet: the variables that fit it are
+    // drawn here, under the button.
+    let picking = match state.borrow().menu.clone() {
+        Some(VariablesMenu::BindVariable(field)) if model.binding(&field).is_none() => Some(field),
+        _ => None,
+    };
+    if let Some(field) = picking {
+        column = column.child(bind_variable_menu(model, &field, state, cx));
+    }
     column = column.child(caption("Mode"));
     for mode in &model.modes {
         column = column.child(collection_mode_row(model, mode, state, cx));
@@ -3549,6 +3568,8 @@ fn bind_field_menu<T: VariablesHost>(
                         let mut state = shared.borrow_mut();
                         state.menu = Some(VariablesMenu::BindVariable(name.clone()));
                     }
+                    // The button that holds this menu would set it back to the field list.
+                    cx.stop_propagation();
                     cx.notify();
                 })),
         );
@@ -3584,15 +3605,98 @@ pub fn bind_groups<'a>(
         .collect()
 }
 
+/// The variables the picker offers for `field`, grouped by collection and narrowed by
+/// `query`: a collection with nothing matching is left out, as the reference's picker leaves it.
+pub fn picker_groups<'a>(
+    model: &'a VariablesModel,
+    field: &str,
+    query: &str,
+) -> Vec<(&'a str, Vec<&'a VariableEntry>)> {
+    let query = query.trim().to_lowercase();
+    bind_groups(model, field)
+        .into_iter()
+        .filter_map(|(collection, variables)| {
+            let matching: Vec<&VariableEntry> = variables
+                .into_iter()
+                .filter(|variable| {
+                    query.is_empty() || variable.name.to_lowercase().contains(&query)
+                })
+                .collect();
+            (!matching.is_empty()).then_some((collection, matching))
+        })
+        .collect()
+}
+
 fn bind_variable_menu<T: VariablesHost>(
     model: &VariablesModel,
     field: &str,
+    state: &Rc<RefCell<VariablesPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let mut menu = menu_box();
     let current = model.binding(field).map(|binding| binding.value.clone());
-    for (collection, variables) in bind_groups(model, field) {
-        menu = menu.child(
+    let (query, draft) = {
+        let state = state.borrow();
+        (
+            state.picker_query.clone(),
+            state
+                .draft
+                .as_ref()
+                .filter(|draft| draft.field == VariableField::PickerSearch)
+                .map(|draft| draft.text.clone()),
+        )
+    };
+    // The search field: its text while it is typed into, else the query or the hint.
+    let search_state = Rc::clone(state);
+    let shown = draft.unwrap_or_else(|| {
+        if query.is_empty() {
+            "Search variables".to_owned()
+        } else {
+            query.clone()
+        }
+    });
+    let search = div()
+        .id(SharedString::from("variables-picker-search"))
+        .debug_selector(|| "variables-picker-search".to_owned())
+        .flex()
+        .items_center()
+        .px(px(8.0))
+        .py(px(6.0))
+        .rounded_md()
+        .bg(rgb(theme::WINDOW))
+        .border_1()
+        .border_color(rgb(theme::BORDER_SOFT))
+        .text_xs()
+        .text_color(rgb(if query.is_empty() {
+            theme::TEXT_MUTED
+        } else {
+            theme::TEXT
+        }))
+        .cursor_text()
+        .child(shown)
+        .on_click(cx.listener(move |_host, _, _, cx| {
+            {
+                let mut state = search_state.borrow_mut();
+                state.draft = Some(VariableDraft {
+                    field: VariableField::PickerSearch,
+                    text: state.picker_query.clone(),
+                    ..VariableDraft::default()
+                });
+            }
+            cx.notify();
+        }));
+    let mut list = div().flex().flex_col().gap_1();
+    let groups = picker_groups(model, field, &query);
+    if groups.is_empty() {
+        list = list.child(
+            div()
+                .px(px(6.0))
+                .text_xs()
+                .text_color(rgb(theme::TEXT_MUTED))
+                .child("No variables match"),
+        );
+    }
+    for (collection, variables) in groups {
+        list = list.child(
             div()
                 .px(px(6.0))
                 .pt(px(6.0))
@@ -3603,12 +3707,6 @@ fn bind_variable_menu<T: VariablesHost>(
                 .child(collection.to_owned()),
         );
         for variable in variables {
-            let action = VariablesAction::Bind {
-                ids: model.ids.clone(),
-                field: field.to_owned(),
-                variable: Some(variable.id.clone()),
-            };
-            // The check column: this is the variable the field is bound to.
             let checked = current
                 .as_ref()
                 .is_some_and(|bound| is_current(bound, &variable.id));
@@ -3617,15 +3715,46 @@ fn bind_variable_menu<T: VariablesHost>(
             } else {
                 format!("  {}", variable.name)
             };
-            menu = menu.child(menu_item(
-                &format!("variables-bind-variable-{}", variable.id),
-                &label,
-                action,
-                cx,
-            ));
+            let selector = format!("variables-pick-{}", variable.id);
+            let shared = Rc::clone(state);
+            let ids = model.ids.clone();
+            let field = field.to_owned();
+            let variable_id = variable.id.clone();
+            list = list.child(
+                div()
+                    .id(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector.clone())
+                    .px(px(6.0))
+                    .py(px(5.0))
+                    .rounded_sm()
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .cursor_pointer()
+                    .child(label)
+                    .on_click(cx.listener(move |host, _, _, cx| {
+                        {
+                            let mut state = shared.borrow_mut();
+                            state.menu = None;
+                            state.picker_query.clear();
+                        }
+                        host.run_variables_action(
+                            VariablesAction::Bind {
+                                ids: ids.clone(),
+                                field: field.clone(),
+                                variable: Some(variable_id.clone()),
+                            },
+                            cx,
+                        );
+                    })),
+            );
         }
     }
-    menu.into_any_element()
+    ComboMenu::new(240.0)
+        .height(280.0)
+        .header(search)
+        .element(list)
+        .into_any_element()
 }
 
 /// Whether `variable` is the one bound to a field whose binding is `bound`: the check the
@@ -3721,7 +3850,7 @@ fn binding_row<T: VariablesHost>(
     let bind_variable_menu_open =
         state.borrow().menu == Some(VariablesMenu::BindVariable(binding.field.clone()));
     if bind_variable_menu_open {
-        row = row.child(bind_variable_menu(model, &binding.field, cx));
+        row = row.child(bind_variable_menu(model, &binding.field, state, cx));
     }
     row.into_any_element()
 }
@@ -4102,6 +4231,7 @@ fn field_name(field: VariableField) -> &'static str {
         VariableField::CodeSyntax => "code-syntax",
         VariableField::Value => "value",
         VariableField::GroupName => "group-name",
+        VariableField::PickerSearch => "picker-search",
     }
 }
 
@@ -4345,6 +4475,45 @@ mod tests {
         assert_eq!(groups[0].0, "Theme");
         assert_eq!(groups[0].1.len(), 1);
         assert_eq!(groups[0].1[0].id, "v1");
+    }
+
+    #[test]
+    fn the_picker_narrows_by_its_query() {
+        let (mut doc, id) = document_with_variables();
+        doc.variables
+            .collections
+            .push(collection("c2", "Size", &["S"]));
+        doc.variables
+            .variables
+            .push(variable("v2", "space/sm", "c2", VariableType::Number, &[]));
+        let model = VariablesModel::read(&doc, &[id]);
+        let field = model
+            .fields
+            .iter()
+            .find(|field| field.takes(VariableType::Color))
+            .expect("a rectangle has a colour field")
+            .field
+            .clone();
+        let named = |groups: Vec<(&str, Vec<&VariableEntry>)>| -> Vec<String> {
+            groups
+                .into_iter()
+                .flat_map(|(_, variables)| variables.into_iter().map(|v| v.name.clone()))
+                .collect()
+        };
+        assert_eq!(
+            named(picker_groups(&model, &field, "")),
+            ["color/brand"],
+            "only the colour variable fits a colour field"
+        );
+        assert_eq!(
+            named(picker_groups(&model, &field, "bran")),
+            ["color/brand"],
+            "the query narrows it"
+        );
+        assert!(
+            picker_groups(&model, &field, "zzz").is_empty(),
+            "nothing matches, nothing is listed"
+        );
     }
 
     #[test]
@@ -5419,6 +5588,34 @@ mod tests {
                 .debug_bounds("variables-empty-create-collection")
                 .is_some(),
             "and offers the way to create one"
+        );
+    }
+
+    #[gpui::test]
+    fn the_picker_opens_for_an_unbound_field(cx: &mut gpui::TestAppContext) {
+        let (doc, id) = document_with_variables();
+        let model = VariablesModel::read(&doc, &[id]);
+        let field = model
+            .fields
+            .first()
+            .expect("the selection has a field")
+            .field
+            .clone();
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        let bind = bounds(window, "variables-bind-variable");
+        window.simulate_click(bind.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        draw(&root, window);
+        let selector: &'static str =
+            Box::leak(format!("variables-bind-field-{field}").into_boxed_str());
+        let row = bounds(window, selector);
+        window.simulate_click(row.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        draw(&root, window);
+        assert!(
+            window.debug_bounds("variables-picker-search").is_some(),
+            "the picker opens under the button for a field that has no row yet"
         );
     }
 
