@@ -787,6 +787,73 @@ fn a_failed_pending_open_says_so(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_canvas_import_lands_in_its_target_document(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    let (before, target) = window.update(|_, cx| {
+        shell.read_with(cx, |shell, cx| {
+            let session = shell.engine_canvas().read(cx).session_handle();
+            let session = session.borrow();
+            let ds = session.ds().expect("a document");
+            (
+                ds.doc.nodes().count(),
+                crate::engine::pending_open::ImportTarget {
+                    uid: ds.uid,
+                    page: ds.page,
+                    name: ds.doc.name.clone(),
+                },
+            )
+        })
+    });
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.queue_open(crate::engine::pending_open::PendingOpen {
+                label: "dropped".to_owned(),
+                params: serde_json::json!({"x": 10, "y": 10, "width": 20, "height": 20}),
+                command: "shape.rectangle",
+                target: Some(target),
+            });
+            cx.notify();
+        });
+    });
+    redraw(&shell, window);
+    redraw(&shell, window);
+    let after = engine_nodes(&shell, window).len();
+    assert!(after > before, "the import ran in its target document");
+}
+
+#[gpui::test]
+fn an_import_with_no_destination_says_so(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    let before = engine_nodes(&shell, window).len();
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.queue_open(crate::engine::pending_open::PendingOpen {
+                label: "dropped".to_owned(),
+                params: serde_json::json!({"x": 10, "y": 10, "width": 20, "height": 20}),
+                command: "shape.rectangle",
+                target: Some(crate::engine::pending_open::ImportTarget {
+                    uid: 999_999,
+                    page: figcraft_doc::NodeId(1),
+                    name: "gone".to_owned(),
+                }),
+            });
+            cx.notify();
+        });
+    });
+    redraw(&shell, window);
+    redraw(&shell, window);
+    assert_eq!(
+        engine_nodes(&shell, window).len(),
+        before,
+        "nothing was imported"
+    );
+    let message = window.update(|_, cx| shell.read_with(cx, |shell, _| shell.status_message()));
+    let (message, failed) = message.expect("the cancel is reported");
+    assert!(failed);
+    assert!(message.contains("destination document"), "{message}");
+}
+
+#[gpui::test]
 fn copying_a_text_layer_mirrors_it_to_the_system_clipboard(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     create_engine_node(

@@ -39,7 +39,7 @@ use crate::engine::home::{HomeHost, HomeModel, Section};
 use crate::engine::home_projects::{Favorite, Page, ProjectsHost, Toggle, View};
 use crate::engine::home_recents::{RecentsHost, Sort};
 use crate::engine::panel_shortcuts::ShortcutsState;
-use crate::engine::pending_open::{beside, PendingOpen, PendingOpens};
+use crate::engine::pending_open::{beside, ImportTarget, PendingOpen, PendingOpens};
 use crate::engine::present::{present_element, Host, Presenter};
 use crate::engine::tabs::{TabCommand, TabsHost, TabsModel, TabsState};
 use crate::engine::toolbar::{Mode, Toolbar, ToolbarContext, ToolbarHost};
@@ -534,6 +534,16 @@ impl AppShell {
                     pending.params["x"] = serde_json::json!(x);
                 }
             }
+            let restore = match pending.target.as_ref() {
+                Some(target) => match self.enter_import_target(target) {
+                    Ok(restore) => Some(restore),
+                    Err(message) => {
+                        self.save_status = Some((SharedString::from(message), true));
+                        continue;
+                    }
+                },
+                None => None,
+            };
             let result = match self
                 .session
                 .borrow_mut()
@@ -550,6 +560,9 @@ impl AppShell {
                     None
                 }
             };
+            if let (Some(target), Some(restore)) = (pending.target.as_ref(), restore) {
+                self.leave_import_target(target, restore);
+            }
             if canvas {
                 let right = result
                     .as_ref()
@@ -563,6 +576,53 @@ impl AppShell {
             }
         }
         cx.notify();
+    }
+
+    /// Switches to the document and page a canvas import was dropped on.
+    ///
+    /// Returns the previous active document, page and selection to restore afterwards, or why
+    /// the import is cancelled: its destination is gone.
+    fn enter_import_target(
+        &mut self,
+        target: &ImportTarget,
+    ) -> Result<(Option<u64>, figcraft_doc::NodeId, Vec<figcraft_doc::NodeId>), &'static str> {
+        let session = self.session.borrow();
+        let Some(index) = session.docs.iter().position(|doc| doc.uid == target.uid) else {
+            return Err("The destination document was closed. Nothing was imported.");
+        };
+        if !session.docs[index].doc.pages.contains(&target.page) {
+            return Err("The destination page was removed. Nothing was imported.");
+        }
+        let previous = session.ds().ok().map(|ds| ds.uid);
+        let previous_page = session.docs[index].page;
+        let previous_selection = session.docs[index].selection.clone();
+        drop(session);
+        let mut session = self.session.borrow_mut();
+        session.active = index;
+        session.docs[index].page = target.page;
+        Ok((previous, previous_page, previous_selection))
+    }
+
+    /// Puts the document and page back after an import, when the import moved them.
+    fn leave_import_target(
+        &mut self,
+        target: &ImportTarget,
+        restore: (Option<u64>, figcraft_doc::NodeId, Vec<figcraft_doc::NodeId>),
+    ) {
+        let (previous, previous_page, previous_selection) = restore;
+        let mut session = self.session.borrow_mut();
+        if let Some(doc) = session.docs.iter_mut().find(|doc| doc.uid == target.uid) {
+            if doc.page != target.page && doc.doc.pages.contains(&previous_page) {
+                doc.page = previous_page;
+                doc.selection = previous_selection;
+                doc.clean_selection();
+            }
+        }
+        if let Some(index) =
+            previous.and_then(|uid| session.docs.iter().position(|doc| doc.uid == uid))
+        {
+            session.active = index;
+        }
     }
 
     /// Open the project named on the command line.
