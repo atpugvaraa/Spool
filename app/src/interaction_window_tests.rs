@@ -987,6 +987,56 @@ fn an_autosave_checkpoints_the_document(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn copy_as_svg_and_png_reach_the_clipboard(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    create_engine_rectangle(&shell, window, 40.0, 40.0);
+    let id = engine_nodes(&shell, window)[1];
+    let ask = |shell: &Entity<AppShell>, window: &mut VisualTestContext, kind: &str| {
+        window.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                {
+                    let canvas = shell.engine_canvas().read(cx);
+                    let session = canvas.session_handle();
+                    session
+                        .borrow_mut()
+                        .ui_requests
+                        .push(figcraft_engine::UiRequest {
+                            kind: kind.to_owned(),
+                            data: serde_json::json!({}),
+                        });
+                }
+                shell.test_run_engine_command("select.set", serde_json::json!({"ids": [id.0]}), cx);
+            });
+        });
+    };
+    ask(&shell, window, "edit.copyAsSvg");
+    let svg = window.update(|_, cx| {
+        cx.read_from_clipboard().and_then(|item| {
+            item.entries.into_iter().find_map(|entry| match entry {
+                gpui::ClipboardEntry::String(string) => Some(string.text),
+                _ => None,
+            })
+        })
+    });
+    assert!(
+        svg.as_deref().unwrap_or_default().contains("<svg"),
+        "the SVG reached the clipboard: {svg:?}"
+    );
+    ask(&shell, window, "edit.copyAsPng");
+    let png = window
+        .update(|_, cx| {
+            cx.read_from_clipboard().and_then(|item| {
+                item.entries.into_iter().find_map(|entry| match entry {
+                    gpui::ClipboardEntry::Image(image) => Some(image.bytes),
+                    _ => None,
+                })
+            })
+        })
+        .expect("the PNG reached the clipboard");
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n", "it is PNG-encoded");
+}
+
+#[gpui::test]
 fn an_engine_panel_request_opens_the_inspectors_tab(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     window.update(|_, cx| {

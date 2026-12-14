@@ -1403,6 +1403,16 @@ impl AppShell {
                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(code));
                     }
                 }
+                "edit.copyAsSvg" => {
+                    if let Some(svg) = self.copy_as_svg(cx) {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(svg));
+                    }
+                }
+                "edit.copyAsPng" => {
+                    if let Some(image) = self.copy_as_png(cx) {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image));
+                    }
+                }
                 _ => unanswered.push(request),
             }
         }
@@ -1490,6 +1500,43 @@ impl AppShell {
             first,
             CodeLang::Css,
         ))
+    }
+
+    /// The selection as SVG, as Copy as SVG puts it on the clipboard.
+    fn copy_as_svg(&self, cx: &App) -> Option<String> {
+        let session = self.engine_canvas.read(cx).session_handle();
+        let session = session.borrow();
+        let doc = session.doc().ok()?;
+        figcraft_engine::cmd::file::copy_svg(doc, &session.selection())
+    }
+
+    /// The selection rendered at 2x and PNG-encoded, as Copy as PNG puts it on the
+    /// clipboard.
+    fn copy_as_png(&self, cx: &App) -> Option<gpui::Image> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+
+        let session = self.engine_canvas.read(cx).session_handle();
+        let session = session.borrow();
+        let doc = session.doc().ok()?;
+        let mut pixmap = figcraft_engine::cmd::file::copy_png(doc, &session.selection())?;
+        // Clipboard images are read as sRGB.
+        figcraft_render::to_srgb(&mut pixmap, doc.color_profile);
+        let (width, height) = (pixmap.width(), pixmap.height());
+        let buffer = image::RgbaImage::from_raw(width, height, figcraft_render::to_rgba8(&pixmap))?;
+        let mut bytes = Vec::new();
+        image::DynamicImage::ImageRgba8(buffer)
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .ok()?;
+        Some(gpui::Image {
+            format: gpui::ImageFormat::Png,
+            bytes,
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+        })
     }
 
     /// Open a rename on the selection — `Enter` or `F2`.
