@@ -3051,6 +3051,7 @@ fn bind_variable_menu<T: VariablesHost>(
     let Some(bindable) = model.fields.iter().find(|entry| entry.field == field) else {
         return menu.into_any_element();
     };
+    let current = model.binding(field).map(|binding| binding.value.clone());
     for collection in &model.collections {
         for variable in &collection.variables {
             if !bindable.takes(variable.kind) {
@@ -3061,15 +3062,30 @@ fn bind_variable_menu<T: VariablesHost>(
                 field: field.to_owned(),
                 variable: Some(variable.id.clone()),
             };
+            // The check column: this is the variable the field is bound to.
+            let checked = current
+                .as_ref()
+                .is_some_and(|bound| is_current(bound, &variable.id));
+            let label = if checked {
+                format!("✓ {}", variable.name)
+            } else {
+                format!("  {}", variable.name)
+            };
             menu = menu.child(menu_item(
                 &format!("variables-bind-variable-{}", variable.id),
-                &variable.name,
+                &label,
                 action,
                 cx,
             ));
         }
     }
     menu.into_any_element()
+}
+
+/// Whether `variable` is the one bound to a field whose binding is `bound`: the check the
+/// binding menu marks it with.
+pub fn is_current(bound: &Fold<String>, variable: &str) -> bool {
+    matches!(bound, Fold::One(id) if id == variable)
 }
 
 /// One bound field: what it is bound to, and the way to change it.
@@ -3751,6 +3767,20 @@ mod tests {
             model.collection_mode("c1").map(|mode| &mode.value),
             Some(&Fold::One(ModeChoice::Auto)),
             "a layer with no explicit mode follows its parent"
+        );
+    }
+
+    #[test]
+    fn the_binding_menu_checks_the_bound_variable() {
+        assert!(is_current(&Fold::One("v1".to_owned()), "v1"));
+        assert!(!is_current(&Fold::One("v1".to_owned()), "v2"));
+        assert!(
+            !is_current(&Fold::Unset, "v1"),
+            "nothing bound checks nothing"
+        );
+        assert!(
+            !is_current(&Fold::Mixed, "v1"),
+            "a disagreement checks nothing"
         );
     }
 
