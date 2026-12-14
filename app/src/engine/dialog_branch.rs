@@ -584,6 +584,13 @@ pub fn branch_review_dialog<T: BranchHost>(
                 ));
             }
         }
+        list = list.child(
+            div()
+                .h(px(1.0))
+                .mx(px(16.0))
+                .bg(rgb(theme::BORDER_SOFT))
+                .into_any_element(),
+        );
     }
     for (label, side) in [
         ("Changes on the branch", &review.branch),
@@ -750,7 +757,7 @@ pub fn branch_review_dialog<T: BranchHost>(
                     div()
                         .text_xs()
                         .text_color(rgb(if left > 0 {
-                            theme::TEXT
+                            theme::DANGER
                         } else {
                             theme::TEXT_SECONDARY
                         }))
@@ -761,6 +768,13 @@ pub fn branch_review_dialog<T: BranchHost>(
                         .flex()
                         .items_center()
                         .gap_2()
+                        .child(button(
+                            "branch-close".into(),
+                            "Close",
+                            Tone::Quiet,
+                            Some(close),
+                            cx,
+                        ))
                         .child(button(
                             "branch-update".into(),
                             "Update from main",
@@ -773,13 +787,6 @@ pub fn branch_review_dialog<T: BranchHost>(
                             "Merge into main",
                             Tone::Primary,
                             ready.then_some(merge),
-                            cx,
-                        ))
-                        .child(button(
-                            "branch-close".into(),
-                            "Close",
-                            Tone::Quiet,
-                            Some(close),
                             cx,
                         )),
                 ),
