@@ -112,7 +112,7 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 | shortcuts panel | `panels/shortcuts_panel.rs` | `panel_shortcuts.rs` | ✅ |
 | a11y | `a11y.rs` | `panel_a11y.rs` | ✅ |
 | proto editor | `panels/proto_editor.rs` | `panel_proto_editor.rs` | ✅ mounted `718d8c1` |
-| proto panel | `panels/proto_panel.rs` | `panel_prototyping.rs` | 🔧 audit: the command surface matches the reference exactly (all ten `proto.*` ids), and the flows, device settings, interaction editor and action fields are present; the easing curve preview was the found gap and is ported `6365cf6` (a dot runs along the curve while hovered, rests otherwise, with a window test) |
+| proto panel | `panels/proto_panel.rs` | `panel_prototyping.rs` | 🔧 audit: the command surface matches the reference exactly (all ten `proto.*` ids), and the flows, device settings, interaction editor and action fields are present; the easing curve preview was the found gap and is ported `6365cf6` (a dot runs along the curve while hovered, rests otherwise, with a window test). A fresh audit (2026-12-14) found more: only the first action is editable (no add/move/remove, conditional or set-variable), the action picker has 8 kinds to the reference's 20 (the video ones wait on video layers), OpenOverlay lacks the anchor/offset/background fields, a custom easing cannot be picked, the key trigger lacks press/release and hold, the rotation toggle and editable custom device size are missing, ScrollTo has no offsets, and Delete does not remove the open interaction |
 
 ## C. Layers and menus
 
