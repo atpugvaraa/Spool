@@ -315,35 +315,65 @@ impl ClickMode {
 }
 
 /// The order the variable table is in within its groups.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Sort {
-    /// By name, A to Z.
-    Name,
-    /// By name, Z to A.
-    NameDescending,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sort {
+    /// The mode ordered by; `None` orders by name.
+    pub mode: Option<String>,
+    /// The other way round.
+    pub descending: bool,
 }
 
 impl Sort {
-    /// The word the sort control shows.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Name => "A→Z",
-            Self::NameDescending => "Z→A",
+    /// By name, A to Z.
+    pub const NAME: Sort = Sort {
+        mode: None,
+        descending: false,
+    };
+
+    /// The word the control shows, naming the mode from `collection`.
+    pub fn label(&self, collection: &VariableCollection) -> String {
+        let name = match &self.mode {
+            None => "Name".to_owned(),
+            Some(mode) => collection
+                .mode(mode)
+                .map(|mode| mode.name.clone())
+                .unwrap_or_else(|| mode.clone()),
+        };
+        if self.descending {
+            format!("{name} ↓")
+        } else {
+            format!("{name} ↑")
         }
     }
 
-    /// Whether it orders Z to A.
-    pub fn descending(self) -> bool {
-        matches!(self, Self::NameDescending)
-    }
-
-    /// The order after a click: the stored order, A to Z, Z to A, and round again.
-    pub fn next(sort: Option<Self>) -> Option<Self> {
-        match sort {
-            None => Some(Self::Name),
-            Some(Self::Name) => Some(Self::NameDescending),
-            Some(Self::NameDescending) => None,
+    /// The same order the other way round.
+    pub fn reversed(&self) -> Sort {
+        Sort {
+            mode: self.mode.clone(),
+            descending: !self.descending,
         }
+    }
+}
+
+/// How two values (resolved, in one mode) order: by type as the create menu lists them, then
+/// numbers by value, text naturally, false before true and colours by hex code; a value that
+/// doesn't resolve comes after the rest.
+pub fn value_cmp(a: Option<&VariableValue>, b: Option<&VariableValue>) -> std::cmp::Ordering {
+    let rank = |value: Option<&VariableValue>| match value {
+        Some(VariableValue::Color(_)) => 0,
+        Some(VariableValue::Number(_)) => 1,
+        Some(VariableValue::String(_)) => 2,
+        Some(VariableValue::Boolean(_)) => 3,
+        _ => 4,
+    };
+    match (a, b) {
+        (Some(VariableValue::Number(x)), Some(VariableValue::Number(y))) => x.total_cmp(y),
+        (Some(VariableValue::String(x)), Some(VariableValue::String(y))) => natural_cmp(x, y),
+        (Some(VariableValue::Boolean(x)), Some(VariableValue::Boolean(y))) => x.cmp(y),
+        (Some(VariableValue::Color(x)), Some(VariableValue::Color(y))) => {
+            x.to_hex().cmp(&y.to_hex())
+        }
+        _ => rank(a).cmp(&rank(b)),
     }
 }
 
@@ -714,21 +744,24 @@ impl VariablesModel {
 
     /// The rows as `sort` orders them, within each group: by name, natural so "2" comes before
     /// "10", the other way round when descending. `None` keeps the stored order.
-    pub fn sort_rows(list: &mut [&VariableEntry], sort: Option<Sort>) {
+    pub fn sort_rows(list: &mut [&VariableEntry], sort: Option<&Sort>) {
         let Some(sort) = sort else {
             return;
         };
         let flip = |ordering: std::cmp::Ordering| {
-            if sort.descending() {
+            if sort.descending {
                 ordering.reverse()
             } else {
                 ordering
             }
         };
         list.sort_by(|a, b| {
-            a.group()
-                .cmp(b.group())
-                .then_with(|| flip(natural_cmp(a.leaf(), b.leaf())))
+            a.group().cmp(b.group()).then_with(|| {
+                flip(match &sort.mode {
+                    None => natural_cmp(a.leaf(), b.leaf()),
+                    Some(mode) => value_cmp(a.resolved.get(mode), b.resolved.get(mode)),
+                })
+            })
         });
     }
 
@@ -1758,6 +1791,8 @@ pub enum VariablesMenu {
     BindVariable(String),
     /// The modes a collection can be set to on the selection.
     SetMode(String),
+    /// The table's order.
+    Sort,
 }
 
 /// The panel's own state.
@@ -2609,13 +2644,16 @@ fn table<T: VariablesHost>(
             .items_center()
             .gap_2()
             .child(div().flex_1().child(search_field(state, cx)))
-            .child(sort_chip(state, cx)),
+            .child(sort_chip(collection, state, cx)),
     );
+    if state.borrow().menu == Some(VariablesMenu::Sort) {
+        column = column.child(sort_menu(collection, state, cx));
+    }
     column = column.child(modes_strip(model, collection, state, cx));
     let query = state.borrow().filter().to_owned();
     let group = state.borrow().group.clone();
     let mut variables = model.visible_variables(&collection.id, group.as_deref(), &query);
-    VariablesModel::sort_rows(&mut variables, state.borrow().sort);
+    VariablesModel::sort_rows(&mut variables, state.borrow().sort.as_ref());
     if variables.is_empty() && !query.trim().is_empty() {
         let selector = format!("variables-empty-{NO_MATCHING_VARIABLES}");
         column = column.child(
@@ -2710,11 +2748,14 @@ fn search_field<T: VariablesHost>(
 
 /// The order button: the table's order, and a click for the next.
 fn sort_chip<T: VariablesHost>(
+    collection: &VariableCollection,
     state: &Rc<RefCell<VariablesPanelState>>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
-    let sort = state.borrow().sort;
-    let word = sort.map_or("Custom", Sort::label);
+    let sort = state.borrow().sort.clone();
+    let word = sort
+        .as_ref()
+        .map_or_else(|| "Custom".to_owned(), |sort| sort.label(collection));
     let shared = Rc::clone(state);
     div()
         .id(SharedString::from("variables-sort"))
@@ -2729,10 +2770,100 @@ fn sort_chip<T: VariablesHost>(
         .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
         .child(word)
         .on_click(cx.listener(move |_host, _, _, cx| {
-            let next = Sort::next(shared.borrow().sort);
-            shared.borrow_mut().sort = next;
+            {
+                let mut state = shared.borrow_mut();
+                state.menu = if state.menu == Some(VariablesMenu::Sort) {
+                    None
+                } else {
+                    Some(VariablesMenu::Sort)
+                };
+            }
             cx.notify();
         }))
+}
+
+/// The table's order: the stored one, by name, by a mode's values, or the other way round.
+fn sort_menu<T: VariablesHost>(
+    collection: &VariableCollection,
+    state: &Rc<RefCell<VariablesPanelState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let current = state.borrow().sort.clone();
+    let mut menu = menu_box();
+    menu = menu.child(sort_item(
+        "variables-sort-custom",
+        "Custom order",
+        None,
+        state,
+        cx,
+    ));
+    menu = menu.child(sort_item(
+        "variables-sort-name",
+        "Name",
+        Some(Sort::NAME),
+        state,
+        cx,
+    ));
+    for mode in &collection.modes {
+        let sort = Sort {
+            mode: Some(mode.id.clone()),
+            descending: false,
+        };
+        menu = menu.child(sort_item(
+            &format!("variables-sort-{}", mode.id),
+            &mode.name,
+            Some(sort),
+            state,
+            cx,
+        ));
+    }
+    if let Some(sort) = &current {
+        menu = menu.child(sort_item(
+            "variables-sort-reverse",
+            "Reverse",
+            Some(sort.reversed()),
+            state,
+            cx,
+        ));
+    }
+    menu.into_any_element()
+}
+
+/// One row of the sort menu: the order it sets, checked when it is the current one.
+fn sort_item<T: VariablesHost>(
+    selector: &str,
+    label: &str,
+    sort: Option<Sort>,
+    state: &Rc<RefCell<VariablesPanelState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let shared = Rc::clone(state);
+    let checked = shared.borrow().sort == sort;
+    let debug = selector.to_owned();
+    div()
+        .id(SharedString::from(selector.to_owned()))
+        .debug_selector(move || debug.clone())
+        .px(px(6.0))
+        .py(px(5.0))
+        .rounded_sm()
+        .text_xs()
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .cursor_pointer()
+        .child(if checked {
+            format!("✓ {label}")
+        } else {
+            format!("  {label}")
+        })
+        .on_click(cx.listener(move |_host, _, _, cx| {
+            {
+                let mut state = shared.borrow_mut();
+                state.sort = sort.clone();
+                state.menu = None;
+            }
+            cx.notify();
+        }))
+        .into_any_element()
 }
 
 /// The modes: figcraft's header row, as a strip of the collection's modes.
@@ -5703,20 +5834,62 @@ mod tests {
                 .collect()
         };
         let mut rows: Vec<&VariableEntry> = model.variables_in("c1");
-        VariablesModel::sort_rows(&mut rows, Some(Sort::Name));
+        VariablesModel::sort_rows(&mut rows, Some(&Sort::NAME));
         assert_eq!(leaves(&rows), ["one", "three", "two", "other"]);
         assert_eq!(
             rows.last().map(|v| v.group()),
             Some("b"),
             "groups stay together"
         );
-        VariablesModel::sort_rows(&mut rows, Some(Sort::NameDescending));
+        VariablesModel::sort_rows(
+            &mut rows,
+            Some(&Sort {
+                mode: None,
+                descending: true,
+            }),
+        );
         let a: Vec<&VariableEntry> = rows.iter().copied().filter(|v| v.group() == "a").collect();
         assert_eq!(leaves(&a), ["two", "three", "one"]);
         // The stored order is what a `None` sort leaves.
         let mut rows: Vec<&VariableEntry> = model.variables_in("c1");
         VariablesModel::sort_rows(&mut rows, None);
         assert_eq!(leaves(&rows), ["one", "two", "three", "other"]);
+    }
+
+    #[test]
+    fn a_value_sort_orders_by_the_modes_values() {
+        use std::cmp::Ordering;
+
+        let number = |n| VariableValue::Number(n);
+        assert_eq!(
+            value_cmp(Some(&number(2.0)), Some(&number(10.0))),
+            Ordering::Less,
+            "numbers by value, not text"
+        );
+        assert_eq!(
+            value_cmp(
+                Some(&VariableValue::String("a2".to_owned())),
+                Some(&VariableValue::String("a10".to_owned())),
+            ),
+            Ordering::Less,
+            "text naturally"
+        );
+        assert_eq!(
+            value_cmp(
+                Some(&VariableValue::Boolean(false)),
+                Some(&VariableValue::Boolean(true))
+            ),
+            Ordering::Less
+        );
+        // By type first: a colour before a number, and an unresolved value last.
+        assert_eq!(
+            value_cmp(
+                Some(&VariableValue::Color(Color::from_rgb8_const(0, 0, 0))),
+                Some(&number(1.0)),
+            ),
+            Ordering::Less
+        );
+        assert_eq!(value_cmp(None, Some(&number(1.0))), Ordering::Greater);
     }
 
     #[test]
