@@ -1362,17 +1362,34 @@ fn a_place_queue_paints_over_the_canvas(cx: &mut TestAppContext) {
         });
     });
     redraw(&shell, window);
-    window.update(|_, cx| {
-        shell.update(cx, |shell, cx| {
-            assert!(
-                shell.engine_canvas().read(cx).test_placing(),
-                "the paint kept the queue"
-            );
-            let canvas = shell.engine_canvas().clone();
-            canvas.update(cx, |canvas, cx| canvas.set_placing(None, cx));
+    let placing = |shell: &Entity<AppShell>, window: &mut VisualTestContext| {
+        window.update(|_, cx| {
+            shell.read_with(cx, |shell, cx| {
+                shell.engine_canvas().read(cx).test_placing()
+            })
         })
-    });
+    };
+    assert!(placing(&shell, window), "the paint kept the queue");
+    assert!(
+        window.debug_bounds("place-queue-banner").is_some(),
+        "the banner is over the canvas"
+    );
+    // A file that cannot be imported keeps the queue, as the reference keeps it on a failure.
+    let all = window
+        .debug_bounds("place-queue-all")
+        .expect("the banner offers Place all");
+    window.simulate_click(all.center(), Modifiers::none());
+    window.run_until_parked();
     redraw(&shell, window);
+    assert!(placing(&shell, window), "a failed import keeps the queue");
+    let cancel = window
+        .debug_bounds("place-queue-cancel")
+        .expect("the banner offers Cancel");
+    window.simulate_click(cancel.center(), Modifiers::none());
+    window.run_until_parked();
+    redraw(&shell, window);
+    assert!(!placing(&shell, window), "Cancel drops the queue");
+    assert!(window.debug_bounds("place-queue-banner").is_none());
 }
 
 #[gpui::test]

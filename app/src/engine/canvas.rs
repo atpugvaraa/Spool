@@ -81,12 +81,12 @@ use figcraft_engine::{textedit, DocState, Session, ViewState};
 use figcraft_geom::{Affine, Point, Rect as GRect};
 use figcraft_render::Options;
 use gpui::{
-    canvas, div, point, px, rgb, rgba, size, App, Bounds, Corners, CursorStyle, Edges,
+    canvas, div, point, px, rgb, rgba, size, AnyElement, App, Bounds, Corners, CursorStyle, Edges,
     ElementInputHandler, EntityInputHandler, FocusHandle, Hitbox, HitboxBehavior, Hsla,
     InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton,
     MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, ParentElement,
     PathBuilder, PinchEvent, Pixels, Point as GPoint, Render, ScrollDelta, ScrollWheelEvent,
-    SharedString, Styled, TextRun, UTF16Selection, Window,
+    SharedString, StatefulInteractiveElement, Styled, TextRun, UTF16Selection, Window,
 };
 use serde_json::Value;
 
@@ -1863,6 +1863,98 @@ impl EngineCanvas {
         cx: &mut gpui::Context<Self>,
     ) {
         self.state.placing = placing;
+        cx.notify();
+    }
+
+    /// The bar over the canvas while images wait: how many, Place all and Cancel.
+    ///
+    /// The queue goes when the file it was picked for is no longer in front, or in Dev Mode,
+    /// as the reference's queue does.
+    fn place_banner(&mut self, cx: &mut gpui::Context<Self>) -> Option<AnyElement> {
+        let front = self.session.borrow().ds().ok().map(|ds| ds.uid);
+        if self.dev_mode {
+            self.state.placing = None;
+            return None;
+        }
+        let queue = self.state.placing.as_ref()?;
+        if !queue.is_for(front) {
+            self.state.placing = None;
+            return None;
+        }
+        let waiting = queue.waiting();
+        let cancel = cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+            this.state.placing = None;
+            cx.notify();
+        });
+        let all = cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.place_all(cx));
+        Some(
+            div()
+                .absolute()
+                .top(px(10.0))
+                .left(px(0.0))
+                .right(px(0.0))
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .id("place-queue-banner")
+                        .debug_selector(|| "place-queue-banner".to_owned())
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px(px(10.0))
+                        .py(px(5.0))
+                        .rounded_md()
+                        .bg(rgb(theme::SURFACE_RAISED))
+                        .border_1()
+                        .border_color(rgb(theme::BORDER))
+                        .shadow_lg()
+                        .text_xs()
+                        .text_color(rgb(theme::TEXT))
+                        .child(format!("Images to place: {waiting}"))
+                        .child(
+                            div()
+                                .id("place-queue-cancel")
+                                .debug_selector(|| "place-queue-cancel".to_owned())
+                                .px(px(8.0))
+                                .py(px(3.0))
+                                .rounded_md()
+                                .bg(rgb(theme::SURFACE))
+                                .cursor_pointer()
+                                .on_click(cancel)
+                                .child("Cancel"),
+                        )
+                        .child(
+                            div()
+                                .id("place-queue-all")
+                                .debug_selector(|| "place-queue-all".to_owned())
+                                .px(px(8.0))
+                                .py(px(3.0))
+                                .rounded_md()
+                                .bg(rgb(theme::ACCENT_WASH))
+                                .text_color(rgb(theme::ACCENT))
+                                .cursor_pointer()
+                                .on_click(all)
+                                .child("Place all"),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Place every waiting image in one step; the queue goes only once the import ran.
+    fn place_all(&mut self, cx: &mut gpui::Context<Self>) {
+        let Some(command) = self.state.placing.as_ref().and_then(|q| q.all_command()) else {
+            return;
+        };
+        match self
+            .session
+            .borrow_mut()
+            .execute(command.id, &command.params)
+        {
+            Ok(_) => self.state.placing = None,
+            Err(error) => eprintln!("spool_place_all_failed {error}"),
+        }
         cx.notify();
     }
 
@@ -4269,6 +4361,8 @@ impl Render for EngineCanvas {
                 cursors::CursorsLayer::new(self.session.clone(), self.cursor_state.clone())
                     .element(),
             )
+            // The images waiting to be placed: how many, Place all and Cancel.
+            .children(self.place_banner(cx))
     }
 }
 
