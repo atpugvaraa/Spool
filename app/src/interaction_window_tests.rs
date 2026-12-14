@@ -765,6 +765,28 @@ fn a_status_message_shows_then_expires(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_failed_pending_open_says_so(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.queue_open(crate::engine::pending_open::PendingOpen {
+                label: "broken.spool".to_owned(),
+                params: serde_json::json!({}),
+                command: "nonsense.command",
+                target: None,
+            });
+            cx.notify();
+        });
+    });
+    redraw(&shell, window);
+    redraw(&shell, window);
+    let message = window.update(|_, cx| shell.read_with(cx, |shell, _| shell.status_message()));
+    let (message, failed) = message.expect("the failure is reported");
+    assert!(failed, "it reads as a failure");
+    assert!(message.contains("broken.spool"), "{message}");
+}
+
+#[gpui::test]
 fn copying_a_text_layer_mirrors_it_to_the_system_clipboard(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     create_engine_node(

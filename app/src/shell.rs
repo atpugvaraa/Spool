@@ -534,11 +534,22 @@ impl AppShell {
                     pending.params["x"] = serde_json::json!(x);
                 }
             }
-            let result = self
+            let result = match self
                 .session
                 .borrow_mut()
                 .execute(pending.command, &pending.params)
-                .ok();
+            {
+                Ok(result) => Some(result),
+                Err(error) => {
+                    // A file that could not be opened says so instead of
+                    // vanishing behind the card.
+                    self.save_status = Some((
+                        SharedString::from(format!("Could not open {}: {error}", pending.label)),
+                        true,
+                    ));
+                    None
+                }
+            };
             if canvas {
                 let right = result
                     .as_ref()
