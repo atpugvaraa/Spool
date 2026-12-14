@@ -1942,7 +1942,18 @@ impl VariablesPanelState {
     /// Returns whether anything was given up, so the ladder knows the key was
     /// consumed.
     pub fn cancel(&mut self) -> bool {
-        self.draft.take().is_some()
+        if self.draft.take().is_some() {
+            return true;
+        }
+        if self.menu.take().is_some() {
+            return true;
+        }
+        if !self.selected.is_empty() {
+            self.selected.clear();
+            self.anchor = None;
+            return true;
+        }
+        false
     }
 
     /// Open `draft`, committing whatever was open first.
@@ -3565,6 +3576,31 @@ fn variable_card<T: VariablesHost>(
 /// and deleted in the collection it extends, so the panel does not offer
 /// either; and "Reset overrides" is only there when there is an override to
 /// reset.
+/// The variables a row's bulk menu acts on: the selection in table order, leaving
+/// out inherited variables (they change in their own collection), when `row` is
+/// part of a selection of several.
+fn bulk_ids(
+    model: &VariablesModel,
+    collection: &VariableCollection,
+    selected: &[String],
+    row: &str,
+) -> Vec<String> {
+    if selected.len() < 2 || !selected.iter().any(|id| id == row) {
+        return Vec::new();
+    }
+    model
+        .visible_variables(&collection.id, None, "")
+        .iter()
+        .map(|variable| variable.id.clone())
+        .filter(|id| selected.contains(id))
+        .filter(|id| {
+            model
+                .variable(id)
+                .is_some_and(|variable| !variable.inherited())
+        })
+        .collect()
+}
+
 fn variable_menu<T: VariablesHost>(
     model: &VariablesModel,
     collection: &VariableCollection,
@@ -3661,13 +3697,9 @@ fn variable_menu<T: VariablesHost>(
     // The rows a bulk menu acts on: the selection, when this row is part of several.
     let bulk: Vec<String> = {
         let state = state.borrow();
-        if state.selected.len() >= 2 && state.selected.contains(&variable.id) {
-            state.selected.clone()
-        } else {
-            Vec::new()
-        }
+        bulk_ids(model, collection, &state.selected, &variable.id)
     };
-    if !bulk.is_empty() {
+    if bulk.len() > 1 {
         let count = bulk.len();
         menu = menu.child(menu_item(
             &format!("variables-row-{}-bulk-delete", variable.id),
@@ -6868,6 +6900,57 @@ mod tests {
             Some("second"),
             "and the new one is open"
         );
+    }
+
+    #[test]
+    fn cancel_goes_draft_then_menu_then_selection() {
+        let mut state = VariablesPanelState::new();
+        state.selected = vec!["v1".to_owned()];
+        state.anchor = Some("v1".to_owned());
+        state.menu = Some(VariablesMenu::Sort);
+        state.draft = Some(VariableDraft::default());
+        assert!(state.cancel(), "the draft first");
+        assert!(state.draft.is_none() && state.menu.is_some());
+        assert!(state.cancel(), "then the menu");
+        assert!(state.menu.is_none() && !state.selected.is_empty());
+        assert!(state.cancel(), "then the selection");
+        assert!(state.selected.is_empty() && state.anchor.is_none());
+        assert!(!state.cancel(), "nothing left to cancel");
+    }
+
+    #[test]
+    fn bulk_ids_are_shown_editable_and_in_order() {
+        let (mut doc, id) = document_with_variables();
+        doc.variables.variables.push(variable(
+            "v2",
+            "color/accent",
+            "c1",
+            VariableType::Color,
+            &[(
+                "c1/mode1",
+                VariableValue::Color(Color::from_rgb8_const(0x11, 0x22, 0x33)),
+            )],
+        ));
+        let mut model = VariablesModel::read(&doc, &[id]);
+        let collection = model.collections[0].clone();
+        // One row is no bulk, and a row outside the selection is none either.
+        assert!(bulk_ids(&model, &collection, &["v1".to_owned()], "v1").is_empty());
+        assert!(bulk_ids(
+            &model,
+            &collection,
+            &["v1".to_owned(), "v2".to_owned()],
+            "x"
+        )
+        .is_empty());
+        // The selection reads in table order, and ids the table doesn't show are gone.
+        let selected = vec!["v2".to_owned(), "v1".to_owned(), "gone".to_owned()];
+        assert_eq!(
+            bulk_ids(&model, &collection, &selected, "v2"),
+            vec!["v1", "v2"]
+        );
+        // An inherited variable is left out.
+        model.collections[0].variables[0].extends = Some("parent".to_owned());
+        assert_eq!(bulk_ids(&model, &collection, &selected, "v2"), vec!["v2"]);
     }
 
     #[test]
