@@ -658,6 +658,8 @@ impl Render for MindOutlinePanel {
             .child(
                 div()
                     .id("mind-outline-add")
+                    // A test looks the outline up by this. A no-op in a release build.
+                    .debug_selector(|| "mind-outline-add".to_owned())
                     .w(px(24.0))
                     .h(px(24.0))
                     .flex()

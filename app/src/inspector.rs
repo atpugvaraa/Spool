@@ -101,6 +101,7 @@ use crate::engine::panel_markdown::{
 use crate::engine::panel_menu::{
     menu_popup, Menu, MenuCommand, MenuHost, MenuState, Rect as MenuRect, Size,
 };
+use crate::engine::panel_mind_outline::MindOutlinePanel;
 use crate::engine::panel_paints::{
     self as panel_paints, PaintAction, PaintListModel, PaintSlot, PaintsHost, PaintsState,
 };
@@ -1637,6 +1638,8 @@ pub struct Inspector {
     markdown_state: Rc<RefCell<MarkdownPanelState>>,
     /// The Frame tool's preset panel: which categories are open.
     frame_presets_state: Rc<RefCell<FramePresetsState>>,
+    /// The mind map outline of the selected mind node, when the engine is there.
+    mind_outline: Option<Entity<MindOutlinePanel>>,
     /// The Comments section's state: which menu is open, what the list is
     /// filtered by, and what is being typed into the search field.
     comments_state: Rc<RefCell<CommentsPanelState>>,
@@ -1724,6 +1727,7 @@ impl Inspector {
             layout_settings: None,
             markdown_state: Rc::new(RefCell::new(MarkdownPanelState::new())),
             frame_presets_state: Rc::new(RefCell::new(FramePresetsState::new())),
+            mind_outline: None,
             typography_state: Rc::new(RefCell::new(TypographyPanelState::default())),
             color_state: Rc::new(RefCell::new(ColorPickerState::default())),
             tab: 0,
@@ -1881,6 +1885,10 @@ impl Inspector {
         let effects = cx.new(|cx| {
             EffectsPanel::new(engine.clone(), cx).with_highlight(on_highlight, highlight)
         });
+        // The mind outline is an ENTITY too: its rows take the keyboard while
+        // one is edited.
+        let mind_session = engine.read(cx).session_handle();
+        self.mind_outline = Some(cx.new(|cx| MindOutlinePanel::new(mind_session, cx)));
         // The effects section is its own entity, so a field opening in it is
         // not a change this panel is told about — unless it observes it. The
         // claim on the keyboard is read from this panel's own state, so the
@@ -3547,6 +3555,13 @@ impl Render for Inspector {
                 cx,
             );
             let mut column = div().flex().flex_col().child(body);
+            if let Some(mind) = self
+                .mind_outline
+                .as_ref()
+                .map(|panel| panel.clone().into_any_element())
+            {
+                column = column.child(mind);
+            }
             if let Some(markdown) = markdown {
                 column = column.child(markdown);
             }
@@ -7371,6 +7386,31 @@ mod tests {
         assert!(
             window.debug_bounds("markdown-field").is_some(),
             "the selected document's Markdown source is drawn"
+        );
+    }
+
+    #[gpui::test]
+    fn a_mind_node_shows_its_outline(cx: &mut gpui::TestAppContext) {
+        let (session, _id) = session_with_a_selected_frame();
+        let node = {
+            let mut session = session.borrow_mut();
+            session
+                .execute("file.newBoard", &serde_json::json!({"name": "Mind"}))
+                .expect("a board document");
+            let answer = session
+                .execute("board.mindMap", &serde_json::json!({"x": 0.0, "y": 0.0}))
+                .expect("the engine makes a mind map");
+            let node = answer["id"].as_u64().expect("the new node's id");
+            session
+                .execute("select.set", &serde_json::json!({"ids": [node]}))
+                .expect("the mind node is selected");
+            node
+        };
+        let (root, window, _session, _id) = open_panel_over(cx, session, node);
+        draw(&root, window);
+        assert!(
+            window.debug_bounds("mind-outline-add").is_some(),
+            "the mind node's outline is drawn"
         );
     }
 
