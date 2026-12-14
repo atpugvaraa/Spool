@@ -524,6 +524,11 @@ impl AppShell {
     /// Open the files the card has shown long enough, side by side on the canvas.
     fn open_pending(&mut self, cx: &mut Context<Self>) {
         if !self.pending_opens.ready() {
+            // The card waits a couple of frames before opening: keep them coming,
+            // as the reference requests a repaint each one.
+            if !self.pending_opens.is_empty() {
+                cx.notify();
+            }
             return;
         }
         let mut next_x = None;
