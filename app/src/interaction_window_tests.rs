@@ -905,6 +905,57 @@ fn a_status_message_shows_then_expires(cx: &mut TestAppContext) {
     assert_eq!(message, None, "and it expires after its seconds");
 }
 
+/// A background command that needs no server finishes at once, and its
+/// completion runs with the engine's result.
+#[gpui::test]
+fn a_background_command_that_finishes_runs_its_completion(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    let result = std::rc::Rc::new(std::cell::Cell::new(None));
+    window.update(|_, cx| {
+        let result = std::rc::Rc::clone(&result);
+        shell.update(cx, |shell, cx| {
+            shell.test_run_background(
+                "select.all",
+                serde_json::json!({}),
+                Box::new(move |_, _, value| result.set(Some(value))),
+                cx,
+            );
+        });
+    });
+    assert!(
+        result.take().is_some(),
+        "the completion ran with the command's result"
+    );
+    let waiting =
+        window.update(|_, cx| shell.read_with(cx, |shell, _| shell.test_waiting_for("select.all")));
+    assert!(!waiting, "a finished command is not left waiting");
+}
+
+/// A background command that fails reports it and runs no completion: a
+/// completion is for a result, and an error is not one.
+#[gpui::test]
+fn a_failed_background_command_says_so(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    let ran = std::rc::Rc::new(std::cell::Cell::new(false));
+    window.update(|_, cx| {
+        let ran = std::rc::Rc::clone(&ran);
+        shell.update(cx, |shell, cx| {
+            // A server command with no server connected: the engine refuses it.
+            shell.test_run_background(
+                "plugin.directory.list",
+                serde_json::json!({ "server": "https://example.invalid" }),
+                Box::new(move |_, _, _| ran.set(true)),
+                cx,
+            );
+        });
+    });
+    assert!(!ran.get(), "a failed command runs no completion");
+    let message = window.update(|_, cx| shell.read_with(cx, |shell, _| shell.status_message()));
+    let (message, failed) = message.expect("the failure is reported");
+    assert!(failed, "it reads as a failure");
+    assert!(message.contains("plugin.directory.list"), "{message}");
+}
+
 #[gpui::test]
 fn a_failed_pending_open_says_so(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);

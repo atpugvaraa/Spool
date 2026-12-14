@@ -416,6 +416,25 @@ fn now_seconds() -> f64 {
     START.get_or_init(Instant::now).elapsed().as_secs_f64()
 }
 
+/// What to do with a background command's result.
+///
+/// The command may finish at once or, when it waits for a server, frames later.
+/// The callback gets the shell and its context, because acting on a result is
+/// usually a UI change, and the result as the engine returned it.
+pub(crate) type BackgroundDone =
+    Box<dyn FnOnce(&mut AppShell, &mut Context<AppShell>, serde_json::Value)>;
+
+/// The completion waiting for command `id`, taken out of the queue.
+///
+/// One completion per command: the engine may report a command once, and a
+/// second result for the same id has nothing left to run.
+fn take_waiting(waiting: &mut Vec<(String, BackgroundDone)>, id: &str) -> Option<BackgroundDone> {
+    waiting
+        .iter()
+        .position(|(command, _)| command == id)
+        .map(|index| waiting.remove(index).1)
+}
+
 /// The editor shell.
 ///
 /// The shell arranges the three surfaces and owns the editor-wide keyboard: which
@@ -459,6 +478,9 @@ pub struct AppShell {
     session: Rc<RefCell<figcraft_engine::Session>>,
     /// Files dropped to open or import, waiting behind the card.
     pending_opens: PendingOpens,
+    /// Background commands waiting for a server, and what to do with their
+    /// results when they arrive.
+    background_waiting: Vec<(String, BackgroundDone)>,
     /// Export's state.
     export: ExportHandle,
     /// Missing fonts' state.
@@ -799,6 +821,7 @@ impl AppShell {
             branch_review: Rc::new(RefCell::new(ReviewView::new(0, String::new()))),
             session: Rc::clone(&session),
             pending_opens: PendingOpens::default(),
+            background_waiting: Vec::new(),
             export: Rc::new(RefCell::new(export)),
             missing_fonts: Rc::new(RefCell::new(MissingFontsState::default())),
             batch_rename: Rc::new(RefCell::new(BatchRenameState::default())),
@@ -1588,6 +1611,87 @@ impl AppShell {
         cx.notify();
     }
 
+    /// Run a command that may talk to a server without waiting for it.
+    ///
+    /// The engine's [`start_background`](figcraft_engine::Session::start_background)
+    /// runs the command until it needs an answer from the server; `done` gets
+    /// the result then, or at once when no answer was needed. A failure is
+    /// reported where the rest of the shell reports one, and runs no
+    /// completion.
+    ///
+    /// A command already waiting is replaced, as the engine replaces its job:
+    /// one completion per command, and the newer call owns the result.
+    // No server-backed surface calls this yet; the mechanism is here for the
+    // panels that will, so it is dead only in a build without tests.
+    #[cfg_attr(not(test), expect(dead_code))]
+    fn run_background(
+        &mut self,
+        id: &str,
+        params: serde_json::Value,
+        done: BackgroundDone,
+        cx: &mut Context<Self>,
+    ) {
+        self.background_waiting.retain(|(command, _)| command != id);
+        let result = self.session.borrow_mut().start_background(id, params);
+        self.drain_ui_requests(cx);
+        match result {
+            Ok(Some(value)) => done(self, cx, value),
+            Ok(None) => self.background_waiting.push((id.to_owned(), done)),
+            Err(error) => self.background_failed(id, &error, cx),
+        }
+        cx.notify();
+    }
+
+    /// Stop waiting for command `id`: its answer is dropped when it arrives.
+    // No caller yet, for the same reason as [`Self::run_background`].
+    #[cfg_attr(not(test), expect(dead_code))]
+    fn cancel_background(&mut self, id: &str) {
+        self.session.borrow_mut().cancel_background(id);
+        self.background_waiting.retain(|(command, _)| command != id);
+    }
+
+    /// Hand the results of finished background commands to their completions.
+    ///
+    /// Run every frame, because an answer arrives on the engine's time (a
+    /// server reply), not on a key or a click: there is no event to hang it on.
+    /// A result whose completion was cancelled is dropped, and an error is
+    /// reported even when nothing waits for it any more, as the reference does.
+    fn background_done(&mut self, cx: &mut Context<Self>) {
+        loop {
+            let next = self.session.borrow_mut().take_background_done();
+            let Some((id, result)) = next else {
+                break;
+            };
+            self.drain_ui_requests(cx);
+            let done = take_waiting(&mut self.background_waiting, &id);
+            match (result, done) {
+                (Ok(value), Some(done)) => done(self, cx, value),
+                (Ok(_), None) => {}
+                (Err(error), _) => self.background_failed(&id, &error, cx),
+            }
+        }
+    }
+
+    /// Report a background command's failure the way a failed command is
+    /// reported: in the log and in the status message.
+    ///
+    /// One that needs a selection is quietly ignored with nothing selected:
+    /// the engine declines it, and that is not a failure worth a toast.
+    fn background_failed(
+        &mut self,
+        id: &str,
+        error: &figcraft_engine::EngineError,
+        cx: &mut Context<Self>,
+    ) {
+        if error.is_nothing_selected() {
+            return;
+        }
+        let message = error.to_string();
+        eprintln!("spool_background_command_failed id={id} error={message}");
+        self.save_status = Some((format!("{id}: {message}").into(), true));
+        cx.notify();
+    }
+
     /// Play the pointer events the control channel queued, and answer the batch once a frame
     /// has fed them to the engine. Keys, text, touches and scrolls are queued but not played yet.
     fn play_control_input(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
@@ -1679,6 +1783,32 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.run_engine_command(id, params, cx);
+    }
+
+    /// Run a background command, for the window-level tests.
+    #[cfg(test)]
+    pub(crate) fn test_run_background(
+        &mut self,
+        id: &str,
+        params: serde_json::Value,
+        done: BackgroundDone,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_background(id, params, done, cx);
+    }
+
+    /// Cancel a background command, for the window-level tests.
+    #[cfg(test)]
+    pub(crate) fn test_cancel_background(&mut self, id: &str) {
+        self.cancel_background(id);
+    }
+
+    /// Whether command `id` is waiting for a server, for the window-level tests.
+    #[cfg(test)]
+    pub(crate) fn test_waiting_for(&self, id: &str) -> bool {
+        self.background_waiting
+            .iter()
+            .any(|(command, _)| command == id)
     }
 
     /// The selected text layers' characters, one per line: what Copy as text puts on the
@@ -3232,6 +3362,9 @@ impl Render for AppShell {
         }
         self.open_pending(cx);
         self.play_control_input(window, cx);
+        // Background completions arrive on the engine's time, not on an event:
+        // every frame is where they get their chance to run.
+        self.background_done(cx);
         self.autosave_tick();
         // Both panels are fitted to the window: they give way before the canvas
         // does. A window too narrow for both shows one at a time instead, with
@@ -3906,5 +4039,23 @@ mod tests {
         prompt.apply_key("a", Some("a"));
         assert_eq!(prompt.apply_key("tab", Some("\t")), PromptEffect::Continue);
         assert_eq!(prompt.buffer, "a");
+    }
+
+    /// A finished command's result goes to exactly one completion, and only to
+    /// its own command: a second result for the same id has nothing left to
+    /// run, and the other command keeps waiting.
+    #[test]
+    fn a_completion_is_taken_once_and_only_for_its_command() {
+        let mut waiting: Vec<(String, BackgroundDone)> = vec![
+            ("a".to_owned(), Box::new(|_, _, _| {})),
+            ("b".to_owned(), Box::new(|_, _, _| {})),
+        ];
+        assert!(take_waiting(&mut waiting, "a").is_some());
+        assert!(
+            take_waiting(&mut waiting, "a").is_none(),
+            "the answer was already handed over"
+        );
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0].0, "b", "the other command keeps its completion");
     }
 }
