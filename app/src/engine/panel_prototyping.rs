@@ -1144,7 +1144,10 @@ pub enum ProtoMenu {
 }
 
 /// Which field is being typed into.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+///
+/// Not `Eq`: a scroll offset is a pair of floats, and half a pair is kept in
+/// the field so the other half survives the edit.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ProtoField {
     /// A flow's name.
     FlowName(NodeId),
@@ -1163,6 +1166,24 @@ pub enum ProtoField {
     Delay(usize),
     /// A key trigger's key.
     Key(usize),
+    /// The custom device's width, in points.
+    DeviceWidth,
+    /// The custom device's height, in points.
+    DeviceHeight,
+    /// An interaction's scroll offset, on one axis.
+    ///
+    /// The destination and the other axis come along because the command
+    /// replaces the action whole: a patch with only this axis would lose them.
+    ScrollOffset {
+        /// The interaction's index.
+        index: usize,
+        /// The layer the action scrolls to.
+        dest: NodeId,
+        /// The action's offset on both axes.
+        offset: [f64; 2],
+        /// Which axis: 0 is X, 1 is Y.
+        axis: usize,
+    },
 }
 
 /// The menu of the controller buttons a key trigger can name.
@@ -1346,6 +1367,49 @@ impl ProtoPanelState {
                     ids: draft.ids,
                     index,
                     patch: json!({ "trigger": trigger }),
+                })
+            }
+            ProtoField::DeviceWidth => {
+                let width = PrototypeSettings::custom_side(draft.text.trim().parse::<f64>().ok()?)?;
+                Some(ProtoAction::Settings {
+                    edit: SettingsEdit {
+                        width: Some(width),
+                        ..SettingsEdit::default()
+                    },
+                })
+            }
+            ProtoField::DeviceHeight => {
+                let height =
+                    PrototypeSettings::custom_side(draft.text.trim().parse::<f64>().ok()?)?;
+                Some(ProtoAction::Settings {
+                    edit: SettingsEdit {
+                        height: Some(height),
+                        ..SettingsEdit::default()
+                    },
+                })
+            }
+            ProtoField::ScrollOffset {
+                index,
+                dest,
+                offset,
+                axis,
+            } => {
+                let value = draft.text.trim().parse::<f64>().ok()?;
+                if !value.is_finite() {
+                    return None;
+                }
+                let mut offset = offset;
+                let Some(slot) = offset.get_mut(axis) else {
+                    return None;
+                };
+                *slot = value.clamp(-100_000.0, 100_000.0).round();
+                let action = Action::ScrollTo { dest, offset };
+                Some(ProtoAction::PatchInteraction {
+                    ids: draft.ids,
+                    index,
+                    patch: json!({
+                        "action": serde_json::to_value(&action).unwrap_or(Value::Null)
+                    }),
                 })
             }
         }
@@ -2416,10 +2480,40 @@ fn action_fields<T: ProtoHost>(
                 cx,
             ));
         }
-        Action::SwapOverlay { dest }
-        | Action::ChangeTo { dest }
-        | Action::ScrollTo { dest, .. } => {
+        Action::SwapOverlay { dest } | Action::ChangeTo { dest } => {
             block = block.child(destination_field(model, index, action, *dest, state, cx));
+        }
+        Action::ScrollTo { dest, offset } => {
+            let (dest, offset) = (*dest, *offset);
+            block = block.child(destination_field(model, index, action, dest, state, cx));
+            // Where the layer ends up from the top-left of what scrolls (room
+            // for a fixed header).
+            block = block.child(sublabel("Offset"));
+            let mut row = div().flex().items_center().gap_2();
+            for (axis, label) in ["X", "Y"].into_iter().enumerate() {
+                let value = offset[axis].to_string();
+                row = row.child(div().flex_1().child(field_row(
+                    label,
+                    &value,
+                    format!(
+                        "proto-interaction-scroll-{}-{index}",
+                        label.to_ascii_lowercase()
+                    ),
+                    ProtoField::ScrollOffset {
+                        index,
+                        dest,
+                        offset,
+                        axis,
+                    },
+                    value.clone(),
+                    model.targets.clone(),
+                    index,
+                    None,
+                    state,
+                    cx,
+                )));
+            }
+            block = block.child(row);
         }
         Action::OpenUrl { url, new_tab } => {
             block = block.child(field_row(
@@ -2749,7 +2843,27 @@ fn settings_section<T: ProtoHost>(
             cx.notify();
         }),
     );
-    section = section.child(control);
+    // Phones and tablets turn: a toggle beside the device picker.
+    let mut device_row = div().flex().items_center().gap_2().child(control);
+    if settings.model().is_some_and(|device| device.rotates) {
+        let rotation = if settings.landscape() {
+            DeviceRotation::Portrait
+        } else {
+            DeviceRotation::Landscape
+        };
+        device_row = device_row.child(action_button(
+            "⟳",
+            "proto-device-rotate".to_owned(),
+            ProtoAction::Settings {
+                edit: SettingsEdit {
+                    rotation: Some(rotation),
+                    ..SettingsEdit::default()
+                },
+            },
+            cx,
+        ));
+    }
+    section = section.child(device_row);
     if open {
         let mut list = menu_box();
         list = list.child(menu_item(
@@ -2835,24 +2949,49 @@ fn settings_section<T: ProtoHost>(
         }
         if settings.device == PrototypeSettings::CUSTOM_DEVICE {
             section = section.child(sublabel("Size"));
+            let width = device.width.to_string();
+            let height = device.height.to_string();
             section = section.child(
                 div()
                     .flex()
+                    .items_center()
                     .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_xs()
-                            .text_color(rgb(theme::TEXT_MUTED))
-                            .child(format!("W {}", device.width)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_xs()
-                            .text_color(rgb(theme::TEXT_MUTED))
-                            .child(format!("H {}", device.height)),
-                    ),
+                    .child(div().flex_1().child(field_row(
+                        "W",
+                        &width,
+                        "proto-device-width".to_owned(),
+                        ProtoField::DeviceWidth,
+                        width.clone(),
+                        model.ids.clone(),
+                        0,
+                        None,
+                        state,
+                        cx,
+                    )))
+                    .child(div().flex_1().child(field_row(
+                        "H",
+                        &height,
+                        "proto-device-height".to_owned(),
+                        ProtoField::DeviceHeight,
+                        height.clone(),
+                        model.ids.clone(),
+                        0,
+                        None,
+                        state,
+                        cx,
+                    )))
+                    .child(action_button(
+                        "⇄",
+                        "proto-device-swap".to_owned(),
+                        ProtoAction::Settings {
+                            edit: SettingsEdit {
+                                width: Some(device.height),
+                                height: Some(device.width),
+                                ..SettingsEdit::default()
+                            },
+                        },
+                        cx,
+                    )),
             );
         }
     }
@@ -3972,6 +4111,90 @@ mod tests {
     }
 
     #[test]
+    fn the_device_controls_turn_and_swap_the_custom_screen() {
+        let (command, params) = ProtoAction::Settings {
+            edit: SettingsEdit {
+                rotation: Some(DeviceRotation::Landscape),
+                ..SettingsEdit::default()
+            },
+        }
+        .command();
+        assert_eq!(command, "proto.settings");
+        assert_eq!(params["rotation"], json!("landscape"));
+
+        let (command, params) = ProtoAction::Settings {
+            edit: SettingsEdit {
+                width: Some(720.0),
+                height: Some(1280.0),
+                ..SettingsEdit::default()
+            },
+        }
+        .command();
+        assert_eq!(command, "proto.settings");
+        assert_eq!(params["width"], json!(720.0));
+        assert_eq!(params["height"], json!(1280.0));
+    }
+
+    #[test]
+    fn a_typed_custom_side_is_clamped_and_rounded() {
+        for (field, key, typed, expected) in [
+            (ProtoField::DeviceWidth, "width", "640.4", 640.0),
+            (ProtoField::DeviceHeight, "height", "20000", 10_000.0),
+        ] {
+            let mut state = ProtoPanelState::new();
+            state.draft = Some(ProtoDraft {
+                field,
+                text: typed.to_owned(),
+                select_all: true,
+                ids: Vec::new(),
+                index: None,
+                trigger: None,
+            });
+            let (command, params) = state
+                .handle_key("enter")
+                .expect("Enter commits the side")
+                .command();
+            assert_eq!(command, "proto.settings");
+            assert_eq!(params[key], json!(expected), "{typed} becomes {expected}");
+            assert_eq!(
+                params.as_object().map(|object| object.len()),
+                Some(1),
+                "only the side that was typed is sent"
+            );
+        }
+    }
+
+    #[test]
+    fn a_scroll_offset_keeps_the_destination_and_the_other_axis() {
+        let mut state = ProtoPanelState::new();
+        state.draft = Some(ProtoDraft {
+            field: ProtoField::ScrollOffset {
+                index: 0,
+                dest: NodeId(9),
+                offset: [10.0, 60.0],
+                axis: 0,
+            },
+            text: "25".to_owned(),
+            select_all: true,
+            ids: vec![NodeId(7)],
+            index: Some(0),
+            trigger: None,
+        });
+        let (command, params) = state
+            .handle_key("enter")
+            .expect("Enter commits the offset")
+            .command();
+        assert_eq!(command, "proto.interaction.set");
+        assert_eq!(params["ids"], json!([7]));
+        assert_eq!(params["index"], json!(0));
+        assert_eq!(
+            params["action"],
+            json!({ "type": "scrollTo", "dest": 9, "offset": [25.0, 60.0] }),
+            "the action is replaced whole, so the destination and Y survive an X edit"
+        );
+    }
+
+    #[test]
     fn a_new_interaction_goes_to_the_next_frame() {
         let fixture = fixture();
         let doc = fixture.doc();
@@ -4257,6 +4480,125 @@ mod tests {
         assert!(
             window.debug_bounds("proto-interaction-0").is_none(),
             "the empty state has no interaction rows"
+        );
+    }
+
+    #[gpui::test]
+    fn the_device_controls_turn_a_phone_and_size_a_custom_screen(cx: &mut TestAppContext) {
+        let mut fixture = fixture();
+        fixture
+            .session
+            .execute("proto.settings", &json!({ "device": "iPhone 17" }))
+            .expect("the page gets a phone");
+        let doc = fixture.doc();
+        let model = ProtoModel::read(&doc, fixture.page, &[]);
+        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(720.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        assert!(
+            window.debug_bounds("proto-device-rotate").is_some(),
+            "a phone turns, so the rotate button is drawn beside the device"
+        );
+
+        // A custom screen: its sides are editable, and a button swaps them.
+        fixture
+            .session
+            .execute(
+                "proto.settings",
+                &json!({ "width": 640.0, "height": 480.0 }),
+            )
+            .expect("the page gets a custom screen");
+        let doc = fixture.doc();
+        let model = ProtoModel::read(&doc, fixture.page, &[]);
+        window.update(|_, cx| {
+            host.update(cx, |host, _cx| {
+                host.model = model;
+            });
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(720.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        assert!(
+            window.debug_bounds("proto-device-width").is_some(),
+            "the custom width is editable"
+        );
+        assert!(
+            window.debug_bounds("proto-device-height").is_some(),
+            "the custom height is editable"
+        );
+        assert!(
+            window.debug_bounds("proto-device-swap").is_some(),
+            "and the sides can be swapped"
+        );
+        assert!(
+            window.debug_bounds("proto-device-rotate").is_none(),
+            "a custom screen has no body to turn"
+        );
+    }
+
+    #[gpui::test]
+    fn the_scroll_offset_fields_draw_beside_the_destination(cx: &mut TestAppContext) {
+        let mut fixture = fixture();
+        let list = created_id(
+            &fixture
+                .session
+                .execute(
+                    "node.create",
+                    &json!({
+                        "type": "rectangle",
+                        "parent": fixture.first,
+                        "x": 10.0,
+                        "y": 50.0,
+                        "width": 80.0,
+                        "height": 30.0,
+                        "name": "List",
+                    }),
+                )
+                .expect("a rectangle"),
+        );
+        fixture
+            .session
+            .execute(
+                "proto.interaction.add",
+                &json!({
+                    "ids": [fixture.button],
+                    "trigger": { "type": "onClick" },
+                    "action": { "type": "scrollTo", "dest": list, "offset": [10.0, 60.0] },
+                }),
+            )
+            .expect("the button scrolls to the list");
+        let doc = fixture.doc();
+        let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
+        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        window.update(|_, cx| {
+            host.update(cx, |host, _cx| {
+                host.state.borrow_mut().editing = Some((fixture.button, 0));
+            });
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(720.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        assert!(
+            window
+                .debug_bounds("proto-interaction-scroll-x-0")
+                .is_some(),
+            "the offset's X field is drawn beside the destination"
+        );
+        assert!(
+            window
+                .debug_bounds("proto-interaction-scroll-y-0")
+                .is_some(),
+            "and its Y field"
         );
     }
 }
