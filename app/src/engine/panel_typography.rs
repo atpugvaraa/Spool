@@ -66,6 +66,8 @@ use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
 
+use super::typography_picker::{font_picker, FontPickerHost, FontPickerModel, FontPickerState};
+
 // ═══════════════════════════════════════════════════════════════════════════
 // The words
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1201,9 +1203,12 @@ pub trait TypographyHost: Sized + 'static {
 ///
 /// The empty state is figcraft's: a selection with no text layer in it draws
 /// nothing at all.
-pub fn section<T: TypographyHost>(
+pub fn section<T: TypographyHost + FontPickerHost>(
     model: &TypographyModel,
     state: &Rc<RefCell<TypographyPanelState>>,
+    picker: &mut FontPickerModel,
+    picker_state: &Rc<RefCell<FontPickerState>>,
+    width: f32,
     cx: &mut Context<T>,
 ) -> AnyElement {
     if model.is_empty() {
@@ -1211,7 +1216,7 @@ pub fn section<T: TypographyHost>(
     }
     let mut column = div().flex().flex_col().gap_2().px(px(14.0)).py(px(12.0));
     column = column.child(text_row(model));
-    column = column.child(family_row(model, state, cx));
+    column = column.child(family_row(model, state, picker, picker_state, width, cx));
     column = column.child(style_row(model, state, cx));
     column = column.child(size_row(model, cx));
     column = column.child(spacing_row(model, state, cx));
@@ -1243,9 +1248,12 @@ fn text_row(model: &TypographyModel) -> Div {
 }
 
 /// The font family, and the list of families to pick from.
-fn family_row<T: TypographyHost>(
+fn family_row<T: TypographyHost + FontPickerHost>(
     model: &TypographyModel,
     state: &Rc<RefCell<TypographyPanelState>>,
+    picker: &mut FontPickerModel,
+    picker_state: &Rc<RefCell<FontPickerState>>,
+    width: f32,
     cx: &mut Context<T>,
 ) -> Div {
     let open = state.borrow().open == Some(TypographyMenu::FontFamily);
@@ -1260,103 +1268,23 @@ fn family_row<T: TypographyHost>(
         cx,
     ));
     if open {
-        column = column.child(family_menu(model, state, cx));
+        column = column.child(family_menu(picker, picker_state, width, cx));
     }
     column
 }
 
-/// The list of font families, most recently used first.
+/// The family menu: the ported combo menu, a fixed search header over a scrolling list.
 ///
-/// figcraft's order: the families the user picked recently, then every family
-/// the engine knows.
-fn family_menu<T: TypographyHost>(
-    model: &TypographyModel,
-    state: &Rc<RefCell<TypographyPanelState>>,
+/// The previews render at 1x: the section has no window to read the display's scale from.
+fn family_menu<T: TypographyHost + FontPickerHost>(
+    picker: &mut FontPickerModel,
+    picker_state: &Rc<RefCell<FontPickerState>>,
+    width: f32,
     cx: &mut Context<T>,
 ) -> Div {
-    let mut column = div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .p(px(7.0))
-        .rounded_md()
-        .bg(rgb(theme::WINDOW))
-        .border_1()
-        .border_color(rgb(theme::BORDER));
-    let families = font_families();
-    if families.is_empty() {
-        column = column.child(note("No fonts match"));
-        return column;
-    }
-    let recent: Vec<String> = state
-        .borrow()
-        .recent_families
-        .iter()
-        .filter(|family| families.iter().any(|f| f.eq_ignore_ascii_case(family)))
-        .cloned()
-        .collect();
-    if !recent.is_empty() {
-        column = column.child(menu_header("Recent"));
-        for family in recent {
-            column = column.child(family_item(&family, model, state, cx));
-        }
-        column = column.child(menu_header("All fonts"));
-    }
-    for family in families {
-        column = column.child(family_item(&family, model, state, cx));
-    }
-    column
-}
-
-/// One family in the list.
-fn family_item<T: TypographyHost>(
-    family: &str,
-    model: &TypographyModel,
-    state: &Rc<RefCell<TypographyPanelState>>,
-    cx: &mut Context<T>,
-) -> impl IntoElement {
-    let current = matches!(&model.font_family, Fold::One(f) if f.eq_ignore_ascii_case(family));
-    let target = model.target();
-    let chosen = family.to_owned();
-    let shared = Rc::clone(state);
     div()
-        .id(SharedString::from(format!("typography-family-{family}")))
-        .debug_selector(move || format!("typography-family-{family}"))
-        .flex()
-        .items_center()
-        .gap_1()
-        .px(px(6.0))
-        .py(px(4.0))
-        .rounded_sm()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
-        .cursor_pointer()
-        .text_xs()
-        .text_color(rgb(if current {
-            theme::ACCENT
-        } else {
-            theme::TEXT_SECONDARY
-        }))
-        .child(if current { "✓ " } else { "  " })
-        .child(family.to_owned())
-        .on_click(cx.listener(move |host, _event, _window, cx| {
-            {
-                let mut state = shared.borrow_mut();
-                state.open = None;
-                state
-                    .recent_families
-                    .retain(|f| !f.eq_ignore_ascii_case(&chosen));
-                state.recent_families.insert(0, chosen.clone());
-                state.recent_families.truncate(8);
-            }
-            let edit = TypographyEdit::FontFamily(chosen.clone());
-            host.run_typography_action(
-                TypographyAction::Edit {
-                    edit,
-                    target: target.clone(),
-                },
-                cx,
-            );
-        }))
+        .w_full()
+        .child(font_picker(picker, picker_state, width, 1.0, cx))
 }
 
 /// The font style, and the list of the family's styles to pick from.
@@ -2885,15 +2813,6 @@ fn note(text: &'static str) -> Div {
         .child(text.to_owned())
 }
 
-/// A heading inside a menu.
-fn menu_header(text: &'static str) -> Div {
-    div()
-        .text_xs()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(theme::TEXT_MUTED))
-        .child(text.to_owned())
-}
-
 /// The word the decoration's colour is shown as.
 ///
 /// A decoration with no colour of its own takes the text's, and the engine
@@ -2932,14 +2851,6 @@ fn spacing_label(spacing: LetterSpacing) -> f64 {
         LetterSpacing::Pixels(px) => px,
         LetterSpacing::Percent(percent) => percent,
     }
-}
-
-/// Every font family the engine knows.
-///
-/// The engine's own font database, the same one the canvas shapes text with.
-fn font_families() -> Vec<String> {
-    figcraft_text::scan_system_fonts();
-    figcraft_text::family_names()
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -3855,13 +3766,40 @@ mod tests {
         }
     }
 
+    impl FontPickerHost for Panel {
+        fn pick_family(&mut self, family: &str, cx: &mut Context<Self>) {
+            // The family row's own effect, for the tests: one edit on the selection.
+            let target = TypographyTarget {
+                ids: Vec::new(),
+                range: None,
+            };
+            self.run_typography_action(
+                TypographyAction::Edit {
+                    edit: TypographyEdit::FontFamily(family.to_owned()),
+                    target,
+                },
+                cx,
+            );
+        }
+    }
+
     impl Render for Panel {
         fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let model = self
                 .canvas
                 .read(cx)
                 .with_session(TypographyModel::from_session);
-            section(&model, &self.state, cx)
+            let doc = self
+                .canvas
+                .read(cx)
+                .with_session(|session| session.doc().ok().cloned());
+            let mut picker = FontPickerModel::load(
+                doc.as_ref(),
+                model.font_family.clone().value().as_deref(),
+                Vec::new(),
+            );
+            let picker_state = Rc::new(RefCell::new(FontPickerState::new()));
+            section(&model, &self.state, &mut picker, &picker_state, 264.0, cx)
         }
     }
 

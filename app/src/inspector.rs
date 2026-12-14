@@ -1659,6 +1659,8 @@ pub struct Inspector {
     /// The typography section's state: which menu is open and what is being
     /// typed into it.
     typography_state: Rc<RefCell<TypographyPanelState>>,
+    /// The font picker's own state: its search, filter and mark.
+    typography_picker_state: Rc<RefCell<crate::engine::typography_picker::FontPickerState>>,
     /// The colour picker's state: the colour being edited and the draft.
     color_state: Rc<RefCell<ColorPickerState>>,
     tab: usize,
@@ -1729,6 +1731,9 @@ impl Inspector {
             frame_presets_state: Rc::new(RefCell::new(FramePresetsState::new())),
             mind_outline: None,
             typography_state: Rc::new(RefCell::new(TypographyPanelState::default())),
+            typography_picker_state: Rc::new(RefCell::new(
+                crate::engine::typography_picker::FontPickerState::new(),
+            )),
             color_state: Rc::new(RefCell::new(ColorPickerState::default())),
             tab: 0,
             sections: Sections::new(),
@@ -2971,7 +2976,28 @@ impl Inspector {
             return empty_note("This layer has no text").into_any_element();
         }
         let state = self.typography_state.clone();
-        panel_typography::section(&model, &state, cx).into_any_element()
+        // The family menu is the ported picker: its catalog follows the document
+        // and its recent list the panel's own.
+        let doc = engine
+            .read(cx)
+            .with_session(|session| session.doc().ok().cloned());
+        let current = model.font_family.clone().value();
+        let recent = state.borrow().recent_families.clone();
+        let mut picker = crate::engine::typography_picker::FontPickerModel::load(
+            doc.as_ref(),
+            current.as_deref(),
+            recent,
+        );
+        let picker_state = self.typography_picker_state.clone();
+        panel_typography::section(
+            &model,
+            &state,
+            &mut picker,
+            &picker_state,
+            self.width - 28.0,
+            cx,
+        )
+        .into_any_element()
     }
 
     /// Run a Dev Mode change through the engine.
@@ -3377,6 +3403,36 @@ impl TypographyHost for Inspector {
     /// Run a typography change through the engine.
     fn run_typography_action(&mut self, action: TypographyAction, cx: &mut Context<Self>) {
         Inspector::run_typography_action(self, action, cx);
+    }
+}
+
+impl crate::engine::typography_picker::FontPickerHost for Inspector {
+    /// Set the family through the same edit the panel's own family row makes.
+    fn pick_family(&mut self, family: &str, cx: &mut Context<Self>) {
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        let target = engine
+            .read(cx)
+            .with_session(TypographyModel::from_session)
+            .target();
+        self.run_typography_action(
+            TypographyAction::Edit {
+                edit: panel_typography::TypographyEdit::FontFamily(family.to_owned()),
+                target,
+            },
+            cx,
+        );
+        {
+            let mut state = self.typography_state.borrow_mut();
+            state.open = None;
+            state
+                .recent_families
+                .retain(|f| !f.eq_ignore_ascii_case(family));
+            state.recent_families.insert(0, family.to_owned());
+            state.recent_families.truncate(8);
+        }
+        cx.notify();
     }
 }
 
