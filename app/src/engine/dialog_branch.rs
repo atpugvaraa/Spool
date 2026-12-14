@@ -526,9 +526,15 @@ pub fn branch_review_dialog<T: BranchHost>(
         list = list.child(title("Conflicts", review.conflicts.len()));
         for conflict in &review.conflicts {
             let label = match conflict.deleted_by {
-                Some(Side::Branch) => format!("{} · deleted on the branch", conflict.name),
-                Some(Side::Main) => format!("{} · deleted on main", conflict.name),
-                None => format!("{} · {}", conflict.name, conflict.property),
+                Some(Side::Branch) => trf(
+                    "{name} · deleted on the branch",
+                    &[("name", &conflict.name)],
+                ),
+                Some(Side::Main) => trf("{name} · deleted on main", &[("name", &conflict.name)]),
+                None => trf(
+                    "{name} · {property}",
+                    &[("name", &conflict.name), ("property", &conflict.property)],
+                ),
             };
             let is_selected = conflict.id.is_some() && conflict.id == selected;
             let mut row = div()
