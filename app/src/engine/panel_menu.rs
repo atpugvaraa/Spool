@@ -20,6 +20,7 @@
 //! and the icon column (Spool has no icon set for these menus yet).
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use figcraft_doc::color::BlendMode;
@@ -539,6 +540,44 @@ pub fn place_on(anchor: Rect, menu: Size, viewport: Size, side: Side) -> Rect {
 /// [`place_on`] on the side [`side_for`] picks.
 pub fn place(anchor: Rect, menu: Size, viewport: Size) -> Rect {
     place_on(anchor, menu, viewport, side_for(anchor, menu, viewport))
+}
+
+/// One level of an open menu tree: which of its submenus is open.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Level {
+    open: Option<String>,
+}
+
+/// The submenus open under a menu, by path: opening one closes the levels below it.
+///
+/// Ported from figcraft's `menus/tree.rs` `Tree` (the part that decides what stays open):
+/// each level is keyed by the path that opened it, and replacing a level's open submenu
+/// forgets everything under the old one, so a reopened branch starts closed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MenuTree {
+    levels: BTreeMap<String, Level>,
+}
+
+impl MenuTree {
+    /// Open (`Some(key)`) or close (`None`) the submenu `key` of the level at `path`; the
+    /// levels below the one it replaces are forgotten.
+    pub fn set_open(&mut self, path: &str, key: Option<&str>) {
+        let level = self.levels.entry(path.to_owned()).or_default();
+        if level.open.as_deref() == key {
+            return;
+        }
+        let old = std::mem::replace(&mut level.open, key.map(str::to_owned));
+        if let Some(old) = old {
+            let below = format!("{old}/");
+            self.levels
+                .retain(|path, _| *path != old && !path.starts_with(&below));
+        }
+    }
+
+    /// The submenu open at the level `path`, if one is.
+    pub fn open(&self, path: &str) -> Option<&str> {
+        self.levels.get(path)?.open.as_deref()
+    }
 }
 
 /// How far past a panel's edge the aiming triangle reaches.
@@ -1143,6 +1182,26 @@ mod tests {
         ));
         // A non-finite point never aims.
         assert!(!heading_for(from, gpui::point(f32::NAN, 60.0), panel));
+    }
+
+    #[test]
+    fn opening_a_submenu_forgets_the_levels_below_it() {
+        let mut tree = MenuTree::default();
+        assert_eq!(tree.open(""), None, "nothing is open at first");
+        tree.set_open("", Some("a"));
+        tree.set_open("a", Some("b"));
+        assert_eq!(tree.open(""), Some("a"));
+        assert_eq!(tree.open("a"), Some("b"));
+        // Opening another submenu at the top forgets a's levels.
+        tree.set_open("", Some("c"));
+        assert_eq!(tree.open(""), Some("c"));
+        assert_eq!(tree.open("a"), None, "the old branch is forgotten");
+        // Setting the same one again changes nothing.
+        tree.set_open("", Some("c"));
+        assert_eq!(tree.open(""), Some("c"));
+        // Closing the level leaves nothing open.
+        tree.set_open("", None);
+        assert_eq!(tree.open(""), None);
     }
 
     #[test]
