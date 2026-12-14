@@ -3013,6 +3013,21 @@ fn table<T: VariablesHost>(
     ));
     column = column.child(rows_column);
     column = column.child(create_variable_row(model, collection, state, cx));
+    // A click on the empty space below the rows clears the selection, as the reference's does.
+    let clear_state = Rc::clone(state);
+    column = column.child(
+        div()
+            .id("variables-empty-space")
+            .debug_selector(|| "variables-empty-space".to_owned())
+            .flex_1()
+            .min_h(px(24.0))
+            .on_click(cx.listener(move |_host, _event, _window, cx| {
+                let mut state = clear_state.borrow_mut();
+                state.selected.clear();
+                state.anchor = None;
+                cx.notify();
+            })),
+    );
     column.into_any_element()
 }
 
@@ -6900,6 +6915,27 @@ mod tests {
             Some("second"),
             "and the new one is open"
         );
+    }
+
+    #[gpui::test]
+    fn a_click_below_the_rows_clears_the_selection(cx: &mut gpui::TestAppContext) {
+        let (doc, id) = document_with_variables();
+        let model = VariablesModel::read(&doc, &[id]);
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        let name = bounds(window, "variables-row-v1-name");
+        window.simulate_click(name.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let selected = window
+            .update(|_, cx| root.read_with(cx, |host, _| host.state.borrow().selected.clone()));
+        assert_eq!(selected, vec!["v1".to_owned()], "the row selects");
+        draw(&root, window);
+        let empty = bounds(window, "variables-empty-space");
+        window.simulate_click(empty.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let selected = window
+            .update(|_, cx| root.read_with(cx, |host, _| host.state.borrow().selected.clone()));
+        assert!(selected.is_empty(), "a click below the rows clears it");
     }
 
     #[test]
