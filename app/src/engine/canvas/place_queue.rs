@@ -22,10 +22,17 @@
 //! because whether a press is a click or a drag is measured on the screen ([`DRAG_PX`]); the
 //! placement itself is in page points, which is what the engine speaks.
 //!
+//! # Drawing
+//!
+//! [`draw`] is the pointer's overlay while images wait: the box a drag spans (at the next
+//! image's proportions), the outline of the shape a click would fill, and the next image's box
+//! by the pointer with how many wait on its corner. It reads the session and the document and
+//! writes neither; the clicks that place the images are the queue's own unit.
+//!
 //! # What is not ported
 //!
-//! * `banner` and `draw`: the egui bar and the pointer's thumbnail are GPUI elements, and this
-//!   slice is the queue they would drive.
+//! * `banner`: the egui bar with Place all and Cancel is a GPUI banner element, not canvas
+//!   paint, and this slice mounts only the paint.
 //! * The thumbnail pipeline (`Thumb::Making` / `Decoding`, the texture, the worker thread and
 //!   `Services::picture_thumbnail`): it is the frontend's image machinery. The queue keeps only
 //!   what it needs from it, the next image's proportions ([`PlaceQueue::next_aspect`]), and the
@@ -35,16 +42,29 @@
 
 use std::collections::VecDeque;
 
-use figcraft_doc::NodeId;
+use figcraft_doc::{Document, NodeId, NodeKind};
+use figcraft_engine::Session;
 use figcraft_geom::{Point, Rect};
-use serde_json::{Value, json};
+use gpui::{point, px, size, Bounds, Hsla, Point as GPoint, SharedString, TextRun};
+use serde_json::{json, Value};
+
+use super::{page_point, Overlays};
 
 /// How far the pointer moves before a press is a drag (screen points).
 pub const DRAG_PX: f32 = 4.0;
 /// The thumbnail's longer side by the pointer (screen points).
 pub const THUMB_PX: f32 = 64.0;
+/// Space between the pointer and the next image's box, in screen points.
+const THUMB_GAP: f32 = 14.0;
+/// The radius of the badge that counts the waiting images, in screen points.
+const BADGE_RADIUS: f32 = 9.0;
+/// The point size of the badge's count.
+const BADGE_PT: f32 = 10.0;
+/// The badge's line box, as a multiple of the point size.
+const BADGE_LINE: f32 = 1.2;
 /// What the user is told when several images start waiting: figcraft's toast, in English.
-pub const HINT: &str = "Click or drag to place each image, or click a shape to fill it. Escape cancels.";
+pub const HINT: &str =
+    "Click or drag to place each image, or click a shape to fill it. Escape cancels.";
 
 /// What a press let go on the canvas was, in page points.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -141,6 +161,12 @@ impl PlaceQueue {
         self.press.take()
     }
 
+    /// Where the press being held began (window pixels), if one is: the origin a drag preview
+    /// measures from. Read-only, unlike [`PlaceQueue::take_press`].
+    pub fn press_origin(&self) -> Option<[f32; 2]> {
+        self.press
+    }
+
     /// The command that places the next image for `gesture`, with `target` the layer a click
     /// fills. `None` when no image waits.
     pub fn next_command(&self, gesture: Gesture, target: Option<NodeId>) -> Option<PlaceCommand> {
@@ -159,7 +185,10 @@ impl PlaceQueue {
                 None => with_fields(file, [("x", json!(at.x)), ("y", json!(at.y))]),
             },
         };
-        Some(PlaceCommand { id: "file.import", params })
+        Some(PlaceCommand {
+            id: "file.import",
+            params,
+        })
     }
 
     /// The command that places every waiting image side by side in the middle of the view, in
@@ -169,7 +198,10 @@ impl PlaceQueue {
             return None;
         }
         let files = self.files.iter().cloned().collect::<Vec<_>>();
-        Some(PlaceCommand { id: "file.import", params: json!({ "files": files }) })
+        Some(PlaceCommand {
+            id: "file.import",
+            params: json!({ "files": files }),
+        })
     }
 
     /// The command for the next image succeeded: it leaves the queue. Whether the queue is now
@@ -238,7 +270,10 @@ pub fn drag_box(from: Point, to: Point, aspect: Option<f32>) -> Rect {
 /// at this size.
 pub fn thumbnail_size(width: f64, height: f64, side: u32) -> [u32; 2] {
     let scale = (f64::from(side.max(1)) / width.max(height).max(1.0)).min(1.0);
-    [(width * scale).round().max(1.0) as u32, (height * scale).round().max(1.0) as u32]
+    [
+        (width * scale).round().max(1.0) as u32,
+        (height * scale).round().max(1.0) as u32,
+    ]
 }
 
 /// The proportions (width over height) of a picture [width, height] pixels large.
@@ -254,9 +289,11 @@ pub fn aspect_of([w, h]: [u32; 2]) -> f32 {
 /// the texture.
 pub fn decoded(size: [usize; 2], rgba: &[u8], image: [u32; 2]) -> Option<[usize; 2]> {
     let [w, h] = size;
-    let fits = w > 0 && h > 0 && w.checked_mul(h).and_then(|n| n.checked_mul(4)) == Some(rgba.len());
+    let fits =
+        w > 0 && h > 0 && w.checked_mul(h).and_then(|n| n.checked_mul(4)) == Some(rgba.len());
     let long = u32::try_from(w.max(h)).ok()?;
-    let shaped = thumbnail_size(f64::from(image[0]), f64::from(image[1]), long).map(|s| s as usize) == size;
+    let shaped =
+        thumbnail_size(f64::from(image[0]), f64::from(image[1]), long).map(|s| s as usize) == size;
     (fits && shaped).then_some(size)
 }
 
@@ -284,4 +321,227 @@ pub fn as_stored(bytes: &[u8]) -> Vec<u8> {
     }
     out.extend_from_slice(&bytes[at..]);
     out
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+/// The next image's box by the pointer: its proportions ([`PlaceQueue::next_aspect`]) within a
+/// [`THUMB_PX`] square, or the plain thumbnail box while they are unread.
+///
+/// figcraft scales the made thumbnail's texture to the box; the thumbnail pipeline is not
+/// ported, so the box itself is drawn at the proportions the queue has read.
+pub fn thumb_size(aspect: Option<f32>) -> [f32; 2] {
+    match aspect.filter(|a| a.is_finite() && *a > 0.0) {
+        Some(a) if a >= 1.0 => [THUMB_PX, THUMB_PX / a],
+        Some(a) => [THUMB_PX * a, THUMB_PX],
+        None => [THUMB_PX, THUMB_PX * 0.75],
+    }
+}
+
+/// The layer under `at` (page) that a click fills with the next image: one that takes an image
+/// fill ([`figcraft_engine::cmd::create::accepts_image_fill`]), except a frame (the image goes
+/// over it), text and a line. A shape inside a boolean draws only as part of it: the outermost
+/// boolean around it takes the image.
+pub fn shape_at(session: &Session, doc: &Document, page: NodeId, at: Point) -> Option<NodeId> {
+    let zoom = session.ds().ok()?.view.zoom.max(1e-6);
+    let hit = session.hit_pick(doc, page, at, 2.0 / zoom, true)?;
+    let boolean = |a: &&NodeId| {
+        doc.node(**a)
+            .is_some_and(|n| matches!(n.kind, NodeKind::BooleanOp { .. }))
+    };
+    let id = doc
+        .ancestors(hit)
+        .iter()
+        .rev()
+        .find(boolean)
+        .copied()
+        .unwrap_or(hit);
+    let kind = &doc.node(id)?.kind;
+    let fills = figcraft_engine::cmd::create::accepts_image_fill(kind)
+        && !kind.is_frame_like()
+        && !matches!(kind, NodeKind::Text(_) | NodeKind::Line);
+    fills.then_some(id)
+}
+
+/// The place queue's pointer overlay: the box a drag spans (at the next image's proportions),
+/// the shape a click would fill, the next image's box by the pointer and how many wait on its
+/// corner.
+///
+/// `at` is the pointer in window pixels. The document and the session are only read.
+pub(super) fn draw(
+    ov: &mut Overlays<'_>,
+    session: &Session,
+    doc: &Document,
+    page: NodeId,
+    queue: &PlaceQueue,
+    at: GPoint<f32>,
+) {
+    let pal = ov.pal;
+    let aspect = queue.next_aspect();
+    match queue
+        .press_origin()
+        .filter(|from| dragged(*from, [at.x, at.y]))
+    {
+        Some(from) => {
+            let b = drag_box(
+                Point::new(f64::from(from[0]), f64::from(from[1])),
+                Point::new(f64::from(at.x), f64::from(at.y)),
+                aspect,
+            );
+            let r = Bounds::new(
+                point(px(b.x0 as f32), px(b.y0 as f32)),
+                size(px((b.x1 - b.x0) as f32), px((b.y1 - b.y0) as f32)),
+            );
+            ov.stroke_box(r, 1.0, pal.accent);
+        }
+        None => {
+            let p = page_point(&ov.view, ov.viewport, at);
+            if let Some(id) = shape_at(session, doc, page, p) {
+                if let Some(b) = doc.world_bounds(id) {
+                    // Outside the layer: the outline marks what a click fills without covering it.
+                    let r = ov.rect(b.x0, b.y0, b.x1, b.y1).dilate(px(1.5));
+                    ov.stroke_box(r, 1.5, pal.accent);
+                }
+            }
+        }
+    }
+    let [w, h] = thumb_size(aspect);
+    let r = Bounds::new(
+        point(px(at.x + THUMB_GAP), px(at.y + THUMB_GAP)),
+        size(px(w), px(h)),
+    );
+    ov.fill_radii(r, 2.0, pal.panel);
+    ov.stroke_box(r, 1.0, pal.ink_soft);
+    waiting_badge(
+        ov,
+        &queue.waiting().to_string(),
+        point(f32::from(r.right()), f32::from(r.top())),
+        pal.accent,
+        pal.white,
+    );
+}
+
+/// The waiting-count badge: `text` centred in a disc of `fill` at `center`.
+fn waiting_badge(ov: &mut Overlays<'_>, text: &str, center: GPoint<f32>, fill: Hsla, ink: Hsla) {
+    ov.dot(center, BADGE_RADIUS, fill, None);
+    let height = BADGE_PT * BADGE_LINE;
+    let run = TextRun {
+        len: text.len(),
+        font: ov.window.text_style().font(),
+        color: ink.into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = ov.window.text_system().shape_line(
+        SharedString::from(text.to_owned()),
+        px(BADGE_PT),
+        &[run],
+        None,
+    );
+    let w = f32::from(line.width());
+    let _ = line.paint(
+        point(px(center.x - w / 2.0), px(center.y - height / 2.0)),
+        px(height),
+        gpui::TextAlign::Left,
+        None,
+        ov.window,
+        ov.app,
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use figcraft_engine::params::id_of;
+    use serde_json::json;
+
+    fn id(v: Value) -> NodeId {
+        id_of(&v["id"]).expect("a command returns an id")
+    }
+
+    #[test]
+    fn a_thumbnail_keeps_its_proportions_within_the_box() {
+        assert_eq!(thumb_size(None), [THUMB_PX, THUMB_PX * 0.75]);
+        assert_eq!(thumb_size(Some(2.0)), [THUMB_PX, THUMB_PX / 2.0]);
+        assert_eq!(thumb_size(Some(0.5)), [THUMB_PX / 2.0, THUMB_PX]);
+        assert_eq!(thumb_size(Some(1.0)), [THUMB_PX, THUMB_PX]);
+        assert_eq!(
+            thumb_size(Some(0.0)),
+            [THUMB_PX, THUMB_PX * 0.75],
+            "an unreadable proportion falls back to the plain box"
+        );
+        assert_eq!(thumb_size(Some(f32::NAN)), [THUMB_PX, THUMB_PX * 0.75]);
+    }
+
+    #[test]
+    fn a_shape_takes_the_image_but_a_frame_or_text_does_not() {
+        let mut s = Session::new();
+        let r = id(s
+            .execute(
+                "shape.rectangle",
+                &json!({"x": 0, "y": 0, "width": 100, "height": 100}),
+            )
+            .expect("a rectangle can be created"));
+        s.execute(
+            "frame.create",
+            &json!({"x": 200, "y": 0, "width": 100, "height": 100}),
+        )
+        .expect("a frame can be created");
+        s.execute(
+            "text.create",
+            &json!({"text": "Text", "x": 400, "y": 0, "width": 100}),
+        )
+        .expect("a text can be created");
+        let doc = s.doc().expect("the session has a document");
+        let page = s.page().expect("the session has a page");
+        assert_eq!(
+            shape_at(&s, doc, page, Point::new(50.0, 50.0)),
+            Some(r),
+            "a shape takes the image as its fill"
+        );
+        assert_eq!(
+            shape_at(&s, doc, page, Point::new(250.0, 50.0)),
+            None,
+            "a frame does not: the image goes over it"
+        );
+        assert_eq!(
+            shape_at(&s, doc, page, Point::new(405.0, 5.0)),
+            None,
+            "text does not take an image fill"
+        );
+    }
+
+    #[test]
+    fn a_boolean_takes_the_image_as_the_outermost_one() {
+        let mut s = Session::new();
+        let a = id(s
+            .execute(
+                "shape.rectangle",
+                &json!({"x": 0, "y": 0, "width": 80, "height": 80}),
+            )
+            .expect("a rectangle can be created"));
+        let b = id(s
+            .execute(
+                "shape.rectangle",
+                &json!({"x": 40, "y": 40, "width": 80, "height": 80}),
+            )
+            .expect("a second rectangle can be created"));
+        let union = id(s
+            .execute("bool.union", &json!({"ids": [a, b]}))
+            .expect("two rectangles can be united"));
+        let doc = s.doc().expect("the session has a document");
+        let page = s.page().expect("the session has a page");
+        assert_eq!(
+            shape_at(&s, doc, page, Point::new(60.0, 60.0)),
+            Some(union),
+            "the boolean around the hit takes the image, not the shape inside it"
+        );
+    }
 }
