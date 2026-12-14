@@ -3572,6 +3572,16 @@ impl SelectionColorsHost for Inspector {
 impl PaintsHost for Inspector {
     /// Run one paint change through the engine.
     fn run_paint_action(&mut self, action: PaintAction, cx: &mut Context<Self>) {
+        // The panel's per-row state follows the list before it changes.
+        let state = match action.slot() {
+            PaintSlot::Fill => Rc::clone(&self.paints_state),
+            PaintSlot::Stroke => Rc::clone(&self.stroke_paints_state),
+        };
+        match &action {
+            PaintAction::Remove { index, .. } => state.borrow_mut().removed(*index),
+            PaintAction::Move { from, to, .. } => state.borrow_mut().moved(*from, *to),
+            _ => {}
+        }
         let (command, params) = action.command();
         self.run(&command, params, cx);
     }

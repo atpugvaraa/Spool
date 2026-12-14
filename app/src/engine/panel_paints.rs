@@ -37,8 +37,10 @@ use figcraft_doc::{Document, Node, NodeId};
 use gpui::{Context, Hsla, SharedString, div, prelude::*, px, rgb, rgba};
 use serde_json::{Map, Value as JsonValue};
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use super::panel_list_drag;
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
@@ -354,6 +356,21 @@ impl PaintAction {
     /// The parameter names are the engine's own (`index`, `opacity`,
     /// `visible`, `showInExport`, `blend`, `from`, `to`), read out of the
     /// engine's command specs rather than guessed.
+    /// The paint list it edits.
+    pub fn slot(&self) -> PaintSlot {
+        match self {
+            Self::Add { slot, .. }
+            | Self::Remove { slot, .. }
+            | Self::Move { slot, .. }
+            | Self::SetColor { slot, .. }
+            | Self::SetOpacity { slot, .. }
+            | Self::SetVisible { slot, .. }
+            | Self::SetBlend { slot, .. } => *slot,
+            // Only a fill's paint carries an export setting.
+            Self::SetExport { .. } => PaintSlot::Fill,
+        }
+    }
+
     pub fn command(&self) -> (String, JsonValue) {
         let mut params = Map::new();
         let command = match self {
@@ -519,6 +536,38 @@ impl PaintsState {
     /// The state a panel starts in.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A paint was removed at `removed`: the open row and the draft follow the list.
+    ///
+    /// The row flags stay with their rows (`panel_list_drag`'s rule), and the flag of the
+    /// removed row goes with it.
+    pub fn removed(&mut self, removed: usize) {
+        use figcraft_engine::cmd::lists::removed_index;
+
+        let mut flags: BTreeMap<usize, ()> =
+            self.open.map(|index| (index, ())).into_iter().collect();
+        panel_list_drag::remove_flags(&mut flags, removed);
+        self.open = flags.keys().next().copied();
+        if let Some(mut draft) = self.draft.take() {
+            if let Some(index) = removed_index(draft.index, removed) {
+                draft.index = index;
+                self.draft = Some(draft);
+            }
+        }
+    }
+
+    /// A paint moved from `from` to `to`: the open row and the draft follow it.
+    pub fn moved(&mut self, from: usize, to: usize) {
+        use figcraft_engine::cmd::lists::moved_index;
+
+        let mut flags: BTreeMap<usize, ()> =
+            self.open.map(|index| (index, ())).into_iter().collect();
+        panel_list_drag::move_flags(&mut flags, from, to);
+        self.open = flags.keys().next().copied();
+        if let Some(draft) = &mut self.draft {
+            draft.index = moved_index(draft.index, from, to);
+        }
     }
 
     /// Open one row's colour control, or close it if it is already open.
@@ -910,6 +959,31 @@ mod tests {
     }
 
     // ── The rows ────────────────────────────────────────────────────────────
+
+    #[test]
+    fn a_row_flag_follows_its_row_when_the_list_changes() {
+        let mut state = PaintsState::new();
+        state.open = Some(2);
+        state.removed(0);
+        assert_eq!(state.open, Some(1), "the open row moves up");
+        state.open = Some(1);
+        state.removed(1);
+        assert_eq!(state.open, None, "the open row went with its paint");
+        state.open = Some(0);
+        state.moved(0, 3);
+        assert_eq!(state.open, Some(3), "the open row follows the move");
+
+        let mut state = PaintsState::new();
+        state.draft = Some(PaintDraft {
+            index: 2,
+            text: "50".to_owned(),
+            select_all: true,
+        });
+        state.removed(0);
+        assert_eq!(state.draft.as_ref().map(|draft| draft.index), Some(1));
+        state.moved(1, 3);
+        assert_eq!(state.draft.as_ref().map(|draft| draft.index), Some(3));
+    }
 
     #[test]
     fn the_rows_are_the_list_topmost_first() {
