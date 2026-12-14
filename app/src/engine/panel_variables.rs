@@ -4048,8 +4048,37 @@ fn value_cell<T: VariablesHost>(
             let current = VariableValue::Color(*color);
             let alpha_variable = variable.id.clone();
             let alpha_mode = mode.id.clone();
+            let swatch_shared = Rc::clone(state);
+            let swatch_variable = variable.id.clone();
+            let swatch_mode = mode.id.clone();
+            let swatch_text = shown.clone();
+            let swatch_current = current.clone();
             row = row
-                .child(swatch(Some(*color)))
+                .child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "variables-value-{}-{}-swatch",
+                            variable.id, mode.id
+                        )))
+                        .debug_selector(move || {
+                            format!("variables-value-{}-{}-swatch", variable.id, mode.id)
+                        })
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |_host, _event, _window, cx| {
+                            let mut state = swatch_shared.borrow_mut();
+                            state.draft = Some(VariableDraft {
+                                field: VariableField::Value,
+                                text: swatch_text.clone(),
+                                variable: Some(swatch_variable.clone()),
+                                mode: Some(swatch_mode.clone()),
+                                kind: Some(VariableType::Color),
+                                current: Some(swatch_current.clone()),
+                                ..VariableDraft::default()
+                            });
+                            cx.notify();
+                        }))
+                        .child(swatch(Some(*color))),
+                )
                 .child(
                     div()
                         .id(SharedString::from(selector.clone()))
@@ -7045,6 +7074,27 @@ mod tests {
             Some("second"),
             "and the new one is open"
         );
+    }
+
+    #[gpui::test]
+    fn a_colour_swatch_opens_its_value_draft(cx: &mut gpui::TestAppContext) {
+        // The swatch is the value's trigger, as the hex text beside it is: both
+        // open the one draft the field edits.
+        let (doc, id) = document_with_variables();
+        let model = VariablesModel::read(&doc, &[id]);
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        let swatch = bounds(window, "variables-value-v1-c1/mode1-swatch");
+        window.simulate_click(swatch.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let draft =
+            window.update(|_, cx| root.read_with(cx, |host, _| host.state.borrow().draft.clone()));
+        let Some(draft) = draft else {
+            panic!("the swatch opens a draft");
+        };
+        assert_eq!(draft.field, VariableField::Value);
+        assert_eq!(draft.variable.as_deref(), Some("v1"));
+        assert_eq!(draft.mode.as_deref(), Some("c1/mode1"));
     }
 
     #[gpui::test]
