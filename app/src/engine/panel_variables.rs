@@ -795,6 +795,18 @@ pub enum VariablesAction {
         /// The collection.
         collection: String,
     },
+    /// Extend a collection: a collection that follows its edits.
+    ExtendCollection {
+        /// The collection.
+        collection: String,
+    },
+    /// Move a collection before another (or to the end).
+    MoveCollection {
+        /// The collection.
+        collection: String,
+        /// The collection it goes before; `None` for the end.
+        before: Option<String>,
+    },
     /// Add a mode to a collection.
     AddMode {
         /// The collection.
@@ -960,6 +972,17 @@ impl VariablesAction {
                 "variable.deleteCollection".to_owned(),
                 json!({ "collection": collection }),
             ),
+            Self::ExtendCollection { collection } => (
+                "variable.extendCollection".to_owned(),
+                json!({ "collection": collection }),
+            ),
+            Self::MoveCollection { collection, before } => {
+                let mut params = json!({ "collection": collection });
+                if let Some(before) = before {
+                    params["before"] = json!(before);
+                }
+                ("variable.moveCollection".to_owned(), params)
+            }
             Self::AddMode {
                 collection,
                 name,
@@ -1646,13 +1669,14 @@ fn collection_row<T: VariablesHost>(
     let collection_menu_open =
         state.borrow().menu == Some(VariablesMenu::Collection(collection.id.clone()));
     if collection_menu_open {
-        row = row.child(collection_menu(collection, state, cx));
+        row = row.child(collection_menu(model, collection, state, cx));
     }
     row.into_any_element()
 }
 
 /// The actions on a collection: rename it, or delete it.
 fn collection_menu<T: VariablesHost>(
+    model: &VariablesModel,
     collection: &VariableCollection,
     state: &Rc<RefCell<VariablesPanelState>>,
     cx: &mut Context<T>,
@@ -1690,6 +1714,40 @@ fn collection_menu<T: VariablesHost>(
                 cx.notify();
             })),
     );
+    // Where it is in the list decides whether it can move.
+    if let Some(index) = model.collections.iter().position(|c| c.id == collection.id) {
+        let before = |at: usize| model.collections.get(at).map(|c| c.id.clone());
+        if index > 0 {
+            menu = menu.child(menu_item(
+                &format!("variables-collection-{}-up", collection.id),
+                "Move up",
+                VariablesAction::MoveCollection {
+                    collection: collection.id.clone(),
+                    before: before(index - 1),
+                },
+                cx,
+            ));
+        }
+        if index + 1 < model.collections.len() {
+            menu = menu.child(menu_item(
+                &format!("variables-collection-{}-down", collection.id),
+                "Move down",
+                VariablesAction::MoveCollection {
+                    collection: collection.id.clone(),
+                    before: before(index + 2),
+                },
+                cx,
+            ));
+        }
+    }
+    menu = menu.child(menu_item(
+        &format!("variables-collection-{}-extend", collection.id),
+        "Extend collection",
+        VariablesAction::ExtendCollection {
+            collection: collection.id.clone(),
+        },
+        cx,
+    ));
     let id = collection.id.clone();
     menu = menu.child(menu_item(
         &format!("variables-collection-{}-delete", collection.id),
@@ -4095,6 +4153,29 @@ mod tests {
         assert_eq!(id, "variable.deleteCollection");
         assert_eq!(params["collection"], json!("c1"));
 
+        let (id, params) = VariablesAction::ExtendCollection {
+            collection: "c1".to_owned(),
+        }
+        .command();
+        assert_eq!(id, "variable.extendCollection");
+        assert_eq!(params["collection"], json!("c1"));
+
+        let (id, params) = VariablesAction::MoveCollection {
+            collection: "c1".to_owned(),
+            before: Some("c2".to_owned()),
+        }
+        .command();
+        assert_eq!(id, "variable.moveCollection");
+        assert_eq!(params["collection"], json!("c1"));
+        assert_eq!(params["before"], json!("c2"));
+        // No `before`: the end of the list.
+        let (_, params) = VariablesAction::MoveCollection {
+            collection: "c1".to_owned(),
+            before: None,
+        }
+        .command();
+        assert!(params.get("before").is_none());
+
         let (id, params) = VariablesAction::AddMode {
             collection: "c1".to_owned(),
             name: "High contrast".to_owned(),
@@ -4375,6 +4456,29 @@ mod tests {
             node.var_modes.get(&collection).map(String::as_str),
             Some(mode.as_str())
         );
+
+        // Extending makes a collection that follows the first.
+        let (command, params) = VariablesAction::ExtendCollection {
+            collection: collection.clone(),
+        }
+        .command();
+        session
+            .execute(&command, &params)
+            .expect("the collection is extended");
+        let doc = session.doc().expect("a document");
+        assert_eq!(doc.variables.collections.len(), 2);
+        let extended = doc.variables.collections[1].id.clone();
+        // Moving puts it before the one it followed.
+        let (command, params) = VariablesAction::MoveCollection {
+            collection: extended.clone(),
+            before: Some(collection.clone()),
+        }
+        .command();
+        session
+            .execute(&command, &params)
+            .expect("the collection moves");
+        let doc = session.doc().expect("a document");
+        assert_eq!(doc.variables.collections[0].id, extended);
     }
 
     // ── The panel's own state ────────────────────────────────────────────────
