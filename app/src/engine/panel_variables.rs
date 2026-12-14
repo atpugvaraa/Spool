@@ -84,7 +84,10 @@ use std::rc::Rc;
 use figcraft_doc::color::Color;
 use figcraft_doc::{Document, Node, NodeId, Variable, VariableType, VariableValue};
 use figcraft_engine::cmd::variables::{tidy_name, NAME_MAX};
-use gpui::{canvas, div, prelude::*, px, rgb, rgba, AnyElement, Context, Div, SharedString};
+use gpui::{
+    canvas, div, prelude::*, px, rgb, rgba, AnyElement, Context, Div, FocusHandle, SharedString,
+    Subscription, Window,
+};
 use serde_json::{json, Value};
 
 use super::panel_list_drag::{
@@ -1763,6 +1766,12 @@ pub struct VariableDraft {
     /// A colour keeps its alpha when it is typed over: six digits change the
     /// colour, eight change the alpha too.
     pub current: Option<VariableValue>,
+    /// The group a variable's name field keeps while it edits the last part.
+    ///
+    /// A row shows a grouped variable's last part under its group's header, so
+    /// the field edits that and the group stays: `None` when the text is the
+    /// whole name.
+    pub group: Option<String>,
     /// The variables a group rename moves, with the names they get.
     pub renames: Vec<(String, String)>,
     /// The variables a group delete removes.
@@ -1780,6 +1789,7 @@ impl Default for VariableDraft {
             variable: None,
             kind: None,
             current: None,
+            group: None,
             renames: Vec::new(),
             removals: Vec::new(),
         }
@@ -1817,7 +1827,7 @@ pub enum VariablesMenu {
 /// The panel's own state.
 ///
 /// Presentation only: never in the document.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Debug, Default)]
 pub struct VariablesPanelState {
     /// The collection the table shows.
     pub collection: Option<String>,
@@ -1847,6 +1857,10 @@ pub struct VariablesPanelState {
     pub drag_rows: Vec<RowExtent>,
     /// What the variable picker is narrowed by.
     pub picker_query: String,
+    /// The keyboard focus the in-place rename field takes.
+    pub focus: Option<FocusHandle>,
+    /// The subscription that commits a rename when its field loses focus.
+    blur: Option<Subscription>,
 }
 
 impl VariablesPanelState {
@@ -1926,6 +1940,21 @@ impl VariablesPanelState {
         self.draft.take().is_some()
     }
 
+    /// Open `draft`, committing whatever was open first.
+    ///
+    /// A field that is left commits, as the reference's inline fields do when
+    /// they lose focus; the returned change is the committed one, if any.
+    pub fn open(&mut self, draft: VariableDraft) -> Option<VariablesAction> {
+        let previous = self.draft.replace(draft);
+        previous.and_then(|previous| self.commit_draft(previous))
+    }
+
+    /// Commit whatever draft is open: what it means, if it means anything.
+    pub fn commit_open(&mut self) -> Option<VariablesAction> {
+        let draft = self.draft.take()?;
+        self.commit_draft(draft)
+    }
+
     /// Handle one keystroke.
     ///
     /// Returns the change the key asks for, if the key was the section's own.
@@ -1989,14 +2018,17 @@ impl VariablesPanelState {
             }
             VariableField::VariableName => {
                 let variable = draft.variable?;
-                let name = draft.text.trim();
-                if name.is_empty() {
+                let leaf = draft.text.trim();
+                if leaf.is_empty() {
                     return None;
                 }
-                Some(VariablesAction::RenameVariable {
-                    variable,
-                    name: name.to_owned(),
-                })
+                // A row shows the last part of a grouped name: the group the
+                // field was opened under stays, as the reference keeps it.
+                let name = match draft.group.as_deref() {
+                    Some(group) if !group.is_empty() => format!("{group}/{leaf}"),
+                    _ => leaf.to_owned(),
+                };
+                Some(VariablesAction::RenameVariable { variable, name })
             }
             VariableField::VariableDescription => {
                 let variable = draft.variable?;
@@ -3276,34 +3308,66 @@ fn variable_card<T: VariablesHost>(
     let mut header = div().flex().items_center().gap_2();
     header = header.child(kind_glyph(variable));
     let name = variable.leaf().to_owned();
-    let shared = Rc::clone(state);
-    let variable_id = variable.id.clone();
-    let collection_id = collection.id.clone();
-    header = header.child(
-        div()
-            .id(SharedString::from(format!(
-                "variables-row-{}-name",
-                variable.id
-            )))
-            .debug_selector(move || format!("variables-row-{}-name", variable.id))
-            .flex_1()
-            .text_color(rgb(theme::TEXT))
-            .child(name.clone())
-            .on_click(cx.listener(move |_host, _event, _window, cx| {
-                {
-                    let mut state = shared.borrow_mut();
-                    state.draft = Some(VariableDraft {
-                        field: VariableField::VariableName,
-                        text: name.clone(),
-                        variable: Some(variable_id.clone()),
-                        collection: Some(collection_id.clone()),
-                        ..VariableDraft::default()
-                    });
-                    state.menu = None;
-                }
-                cx.notify();
-            })),
-    );
+    let renaming = {
+        let state = state.borrow();
+        state
+            .draft
+            .as_ref()
+            .filter(|draft| {
+                draft.field == VariableField::VariableName
+                    && draft.variable.as_deref() == Some(variable.id.as_str())
+            })
+            .map(|draft| draft.text.clone())
+    };
+    if let Some(text) = renaming {
+        // The rename, drawn where the name was: the field takes the keys.
+        header = header.child(draft_field(
+            format!("variables-row-{}-rename-field", variable.id),
+            text,
+            state,
+            cx,
+        ));
+    } else {
+        let shared = Rc::clone(state);
+        let variable_id = variable.id.clone();
+        let collection_id = collection.id.clone();
+        let group = variable.group().to_owned();
+        let seed = name.clone();
+        header = header.child(
+            div()
+                .id(SharedString::from(format!(
+                    "variables-row-{}-name",
+                    variable.id
+                )))
+                .debug_selector(move || format!("variables-row-{}-name", variable.id))
+                .flex_1()
+                .text_color(rgb(theme::TEXT))
+                .child(name.clone())
+                // A double click renames, as the reference's table row does.
+                .on_click(
+                    cx.listener(move |host, event: &gpui::ClickEvent, window, cx| {
+                        if event.click_count() < 2 {
+                            return;
+                        }
+                        shared.borrow_mut().menu = None;
+                        open_rename(
+                            host,
+                            &shared,
+                            VariableDraft {
+                                field: VariableField::VariableName,
+                                text: seed.clone(),
+                                variable: Some(variable_id.clone()),
+                                collection: Some(collection_id.clone()),
+                                group: (!group.is_empty()).then(|| group.clone()),
+                                ..VariableDraft::default()
+                            },
+                            window,
+                            cx,
+                        );
+                    }),
+                ),
+        );
+    }
     // The variable's actions: edit it, rename it, reset its overrides,
     // duplicate it, delete it.
     header = header.child(menu_button(
@@ -3373,7 +3437,8 @@ fn variable_menu<T: VariablesHost>(
     );
     // Renaming: an inherited variable's name is the inherited one's.
     if !variable.inherited() {
-        let name = variable.name.clone();
+        let name = variable.leaf().to_owned();
+        let group = variable.group().to_owned();
         let shared = Rc::clone(state);
         let id = variable.id.clone();
         menu = menu.child(
@@ -3391,18 +3456,21 @@ fn variable_menu<T: VariablesHost>(
                 .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
                 .cursor_pointer()
                 .child("Rename")
-                .on_click(cx.listener(move |_host, _event, _window, cx| {
-                    {
-                        let mut state = shared.borrow_mut();
-                        state.menu = None;
-                        state.draft = Some(VariableDraft {
+                .on_click(cx.listener(move |host, _event, window, cx| {
+                    shared.borrow_mut().menu = None;
+                    open_rename(
+                        host,
+                        &shared,
+                        VariableDraft {
                             field: VariableField::VariableName,
                             text: name.clone(),
                             variable: Some(id.clone()),
+                            group: (!group.is_empty()).then(|| group.clone()),
                             ..VariableDraft::default()
-                        });
-                    }
-                    cx.notify();
+                        },
+                        window,
+                        cx,
+                    );
                 })),
         );
     }
@@ -4968,6 +5036,7 @@ fn label_field<T: VariablesHost>(
                     variable: variable.clone(),
                     kind,
                     current: None,
+                    group: None,
                     renames: Vec::new(),
                     removals: Vec::new(),
                 });
@@ -4990,6 +5059,142 @@ fn field_name(field: VariableField) -> &'static str {
         VariableField::GroupName => "group-name",
         VariableField::PickerSearch => "picker-search",
     }
+}
+
+/// The keyboard focus an in-place rename field takes.
+///
+/// Made once, when the section is first drawn: a focus handle belongs to the
+/// window it was made in, so a new one on every frame would lose the focus the
+/// user had.
+fn focus_handle<T: VariablesHost>(
+    state: &Rc<RefCell<VariablesPanelState>>,
+    cx: &mut Context<T>,
+) -> FocusHandle {
+    let mut state = state.borrow_mut();
+    state.focus.get_or_insert_with(|| cx.focus_handle()).clone()
+}
+
+/// Keep the rename field's blur listener alive in the state.
+///
+/// The subscription is held by the panel, not by the element: the element is
+/// rebuilt every frame, and a listener dropped with it would stop committing
+/// the draft. Leaving the field commits it, as the reference's inline field
+/// does when it lets go of the keyboard.
+fn watch_blur<T: VariablesHost>(
+    state: &Rc<RefCell<VariablesPanelState>>,
+    focus: &FocusHandle,
+    window: &mut Window,
+    cx: &mut Context<T>,
+) {
+    if state.borrow().blur.is_some() {
+        return;
+    }
+    let shared = Rc::clone(state);
+    let host = cx.weak_entity();
+    let subscription = window.on_focus_out(focus, cx, move |_event, _window, cx| {
+        let action = shared.borrow_mut().commit_open();
+        let Some(action) = action else {
+            return;
+        };
+        let host = host.clone();
+        // Out of the focus change, through the weak entity: the document is
+        // not updated while the window is still moving the focus.
+        cx.defer(move |cx| {
+            let _ = host.update(cx, |host, cx| {
+                host.run_variables_action(action, cx);
+            });
+        });
+    });
+    state.borrow_mut().blur = Some(subscription);
+}
+
+/// Open `draft` in place and take the keyboard for its field.
+///
+/// Whatever was open commits first, the field is focused so the keys reach it,
+/// and its loss of focus commits it too.
+fn open_rename<T: VariablesHost>(
+    host: &mut T,
+    state: &Rc<RefCell<VariablesPanelState>>,
+    draft: VariableDraft,
+    window: &mut Window,
+    cx: &mut Context<T>,
+) {
+    let action = state.borrow_mut().open(draft);
+    if let Some(action) = action {
+        host.run_variables_action(action, cx);
+    }
+    let focus = focus_handle(state, cx);
+    watch_blur(state, &focus, window, cx);
+    window.focus(&focus, cx);
+    cx.notify();
+}
+
+/// The text field of an open draft, drawn in place.
+///
+/// It takes the focus while it is open, so typing reaches it; Escape is left to
+/// the editor's ladder, which walks down to this draft and cancels it.
+fn draft_field<T: VariablesHost>(
+    selector: String,
+    text: String,
+    state: &Rc<RefCell<VariablesPanelState>>,
+    cx: &mut Context<T>,
+) -> gpui::Stateful<Div> {
+    let focus = focus_handle(state, cx);
+    let shared = Rc::clone(state);
+    let debug = selector.clone();
+    div()
+        .id(SharedString::from(selector))
+        .debug_selector(move || debug.clone())
+        .flex_1()
+        .px(px(2.0))
+        .py(px(1.0))
+        .rounded_sm()
+        .bg(rgb(theme::WINDOW))
+        .border_1()
+        .border_color(rgb(theme::ACCENT))
+        .text_color(rgb(theme::TEXT))
+        .cursor_text()
+        .track_focus(&focus)
+        // A click in the field is the field's, not the row's.
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .on_key_down(
+            cx.listener(move |host, event: &gpui::KeyDownEvent, _window, cx| {
+                // A chord is not a character: it belongs to the editor.
+                if event.keystroke.modifiers.platform
+                    || event.keystroke.modifiers.control
+                    || event.keystroke.modifiers.alt
+                {
+                    return;
+                }
+                let key = event.keystroke.key.as_str();
+                // The character the key produced, when the platform says which
+                // one it was. A named key keeps its name ("enter", "backspace");
+                // a key that is one character and carries none is that
+                // character.
+                let typed = event
+                    .keystroke
+                    .key_char
+                    .as_deref()
+                    .filter(|typed| typed.chars().count() == 1)
+                    .filter(|_| key.chars().count() == 1);
+                let key = match typed {
+                    Some(typed) => typed,
+                    None if key == "space" => " ",
+                    None => key,
+                };
+                let action = shared.borrow_mut().handle_key(key);
+                if let Some(action) = action {
+                    host.run_variables_action(action, cx);
+                }
+                // Escape stays the ladder's: it is what cancels the draft.
+                if key != "escape" {
+                    cx.stop_propagation();
+                }
+                cx.notify();
+            }),
+        )
+        .child(text)
 }
 
 /// The button that opens a menu.
@@ -6298,6 +6503,78 @@ mod tests {
             ..VariableDraft::default()
         });
         assert!(state.handle_key("enter").is_none());
+        assert!(
+            !state.is_busy(),
+            "the field closes even when it commits nothing"
+        );
+    }
+
+    #[test]
+    fn a_grouped_name_keeps_its_group() {
+        // The row shows the last part under the group's header, so the field
+        // edits that and the group the draft was opened under stays.
+        let mut state = VariablesPanelState::new();
+        state.draft = Some(VariableDraft {
+            field: VariableField::VariableName,
+            text: "blue".to_owned(),
+            variable: Some("v1".to_owned()),
+            group: Some("color/brand".to_owned()),
+            ..VariableDraft::default()
+        });
+        assert_eq!(
+            state.handle_key("enter"),
+            Some(VariablesAction::RenameVariable {
+                variable: "v1".to_owned(),
+                name: "color/brand/blue".to_owned()
+            })
+        );
+    }
+
+    #[test]
+    fn opening_a_draft_commits_the_previous_one() {
+        let mut state = VariablesPanelState::new();
+        state.draft = Some(VariableDraft {
+            field: VariableField::VariableName,
+            text: "first".to_owned(),
+            variable: Some("v1".to_owned()),
+            ..VariableDraft::default()
+        });
+        let action = state.open(VariableDraft {
+            field: VariableField::VariableName,
+            text: "second".to_owned(),
+            variable: Some("v2".to_owned()),
+            ..VariableDraft::default()
+        });
+        assert_eq!(
+            action,
+            Some(VariablesAction::RenameVariable {
+                variable: "v1".to_owned(),
+                name: "first".to_owned()
+            }),
+            "the field that was left commits"
+        );
+        assert_eq!(
+            state.draft.as_ref().map(|draft| draft.text.as_str()),
+            Some("second"),
+            "and the new one is open"
+        );
+    }
+
+    #[test]
+    fn cancel_drops_the_draft_without_an_action() {
+        let mut state = VariablesPanelState::new();
+        state.draft = Some(VariableDraft {
+            field: VariableField::VariableName,
+            text: "typed".to_owned(),
+            variable: Some("v1".to_owned()),
+            ..VariableDraft::default()
+        });
+        assert!(state.cancel(), "there was something to give up");
+        assert!(!state.is_busy(), "the field is gone");
+        assert!(
+            state.commit_open().is_none(),
+            "and giving up committed nothing"
+        );
     }
 
     #[test]
@@ -6510,6 +6787,61 @@ mod tests {
         let selected = window
             .update(|_, cx| root.read_with(cx, |host, _| host.state.borrow().selected.clone()));
         assert_eq!(selected, [variable]);
+    }
+
+    /// Dispatch the two events of a double click: the test facility's
+    /// `simulate_click` always reports one click.
+    fn double_click(window: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) {
+        window.simulate_event(gpui::MouseDownEvent {
+            position: at,
+            modifiers: gpui::Modifiers::none(),
+            button: gpui::MouseButton::Left,
+            click_count: 2,
+            first_mouse: false,
+        });
+        window.simulate_event(gpui::MouseUpEvent {
+            position: at,
+            modifiers: gpui::Modifiers::none(),
+            button: gpui::MouseButton::Left,
+            click_count: 2,
+        });
+    }
+
+    #[gpui::test]
+    fn a_variable_renames_in_place(cx: &mut gpui::TestAppContext) {
+        // The field is drawn where the name was, takes the keyboard, and
+        // Enter asks the engine for the typed name.
+        let (doc, id) = document_with_variables();
+        let model = VariablesModel::read(&doc, &[id]);
+        let variable = model.variables_in("c1")[0].id.clone();
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        let selector: &'static str =
+            Box::leak(format!("variables-row-{variable}-name").into_boxed_str());
+        let name = bounds(window, selector);
+        double_click(window, name.center());
+        window.run_until_parked();
+        draw(&root, window);
+
+        let selector: &'static str =
+            Box::leak(format!("variables-row-{variable}-rename-field").into_boxed_str());
+        assert!(
+            window.debug_bounds(selector).is_some(),
+            "the field is drawn where the name was"
+        );
+        window.simulate_keystrokes("n e w enter");
+        window.run_until_parked();
+
+        let asked =
+            window.update(|_, cx| root.read_with(cx, |host, _| host.asked.borrow().clone()));
+        assert_eq!(
+            asked.last(),
+            Some(&VariablesAction::RenameVariable {
+                variable,
+                name: "color/new".to_owned()
+            }),
+            "the typed name is asked for, under the group the row showed it in"
+        );
     }
 
     #[test]
