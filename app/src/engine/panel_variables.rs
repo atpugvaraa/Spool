@@ -3906,6 +3906,19 @@ fn value_cell<T: VariablesHost>(
                     .border_1()
                     .border_color(rgb(theme::BORDER_SOFT))
                     .text_color(rgb(theme::TEXT))
+                    .cursor_pointer()
+                    .on_click({
+                        let shared = Rc::clone(state);
+                        let variable_id = variable.id.clone();
+                        let mode_id = mode.id.clone();
+                        cx.listener(move |_host, _event, _window, cx| {
+                            let mut state = shared.borrow_mut();
+                            state.menu =
+                                Some(VariablesMenu::Alias(variable_id.clone(), mode_id.clone()));
+                            state.draft = None;
+                            cx.notify();
+                        })
+                    })
                     .child("var")
                     .child(name),
             );
@@ -4263,6 +4276,35 @@ fn value_cell<T: VariablesHost>(
                     .text_color(rgb(theme::TEXT_SECONDARY))
                     .child(shown),
             );
+            if let Some(resolved) = variable.resolved.get(&mode.id).cloned() {
+                let variable_id = variable.id.clone();
+                let mode_id = mode.id.clone();
+                row = row.child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "variables-value-{}-{}-detach",
+                            variable.id, mode.id
+                        )))
+                        .debug_selector(move || {
+                            format!("variables-value-{}-{}-detach", variable.id, mode.id)
+                        })
+                        .text_xs()
+                        .text_color(rgb(theme::TEXT_MUTED))
+                        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                        .cursor_pointer()
+                        .child("⊘")
+                        .on_click(cx.listener(move |host, _event, _window, cx| {
+                            host.run_variables_action(
+                                VariablesAction::SetValue {
+                                    variable: variable_id.clone(),
+                                    mode: Some(mode_id.clone()),
+                                    value: resolved.clone(),
+                                },
+                                cx,
+                            );
+                        })),
+                );
+            }
         }
     }
     // The way to make the value an alias of another variable. figcraft reveals
@@ -7281,6 +7323,64 @@ mod tests {
         assert!(
             (color.a - 0.5).abs() < f32::EPSILON,
             "the fifth segment is half: {}",
+            color.a
+        );
+    }
+
+    #[gpui::test]
+    fn a_calculation_detaches_to_its_colour(cx: &mut gpui::TestAppContext) {
+        // A calculation is read-only to the cell, but its detach keeps the
+        // colour it resolves to now - as an alias's detach does.
+        let (mut doc, id) = document_with();
+        doc.variables = Variables {
+            collections: vec![collection("c1", "Theme", &["Light"])],
+            variables: vec![
+                variable(
+                    "v1",
+                    "color/brand",
+                    "c1",
+                    VariableType::Color,
+                    &[(
+                        "c1/mode1",
+                        VariableValue::Color(Color::from_rgb8_const(0x22, 0x66, 0xcc)),
+                    )],
+                ),
+                variable(
+                    "v2",
+                    "color/tint",
+                    "c1",
+                    VariableType::Color,
+                    &[(
+                        "c1/mode1",
+                        VariableValue::ColorAlpha {
+                            variable: "v1".to_owned(),
+                            opacity: 0.5,
+                        },
+                    )],
+                ),
+            ],
+        };
+        let model = VariablesModel::read(&doc, &[id]);
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        let detach = bounds(window, "variables-value-v2-c1/mode1-detach");
+        window.simulate_click(detach.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let asked =
+            window.update(|_, cx| root.read_with(cx, |host, _| host.asked.borrow().clone()));
+        let Some(VariablesAction::SetValue {
+            variable,
+            mode,
+            value: VariableValue::Color(color),
+        }) = asked.last()
+        else {
+            panic!("a colour was asked for: {asked:?}");
+        };
+        assert_eq!(variable, "v2");
+        assert_eq!(mode.as_deref(), Some("c1/mode1"));
+        assert!(
+            (color.a - 0.5).abs() < 1e-6,
+            "the resolved colour keeps the calculation's alpha: {}",
             color.a
         );
     }
