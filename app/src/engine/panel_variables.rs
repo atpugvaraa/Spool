@@ -500,6 +500,41 @@ impl VariablesModel {
         self.modes.iter().find(|mode| mode.collection == collection)
     }
 
+    /// The batch that sets the scopes of `ids` to `scopes` (`None`: every supported property,
+    /// `Some(&[])`: hidden from pickers): one undo step.
+    pub fn scope_steps(&self, ids: &[String], scopes: Option<&[&str]>) -> Vec<(String, Value)> {
+        ids.iter()
+            .map(|id| {
+                (
+                    "variable.update".to_owned(),
+                    json!({
+                        "variable": id,
+                        "scopes": match scopes {
+                            None => Value::Null,
+                            Some(list) => json!(list),
+                        },
+                    }),
+                )
+            })
+            .collect()
+    }
+
+    /// The scopes at least one of `ids` can take: the engine's list for each kind, in order.
+    pub fn bulk_scopes(&self, ids: &[String]) -> Vec<(&'static str, &'static str)> {
+        let mut out: Vec<(&'static str, &'static str)> = Vec::new();
+        for id in ids {
+            let Some(variable) = self.variable(id) else {
+                continue;
+            };
+            for scope in figcraft_doc::scopes_for(variable.kind) {
+                if !out.contains(scope) {
+                    out.push(*scope);
+                }
+            }
+        }
+        out
+    }
+
     /// The batch that deletes `ids`: one undo step.
     pub fn delete_steps(ids: &[String]) -> Vec<(String, Value)> {
         ids.iter()
@@ -3075,6 +3110,36 @@ fn variable_menu<T: VariablesHost>(
                 cx,
             ));
         }
+        // The scopes: every supported property, hidden from pickers, or just one.
+        menu = menu.child(menu_item(
+            &format!("variables-row-{}-bulk-scope-all", variable.id),
+            "Scope: all supported properties",
+            VariablesAction::Batch {
+                label: "Change scope".to_owned(),
+                steps: model.scope_steps(&bulk, None),
+            },
+            cx,
+        ));
+        menu = menu.child(menu_item(
+            &format!("variables-row-{}-bulk-scope-none", variable.id),
+            "Scope: hidden from pickers",
+            VariablesAction::Batch {
+                label: "Change scope".to_owned(),
+                steps: model.scope_steps(&bulk, Some(&[])),
+            },
+            cx,
+        ));
+        for (scope, label) in model.bulk_scopes(&bulk) {
+            menu = menu.child(menu_item(
+                &format!("variables-row-{}-bulk-scope-{scope}", variable.id),
+                &format!("Scope: only {label}"),
+                VariablesAction::Batch {
+                    label: "Change scope".to_owned(),
+                    steps: model.scope_steps(&bulk, Some(&[scope])),
+                },
+                cx,
+            ));
+        }
     }
     // Up and down among the variable's own group, in the order the list shows.
     let order: Vec<String> = model
@@ -5349,6 +5414,27 @@ mod tests {
         let deletes = VariablesModel::delete_steps(&ids);
         assert_eq!(deletes.len(), 3);
         assert_eq!(deletes[0].0, "variable.delete");
+
+        // The scopes: the union of what the kinds take, and the three settings.
+        let scopes = model.bulk_scopes(&ids);
+        assert!(!scopes.is_empty(), "a number variable has scopes");
+        assert_eq!(model.scope_steps(&ids, None).len(), 3);
+        assert_eq!(
+            model.scope_steps(&ids, None)[0].1["scopes"],
+            Value::Null,
+            "every supported property"
+        );
+        assert_eq!(
+            model.scope_steps(&ids, Some(&[]))[0].1["scopes"],
+            json!([]),
+            "hidden from pickers"
+        );
+        let (scope, _) = scopes[0];
+        assert_eq!(
+            model.scope_steps(&ids, Some(&[scope]))[0].1["scopes"],
+            json!([scope]),
+            "just one"
+        );
     }
 
     #[test]
