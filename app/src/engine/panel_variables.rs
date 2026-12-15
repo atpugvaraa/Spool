@@ -1951,6 +1951,26 @@ pub struct Scrub {
     pub from: f64,
     /// How many `step`s the pointer has pulled.
     pub steps: f64,
+    /// Where the pointer was when the scrub began: its height above is the speed.
+    pub start_y: f32,
+}
+
+/// How far the pointer must rise or fall for the scrub to change speed.
+pub const SCRUB_BAND: f64 = 100.0;
+
+/// The scrub's speed for a pointer `rise` points above where it began: twice as fast
+/// above a band, half a band below, a quarter below two - the reference's rates. (It
+/// says so in a toast there; Spool has no toast for it yet.)
+pub fn scrub_speed(rise: f64) -> f64 {
+    if rise > SCRUB_BAND {
+        2.0
+    } else if rise < -2.0 * SCRUB_BAND {
+        0.25
+    } else if rise < -SCRUB_BAND {
+        0.5
+    } else {
+        1.0
+    }
 }
 
 impl Scrub {
@@ -4766,6 +4786,7 @@ fn value_cell<T: VariablesHost>(
                                 variable: down_variable.clone(),
                                 mode: down_mode.clone(),
                                 last_x: f32::from(event.position.x),
+                                start_y: f32::from(event.position.y),
                                 from,
                                 steps: 0.0,
                             });
@@ -4788,7 +4809,9 @@ fn value_cell<T: VariablesHost>(
                             } else {
                                 1.0
                             };
-                            scrub.steps += f64::from(x - scrub.last_x) * 0.5 * rate;
+                            let rise = f64::from(scrub.start_y - f32::from(event.position.y));
+                            scrub.steps +=
+                                f64::from(x - scrub.last_x) * 0.5 * rate * scrub_speed(rise);
                             scrub.last_x = x;
                             cx.notify();
                         },
@@ -7973,6 +7996,16 @@ mod tests {
             }),
             "the swatch opens the picker for its variable"
         );
+    }
+
+    #[test]
+    fn a_scrub_is_faster_above_and_slower_below() {
+        assert_eq!(scrub_speed(0.0), 1.0);
+        assert_eq!(scrub_speed(100.0), 1.0, "the band's edge is the usual rate");
+        assert_eq!(scrub_speed(101.0), 2.0);
+        assert_eq!(scrub_speed(-100.0), 1.0);
+        assert_eq!(scrub_speed(-101.0), 0.5);
+        assert_eq!(scrub_speed(-201.0), 0.25);
     }
 
     #[gpui::test]
