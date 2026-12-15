@@ -4276,6 +4276,15 @@ fn variable_menu<T: VariablesHost>(
                     cx.notify();
                 })),
         );
+        if let Some(item) = new_group_item(
+            model,
+            &bulk,
+            format!("variables-row-{}-bulk-new-group", variable.id),
+            state,
+            cx,
+        ) {
+            menu = menu.child(item);
+        }
         for group in model.groups(&collection.id) {
             let steps = model.move_steps(&bulk, Some(&group.path));
             if steps.is_empty() {
@@ -4335,42 +4344,14 @@ fn variable_menu<T: VariablesHost>(
         }
     }
     // A new group under the one it is in, holding it.
-    if let Some((group, steps)) = model.new_group(std::slice::from_ref(&variable.id)) {
-        let shared = Rc::clone(state);
-        let ids = vec![variable.id.clone()];
-        let selector = format!("variables-row-{}-new-group", variable.id);
-        let debug = selector.clone();
-        menu = menu.child(
-            div()
-                .id(SharedString::from(selector))
-                .debug_selector(move || debug.clone())
-                .px(px(6.0))
-                .py(px(5.0))
-                .rounded_sm()
-                .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
-                .cursor_pointer()
-                .child("Move to new group")
-                .on_click(cx.listener(move |host, _event, _window, cx| {
-                    {
-                        let mut state = shared.borrow_mut();
-                        state.group = Some(group.clone());
-                        // The new names may not match the search, which would hide them.
-                        state.query.clear();
-                        state.selected = ids.clone();
-                        state.anchor = ids.first().cloned();
-                        state.menu = None;
-                    }
-                    host.run_variables_action(
-                        VariablesAction::Batch {
-                            label: "Move variables".to_owned(),
-                            steps: steps.clone(),
-                        },
-                        cx,
-                    );
-                })),
-        );
+    if let Some(item) = new_group_item(
+        model,
+        std::slice::from_ref(&variable.id),
+        format!("variables-row-{}-new-group", variable.id),
+        state,
+        cx,
+    ) {
+        menu = menu.child(item);
     }
     // Up and down among the variable's own group, in the order the list shows.
     let order: Vec<String> = model
@@ -4407,6 +4388,54 @@ fn variable_menu<T: VariablesHost>(
         ));
     }
     menu.into_any_element()
+}
+
+/// The "Move to new group" item for `ids` (in table order): it makes a group
+/// under theirs, shows it, and selects them in it. One undo step (see
+/// [`VariablesModel::new_group`]).
+fn new_group_item<T: VariablesHost>(
+    model: &VariablesModel,
+    ids: &[String],
+    selector: String,
+    state: &Rc<RefCell<VariablesPanelState>>,
+    cx: &mut Context<T>,
+) -> Option<AnyElement> {
+    let (group, steps) = model.new_group(ids)?;
+    let shared = Rc::clone(state);
+    let moved = ids.to_vec();
+    let debug = selector.clone();
+    Some(
+        div()
+            .id(SharedString::from(selector))
+            .debug_selector(move || debug.clone())
+            .px(px(6.0))
+            .py(px(5.0))
+            .rounded_sm()
+            .text_xs()
+            .text_color(rgb(theme::TEXT_SECONDARY))
+            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .cursor_pointer()
+            .child("Move to new group")
+            .on_click(cx.listener(move |host, _event, _window, cx| {
+                {
+                    let mut state = shared.borrow_mut();
+                    state.group = Some(group.clone());
+                    // The new names may not match the search, which would hide them.
+                    state.query.clear();
+                    state.selected = moved.clone();
+                    state.anchor = moved.first().cloned();
+                    state.menu = None;
+                }
+                host.run_variables_action(
+                    VariablesAction::Batch {
+                        label: "Move variables".to_owned(),
+                        steps: steps.clone(),
+                    },
+                    cx,
+                );
+            }))
+            .into_any_element(),
+    )
 }
 
 /// The type marker before a variable's name.
@@ -7906,6 +7935,51 @@ mod tests {
         assert!(
             matches!(asked.last(), Some(VariablesAction::Batch { steps, .. })
                 if steps.iter().any(|(_, params)| params["name"] == json!("color/New group/brand"))),
+            "{asked:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn the_bulk_new_group_item_moves_the_selection(cx: &mut gpui::TestAppContext) {
+        let (mut doc, id) = document_with_variables();
+        doc.variables.variables.push(variable(
+            "v2",
+            "color/accent",
+            "c1",
+            VariableType::Color,
+            &[(
+                "c1/mode1",
+                VariableValue::Color(Color::from_rgb8_const(0x11, 0x22, 0x33)),
+            )],
+        ));
+        let model = VariablesModel::read(&doc, &[id]);
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        let menu = bounds(window, "variables-row-v1-menu");
+        window.simulate_click(menu.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        // The click selects the row it is on, so the multi-selection is set up after it.
+        window.update(|_, cx| {
+            root.update(cx, |host, cx| {
+                let mut state = host.state.borrow_mut();
+                state.selected = vec!["v1".to_owned(), "v2".to_owned()];
+                state.anchor = Some("v1".to_owned());
+                cx.notify();
+            });
+        });
+        draw(&root, window);
+        let item = bounds(window, "variables-row-v1-bulk-new-group");
+        window.simulate_click(item.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        // The group it sets only exists once the engine applies the batch, which
+        // this host only records: the command is what is asserted, for the whole
+        // selection in one batch.
+        let asked =
+            window.update(|_, cx| root.read_with(cx, |host, _| host.asked.borrow().clone()));
+        assert!(
+            matches!(asked.last(), Some(VariablesAction::Batch { steps, .. })
+                if steps.iter().any(|(_, params)| params["name"] == json!("color/New group/brand"))
+                    && steps.iter().any(|(_, params)| params["name"] == json!("color/New group/accent"))),
             "{asked:?}"
         );
     }
