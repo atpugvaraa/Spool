@@ -777,6 +777,9 @@ impl Plan {
                 }
             }
         }
+        // The document's variables are Spool-specific facts: they persist in the
+        // metadata file, never in the authored HTML/CSS.
+        manifest.set_variables_document(&live.variables);
         manifest
     }
 }

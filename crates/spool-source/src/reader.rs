@@ -1360,11 +1360,11 @@ impl<'a> Builder<'a> {
         if !manifest.styles.is_empty() {
             document.styles = manifest.styles.clone();
         }
-        if !manifest.variables.is_empty() || !manifest.collections.is_empty() {
-            document.variables = figcraft_doc::Variables {
-                collections: manifest.collections.clone(),
-                variables: manifest.variables.clone(),
-            };
+        {
+            let variables = manifest.variables_document();
+            if !variables.variables.is_empty() || !variables.collections.is_empty() {
+                document.variables = variables;
+            }
         }
         if !manifest.modes.is_empty() {
             self.unresolved.push(Unresolved::new(

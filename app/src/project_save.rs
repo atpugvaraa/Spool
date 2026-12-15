@@ -419,9 +419,12 @@ fn version_of(text: &str) -> Option<u32> {
 /// structure — the same projection the open path uses — so a save can compare
 /// a version 2 project against the document it holds without pretending the
 /// file is something it is not.
-fn structure_on_disk(root: &Path, format: MetadataFormat) -> Result<LamineStructure, BundleError> {
+fn structure_on_disk(
+    root: &Path,
+    format: MetadataFormat,
+) -> Result<(LamineStructure, Option<figcraft_doc::Variables>), BundleError> {
     match format {
-        MetadataFormat::VersionOne => ProjectBundle::load_structure(root),
+        MetadataFormat::VersionOne => Ok((ProjectBundle::load_structure(root)?, None)),
         MetadataFormat::VersionTwo => {
             let path = root.join(crate::project_bundle::METADATA_FILE);
             let text = std::fs::read_to_string(&path).map_err(|source| BundleError::Io {
@@ -435,8 +438,9 @@ fn structure_on_disk(root: &Path, format: MetadataFormat) -> Result<LamineStruct
                         source: ModelError::InvalidYaml(source.to_string()),
                     }
                 })?;
-            crate::engine_project::structure_from_manifest(&manifest)
-                .map_err(|source| BundleError::MalformedMetadata { path, source })
+            let structure = crate::engine_project::structure_from_manifest(&manifest)
+                .map_err(|source| BundleError::MalformedMetadata { path, source })?;
+            Ok((structure, Some(manifest.variables_document())))
         }
     }
 }
@@ -585,7 +589,13 @@ pub fn save_project_with(
     let metadata_path = root.join(crate::project_bundle::METADATA_FILE);
     let mut updated = document.clone();
     updated.sources.clear();
-    let on_disk = structure_on_disk(root, format)?;
+    let (on_disk, on_disk_variables) = structure_on_disk(root, format)?;
+    // Variables live in the metadata too: a save that only changed them still
+    // has a file to write.
+    let variables_changed = match (&manifest, &on_disk_variables) {
+        (Some(manifest), Some(on_disk)) => manifest.variables_document() != *on_disk,
+        _ => false,
+    };
     let mut notes: Vec<String> = Vec::new();
     // The source as it will be once this save has written it. The structure
     // about to be written is checked against this, not against what is on
@@ -598,7 +608,7 @@ pub fn save_project_with(
     for (file, contents) in &rewritten {
         after.insert(file.clone(), contents.clone());
     }
-    let metadata = if on_disk == updated.structure {
+    let metadata = if on_disk == updated.structure && !variables_changed {
         None
     } else if format == MetadataFormat::VersionTwo {
         match manifest {
@@ -2216,10 +2226,7 @@ fn render_html(
         // one element per line, and cutting back to the line start when a
         // parent or a sibling precedes it on the same line deletes them too.
         let line_start = line_start_with_indent(original, removal.range.start);
-        let start = if original[line_start..removal.range.start]
-            .trim()
-            .is_empty()
-        {
+        let start = if original[line_start..removal.range.start].trim().is_empty() {
             line_start
         } else {
             removal.range.start
@@ -2694,6 +2701,48 @@ mod tests {
     }
 
     // -- The guarantee: nothing outside an edited region moves.
+
+    #[test]
+    fn a_saved_project_keeps_its_variables() {
+        // Variables are Spool-specific facts: they persist in the metadata, and
+        // a save that changed only them still writes the file.
+        let root = scratch("cascade");
+        let loaded = open_project(&root).expect("opens");
+        let mut live = loaded.engine.document.clone();
+        live.variables.collections.push(figcraft_doc::Collection {
+            id: "c1".to_owned(),
+            name: "Theme".to_owned(),
+            modes: vec![figcraft_doc::Mode {
+                id: "c1/mode1".to_owned(),
+                name: "Light".to_owned(),
+            }],
+            extends: None,
+        });
+        live.variables.variables.push(figcraft_doc::Variable {
+            id: "v1".to_owned(),
+            name: "color/brand".to_owned(),
+            collection: "c1".to_owned(),
+            kind: figcraft_doc::VariableType::Color,
+            values: std::collections::BTreeMap::from([(
+                "c1/mode1".to_owned(),
+                figcraft_doc::VariableValue::Color(figcraft_doc::color::Color::from_rgb8_const(
+                    0x22, 0x66, 0xcc,
+                )),
+            )]),
+            description: String::new(),
+            scopes: None,
+            hidden_from_publishing: false,
+            extends: None,
+            overrides: Default::default(),
+            code_syntax: Default::default(),
+        });
+        crate::engine::source_edits::save_engine_document(&root, &live).expect("save");
+        let reopened = open_project(&root).expect("reopens");
+        assert_eq!(
+            reopened.engine.document.variables, live.variables,
+            "the variables come back from the file"
+        );
+    }
 
     #[test]
     fn a_multi_edit_save_touches_only_the_spans_it_was_given() {

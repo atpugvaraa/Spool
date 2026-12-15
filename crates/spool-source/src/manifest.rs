@@ -24,7 +24,7 @@ use figcraft_doc::{
     proto::Interaction, Annotation, AnnotationCategory, AutoLayout, BoolOp, Brush, ChildLayout,
     CollectionId, Comment, Constraints, Corners, DevStatus, ExportSetting, Guide, ImagePreset,
     LayoutGrid, MaskType, Mode, ModeId, NodeId, StrokeProps, Style, StyleRefs, Variable,
-    VariableId, WidthProfile,
+    VariableId, Variables, WidthProfile,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -349,6 +349,93 @@ fn nodes_sequence(text: &str) -> Option<NodesSequence> {
     })
 }
 
+/// One top-level `key:` section of the metadata text and the byte span it takes:
+/// from its key line to the next top-level key.
+struct SectionSpan {
+    key: String,
+    start: usize,
+    end: usize,
+}
+
+/// The top-level key `line` opens, when it is a mapping key at column 0.
+fn top_level_key(line: &str) -> Option<&str> {
+    if line.starts_with([' ', '\t', '#']) {
+        return None;
+    }
+    let (key, _) = line.split_once(':')?;
+    (!key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')).then_some(key)
+}
+
+/// Every top-level section of `text`, in order, each ending where the next begins.
+fn top_level_sections(text: &str) -> Vec<SectionSpan> {
+    let mut sections: Vec<SectionSpan> = Vec::new();
+    let mut offset = 0usize;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_end_matches(['\n', '\r']);
+        if let Some(key) = top_level_key(trimmed) {
+            sections.push(SectionSpan {
+                key: key.to_owned(),
+                start: offset,
+                end: offset + line.len(),
+            });
+        } else if let Some(last) = sections.last_mut() {
+            last.end = offset + line.len();
+        }
+        offset += line.len();
+    }
+    sections
+}
+
+/// The span of the top-level `key:` entry, its block included.
+fn mapping_entry_span(text: &str, key: &str) -> Option<std::ops::Range<usize>> {
+    top_level_sections(text)
+        .into_iter()
+        .find(|section| section.key == key)
+        .map(|section| section.start..section.end)
+}
+
+/// `value` as the top-level `key:` section, or `None` when it is empty (the
+/// schema skips empty sections, and so does the merge).
+fn encode_section<T: Serialize>(key: &str, value: &T) -> Result<Option<String>, ManifestError> {
+    let yaml =
+        noyalib_serde_yaml::to_string(value).map_err(|e| ManifestError::Yaml(e.to_string()))?;
+    if matches!(yaml.trim(), "" | "[]" | "{}") {
+        return Ok(None);
+    }
+    let mut out = format!("{key}:\n");
+    for line in yaml.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        out.push_str("  ");
+        out.push_str(line);
+        out.push('\n');
+    }
+    Ok(Some(out))
+}
+
+/// Splice the top-level `key:` section of `text` to say `value`: replaced where it
+/// stands, removed when `value` is empty, and added at the end when the file has none.
+fn merge_section<T: Serialize>(
+    text: &str,
+    key: &str,
+    value: &T,
+    splices: &mut Vec<(std::ops::Range<usize>, String)>,
+) -> Result<(), ManifestError> {
+    let section = encode_section(key, value)?;
+    match (mapping_entry_span(text, key), section) {
+        (Some(span), Some(section)) => splices.push((span, section)),
+        (Some(span), None) => splices.push((span, String::new())),
+        (None, Some(section)) => {
+            let at = text.len();
+            let lead = if text.ends_with('\n') { "" } else { "\n" };
+            splices.push((at..at, format!("{lead}{section}")));
+        }
+        (None, None) => {}
+    }
+    Ok(())
+}
+
 /// A record as the file writes it.
 ///
 /// The YAML the schema's own writer produces, at the file's own
@@ -419,6 +506,8 @@ pub struct Manifest {
     // --- document-level Owner B ---
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub styles: Vec<Style>,
+    /// The variables themselves. With `collections` this is the engine's
+    /// [`Variables`]: two lists here because they are two kinds of record.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variables: Vec<Variable>,
     /// Variable collections, including their modes.
@@ -499,9 +588,12 @@ impl Manifest {
     /// The file is **edited**, not rewritten: a record that did not change
     /// keeps the author's own bytes — its comments, its quoting, its
     /// indentation — and only the records that did change are written out
-    /// again. A file that is not shaped like a sequence of records is refused
-    /// rather than guessed at, so a caller can write the whole thing again
-    /// instead of corrupting it.
+    /// again. The document-level sections a save carries (the variables and
+    /// their collections) are merged the same way: their own lines are
+    /// replaced where they stand, and every other section is left as the
+    /// author wrote it. A file that is not shaped like a sequence of records
+    /// is refused rather than guessed at, so a caller can write the whole
+    /// thing again instead of corrupting it.
     ///
     /// The result is checked before it is returned: it has to parse back into
     /// the manifest that was asked for, or the merge is refused. A merge that
@@ -521,38 +613,56 @@ impl Manifest {
             ));
         }
 
-        let mut out = String::new();
-        let mut cursor = 0usize;
+        // Every span this merge rewrites, in one list applied in one pass:
+        // the records that changed, the records that are new, and the
+        // document-level sections. One pass so that no splice can describe a
+        // different revision of the file than the one it was resolved against.
+        let mut splices: Vec<(std::ops::Range<usize>, String)> = Vec::new();
         for (span, record) in sequence.records.iter().zip(&authored.nodes) {
-            let replacement = match merged.node_by_key(&record.key) {
+            match merged.node_by_key(&record.key) {
                 // The record is gone: take it out with its own lines.
-                None => Some(String::new()),
+                None => splices.push((span.start..span.end, String::new())),
                 // The record did not change: the author's bytes are the
                 // best ones there are.
-                Some(new) if new == record => None,
-                Some(new) => Some(encode_record(new, &span.indent)?),
-            };
-            let Some(replacement) = replacement else {
-                continue;
-            };
-            out.push_str(&text[cursor..span.start]);
-            out.push_str(&replacement);
-            cursor = span.end;
+                Some(new) if new == record => {}
+                Some(new) => {
+                    splices.push((span.start..span.end, encode_record(new, &span.indent)?))
+                }
+            }
         }
 
         // The records that are new go at the end of the sequence, where a
         // record added to the project belongs.
-        let added: Vec<&NodeRecord> = merged
+        let mut added = String::new();
+        for record in merged
             .nodes
             .iter()
             .filter(|record| authored.node_by_key(&record.key).is_none())
-            .collect();
+        {
+            added.push_str(&encode_record(record, &sequence.indent)?);
+        }
         if !added.is_empty() {
-            out.push_str(&text[cursor..sequence.end]);
-            cursor = sequence.end;
-            for record in added {
-                out.push_str(&encode_record(record, &sequence.indent)?);
-            }
+            splices.push((sequence.end..sequence.end, added));
+        }
+
+        // The document-level sections the engine document owns. Only a
+        // section that changed is touched; a difference this merge does not
+        // know how to write makes the check below refuse it, so the caller
+        // writes the whole file again rather than losing it quietly.
+        if merged.variables != authored.variables {
+            merge_section(text, "variables", &merged.variables, &mut splices)?;
+        }
+        if merged.collections != authored.collections {
+            merge_section(text, "collections", &merged.collections, &mut splices)?;
+        }
+
+        splices.sort_by_key(|(span, _)| span.start);
+        let mut out = String::new();
+        let mut cursor = 0usize;
+        for (span, replacement) in splices {
+            out.push_str(&text[cursor..span.start]);
+            out.push_str(&replacement);
+            cursor = span.end;
         }
         out.push_str(&text[cursor..]);
 
@@ -635,6 +745,29 @@ impl Manifest {
     /// Look up a node by its authored source key.
     pub fn node_by_key(&self, key: &str) -> Option<&NodeRecord> {
         self.nodes.iter().find(|n| n.key == key)
+    }
+
+    /// The document-level variables, in the engine's own shape.
+    ///
+    /// The schema keeps them in two lists (`variables:` and `collections:`)
+    /// because they are two kinds of record; the engine keeps them in one
+    /// [`Variables`]. This is the one conversion between the two, so neither
+    /// side duplicates the other's layout.
+    pub fn variables_document(&self) -> Variables {
+        Variables {
+            collections: self.collections.clone(),
+            variables: self.variables.clone(),
+        }
+    }
+
+    /// Take the engine document's variables into the manifest's two lists.
+    ///
+    /// The standalone `modes:` list is not touched: a mode belongs to its
+    /// collection, and the reader reports standalone modes rather than
+    /// compiling them.
+    pub fn set_variables_document(&mut self, variables: &Variables) {
+        self.variables = variables.variables.clone();
+        self.collections = variables.collections.clone();
     }
 
     /// Structural checks that must hold before the manifest can be compiled.
@@ -1022,6 +1155,57 @@ color_profile: srgb
             Manifest::from_yaml(&out).expect("the merged file parses"),
             merged,
             "the merged file says what it was meant to say"
+        );
+    }
+
+    #[test]
+    fn a_merge_writes_the_variables_it_was_given() {
+        let mut merged = Manifest::from_yaml(AUTHORED).expect("the file parses");
+        let variables = figcraft_doc::Variables {
+            collections: vec![figcraft_doc::Collection {
+                id: "c1".to_owned(),
+                name: "Theme".to_owned(),
+                modes: vec![figcraft_doc::Mode {
+                    id: "c1/mode1".to_owned(),
+                    name: "Light".to_owned(),
+                }],
+                extends: None,
+            }],
+            variables: vec![figcraft_doc::Variable {
+                id: "v1".to_owned(),
+                name: "color/brand".to_owned(),
+                collection: "c1".to_owned(),
+                kind: figcraft_doc::VariableType::Color,
+                values: BTreeMap::from([(
+                    "c1/mode1".to_owned(),
+                    figcraft_doc::VariableValue::Color(
+                        figcraft_doc::color::Color::from_rgb8_const(0x22, 0x66, 0xcc),
+                    ),
+                )]),
+                description: String::new(),
+                scopes: None,
+                hidden_from_publishing: false,
+                extends: None,
+                overrides: Default::default(),
+                code_syntax: Default::default(),
+            }],
+        };
+        merged.set_variables_document(&variables);
+        let out = Manifest::merge_into(AUTHORED, &merged).expect("the merge is accepted");
+        // The author's bytes are still there...
+        assert!(out.contains("# A comment the author wrote about the project."));
+        // ...and the variables read back in the engine's shape.
+        let back = Manifest::from_yaml(&out).expect("the merged file parses");
+        assert_eq!(back.variables_document(), variables);
+        // Emptying them takes the section out again.
+        merged.set_variables_document(&figcraft_doc::Variables::default());
+        let out = Manifest::merge_into(&out, &merged).expect("the second merge is accepted");
+        assert!(!out.contains("variables:"), "{out}");
+        assert_eq!(
+            Manifest::from_yaml(&out)
+                .expect("parses")
+                .variables_document(),
+            figcraft_doc::Variables::default()
         );
     }
 
