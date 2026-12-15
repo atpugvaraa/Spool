@@ -869,6 +869,102 @@ mod tests {
         }
     }
 
+    /// `find` binary-searches every table, so each one must be sorted by key with no duplicates.
+    /// `build.rs` sorts them through a `BTreeMap`; this pins that the baked tables keep it.
+    #[test]
+    fn every_catalog_table_is_sorted_and_unique() {
+        for lang in LANGS {
+            for (section, table) in [
+                ("ui", lang.ui()),
+                ("commands", lang.commands()),
+                ("menu", lang.menu()),
+            ] {
+                for pair in table.windows(2) {
+                    assert!(
+                        pair[0].0 < pair[1].0,
+                        "{}: [{section}] {:?} is not before {:?} (sorted and unique)",
+                        lang.code,
+                        pair[0].0,
+                        pair[1].0
+                    );
+                }
+            }
+        }
+    }
+
+    /// The command and menu ids a catalog may translate: every registered engine command, and every
+    /// id the engine's menu catalog lists (its separators have no id).
+    fn command_ids() -> BTreeSet<&'static str> {
+        figcraft_engine::all_commands()
+            .iter()
+            .map(|c| c.id)
+            .chain(
+                figcraft_engine::catalog::MENU
+                    .iter()
+                    .map(|m| m.id)
+                    .filter(|id| !id.is_empty()),
+            )
+            .collect()
+    }
+
+    /// A `[commands]` or `[menu]` row translates an id the engine knows: an id that matches nothing
+    /// is a typo the UI would never show.
+    #[test]
+    fn command_and_menu_keys_are_known_command_ids() {
+        let ids = command_ids();
+        for lang in LANGS {
+            for (id, _) in lang.commands().iter().chain(lang.menu()) {
+                assert!(ids.contains(id), "{}: unknown command id {id:?}", lang.code);
+            }
+        }
+    }
+
+    /// What each language lacks: UI strings, command labels and menu wordings that read as in
+    /// English because neither its catalog nor the one it overlays has them. It prints the counts
+    /// and bounds them: every other language keeps at least half its UI strings translated. That
+    /// is a regression floor, not completeness: the catalogs are still partial and a missing
+    /// translation must not fail the suite.
+    #[test]
+    fn missing_translations_report() {
+        let ids = command_ids();
+        let en = english();
+        let menu_ids: BTreeSet<&str> = LANGS
+            .iter()
+            .flat_map(|l| l.menu().iter().map(|(id, _)| *id))
+            .collect();
+        let mut report = Vec::new();
+        for (i, lang) in LANGS.iter().enumerate().filter(|(_, l)| l.code != "en") {
+            let own = || super::chain(i).filter(|l| l.code != "en");
+            let ui = en
+                .ui()
+                .iter()
+                .filter(|(k, _)| own().all(|l| find(l.ui(), k).is_none()))
+                .count();
+            let commands = ids
+                .iter()
+                .filter(|id| own().all(|l| find(l.commands(), id).is_none()))
+                .count();
+            let menu = menu_ids
+                .iter()
+                .filter(|id| own().all(|l| find(l.menu(), id).is_none()))
+                .count();
+            assert!(
+                ui * 2 <= en.ui().len(),
+                "{}: {ui} of {} UI strings missing (more than half)",
+                lang.code,
+                en.ui().len()
+            );
+            report.push(format!(
+                "  {}: {ui} UI strings, {commands} command labels, {menu} menu wordings missing",
+                lang.code
+            ));
+        }
+        println!("missing translations:");
+        for line in report {
+            println!("{line}");
+        }
+    }
+
     /// Every language resolves a known key: its own entry, else the one it overlays, else English.
     #[test]
     fn a_known_key_reads_in_every_language() {
