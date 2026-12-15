@@ -25,7 +25,7 @@ use std::rc::Rc;
 
 use figcraft_doc::color::BlendMode;
 use gpui::{
-    div, px, rgb, AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
+    canvas, div, px, rgb, AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled,
 };
 use serde_json::Value;
@@ -102,6 +102,11 @@ impl Rect {
 
     pub fn max_y(self) -> f32 {
         self.y + self.height
+    }
+
+    /// Whether `p` is inside, edges included.
+    pub fn contains(self, p: gpui::Point<f32>) -> bool {
+        p.x >= self.x && p.x <= self.max_x() && p.y >= self.y && p.y <= self.max_y()
     }
 }
 
@@ -417,6 +422,18 @@ pub struct OpenMenu {
     pub anchor: Rect,
 }
 
+/// What the aiming guard reads: the popup's window bounds as it laid them out, and the
+/// pointer's last position on the way into the open submenu.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Aim {
+    /// Each row's window bounds, by row id.
+    rows: BTreeMap<String, Rect>,
+    /// Each open level's panel window bounds, by the path that opened it ("" for the menu).
+    panels: BTreeMap<String, Rect>,
+    /// The pointer's last position counted as heading for the open submenu `key`.
+    apex: Option<(String, gpui::Point<f32>)>,
+}
+
 /// Which menu is open, where it is anchored, and which row is hovered.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MenuState {
@@ -427,6 +444,8 @@ pub struct MenuState {
     side: Option<Side>,
     /// The submenu levels open under the menu, by path.
     tree: MenuTree,
+    /// The bounds the popup laid out and the pointer's way into a submenu.
+    aim: Aim,
 }
 
 impl MenuState {
@@ -443,6 +462,7 @@ impl MenuState {
         self.hovered = None;
         self.side = None;
         self.tree = MenuTree::default();
+        self.aim = Aim::default();
     }
 
     /// Open `id`, or close it when it is the open menu already.
@@ -460,6 +480,7 @@ impl MenuState {
         self.hovered = None;
         self.side = None;
         self.tree = MenuTree::default();
+        self.aim = Aim::default();
     }
 
     /// The submenu levels open under the menu.
@@ -504,6 +525,62 @@ impl MenuState {
     pub fn hover(&mut self, index: Option<usize>) {
         if self.open.is_some() {
             self.hovered = index;
+        }
+    }
+
+    /// Record the window bounds of row `key`, as the popup laid it out.
+    fn record_row(&mut self, key: &str, bounds: Rect) {
+        self.aim.rows.insert(key.to_owned(), bounds);
+    }
+
+    /// Record the window bounds of level `path`'s panel, as the popup laid it out.
+    fn record_panel(&mut self, path: &str, bounds: Rect) {
+        self.aim.panels.insert(path.to_owned(), bounds);
+    }
+
+    /// Whether the pointer at `pointer` is on its way into the submenu open at the level
+    /// `path`: while it is, the row under the pointer must not take the submenu over, so
+    /// neither its hover nor its opening changes.
+    ///
+    /// Ported from figcraft's `menus/tree.rs` `aiming`, less its rest timing: the pointer
+    /// stays aiming while each position is inside the triangle from the last one to the
+    /// panel's near edge, and anything else ends the aim.
+    fn aiming(&mut self, path: &str, pointer: gpui::Point<f32>) -> bool {
+        let Some(open) = self.tree.open(path).map(str::to_owned) else {
+            self.aim.apex = None;
+            return false;
+        };
+        let Some(panel) = self.aim.panels.get(&open).copied() else {
+            self.aim.apex = None;
+            return false;
+        };
+        if self
+            .aim
+            .rows
+            .get(&open)
+            .is_some_and(|row| row.contains(pointer))
+        {
+            // On the submenu's own row: the way into it starts here.
+            self.aim.apex = Some((open, pointer));
+            return false;
+        }
+        if panel.contains(pointer) {
+            self.aim.apex = None;
+            return false;
+        }
+        let from = match &self.aim.apex {
+            Some((key, from)) if *key == open => *from,
+            _ => {
+                self.aim.apex = None;
+                return false;
+            }
+        };
+        if heading_for(from, pointer, panel) {
+            self.aim.apex = Some((open, pointer));
+            true
+        } else {
+            self.aim.apex = None;
+            false
         }
     }
 }
@@ -651,6 +728,48 @@ pub trait MenuHost: Sized + 'static {
 
     /// Show `blend` on the selection while its row is hovered.
     fn preview_blend(&mut self, _blend: BlendMode, _cx: &mut Context<Self>) {}
+}
+
+/// A GPUI rectangle in window space as this module's [`Rect`].
+fn rect_of(bounds: gpui::Bounds<gpui::Pixels>) -> Rect {
+    Rect::new(
+        bounds.origin.x.into(),
+        bounds.origin.y.into(),
+        bounds.size.width.into(),
+        bounds.size.height.into(),
+    )
+}
+
+/// A GPUI point in window space as the point [`in_triangle`] takes.
+fn point_of(position: gpui::Point<gpui::Pixels>) -> gpui::Point<f32> {
+    gpui::point(position.x.into(), position.y.into())
+}
+
+/// A canvas child that records row `key`'s window bounds in `state`, for the aiming guard.
+fn row_bounds(state: Rc<RefCell<MenuState>>, key: String) -> impl IntoElement {
+    canvas(
+        move |bounds, _window, _app| {
+            state.borrow_mut().record_row(&key, rect_of(bounds));
+            bounds
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full()
+}
+
+/// A canvas child that records level `path`'s panel window bounds in `state`, for the
+/// aiming guard.
+fn panel_bounds(state: Rc<RefCell<MenuState>>, path: String) -> impl IntoElement {
+    canvas(
+        move |bounds, _window, _app| {
+            state.borrow_mut().record_panel(&path, rect_of(bounds));
+            bounds
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full()
 }
 
 /// One level of the open menu tree, as drawn.
@@ -828,6 +947,8 @@ fn level_panel<T: MenuHost>(
         // A test looks a flyout up by its row. A no-op in a release build.
         panel = panel.debug_selector(move || debug.to_string());
     }
+    // The panel is positioned, so its absolute child records its own window bounds.
+    panel = panel.child(panel_bounds(state.clone(), level.path.clone()));
     for (index, entry) in level.entries.iter().enumerate() {
         let hover_index = level.path.is_empty().then_some(index);
         panel = panel.child(entry_row(
@@ -886,12 +1007,14 @@ fn item_row<T: MenuHost>(
         } else {
             theme::TEXT_MUTED
         }))
-        .id(id.clone());
+        .id(id.clone())
+        .relative();
     // A test looks a row up by its menu and index. A no-op in a release build.
     row = row.debug_selector({
         let id = id.clone();
         move || id.to_string()
     });
+    row = row.child(row_bounds(state.clone(), id.to_string()));
     if lit && item.enabled {
         row = row.bg(rgb(theme::SURFACE_HOVER));
     } else if hover_index.is_none() {
@@ -927,8 +1050,12 @@ fn item_row<T: MenuHost>(
     let hover_state = state.clone();
     let hover_key = key.clone();
     let preview = item.preview;
-    row = row.on_hover(cx.listener(move |host, hovered: &bool, _window, cx| {
+    row = row.on_hover(cx.listener(move |host, hovered: &bool, window, cx| {
         if *hovered {
+            let pointer = point_of(window.mouse_position());
+            if hover_state.borrow_mut().aiming(&hover_path, pointer) {
+                return;
+            }
             {
                 let mut state = hover_state.borrow_mut();
                 if let Some(index) = hover_index {
@@ -980,7 +1107,14 @@ fn submenu_row<T: MenuHost>(
         .rounded_md()
         .text_size(px(LABEL_PX))
         .text_color(rgb(theme::TEXT))
-        .id(id.clone());
+        .id(id.clone())
+        .relative();
+    // A test looks a row up by its menu and index. A no-op in a release build.
+    row = row.debug_selector({
+        let id = id.clone();
+        move || id.to_string()
+    });
+    row = row.child(row_bounds(state.clone(), id.to_string()));
     if lit {
         row = row.bg(rgb(theme::SURFACE_HOVER));
     } else if hover_index.is_none() {
@@ -998,9 +1132,16 @@ fn submenu_row<T: MenuHost>(
         );
     if let Some(index) = hover_index {
         let hover_state = state.clone();
-        row = row.on_hover(cx.listener(move |_host, hovered: &bool, _window, cx| {
+        let hover_path = path.to_owned();
+        row = row.on_hover(cx.listener(move |_host, hovered: &bool, window, cx| {
             if *hovered {
-                hover_state.borrow_mut().hover(Some(index));
+                let pointer = point_of(window.mouse_position());
+                let mut state = hover_state.borrow_mut();
+                if state.aiming(&hover_path, pointer) {
+                    return;
+                }
+                state.hover(Some(index));
+                drop(state);
                 cx.notify();
             }
         }));
@@ -1008,12 +1149,15 @@ fn submenu_row<T: MenuHost>(
         let hover_state = state.clone();
         let hover_path = path.to_owned();
         let hover_key = key.clone();
-        row = row.on_hover(cx.listener(move |_host, hovered: &bool, _window, cx| {
+        row = row.on_hover(cx.listener(move |_host, hovered: &bool, window, cx| {
             if *hovered {
-                hover_state
-                    .borrow_mut()
-                    .tree_mut()
-                    .set_open(&hover_path, Some(&hover_key));
+                let pointer = point_of(window.mouse_position());
+                let mut state = hover_state.borrow_mut();
+                if state.aiming(&hover_path, pointer) {
+                    return;
+                }
+                state.tree_mut().set_open(&hover_path, Some(&hover_key));
+                drop(state);
                 cx.notify();
             }
         }));
@@ -1435,6 +1579,7 @@ mod tests {
 
     struct MenuHostView {
         state: Rc<RefCell<MenuState>>,
+        menu: Menu,
     }
 
     impl MenuHost for MenuHostView {
@@ -1443,17 +1588,10 @@ mod tests {
 
     impl Render for MenuHostView {
         fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let menu = Menu::new().submenu(
-                "Outer",
-                Menu::new().submenu(
-                    "Inner",
-                    Menu::new().item("Leaf", MenuCommand::bare("select.all")),
-                ),
-            );
             div().relative().w(px(300.0)).h(px(200.0)).child(
                 menu_popup(
                     "test-menu",
-                    &menu,
+                    &self.menu,
                     self.state.clone(),
                     Size {
                         width: 300.0,
@@ -1464,6 +1602,17 @@ mod tests {
                 .expect("the menu is open"),
             )
         }
+    }
+
+    /// A menu of nested submenus, the shape the flyout tests look up.
+    fn nested_menu() -> Menu {
+        Menu::new().submenu(
+            "Outer",
+            Menu::new().submenu(
+                "Inner",
+                Menu::new().item("Leaf", MenuCommand::bare("select.all")),
+            ),
+        )
     }
 
     #[gpui::test]
@@ -1481,7 +1630,10 @@ mod tests {
             .tree_mut()
             .set_open("test-menu-0", Some("test-menu-0-0"));
         let host_state = state.clone();
-        let (view, window) = cx.add_window_view(|_, _| MenuHostView { state: host_state });
+        let (view, window) = cx.add_window_view(|_, _| MenuHostView {
+            state: host_state,
+            menu: nested_menu(),
+        });
         window.draw(
             point(px(0.0), px(0.0)),
             size(px(300.0), px(200.0)),
@@ -1495,6 +1647,68 @@ mod tests {
         assert!(
             window.debug_bounds("test-menu-0-0-submenu").is_some(),
             "and the one under it"
+        );
+    }
+
+    #[gpui::test]
+    fn aiming_at_a_submenu_keeps_it_open_across_the_rows(cx: &mut TestAppContext) {
+        let state = Rc::new(RefCell::new(MenuState::new()));
+        state
+            .borrow_mut()
+            .open("test-menu", Rect::new(10.0, 10.0, 100.0, 20.0));
+        state
+            .borrow_mut()
+            .tree_mut()
+            .set_open("", Some("test-menu-0"));
+        // Tall enough that the way from the row to it runs beside the next row.
+        let menu = Menu::new()
+            .submenu(
+                "Outer",
+                Menu::new()
+                    .item("One", MenuCommand::bare("select.all"))
+                    .item("Two", MenuCommand::bare("select.none"))
+                    .item("Three", MenuCommand::bare("select.invert")),
+            )
+            .item("Next", MenuCommand::bare("edit.rename"));
+        let host_state = state.clone();
+        let (view, window) = cx.add_window_view(|_, _| MenuHostView {
+            state: host_state,
+            menu,
+        });
+        let origin = point(px(0.0), px(0.0));
+        let viewport = size(px(300.0), px(200.0));
+        window.draw(origin, viewport, |_, _| view.clone().into_any_element());
+        window.run_until_parked();
+
+        let row = window
+            .debug_bounds("test-menu-0")
+            .expect("the submenu's row draws");
+        let next = window
+            .debug_bounds("test-menu-1")
+            .expect("the next row draws");
+        assert!(
+            window.debug_bounds("test-menu-0-submenu").is_some(),
+            "the submenu is open to begin with"
+        );
+
+        // From the submenu's row across the next one, on the way to the flyout.
+        window.simulate_mouse_move(row.center(), None, gpui::Modifiers::none());
+        window.simulate_mouse_move(
+            point(next.right() - px(1.0), next.center().y),
+            None,
+            gpui::Modifiers::none(),
+        );
+        window.draw(origin, viewport, |_, _| view.clone().into_any_element());
+        window.run_until_parked();
+
+        assert_eq!(
+            state.borrow().hovered(),
+            Some(0),
+            "the crossed row did not take the hover"
+        );
+        assert!(
+            window.debug_bounds("test-menu-0-submenu").is_some(),
+            "and the flyout is still drawn"
         );
     }
 }
