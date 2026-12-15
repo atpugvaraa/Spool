@@ -2307,9 +2307,15 @@ pub fn variables_section<T: VariablesHost>(
     column = column.on_mouse_up(
         gpui::MouseButton::Left,
         cx.listener(move |host, event: &gpui::MouseUpEvent, _window, cx| {
-            let moved = {
+            let (from, target, onto) = {
                 let mut state = up_state.borrow_mut();
                 let rows = state.drag_rows.clone();
+                // A group row under the pointer takes the variable instead.
+                let onto = state
+                    .group_drag_rows
+                    .iter()
+                    .find(|(_, bounds)| bounds.contains(&event.position))
+                    .map(|(index, _)| *index);
                 let Some(drag) = state.drag.as_mut() else {
                     return;
                 };
@@ -2318,24 +2324,48 @@ pub fn variables_section<T: VariablesHost>(
                 };
                 let target = drop_slot(&rows, from, event.position, ListOrder::Model);
                 drag.cancel();
-                target.map(|(to, _)| ListMove { from, to })
+                (from, target, onto)
             };
-            if let Some(moved) = moved {
-                // The order the table showed: the collection's visible rows as sorted.
-                let order: Vec<String> = {
-                    let collection = current_collection(&up_model, &up_state)
-                        .map(|collection| collection.id.clone())
-                        .unwrap_or_default();
-                    let state = up_state.borrow();
-                    let mut shown = up_model.visible_variables(
-                        &collection,
-                        state.group.as_deref(),
-                        &state.filter(),
+            // The order the table showed: the collection's visible rows as sorted.
+            let order: Vec<String> = {
+                let collection = current_collection(&up_model, &up_state)
+                    .map(|collection| collection.id.clone())
+                    .unwrap_or_default();
+                let state = up_state.borrow();
+                let mut shown = up_model.visible_variables(
+                    &collection,
+                    state.group.as_deref(),
+                    &state.filter(),
+                );
+                VariablesModel::sort_rows(&mut shown, state.sort.as_ref());
+                shown.iter().map(|variable| variable.id.clone()).collect()
+            };
+            if let Some(onto) = onto {
+                let collection = current_collection(&up_model, &up_state)
+                    .map(|collection| collection.id.clone())
+                    .unwrap_or_default();
+                let paths: Vec<String> = std::iter::once(String::new())
+                    .chain(
+                        up_model
+                            .groups(&collection)
+                            .into_iter()
+                            .map(|group| group.path),
+                    )
+                    .collect();
+                if let (Some(group), Some(id)) = (paths.get(onto), order.get(from)) {
+                    host.run_variables_action(
+                        VariablesAction::Batch {
+                            label: "Move to group".to_owned(),
+                            steps: up_model
+                                .move_steps(std::slice::from_ref(id), Some(group.as_str())),
+                        },
+                        cx,
                     );
-                    VariablesModel::sort_rows(&mut shown, state.sort.as_ref());
-                    shown.iter().map(|variable| variable.id.clone()).collect()
-                };
-                if let Some(action) = VariablesModel::moved_action(&order, moved) {
+                }
+                return;
+            }
+            if let Some((to, _)) = target {
+                if let Some(action) = VariablesModel::moved_action(&order, ListMove { from, to }) {
                     host.run_variables_action(action, cx);
                 }
             }
@@ -3290,6 +3320,13 @@ fn table<T: VariablesHost>(
     // The row drag: the pointer the rows' listeners kept, and the line a drop would show.
     let drop_line = {
         let mut state = state.borrow_mut();
+        // A drag ends when the list it measured is filtered or sorted: the rows
+        // it recorded are not the rows shown any more.
+        if state.sort.is_some() || !state.filter().trim().is_empty() {
+            if let Some(drag) = state.drag.as_mut() {
+                drag.cancel();
+            }
+        }
         let at = state.drag_at;
         let rows = std::mem::take(&mut state.drag_rows);
         let mut drag = state
@@ -8394,6 +8431,52 @@ mod tests {
                 renames: vec![("v1".to_owned(), "new/brand".to_owned())]
             }),
             "the typed name is asked for, with every variable under it"
+        );
+    }
+
+    #[gpui::test]
+    fn a_variable_drags_onto_a_group_row(cx: &mut gpui::TestAppContext) {
+        let (mut doc, id) = document_with_variables();
+        doc.variables.variables.push(variable(
+            "v2",
+            "size/gap",
+            "c1",
+            VariableType::Number,
+            &[("c1/mode1", VariableValue::Number(4.0))],
+        ));
+        let model = VariablesModel::read(&doc, &[id]);
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        let row = bounds(window, "variables-row-v1-name");
+        let group = bounds(window, "variables-group-size");
+        window.simulate_mouse_down(
+            row.center(),
+            gpui::MouseButton::Left,
+            gpui::Modifiers::none(),
+        );
+        draw(&root, window);
+        window.simulate_mouse_move(
+            group.center(),
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        draw(&root, window);
+        window.simulate_mouse_up(
+            group.center(),
+            gpui::MouseButton::Left,
+            gpui::Modifiers::none(),
+        );
+        window.run_until_parked();
+        let asked =
+            window.update(|_, cx| root.read_with(cx, |host, _| host.asked.borrow().clone()));
+        assert!(
+            matches!(
+                asked.last(),
+                Some(VariablesAction::Batch { steps, .. })
+                    if steps.iter().any(|(command, params)| command == "variable.update"
+                        && params["name"] == json!("size/brand"))
+            ),
+            "the variable moves into the group: {asked:?}"
         );
     }
 
