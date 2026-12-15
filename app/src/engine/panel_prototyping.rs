@@ -1303,6 +1303,8 @@ pub enum ProtoMenu {
     Collection { index: usize, action: usize },
     /// The mode picker of one set-variable-mode action.
     Mode { index: usize, action: usize },
+    /// The variable picker of one set-variable action.
+    Variable { index: usize, action: usize },
     /// The transition picker of one interaction.
     Transition(usize),
     /// The easing picker of one interaction.
@@ -3359,8 +3361,51 @@ fn action_fields<T: ProtoHost>(
                 cx,
             ));
         }
-        Action::SetVariable { .. } | Action::Video { .. } | Action::Back | Action::CloseOverlay => {
+        Action::SetVariable {
+            variable,
+            value,
+            expr,
+        } => {
+            let ids = model.targets.clone();
+            block = block.child(sublabel("Variable"));
+            let choices = model
+                .variables
+                .variables
+                .iter()
+                .map(|choice| {
+                    (
+                        choice.name.clone(),
+                        ProtoAction::SetAction {
+                            ids: ids.clone(),
+                            index,
+                            path: vec![action_index],
+                            action: Action::SetVariable {
+                                variable: choice.id.clone(),
+                                value: value.clone(),
+                                expr: expr.clone(),
+                            },
+                        },
+                    )
+                })
+                .collect();
+            let label = model
+                .variables
+                .get_by_id(variable)
+                .map(|choice| choice.name.clone())
+                .unwrap_or_else(|| "Choose variable".to_owned());
+            block = block.child(picker(
+                ProtoMenu::Variable {
+                    index,
+                    action: action_index,
+                },
+                label,
+                format!("proto-set-variable-variable-{index}-{action_index}"),
+                choices,
+                state,
+                cx,
+            ));
         }
+        Action::Video { .. } | Action::Back | Action::CloseOverlay => {}
     }
     block.into_any_element()
 }
@@ -5677,6 +5722,85 @@ mod tests {
         assert!(
             window.debug_bounds("proto-interaction-0").is_none(),
             "the empty state has no interaction rows"
+        );
+    }
+
+    #[gpui::test]
+    fn a_set_variable_picks_its_variable(cx: &mut TestAppContext) {
+        let mut fixture = fixture();
+        let collection = fixture
+            .session
+            .execute("variable.createCollection", &json!({ "name": "Theme" }))
+            .expect("a collection")["id"]
+            .as_str()
+            .expect("an id")
+            .to_owned();
+        let make = |session: &mut figcraft_engine::Session, name: &str| {
+            session
+                .execute(
+                    "variable.create",
+                    &json!({
+                        "collection": collection,
+                        "name": name,
+                        "type": "color",
+                        "value": "#2266cc",
+                    }),
+                )
+                .expect("a variable")["id"]
+                .as_str()
+                .expect("an id")
+                .to_owned()
+        };
+        let first = make(&mut fixture.session, "brand");
+        let second = make(&mut fixture.session, "accent");
+        fixture
+            .session
+            .execute(
+                "proto.interaction.add",
+                &json!({
+                    "ids": [fixture.button],
+                    "trigger": { "type": "onClick" },
+                    "action": { "type": "setVariable", "variable": first, "value": "#2266cc" },
+                }),
+            )
+            .expect("an interaction");
+        let doc = fixture.doc();
+        let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
+        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        window.update(|_, cx| {
+            host.update(cx, |host, _cx| {
+                host.state.borrow_mut().editing = Some((fixture.button, 0));
+            });
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(900.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let control = window
+            .debug_bounds("proto-set-variable-variable-0-0")
+            .expect("the variable control is drawn");
+        window.simulate_click(control.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(900.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let option = window
+            .debug_bounds("proto-set-variable-variable-0-0-option-accent")
+            .expect("the other variable is offered");
+        window.simulate_click(option.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let actions = window.update(|_, cx| host.read_with(cx, |host, _| host.actions.clone()));
+        assert!(
+            matches!(
+                actions.last(),
+                Some(ProtoAction::SetAction { action: Action::SetVariable { variable, .. }, path, .. }) if variable == &second && path == &vec![0]
+            ),
+            "the variable is asked for: {actions:?}"
         );
     }
 
