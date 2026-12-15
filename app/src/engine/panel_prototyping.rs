@@ -923,6 +923,26 @@ pub enum ProtoAction {
         /// The action to put there.
         action: Action,
     },
+    /// Take one action out of an interaction's list.
+    RemoveAction {
+        /// The layers it is changed on.
+        ids: Vec<NodeId>,
+        /// The interaction's index.
+        index: usize,
+        /// The action's path in the interaction.
+        path: Vec<usize>,
+    },
+    /// Move one action to another place in its list.
+    MoveAction {
+        /// The layers it is changed on.
+        ids: Vec<NodeId>,
+        /// The interaction's index.
+        index: usize,
+        /// The action's path in the interaction.
+        path: Vec<usize>,
+        /// Its new index in the same list.
+        to: usize,
+    },
     /// Add a flow starting point.
     AddFlow {
         /// The top-level frame the flow starts at.
@@ -1040,6 +1060,19 @@ impl ProtoAction {
                     "path": path,
                     "action": serde_json::to_value(action).unwrap_or(Value::Null),
                 }),
+            ),
+            Self::RemoveAction { ids, index, path } => (
+                "proto.action.remove".to_owned(),
+                json!({ "ids": ids, "index": index, "path": path }),
+            ),
+            Self::MoveAction {
+                ids,
+                index,
+                path,
+                to,
+            } => (
+                "proto.action.move".to_owned(),
+                json!({ "ids": ids, "index": index, "path": path, "to": to }),
             ),
             Self::AddFlow { start } => ("proto.flow.add".to_owned(), json!({ "start": start })),
             Self::RenameFlow {
@@ -2077,7 +2110,15 @@ fn interaction_editor<T: ProtoHost>(
         "Action"
     }));
     for (action_index, action) in interaction.actions.iter().enumerate() {
-        block = block.child(action_editor(model, index, action_index, action, state, cx));
+        block = block.child(action_editor(
+            model,
+            index,
+            action_index,
+            interaction.actions.len(),
+            action,
+            state,
+            cx,
+        ));
     }
 
     // ── The animation ──
@@ -2251,6 +2292,7 @@ fn action_editor<T: ProtoHost>(
     model: &ProtoModel,
     index: usize,
     action_index: usize,
+    count: usize,
     action: &Action,
     state: &Rc<RefCell<ProtoPanelState>>,
     cx: &mut Context<T>,
@@ -2279,7 +2321,46 @@ fn action_editor<T: ProtoHost>(
         }
         cx.notify();
     }));
-    block = block.child(control);
+    // The row's own edits: move it in the list, or take it out.
+    let ids = model.targets.clone();
+    let mut edits = div().flex().items_center().gap_1().child(control);
+    if action_index > 0 {
+        edits = edits.child(action_button(
+            "↑",
+            format!("proto-action-{index}-{action_index}-up"),
+            ProtoAction::MoveAction {
+                ids: ids.clone(),
+                index,
+                path: vec![action_index],
+                to: action_index - 1,
+            },
+            cx,
+        ));
+    }
+    if action_index + 1 < count {
+        edits = edits.child(action_button(
+            "↓",
+            format!("proto-action-{index}-{action_index}-down"),
+            ProtoAction::MoveAction {
+                ids: ids.clone(),
+                index,
+                path: vec![action_index],
+                to: action_index + 1,
+            },
+            cx,
+        ));
+    }
+    edits = edits.child(action_button(
+        "×",
+        format!("proto-action-{index}-{action_index}-remove"),
+        ProtoAction::RemoveAction {
+            ids,
+            index,
+            path: vec![action_index],
+        },
+        cx,
+    ));
+    block = block.child(edits);
     if open {
         let ids = model.targets.clone();
         let current = Some(action.clone());
@@ -4371,6 +4452,31 @@ mod tests {
     }
 
     #[test]
+    fn an_action_moves_and_is_removed_by_path() {
+        let ids = vec![NodeId(7)];
+        let (command, params) = ProtoAction::MoveAction {
+            ids: ids.clone(),
+            index: 0,
+            path: vec![2],
+            to: 1,
+        }
+        .command();
+        assert_eq!(command, "proto.action.move");
+        assert_eq!(params["ids"], json!([7]));
+        assert_eq!(params["index"], json!(0));
+        assert_eq!(params["path"], json!([2]));
+        assert_eq!(params["to"], json!(1));
+        let (command, params) = ProtoAction::RemoveAction {
+            ids,
+            index: 0,
+            path: vec![2],
+        }
+        .command();
+        assert_eq!(command, "proto.action.remove");
+        assert_eq!(params["path"], json!([2]));
+    }
+
+    #[test]
     fn a_new_interaction_goes_to_the_next_frame() {
         let fixture = fixture();
         let doc = fixture.doc();
@@ -4656,6 +4762,70 @@ mod tests {
         assert!(
             window.debug_bounds("proto-interaction-0").is_none(),
             "the empty state has no interaction rows"
+        );
+    }
+
+    #[gpui::test]
+    fn an_action_row_moves_and_removes_itself(cx: &mut TestAppContext) {
+        // Two actions on one interaction: the first can move down, the second
+        // can be taken out - and each asks the engine's own command.
+        let mut fixture = fixture();
+        fixture
+            .session
+            .execute(
+                "proto.interaction.add",
+                &json!({
+                    "ids": [fixture.button],
+                    "trigger": { "type": "onClick" },
+                    "action": { "type": "back" },
+                }),
+            )
+            .expect("an interaction");
+        fixture
+            .session
+            .execute(
+                "proto.action.add",
+                &json!({ "ids": [fixture.button], "index": 0, "action": { "type": "closeOverlay" } }),
+            )
+            .expect("a second action");
+        let doc = fixture.doc();
+        let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
+        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        window.update(|_, cx| {
+            host.update(cx, |host, _cx| {
+                host.state.borrow_mut().editing = Some((fixture.button, 0));
+            });
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(720.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let down = window
+            .debug_bounds("proto-action-0-0-down")
+            .expect("the first action can move down");
+        window.simulate_click(down.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let remove = window
+            .debug_bounds("proto-action-0-1-remove")
+            .expect("the second action can be removed");
+        window.simulate_click(remove.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let actions = window.update(|_, cx| host.read_with(cx, |host, _| host.actions.clone()));
+        assert!(
+            actions.iter().any(|action| matches!(
+                action,
+                ProtoAction::MoveAction { path, to: 1, .. } if path == &vec![0]
+            )),
+            "the move is asked for: {actions:?}"
+        );
+        assert!(
+            actions.iter().any(|action| matches!(
+                action,
+                ProtoAction::RemoveAction { path, .. } if path == &vec![1]
+            )),
+            "the removal is asked for: {actions:?}"
         );
     }
 
