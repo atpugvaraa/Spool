@@ -635,6 +635,46 @@ impl VariablesModel {
         Some(VariablesAction::MoveVariable { variable, before })
     }
 
+    /// The group a "Move to new group" of `ids` makes, and the steps that move them:
+    /// a fresh name under the group they are in, as the reference names it.
+    pub fn new_group(&self, ids: &[String]) -> Option<(String, Vec<(String, Value)>)> {
+        let parent = ids
+            .first()
+            .and_then(|id| self.variable(id))?
+            .group()
+            .to_owned();
+        let path = |name: &str| {
+            if parent.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{parent}/{name}")
+            }
+        };
+        // A name nothing under it has yet.
+        let taken = |candidate: &str| {
+            let full = path(candidate);
+            self.collections
+                .iter()
+                .flat_map(|collection| collection.variables.iter())
+                .any(|variable| {
+                    variable.name == full
+                        || variable
+                            .name
+                            .strip_prefix(&full)
+                            .is_some_and(|rest| rest.starts_with('/'))
+                })
+        };
+        let mut name = "New group".to_owned();
+        let mut n = 2;
+        while taken(&name) {
+            name = format!("New group {n}");
+            n += 1;
+        }
+        let group = path(&name);
+        let steps = self.move_steps(ids, Some(&group));
+        (!steps.is_empty()).then_some((group, steps))
+    }
+
     /// The move a collection drag's drop means: the collection taken out and put before
     /// the row at the slot, as [`Self::moved_action`] reads a variable's.
     pub fn moved_collection(order: &[String], moved: ListMove) -> Option<VariablesAction> {
@@ -4274,6 +4314,44 @@ fn variable_menu<T: VariablesHost>(
             ));
         }
     }
+    // A new group under the one it is in, holding it.
+    if let Some((group, steps)) = model.new_group(std::slice::from_ref(&variable.id)) {
+        let shared = Rc::clone(state);
+        let ids = vec![variable.id.clone()];
+        let selector = format!("variables-row-{}-new-group", variable.id);
+        let debug = selector.clone();
+        menu = menu.child(
+            div()
+                .id(SharedString::from(selector))
+                .debug_selector(move || debug.clone())
+                .px(px(6.0))
+                .py(px(5.0))
+                .rounded_sm()
+                .text_xs()
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .cursor_pointer()
+                .child("Move to new group")
+                .on_click(cx.listener(move |host, _event, _window, cx| {
+                    {
+                        let mut state = shared.borrow_mut();
+                        state.group = Some(group.clone());
+                        // The new names may not match the search, which would hide them.
+                        state.query.clear();
+                        state.selected = ids.clone();
+                        state.anchor = ids.first().cloned();
+                        state.menu = None;
+                    }
+                    host.run_variables_action(
+                        VariablesAction::Batch {
+                            label: "Move variables".to_owned(),
+                            steps: steps.clone(),
+                        },
+                        cx,
+                    );
+                })),
+        );
+    }
     // Up and down among the variable's own group, in the order the list shows.
     let order: Vec<String> = model
         .visible_variables(&collection.id, None, "")
@@ -7786,6 +7864,30 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_new_group_item_moves_the_variable(cx: &mut gpui::TestAppContext) {
+        let (doc, id) = document_with_variables();
+        let model = VariablesModel::read(&doc, &[id]);
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        let menu = bounds(window, "variables-row-v1-menu");
+        window.simulate_click(menu.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        draw(&root, window);
+        let item = bounds(window, "variables-row-v1-new-group");
+        window.simulate_click(item.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        // The group it sets only exists once the engine applies the batch, which
+        // this host only records: the command is what is asserted.
+        let asked =
+            window.update(|_, cx| root.read_with(cx, |host, _| host.asked.borrow().clone()));
+        assert!(
+            matches!(asked.last(), Some(VariablesAction::Batch { steps, .. })
+                if steps.iter().any(|(_, params)| params["name"] == json!("color/New group/brand"))),
+            "{asked:?}"
+        );
+    }
+
+    #[gpui::test]
     fn the_details_window_closes(cx: &mut gpui::TestAppContext) {
         let (doc, id) = document_with_variables();
         let model = VariablesModel::read(&doc, &[id]);
@@ -8032,6 +8134,28 @@ mod tests {
         doc.variables.variables[1].scopes = Some(Vec::new());
         let model = VariablesModel::read(&doc, &[id]);
         assert_eq!(model.bulk_all_supported(&ids), Some(false));
+    }
+
+    #[test]
+    fn a_new_group_is_named_under_the_variables_group() {
+        let (mut doc, id) = document_with_variables();
+        doc.variables.variables.push(variable(
+            "v2",
+            "color/New group/blue",
+            "c1",
+            VariableType::Color,
+            &[(
+                "c1/mode1",
+                VariableValue::Color(Color::from_rgb8_const(1, 2, 3)),
+            )],
+        ));
+        let model = VariablesModel::read(&doc, &[id]);
+        let (group, steps) = model
+            .new_group(&["v1".to_owned()])
+            .expect("a group is made");
+        assert_eq!(group, "color/New group 2", "the taken name is stepped past");
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].1["name"], json!("color/New group 2/brand"));
     }
 
     #[test]
