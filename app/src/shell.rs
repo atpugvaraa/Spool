@@ -42,6 +42,8 @@ use crate::engine::home::{HomeHost, HomeModel, Section};
 use crate::engine::home_projects::{Favorite, Page, ProjectsHost, Toggle, View};
 use crate::engine::home_recents::{RecentsHost, Sort};
 use crate::engine::i18n;
+use crate::engine::menus::{Outcome, UiRequest};
+use crate::engine::palette;
 use crate::engine::panel_shortcuts::ShortcutsState;
 use crate::engine::panel_variables::VariablesModel;
 use crate::engine::pending_open::{beside, ImportTarget, PendingOpen, PendingOpens};
@@ -580,6 +582,10 @@ pub struct AppShell {
     share_open: bool,
     export_open: bool,
     zoom_open: bool,
+    /// Whether the command palette is open.
+    palette_open: bool,
+    /// What has been typed into the command palette.
+    palette_query: String,
     /// Whether the language menu is open.
     language_open: bool,
     shortcuts: Rc<RefCell<ShortcutsState>>,
@@ -959,6 +965,8 @@ impl AppShell {
             share_open: false,
             export_open: false,
             zoom_open: false,
+            palette_open: false,
+            palette_query: String::new(),
             language_open: false,
             shortcuts: Rc::new(RefCell::new(ShortcutsState::new(
                 figcraft_engine::keymap::Platform::current(),
@@ -1141,6 +1149,7 @@ impl AppShell {
                 || self.share_open
                 || self.export_open
                 || self.zoom_open
+                || self.palette_open
                 || self.language_open
                 || self.dialogs.is_open(Dialog::Find)
                 || self.dialogs.is_open(Dialog::Credits)
@@ -1166,6 +1175,7 @@ impl AppShell {
                 self.share_open = false;
                 self.export_open = false;
                 self.zoom_open = false;
+                self.palette_open = false;
                 self.language_open = false;
                 self.dialogs.close(Dialog::Find);
                 self.find_toast = None;
@@ -1343,6 +1353,72 @@ impl AppShell {
         self.engine_layers.update(cx, |_, cx| cx.notify());
     }
 
+    /// One key while the command palette is open.
+    ///
+    /// The palette is a text field with a list under it: Escape closes it, Backspace
+    /// edits the query, Enter runs the first match, and a character key types the
+    /// character the platform produced (so shifted symbols and capitals arrive as
+    /// themselves). A named key types nothing.
+    fn handle_palette_key(&mut self, key: &str, typed: Option<&str>, cx: &mut Context<Self>) {
+        match key {
+            "escape" => self.palette_open = false,
+            "backspace" => {
+                self.palette_query.pop();
+            }
+            "enter" | "return" => {
+                if let Some(entry) = palette::filter(&self.palette_query).into_iter().next() {
+                    self.run_palette_entry(&entry, cx);
+                }
+            }
+            _ => {
+                // `key` is the unshifted key name and `typed` what the platform says
+                // was produced: `;`/`:` and `a`/`A` differ only there. `space` is the
+                // one named key that is a character.
+                let text = if key.chars().count() == 1 {
+                    typed
+                        .filter(|typed| typed.chars().count() == 1)
+                        .unwrap_or(key)
+                } else if key == "space" {
+                    " "
+                } else {
+                    return;
+                };
+                self.palette_query.push_str(text);
+            }
+        }
+        // The palette owns the keyboard while it is open: the key must not also
+        // reach the canvas or a text session under it.
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// Run the chosen palette row.
+    ///
+    /// The engine runs what it owns. What comes back deferred is a command only the
+    /// shell can run (a dialog, the clipboard), and it takes the same route a menu
+    /// item does, so a command cannot behave differently by which surface chose it.
+    fn run_palette_entry(&mut self, entry: &palette::Entry, cx: &mut Context<Self>) {
+        self.palette_open = false;
+        let outcome = palette::invoke(&mut self.session.borrow_mut(), entry, serde_json::json!({}));
+        match outcome {
+            // The engine ran it: the document's history and revision are the change.
+            Outcome::Ran(_) => {}
+            // The engine refused it (nothing selected, no document): its message is
+            // the answer and there is nothing left to run.
+            Outcome::Refused { .. } => {}
+            // A command the shell has to run, or an engine command a UI layer
+            // deferred: the same dispatch a menu item's id goes through.
+            Outcome::Deferred(UiRequest::Execute { id, params })
+            | Outcome::Deferred(UiRequest::Shell { id, params }) => {
+                self.run_engine_command(id, params, cx);
+            }
+            // An id neither layer implements is catalog drift; guessing at what it
+            // meant would be a second resolution.
+            Outcome::Deferred(UiRequest::Unknown { .. }) => {}
+        }
+        cx.notify();
+    }
+
     /// The one place a keystroke the whole editor answers to is handled.
     ///
     /// Three steps, always in this order, and the order is the whole point: what
@@ -1364,6 +1440,21 @@ impl AppShell {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        // The command palette is one chord away, and it owns the keyboard while it
+        // is open: ⌘K toggles it, and every other key is the palette's until it
+        // closes. Typing into it must not reach the Inspector or a tool shortcut.
+        if modifiers.platform && key == "k" {
+            self.palette_open = !self.palette_open;
+            if self.palette_open {
+                self.palette_query.clear();
+            }
+            cx.notify();
+            return;
+        }
+        if self.palette_open {
+            self.handle_palette_key(key, typed, cx);
+            return;
+        }
         // A presentation is modal: it owns the keyboard while it is open.
         if self.present.is_some() {
             self.handle_present_key(key, cx);
@@ -2706,6 +2797,78 @@ impl AppShell {
                 cx.notify();
             }))
             .child(label)
+    }
+
+    /// The command palette, over everything while it is open: the query row and the
+    /// matching commands, each with its shortcut. Clicking a row runs it, exactly as
+    /// Enter on the first match does.
+    fn palette_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let platform = figcraft_engine::keymap::Platform::current();
+        let mut rows = div().flex().flex_col().py(px(4.0));
+        for (index, entry) in palette::filter(&self.palette_query)
+            .into_iter()
+            .take(12)
+            .enumerate()
+        {
+            let shortcut = entry.shortcut(platform).unwrap_or_default();
+            let label = entry.label.clone();
+            rows = rows.child(
+                div()
+                    .id(SharedString::from(format!("palette-row-{index}")))
+                    .debug_selector(move || format!("palette-row-{index}"))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .px(px(14.0))
+                    .py(px(7.0))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.run_palette_entry(&entry, cx);
+                        cx.notify();
+                    }))
+                    .child(label)
+                    .child(div().text_color(rgb(theme::TEXT_MUTED)).child(shortcut)),
+            );
+        }
+        div()
+            .absolute()
+            .top(px(72.0))
+            .left(px(0.0))
+            .right(px(0.0))
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .id("palette")
+                    .debug_selector(|| "palette".to_owned())
+                    .flex()
+                    .flex_col()
+                    .w(px(560.0))
+                    .max_h(px(420.0))
+                    .overflow_hidden()
+                    .rounded_lg()
+                    .bg(rgb(theme::SURFACE_RAISED))
+                    .border_1()
+                    .border_color(rgb(theme::BORDER))
+                    .shadow_lg()
+                    .child(
+                        div()
+                            .id("palette-query")
+                            .debug_selector(|| "palette-query".to_owned())
+                            .px(px(14.0))
+                            .py(px(10.0))
+                            .border_b_1()
+                            .border_color(rgb(theme::BORDER_SOFT))
+                            .text_sm()
+                            .text_color(rgb(theme::TEXT))
+                            .child(format!("{}|", self.palette_query)),
+                    )
+                    .child(rows),
+            )
     }
 
     /// The language menu's button: the current language's code, and a caret.
@@ -4109,6 +4272,12 @@ impl Render for AppShell {
             } else {
                 div().into_any_element()
             })
+            // The command palette, over everything while it is open.
+            .child(if self.palette_open {
+                self.palette_overlay(cx).into_any_element()
+            } else {
+                div().into_any_element()
+            })
             // The presentation, over everything while it is open.
             .child(if let Some(present) = &self.present {
                 // The presenter's clock moves with the window's frames: its
@@ -4487,5 +4656,60 @@ mod tests {
         let code = i18n::current_code();
         i18n::set("en", None);
         assert_eq!(code, "fr");
+    }
+
+    /// ⌘K opens the command palette, typing narrows its rows, and Escape closes
+    /// it. The rows are read through their debug selectors, so the assertion is
+    /// about what was drawn rather than about the fields behind it.
+    #[gpui::test]
+    fn the_command_palette_opens_filters_and_closes(cx: &mut TestAppContext) {
+        let (shell, window) = cx.add_window_view(|_, cx| AppShell::new_with_project(None, cx));
+        draw(&shell, window);
+        assert!(
+            window.debug_bounds("palette-query").is_none(),
+            "the palette starts closed"
+        );
+
+        // The canvas takes the keyboard, as after any click on it.
+        let canvas = window
+            .debug_bounds("engine-canvas")
+            .expect("the canvas is laid out");
+        window.simulate_click(canvas.center(), Modifiers::none());
+        window.run_until_parked();
+
+        window.simulate_keystrokes("cmd-k");
+        window.run_until_parked();
+        draw(&shell, window);
+        assert!(
+            window.debug_bounds("palette-query").is_some(),
+            "⌘K opens the palette"
+        );
+        assert!(
+            window.debug_bounds("palette-row-0").is_some(),
+            "an empty query lists commands"
+        );
+
+        // A query nothing matches empties the list: filtering is what the rows
+        // show, not just what the field holds.
+        window.simulate_keystrokes("z z z z");
+        window.run_until_parked();
+        draw(&shell, window);
+        let query = window.update(|_, cx| shell.read(cx).palette_query.clone());
+        assert!(
+            query.starts_with("zzzz"),
+            "the typed characters reached the query: {query:?}"
+        );
+        assert!(
+            window.debug_bounds("palette-row-0").is_none(),
+            "no command matches `zzzz`"
+        );
+
+        window.simulate_keystrokes("escape");
+        window.run_until_parked();
+        draw(&shell, window);
+        assert!(
+            window.debug_bounds("palette-query").is_none(),
+            "Escape closes the palette"
+        );
     }
 }
