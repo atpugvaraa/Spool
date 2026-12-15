@@ -1368,6 +1368,15 @@ pub enum ProtoField {
         /// Which axis: 0 is X, 1 is Y.
         axis: usize,
     },
+    /// A set-variable action's value, as text, read by the variable's kind.
+    SetVariableValue {
+        /// The interaction's index.
+        index: usize,
+        /// The action's index in the interaction.
+        action: usize,
+        /// The variable's kind, which says what the text means.
+        kind: figcraft_doc::VariableType,
+    },
     /// One conditional block's condition, as text.
     Condition {
         /// The interaction's index.
@@ -1450,6 +1459,8 @@ pub struct ProtoDraft {
     /// timed trigger's delay lives in the trigger, and a mouse trigger's
     /// delay lives beside it.
     pub trigger: Option<Trigger>,
+    /// The variable a value field edits, when the field is one.
+    pub variable: Option<String>,
 }
 
 /// The panel's own state.
@@ -1666,6 +1677,24 @@ impl ProtoPanelState {
                     },
                 })
             }
+            ProtoField::SetVariableValue {
+                index,
+                action,
+                kind,
+            } => {
+                let variable = draft.variable.clone()?;
+                let value = parse_literal(kind, draft.text.trim())?;
+                Some(ProtoAction::SetAction {
+                    ids: draft.ids,
+                    index,
+                    path: vec![action],
+                    action: Action::SetVariable {
+                        variable,
+                        value: crate::engine::panel_variables::value_json(&value),
+                        expr: None,
+                    },
+                })
+            }
             ProtoField::Condition {
                 index,
                 action,
@@ -1870,6 +1899,7 @@ fn flow_row<T: ProtoHost>(
         _ => name.clone(),
     };
     let draft = ProtoDraft {
+        variable: None,
         field: ProtoField::FlowName(start),
         text: name,
         select_all: true,
@@ -1975,6 +2005,7 @@ fn flow_section<T: ProtoHost>(
             }
         };
         let draft = ProtoDraft {
+            variable: None,
             field: ProtoField::FlowDescription(start),
             text: description,
             select_all: false,
@@ -2277,6 +2308,7 @@ fn interaction_editor<T: ProtoHost>(
         Trigger::KeyPress { key } | Trigger::KeyRelease { key } => {
             let editing = is_editing(state, ProtoField::Key(index));
             let draft = ProtoDraft {
+                variable: None,
                 field: ProtoField::Key(index),
                 text: key.clone(),
                 select_all: true,
@@ -3404,6 +3436,36 @@ fn action_fields<T: ProtoHost>(
                 state,
                 cx,
             ));
+            // The value it sets, typed in the variable's own kind.
+            if let Some(choice) = model.variables.get_by_id(variable) {
+                let current = figcraft_engine::proto_run::literal(choice.kind, value)
+                    .unwrap_or_else(|| default_literal(choice.kind));
+                let text = literal_text(&current);
+                let field = ProtoField::SetVariableValue {
+                    index,
+                    action: action_index,
+                    kind: choice.kind,
+                };
+                block = block.child(labeled_row(
+                    "Value",
+                    typed_field(
+                        text.clone(),
+                        format!("proto-set-variable-value-{index}-{action_index}"),
+                        is_editing(state, field),
+                        ProtoDraft {
+                            field,
+                            text,
+                            select_all: true,
+                            ids: model.targets.clone(),
+                            index: Some(index),
+                            trigger: None,
+                            variable: Some(choice.id.clone()),
+                        },
+                        state,
+                        cx,
+                    ),
+                ));
+            }
         }
         Action::Video { .. } | Action::Back | Action::CloseOverlay => {}
     }
@@ -3902,6 +3964,7 @@ fn settings_section<T: ProtoHost>(
         _ => background.clone(),
     };
     let draft = ProtoDraft {
+        variable: None,
         field: ProtoField::Background,
         text: background,
         select_all: true,
@@ -4014,6 +4077,54 @@ fn add_action_button<T: ProtoHost>(
             cx.notify();
         }))
         .into_any_element()
+}
+
+/// The value a literal field starts at when the action has none of its kind.
+fn default_literal(kind: figcraft_doc::VariableType) -> figcraft_doc::VariableValue {
+    use figcraft_doc::{VariableType as K, VariableValue as V};
+    match kind {
+        K::Color => V::Color(figcraft_doc::color::Color::from_rgb8_const(0, 0, 0)),
+        K::Number => V::Number(0.0),
+        K::String => V::String(String::new()),
+        K::Boolean => V::Boolean(false),
+        K::Easing => V::Easing(figcraft_doc::proto::Easing::Linear),
+        _ => V::String(String::new()),
+    }
+}
+
+/// A variable value as a field shows it.
+fn literal_text(value: &figcraft_doc::VariableValue) -> String {
+    use figcraft_doc::VariableValue as V;
+    match value {
+        V::Color(color) => color.to_hex(),
+        V::Number(number) => figcraft_doc::trim_num(*number),
+        V::String(text) => text.clone(),
+        V::Boolean(flag) => flag.to_string(),
+        V::Easing(easing) => easing.label().to_owned(),
+        V::Alias(target) => target.clone(),
+        V::ColorAlpha { .. } | V::ColorMix { .. } => String::new(),
+    }
+}
+
+/// The value `text` means in `kind`, if it means one.
+fn parse_literal(
+    kind: figcraft_doc::VariableType,
+    text: &str,
+) -> Option<figcraft_doc::VariableValue> {
+    use figcraft_doc::{VariableType as K, VariableValue as V};
+    Some(match kind {
+        K::Color => V::Color(figcraft_doc::color::Color::from_hex_or_name(text)?),
+        K::Number => V::Number(text.parse::<f64>().ok().filter(|n| n.is_finite())?),
+        K::String => V::String(text.to_owned()),
+        K::Boolean => V::Boolean(match text {
+            "true" => true,
+            "false" => false,
+            _ => return None,
+        }),
+        // An easing is picked, not typed.
+        K::Easing => return None,
+        _ => return None,
+    })
 }
 
 /// A dropdown and its menu: `choices` are what it offers, each with the action it runs.
@@ -4294,6 +4405,7 @@ fn field_row<T: ProtoHost>(
 ) -> Div {
     let editing = is_editing(state, field);
     let draft = ProtoDraft {
+        variable: None,
         field,
         text,
         select_all: true,
@@ -5104,6 +5216,7 @@ mod tests {
         ] {
             let mut state = ProtoPanelState::new();
             state.draft = Some(ProtoDraft {
+                variable: None,
                 field,
                 text: typed.to_owned(),
                 select_all: true,
@@ -5129,6 +5242,7 @@ mod tests {
     fn a_scroll_offset_keeps_the_destination_and_the_other_axis() {
         let mut state = ProtoPanelState::new();
         state.draft = Some(ProtoDraft {
+            variable: None,
             field: ProtoField::ScrollOffset {
                 index: 0,
                 action: 0,
@@ -5177,6 +5291,7 @@ mod tests {
         // The second action's link field, edited the way the panel opens it.
         let mut state = ProtoPanelState::new();
         state.draft = Some(ProtoDraft {
+            variable: None,
             field: ProtoField::Url {
                 index: 0,
                 action: 1,
@@ -5264,6 +5379,7 @@ mod tests {
         // The condition field sends the text the block was typed with.
         let mut state = ProtoPanelState::new();
         state.draft = Some(ProtoDraft {
+            variable: None,
             field: ProtoField::Condition {
                 index: 0,
                 action: 1,
@@ -5287,6 +5403,7 @@ mod tests {
     #[test]
     fn an_overlay_background_edits_its_hex_and_alpha() {
         let draft = |text: &str, alpha: bool| ProtoDraft {
+            variable: None,
             field: ProtoField::OverlayBackground {
                 index: 0,
                 action: 0,
@@ -5331,6 +5448,7 @@ mod tests {
     fn an_overlay_offset_keeps_the_other_axis_and_the_rest() {
         let mut state = ProtoPanelState::new();
         state.draft = Some(ProtoDraft {
+            variable: None,
             field: ProtoField::OverlayOffset {
                 index: 0,
                 action: 0,
@@ -5802,6 +5920,58 @@ mod tests {
             ),
             "the variable is asked for: {actions:?}"
         );
+        // The value beside it: its commit is the unit test below.
+        assert!(
+            window
+                .debug_bounds("proto-set-variable-value-0-0")
+                .is_some(),
+            "the value field is drawn"
+        );
+    }
+
+    #[test]
+    fn a_typed_value_is_read_by_its_kind() {
+        let mut state = ProtoPanelState::new();
+        state.draft = Some(ProtoDraft {
+            variable: Some("v1".to_owned()),
+            field: ProtoField::SetVariableValue {
+                index: 0,
+                action: 0,
+                kind: figcraft_doc::VariableType::Color,
+            },
+            text: "red".to_owned(),
+            select_all: true,
+            ids: vec![NodeId(7)],
+            index: Some(0),
+            trigger: None,
+        });
+        let (command, params) = state
+            .handle_key("enter")
+            .expect("Enter commits the value")
+            .command();
+        assert_eq!(command, "proto.action.set");
+        assert_eq!(params["path"], json!([0]));
+        assert_eq!(params["action"]["variable"], json!("v1"));
+        assert_eq!(
+            params["action"]["value"],
+            json!(figcraft_doc::color::Color::from_rgb8_const(255, 0, 0).to_css_hex()),
+            "a colour name reads as its colour"
+        );
+        // A text that is not the kind's means nothing: no command.
+        state.draft = Some(ProtoDraft {
+            variable: Some("v1".to_owned()),
+            field: ProtoField::SetVariableValue {
+                index: 0,
+                action: 0,
+                kind: figcraft_doc::VariableType::Number,
+            },
+            text: "not a number".to_owned(),
+            select_all: true,
+            ids: vec![NodeId(7)],
+            index: Some(0),
+            trigger: None,
+        });
+        assert!(state.handle_key("enter").is_none());
     }
 
     #[gpui::test]

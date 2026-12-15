@@ -1755,7 +1755,8 @@ impl VariablesAction {
 ///
 /// The engine's own spellings: a colour is a CSS hex, an alias names the
 /// variable it points at.
-fn value_json(value: &VariableValue) -> Value {
+/// The engine's JSON for a variable value: what the `variable.*` commands take.
+pub fn value_json(value: &VariableValue) -> Value {
     match value {
         VariableValue::Color(color) => json!(color.to_css_hex()),
         VariableValue::Number(number) => json!(number),
