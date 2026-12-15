@@ -4810,6 +4810,16 @@ fn empty_picker_message(model: &VariablesModel, kinds: &[VariableType]) -> Strin
     }
 }
 
+/// The word a picker row shows for `target`: checked when it is the value's own alias,
+/// as the reference's picker marks it.
+fn picker_label(current: Option<&str>, target: &str, name: &str) -> String {
+    if current == Some(target) {
+        format!("✓ {name}")
+    } else {
+        name.to_owned()
+    }
+}
+
 fn alias_menu<T: VariablesHost>(
     model: &VariablesModel,
     variable: &VariableEntry,
@@ -4818,6 +4828,10 @@ fn alias_menu<T: VariablesHost>(
 ) -> AnyElement {
     let mut menu = menu_box();
     let mut offered = false;
+    let current = match variable.value_in(&mode.id) {
+        Some(VariableValue::Alias(target)) => Some(target.as_str()),
+        _ => None,
+    };
     for target in model.variables_of_kind(variable.kind) {
         if target.id == variable.id {
             continue;
@@ -4835,7 +4849,7 @@ fn alias_menu<T: VariablesHost>(
         };
         menu = menu.child(menu_item(
             &format!("variables-alias-{}", target.id),
-            &target.name,
+            &picker_label(current.as_deref(), &target.id, &target.name),
             action,
             cx,
         ));
@@ -7682,6 +7696,13 @@ mod tests {
         let selected = window
             .update(|_, cx| root.read_with(cx, |host, _| host.state.borrow().selected.clone()));
         assert!(selected.is_empty(), "a click below the rows clears it");
+    }
+
+    #[test]
+    fn a_picker_marks_the_current_value() {
+        assert_eq!(picker_label(Some("v2"), "v2", "brand"), "✓ brand");
+        assert_eq!(picker_label(Some("v2"), "v3", "accent"), "accent");
+        assert_eq!(picker_label(None, "v3", "accent"), "accent");
     }
 
     #[test]
