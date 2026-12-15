@@ -635,6 +635,20 @@ impl VariablesModel {
         Some(VariablesAction::MoveVariable { variable, before })
     }
 
+    /// The move a collection drag's drop means: the collection taken out and put before
+    /// the row at the slot, as [`Self::moved_action`] reads a variable's.
+    pub fn moved_collection(order: &[String], moved: ListMove) -> Option<VariablesAction> {
+        let collection = order.get(moved.from)?.clone();
+        let before = order
+            .get(if moved.to >= moved.from {
+                moved.to + 1
+            } else {
+                moved.to
+            })
+            .cloned();
+        Some(VariablesAction::MoveCollection { collection, before })
+    }
+
     /// The batch that sets the scopes of `ids` to `scopes` (`None`: every supported property,
     /// `Some(&[])`: hidden from pickers): one undo step.
     pub fn scope_steps(&self, ids: &[String], scopes: Option<&[&str]>) -> Vec<(String, Value)> {
@@ -1948,6 +1962,12 @@ pub struct VariablesPanelState {
     pub drag_at: Option<gpui::Point<gpui::Pixels>>,
     /// The rows recorded by the last frame: shown index and bounds.
     pub drag_rows: Vec<RowExtent>,
+    /// The collection rows' drag, kept across frames.
+    pub collection_drag: Option<ListDrag>,
+    /// The pointer as the collection list last saw it.
+    pub collection_drag_at: Option<gpui::Point<gpui::Pixels>>,
+    /// The collection rows recorded by the last frame: shown index and bounds.
+    pub collection_drag_rows: Vec<RowExtent>,
     /// What the variable picker is narrowed by.
     pub picker_query: String,
     /// The keyboard focus the in-place rename field takes.
@@ -2406,11 +2426,82 @@ fn collections_block<T: VariablesHost>(
             })),
     );
     column = column.child(header);
+    let move_state = Rc::clone(state);
+    column = column.on_mouse_move(cx.listener(
+        move |_host, event: &gpui::MouseMoveEvent, _window, _cx| {
+            move_state.borrow_mut().collection_drag_at = Some(event.position);
+        },
+    ));
+    let up_state = Rc::clone(state);
+    let up_model = model.clone();
+    column = column.on_mouse_up(
+        gpui::MouseButton::Left,
+        cx.listener(move |host, event: &gpui::MouseUpEvent, _window, cx| {
+            let moved = {
+                let mut state = up_state.borrow_mut();
+                let rows = state.collection_drag_rows.clone();
+                let Some(drag) = state.collection_drag.as_mut() else {
+                    return;
+                };
+                let Some(from) = drag.dragging() else {
+                    return;
+                };
+                let target = drop_slot(&rows, from, event.position, ListOrder::Model);
+                drag.cancel();
+                target.map(|(to, _)| ListMove { from, to })
+            };
+            if let Some(moved) = moved {
+                let order: Vec<String> = up_model
+                    .collections
+                    .iter()
+                    .map(|collection| collection.id.clone())
+                    .collect();
+                if let Some(action) = VariablesModel::moved_collection(&order, moved) {
+                    host.run_variables_action(action, cx);
+                }
+            }
+        }),
+    );
+    // The line a drop would show, from the drag's own frame.
+    let drop_line = {
+        let mut state = state.borrow_mut();
+        let at = state.collection_drag_at;
+        let rows = std::mem::take(&mut state.collection_drag_rows);
+        let mut drag = state
+            .collection_drag
+            .take()
+            .unwrap_or_else(|| ListDrag::in_order("variables-collections"));
+        drag.begin_frame(Pointer {
+            position: at,
+            state: if drag.dragging().is_some() {
+                PointerState::Down
+            } else {
+                PointerState::Up
+            },
+        });
+        let dragging = drag.dragging();
+        state.collection_drag = Some(drag);
+        dragging.and_then(|from| {
+            let (_, y) = drop_slot(&rows, from, at?, ListOrder::Model)?;
+            let span = rows
+                .iter()
+                .map(|(_, row)| *row)
+                .reduce(|a, b| a.union(&b))?;
+            Some(InsertionLine {
+                x0: span.left() + px(8.0),
+                x1: span.right() - px(8.0),
+                y: y - span.top(),
+            })
+        })
+    };
     for collection in &model.collections {
         column = column.child(collection_row(model, collection, state, cx));
         if current_collection(model, state).map(|c| c.id.as_str()) == Some(collection.id.as_str()) {
             column = column.child(group_rows(model, collection, state, cx));
         }
+    }
+    if let Some(line) = drop_line {
+        column = column.child(insertion_line(line));
     }
     column.into_any_element()
 }
@@ -2445,7 +2536,40 @@ fn collection_row<T: VariablesHost>(
         })
         .text_xs()
         .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
-        .cursor_pointer();
+        .cursor_pointer()
+        .relative();
+    let position = model
+        .collections
+        .iter()
+        .position(|candidate| candidate.id == collection.id)
+        .unwrap_or(0);
+    let down_state = Rc::clone(state);
+    let extent_state = Rc::clone(state);
+    row = row
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(move |_host, event: &gpui::MouseDownEvent, _window, _cx| {
+                let mut state = down_state.borrow_mut();
+                state.collection_drag_at = Some(event.position);
+                if let Some(drag) = state.collection_drag.as_mut() {
+                    drag.begin(position);
+                }
+            }),
+        )
+        .child(
+            canvas(
+                move |bounds, _window, _app| {
+                    extent_state
+                        .borrow_mut()
+                        .collection_drag_rows
+                        .push((position, bounds));
+                    bounds
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        );
     let name = collection.name.clone();
     let shared = Rc::clone(state);
     let id = collection.id.clone();
@@ -8163,6 +8287,48 @@ mod tests {
                 renames: vec![("v1".to_owned(), "new/brand".to_owned())]
             }),
             "the typed name is asked for, with every variable under it"
+        );
+    }
+
+    #[gpui::test]
+    fn a_collection_row_drags_to_reorder(cx: &mut gpui::TestAppContext) {
+        let (mut doc, id) = document_with_variables();
+        doc.variables
+            .collections
+            .push(collection("c2", "Second", &["Light"]));
+        let model = VariablesModel::read(&doc, &[id]);
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        let second = bounds(window, "variables-collection-c2");
+        let first = bounds(window, "variables-collection-c1");
+        window.simulate_mouse_down(
+            second.center(),
+            gpui::MouseButton::Left,
+            gpui::Modifiers::none(),
+        );
+        // A frame records the rows while the drag is down.
+        draw(&root, window);
+        window.simulate_mouse_move(
+            first.center(),
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        draw(&root, window);
+        window.simulate_mouse_up(
+            first.center(),
+            gpui::MouseButton::Left,
+            gpui::Modifiers::none(),
+        );
+        window.run_until_parked();
+        let asked =
+            window.update(|_, cx| root.read_with(cx, |host, _| host.asked.borrow().clone()));
+        assert!(
+            asked.iter().any(|action| matches!(
+                action,
+                VariablesAction::MoveCollection { collection, before }
+                    if collection == "c2" && before.as_deref() == Some("c1")
+            )),
+            "the collection is moved before the first: {asked:?}"
         );
     }
 
