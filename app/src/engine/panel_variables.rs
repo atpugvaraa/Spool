@@ -670,6 +670,46 @@ impl VariablesModel {
         out
     }
 
+    /// The scopes every selected variable's kind has: the ones the bulk details can change
+    /// together. The reference's own intersection; [`Self::bulk_scopes`] stays the union the
+    /// row menu lists.
+    pub fn common_scopes(&self, ids: &[String]) -> Vec<(&'static str, &'static str)> {
+        let mut out: Option<Vec<(&'static str, &'static str)>> = None;
+        for id in ids {
+            let Some(variable) = self.variable(id) else {
+                continue;
+            };
+            let scopes = figcraft_doc::scopes_for(variable.kind);
+            out = Some(match out {
+                None => scopes.to_vec(),
+                Some(current) => current
+                    .into_iter()
+                    .filter(|scope| scopes.contains(scope))
+                    .collect(),
+            });
+        }
+        out.unwrap_or_default()
+    }
+
+    /// Whether every selected variable offers all its supported properties: `Some(true)` all,
+    /// `Some(false)` none, `None` a mix.
+    pub fn bulk_all_supported(&self, ids: &[String]) -> Option<bool> {
+        let list: Vec<bool> = ids
+            .iter()
+            .filter_map(|id| self.variable(id))
+            .map(|variable| variable.scopes.is_none())
+            .collect();
+        if list.is_empty() {
+            None
+        } else if list.iter().all(|all| *all) {
+            Some(true)
+        } else if list.iter().any(|all| *all) {
+            None
+        } else {
+            Some(false)
+        }
+    }
+
     /// The batch that deletes `ids`: one undo step.
     pub fn delete_steps(ids: &[String]) -> Vec<(String, Value)> {
         ids.iter()
@@ -1892,6 +1932,8 @@ pub struct VariablesPanelState {
     pub anchor: Option<String>,
     /// The variables the bulk details editor is open on.
     pub bulk_edit: Option<Vec<String>>,
+    /// The bulk details' tab: 0 the details, 1 the scopes.
+    pub bulk_tab: usize,
     /// The number cell being scrubbed, if one is.
     pub scrub: Option<Scrub>,
     /// A scrub just ended on a cell: its click is that release, not an open draft.
@@ -5006,19 +5048,68 @@ fn bulk_details<T: VariablesHost>(
                     }),
             ),
     );
-    let hidden = model.bulk_hidden(&ids);
+    // Two tabs, as the reference's window: the details, and the scopes.
+    let tab = state.borrow().bulk_tab;
+    column = column.child(
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(bulk_tab(
+                "variables-bulk-tab-details",
+                "Details",
+                0,
+                tab == 0,
+                state,
+                cx,
+            ))
+            .child(bulk_tab(
+                "variables-bulk-tab-scope",
+                "Scope",
+                1,
+                tab == 1,
+                state,
+                cx,
+            )),
+    );
+    if tab == 0 {
+        let hidden = model.bulk_hidden(&ids);
+        column = column.child(bulk_row(
+            "variables-bulk-hidden".to_owned(),
+            "Hide from publishing".to_owned(),
+            hidden,
+            VariablesAction::Batch {
+                label: "Hide from publishing".to_owned(),
+                steps: VariablesModel::hidden_steps(&ids, !matches!(hidden, Some(true))),
+            },
+            cx,
+        ));
+        return column.into_any_element();
+    }
+    // The scopes every selected kind shares; none is said, not shown as nothing.
+    let common = model.common_scopes(&ids);
+    if common.is_empty() {
+        column = column.child(caption("No scope is shared by all the selected variables"));
+        return column.into_any_element();
+    }
+    column = column.child(caption("Scoping: where pickers offer it"));
+    let all = model.bulk_all_supported(&ids);
+    let next = if matches!(all, Some(true)) {
+        Some(&[][..])
+    } else {
+        None
+    };
     column = column.child(bulk_row(
-        "variables-bulk-hidden".to_owned(),
-        "Hide from publishing".to_owned(),
-        hidden,
+        "variables-bulk-scopes-all".to_owned(),
+        "All supported properties".to_owned(),
+        all,
         VariablesAction::Batch {
-            label: "Hide from publishing".to_owned(),
-            steps: VariablesModel::hidden_steps(&ids, !matches!(hidden, Some(true))),
+            label: "Change scope".to_owned(),
+            steps: model.scope_steps(&ids, next),
         },
         cx,
     ));
-    column = column.child(caption("Scoping: where pickers offer it"));
-    for (scope, label) in model.bulk_scopes(&ids) {
+    for (scope, label) in common {
         let on = model.bulk_scope(&ids, scope);
         column = column.child(bulk_row(
             format!("variables-bulk-scope-{scope}"),
@@ -5042,6 +5133,42 @@ fn bulk_details<T: VariablesHost>(
         cx,
     ));
     column.into_any_element()
+}
+
+/// One bulk details tab: its name, lit when it is the open one.
+fn bulk_tab<T: VariablesHost>(
+    selector: &'static str,
+    label: &'static str,
+    index: usize,
+    open: bool,
+    state: &Rc<RefCell<VariablesPanelState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let shared = Rc::clone(state);
+    div()
+        .id(selector)
+        .debug_selector(move || selector.to_owned())
+        .px(px(6.0))
+        .py(px(3.0))
+        .rounded_sm()
+        .text_xs()
+        .cursor_pointer()
+        .bg(rgb(if open {
+            theme::ACCENT_WASH
+        } else {
+            theme::SURFACE
+        }))
+        .text_color(rgb(if open {
+            theme::ACCENT
+        } else {
+            theme::TEXT_SECONDARY
+        }))
+        .child(label)
+        .on_click(cx.listener(move |_host, _event, _window, cx| {
+            shared.borrow_mut().bulk_tab = index;
+            cx.notify();
+        }))
+        .into_any_element()
 }
 
 /// One bulk details row: its tri-state mark, its name, and the batch a click runs.
@@ -7579,6 +7706,42 @@ mod tests {
         );
         assert!(alias_allowed(&model, "v1", "v3"));
         assert!(alias_allowed(&model, "v2", "v3"));
+    }
+
+    #[test]
+    fn the_bulk_tabs_read_shared_scopes_and_all_supported() {
+        let (mut doc, id) = document_with_variables();
+        doc.variables.variables.push(variable(
+            "v2",
+            "size/gap",
+            "c1",
+            VariableType::Number,
+            &[("c1/mode1", VariableValue::Number(4.0))],
+        ));
+        let ids = vec!["v1".to_owned(), "v2".to_owned()];
+        doc.variables.variables[0].scopes = Some(Vec::new());
+        let model = VariablesModel::read(&doc, &[id]);
+        // Only the scopes both kinds have.
+        let common = model.common_scopes(&ids);
+        for scope in &common {
+            assert!(figcraft_doc::scopes_for(VariableType::Color).contains(scope));
+            assert!(figcraft_doc::scopes_for(VariableType::Number).contains(scope));
+        }
+        assert_eq!(
+            model.common_scopes(&["v1".to_owned()]),
+            figcraft_doc::scopes_for(VariableType::Color).to_vec(),
+            "one variable has all of its kind's"
+        );
+        // One all, one none is a mix; all or none read their own mark.
+        assert_eq!(model.bulk_all_supported(&ids), None, "a mix");
+        doc.variables.variables[0].scopes = None;
+        doc.variables.variables[1].scopes = None;
+        let model = VariablesModel::read(&doc, &[id]);
+        assert_eq!(model.bulk_all_supported(&ids), Some(true));
+        doc.variables.variables[0].scopes = Some(Vec::new());
+        doc.variables.variables[1].scopes = Some(Vec::new());
+        let model = VariablesModel::read(&doc, &[id]);
+        assert_eq!(model.bulk_all_supported(&ids), Some(false));
     }
 
     #[test]
