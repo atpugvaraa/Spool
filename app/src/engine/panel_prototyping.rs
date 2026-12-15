@@ -2681,6 +2681,23 @@ fn interaction_editor<T: ProtoHost>(
                     cx,
                 ));
             }
+            // A custom easing starts at the reference's own default and is then
+            // edited by its numbers below.
+            for (label, next) in [
+                ("Custom bezier", Easing::CUSTOM_BEZIER),
+                ("Custom spring", Easing::CUSTOM_SPRING),
+            ] {
+                list = list.child(menu_item(
+                    label,
+                    &format!("proto-interaction-easing-option-{index}-{label}"),
+                    ProtoAction::PatchInteraction {
+                        ids: ids.clone(),
+                        index,
+                        patch: json!({ "easing": serde_json::to_value(next).unwrap_or(Value::Null) }),
+                    },
+                    cx,
+                ));
+            }
             block = block.child(list);
         }
         // A custom easing is edited by its own numbers.
@@ -5973,6 +5990,62 @@ mod tests {
         assert!(
             window.debug_bounds("proto-interaction-0").is_none(),
             "the empty state has no interaction rows"
+        );
+    }
+
+    #[gpui::test]
+    fn the_easing_menu_offers_a_custom_easing(cx: &mut TestAppContext) {
+        let mut fixture = fixture();
+        fixture
+            .session
+            .execute(
+                "proto.interaction.add",
+                &json!({
+                    "ids": [fixture.button],
+                    "trigger": { "type": "onClick" },
+                    "action": { "type": "back" },
+                }),
+            )
+            .expect("an interaction");
+        let doc = fixture.doc();
+        let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
+        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        window.update(|_, cx| {
+            host.update(cx, |host, _cx| {
+                host.state.borrow_mut().editing = Some((fixture.button, 0));
+            });
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(1200.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let control = window
+            .debug_bounds("proto-interaction-easing-0")
+            .expect("the easing control is drawn");
+        window.simulate_click(control.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(1200.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let option = window
+            .debug_bounds("proto-interaction-easing-option-0-Custom bezier")
+            .expect("the custom bezier is offered");
+        window.simulate_click(option.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let actions = window.update(|_, cx| host.read_with(cx, |host, _| host.actions.clone()));
+        assert!(
+            matches!(
+                actions.last(),
+                Some(ProtoAction::PatchInteraction { patch, .. })
+                    if serde_json::from_value::<Easing>(patch["easing"].clone()).ok()
+                        == Some(Easing::CUSTOM_BEZIER)
+            ),
+            "the custom bezier is asked for: {actions:?}"
         );
     }
 
