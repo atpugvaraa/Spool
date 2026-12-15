@@ -16,17 +16,97 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// One request line waiting for the UI, and the way its reply goes back.
+/// One request line waiting for the UI, and the gate its reply goes through.
 pub struct Incoming {
     pub line: String,
-    pub reply: Sender<String>,
+    pub gate: Gate,
 }
 
 /// How long a connection waits for the UI's reply before it gives up.
 const REPLY_WAIT: Duration = Duration::from_secs(60);
+
+/// The longest a request's `timeoutMs` can make it wait: a client can raise the
+/// wait, never lift it.
+const MAX_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// How many connections are served at once.
+const MAX_CONNECTIONS: usize = 8;
+
+/// One request's reply, between the socket thread and the UI.
+///
+/// The client may stop waiting (its timeout) while the UI still holds the
+/// request: the gate is what decides who wins. Either the UI answers first and
+/// the client consumes that reply, or the client gives up first and the UI's
+/// answer is dropped - never both, and never neither.
+#[derive(Clone, Default)]
+pub struct Gate(Arc<(Mutex<GateState>, Mutex<Option<Sender<String>>>)>);
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum GateState {
+    /// Nobody has decided yet.
+    #[default]
+    Open,
+    /// The UI's answer was taken: the client reads it.
+    Answered,
+    /// The client stopped waiting: the UI's answer is dropped.
+    GivenUp,
+}
+
+impl Gate {
+    /// The gate for a reply that goes back through `reply`.
+    fn new(reply: Sender<String>) -> Self {
+        Self(Arc::new((
+            Mutex::new(GateState::Open),
+            Mutex::new(Some(reply)),
+        )))
+    }
+
+    /// The UI's answer: sent unless the client gave up. Whether it was sent.
+    pub fn answer(&self, line: String) -> bool {
+        let (state, reply) = &*self.0;
+        let mut state = state.lock().unwrap_or_else(|poison| poison.into_inner());
+        if *state != GateState::Open {
+            return false;
+        }
+        *state = GateState::Answered;
+        let reply = reply
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take();
+        reply.is_some_and(|reply| reply.send(line).is_ok())
+    }
+
+    /// The client stopped waiting: an answer that comes later is dropped, and
+    /// one that is already in flight is taken instead. The reply, in that case.
+    fn give_up(&self, wait: &Receiver<String>) -> Option<String> {
+        let (state, _) = &*self.0;
+        let mut state = state.lock().unwrap_or_else(|poison| poison.into_inner());
+        match *state {
+            GateState::Answered => wait.try_recv().ok(),
+            _ => {
+                *state = GateState::GivenUp;
+                None
+            }
+        }
+    }
+}
+
+/// How long a request waits: the default, or its own `timeoutMs` raised up to
+/// [`MAX_TIMEOUT`].
+fn timeout_of(line: &str) -> Duration {
+    let asked = serde_json::from_str::<serde_json::Value>(line)
+        .ok()
+        .and_then(|line| line.get("timeoutMs")?.as_u64());
+    match asked {
+        Some(ms) => Duration::from_millis(ms).min(MAX_TIMEOUT),
+        None => REPLY_WAIT,
+    }
+}
 
 /// The running server: requests come out of it, and the shell answers them.
 pub struct ControlServer {
@@ -106,12 +186,27 @@ impl ControlServer {
         let token = token();
         let served = token.clone();
         let (tx, incoming) = channel();
+        let served_tx = tx.clone();
         std::thread::Builder::new()
             .name("spool-control".to_owned())
             .spawn(move || {
+                let serving = Arc::new(AtomicUsize::new(0));
                 for stream in listener.incoming() {
                     let Ok(stream) = stream else { continue };
-                    serve(stream, &tx, &served);
+                    // A connection over the limit is turned away rather than waiting.
+                    if serving.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
+                        continue;
+                    }
+                    serving.fetch_add(1, Ordering::SeqCst);
+                    let tx = served_tx.clone();
+                    let token = served.clone();
+                    let serving = Arc::clone(&serving);
+                    let _ = std::thread::Builder::new()
+                        .name("spool-control-connection".to_owned())
+                        .spawn(move || {
+                            serve(stream, &tx, &token);
+                            serving.fetch_sub(1, Ordering::SeqCst);
+                        });
                 }
             })?;
         Ok(Self {
@@ -161,20 +256,31 @@ fn serve(stream: TcpStream, tx: &Sender<Incoming>, token: &str) {
                 break;
             }
         }
+        let timeout = timeout_of(&line);
         let (reply, wait) = channel();
-        if tx.send(Incoming { line, reply }).is_err() {
+        let gate = Gate::new(reply);
+        if tx
+            .send(Incoming {
+                line,
+                gate: gate.clone(),
+            })
+            .is_err()
+        {
             break;
         }
-        match wait.recv_timeout(REPLY_WAIT) {
-            Ok(text) => {
-                if writeln!(writer, "{text}").is_err() {
-                    break;
-                }
-                let _ = writer.flush();
-            }
-            // The UI went away, or never answered: the connection ends.
-            Err(_) => break,
+        let text = match wait.recv_timeout(timeout) {
+            Ok(text) => text,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => match gate.give_up(&wait) {
+                Some(text) => text,
+                None => break,
+            },
+            // The UI went away: the connection ends.
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        };
+        if writeln!(writer, "{text}").is_err() {
+            break;
         }
+        let _ = writer.flush();
     }
 }
 
@@ -208,13 +314,71 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         };
         assert!(incoming.line.contains("ui.inspect"));
-        incoming
-            .reply
-            .send(r#"{"id":1,"ok":true,"result":{}}"#.to_owned())
-            .expect("the reply goes back");
+        assert!(incoming
+            .gate
+            .answer(r#"{"id":1,"ok":true,"result":{}}"#.to_owned()));
         let mut line = String::new();
         BufReader::new(client).read_line(&mut line).expect("read");
         assert_eq!(line.trim(), r#"{"id":1,"ok":true,"result":{}}"#);
+    }
+
+    #[test]
+    fn a_gate_lets_one_side_win() {
+        let (reply, wait) = channel();
+        let gate = Gate::new(reply);
+        assert_eq!(gate.give_up(&wait), None, "the client gives up first");
+        assert!(!gate.answer("late".to_owned()), "the answer is dropped");
+        assert!(wait.try_recv().is_err(), "and nothing was sent");
+        let (reply, wait) = channel();
+        let gate = Gate::new(reply);
+        assert!(gate.answer("now".to_owned()));
+        assert_eq!(
+            gate.give_up(&wait),
+            Some("now".to_owned()),
+            "a client giving up on an answered gate takes the reply"
+        );
+    }
+
+    #[test]
+    fn a_timeout_is_the_clients_own_up_to_the_cap() {
+        assert_eq!(timeout_of("{}"), REPLY_WAIT);
+        assert_eq!(timeout_of(r#"{"timeoutMs": 5000}"#), Duration::from_secs(5));
+        assert_eq!(timeout_of(r#"{"timeoutMs": 999999999}"#), MAX_TIMEOUT);
+    }
+
+    #[test]
+    fn two_connections_are_served_at_once() {
+        let server = ControlServer::start(0).expect("a port");
+        let token = server.token().to_owned();
+        let mut clients: Vec<TcpStream> = (0..2)
+            .map(|_| TcpStream::connect(("127.0.0.1", server.port())).expect("accepts"))
+            .collect();
+        for (index, client) in clients.iter_mut().enumerate() {
+            writeln!(
+                client,
+                r#"{{"id":{index},"method":"ui.inspect","params":{{}},"token":"{token}"}}"#
+            )
+            .expect("written");
+        }
+        // Both connections' lines arrive without either being answered first.
+        let started = std::time::Instant::now();
+        let mut waiting = Vec::new();
+        while waiting.len() < 2 {
+            if let Some(incoming) = server.try_recv() {
+                waiting.push(incoming);
+            }
+            assert!(started.elapsed() < Duration::from_secs(5), "both arrived");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for incoming in waiting {
+            assert!(incoming.gate.answer("ok".to_owned()));
+        }
+        for client in clients {
+            client.set_read_timeout(Some(Duration::from_secs(2))).ok();
+            let mut line = String::new();
+            BufReader::new(client).read_line(&mut line).expect("read");
+            assert_eq!(line.trim(), "ok");
+        }
     }
 
     #[test]

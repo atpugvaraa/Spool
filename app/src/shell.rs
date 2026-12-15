@@ -536,9 +536,9 @@ pub struct AppShell {
     control: ControlChannel,
     /// The localhost control server, when `SPOOL_CONTROL_PORT` asked for one.
     control_server: Option<crate::engine::control_server::ControlServer>,
-    /// Requests whose reply comes from a later frame's outbox: the id, and where
-    /// the reply line goes.
-    control_waiting: Vec<(serde_json::Value, std::sync::mpsc::Sender<String>)>,
+    /// Requests whose reply comes from a later frame's outbox: the id, and the
+    /// gate the reply line goes through.
+    control_waiting: Vec<(serde_json::Value, crate::engine::control_server::Gate)>,
     /// Every message the window showed, for the session.
     notices: crate::engine::notices::Notices,
     /// How long the last status message has shown.
@@ -1790,10 +1790,10 @@ impl AppShell {
             match self.control(&incoming.line, cx) {
                 // Answered now: the connection writes it.
                 Some(answer) => {
-                    let _ = incoming.reply.send(answer.to_string());
+                    incoming.gate.answer(answer.to_string());
                 }
                 // Queued: the outbox answers it once a frame took it.
-                None => self.control_waiting.push((id, incoming.reply)),
+                None => self.control_waiting.push((id, incoming.gate)),
             }
         }
     }
@@ -1814,8 +1814,8 @@ impl AppShell {
                 .position(|(waiting, _)| *waiting == id);
             match position {
                 Some(position) => {
-                    let (_, sender) = self.control_waiting.remove(position);
-                    let _ = sender.send(line);
+                    let (_, gate) = self.control_waiting.remove(position);
+                    gate.answer(line);
                 }
                 None => kept.push(reply),
             }
