@@ -2356,14 +2356,45 @@ fn interaction_editor<T: ProtoHost>(
                 }
                 cx.notify();
             }));
+            // When it fires (as the key goes down or comes up): one button that flips it.
+            let release = matches!(interaction.trigger, Trigger::KeyRelease { .. });
+            let phase = action_button(
+                if release { "On release" } else { "On press" },
+                format!("proto-interaction-key-phase-{index}"),
+                ProtoAction::PatchInteraction {
+                    ids: model.targets.clone(),
+                    index,
+                    patch: json!({
+                        "trigger": {
+                            "type": if release { "keyPress" } else { "keyRelease" },
+                            "key": key.clone(),
+                        }
+                    }),
+                },
+                cx,
+            );
             block = block.child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
                     .child(key_field)
+                    .child(phase)
                     .child(controller),
             );
+            // How long it is held first: the interaction's delay.
+            block = block.child(field_row(
+                "Hold",
+                &format!("{} ms", interaction.delay_ms),
+                format!("proto-interaction-key-hold-{index}"),
+                ProtoField::Delay(index),
+                interaction.delay_ms.to_string(),
+                model.targets.clone(),
+                index,
+                Some(interaction.trigger.clone()),
+                state,
+                cx,
+            ));
             if open {
                 let ids = model.targets.clone();
                 let mut list = menu_box();
@@ -5840,6 +5871,57 @@ mod tests {
         assert!(
             window.debug_bounds("proto-interaction-0").is_none(),
             "the empty state has no interaction rows"
+        );
+    }
+
+    #[gpui::test]
+    fn a_key_trigger_flips_between_press_and_release(cx: &mut TestAppContext) {
+        let mut fixture = fixture();
+        fixture
+            .session
+            .execute(
+                "proto.interaction.add",
+                &json!({
+                    "ids": [fixture.button],
+                    "trigger": { "type": "keyPress", "key": "a" },
+                    "action": { "type": "back" },
+                }),
+            )
+            .expect("an interaction");
+        let doc = fixture.doc();
+        let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
+        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        window.update(|_, cx| {
+            host.update(cx, |host, _cx| {
+                host.state.borrow_mut().editing = Some((fixture.button, 0));
+            });
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(900.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        assert!(
+            window
+                .debug_bounds("proto-interaction-key-hold-0")
+                .is_some(),
+            "the hold field is drawn beside the key"
+        );
+        let phase = window
+            .debug_bounds("proto-interaction-key-phase-0")
+            .expect("the phase button is drawn");
+        window.simulate_click(phase.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let actions = window.update(|_, cx| host.read_with(cx, |host, _| host.actions.clone()));
+        assert!(
+            matches!(
+                actions.last(),
+                Some(ProtoAction::PatchInteraction { patch, .. })
+                    if patch["trigger"]["type"] == json!("keyRelease")
+                        && patch["trigger"]["key"] == json!("a")
+            ),
+            "the release is asked for: {actions:?}"
         );
     }
 
