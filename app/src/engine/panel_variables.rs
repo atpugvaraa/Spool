@@ -1982,6 +1982,26 @@ impl VariablesPanelState {
         false
     }
 
+    /// Clear what the shown collection no longer has: a group that is gone (deleted,
+    /// renamed or undone away) and a sort by a mode it does not have (picked in another
+    /// collection). The reference does both before drawing the table.
+    pub fn settle(&mut self, groups: &[String], modes: &[String]) {
+        if self
+            .group
+            .as_ref()
+            .is_some_and(|group| !groups.contains(group))
+        {
+            self.group = None;
+        }
+        if self
+            .sort
+            .as_ref()
+            .is_some_and(|sort| sort.mode.as_ref().is_some_and(|mode| !modes.contains(mode)))
+        {
+            self.sort = None;
+        }
+    }
+
     /// Open `draft`, committing whatever was open first.
     ///
     /// A field that is left commits, as the reference's inline fields do when
@@ -2911,6 +2931,19 @@ fn table<T: VariablesHost>(
         column = column.child(sort_menu(collection, state, cx));
     }
     column = column.child(modes_strip(model, collection, state, cx));
+    {
+        let groups: Vec<String> = model
+            .groups(&collection.id)
+            .into_iter()
+            .map(|group| group.path)
+            .collect();
+        let modes: Vec<String> = collection
+            .modes
+            .iter()
+            .map(|mode| mode.id.clone())
+            .collect();
+        state.borrow_mut().settle(&groups, &modes);
+    }
     let query = state.borrow().filter().to_owned();
     let group = state.borrow().group.clone();
     let mut variables = model.visible_variables(&collection.id, group.as_deref(), &query);
@@ -7210,6 +7243,26 @@ mod tests {
         let selected = window
             .update(|_, cx| root.read_with(cx, |host, _| host.state.borrow().selected.clone()));
         assert!(selected.is_empty(), "a click below the rows clears it");
+    }
+
+    #[test]
+    fn a_gone_group_and_a_gone_mode_sort_clear() {
+        let mut state = VariablesPanelState::new();
+        state.group = Some("color".to_owned());
+        state.sort = Some(Sort {
+            mode: Some("c1/mode9".to_owned()),
+            descending: true,
+        });
+        let groups = ["color".to_owned()];
+        let modes = ["c1/mode1".to_owned()];
+        state.settle(&groups, &modes);
+        assert_eq!(state.group.as_deref(), Some("color"), "a shown group stays");
+        assert_eq!(
+            state.sort, None,
+            "a sort by a mode the collection lacks goes"
+        );
+        state.settle(&[], &modes);
+        assert_eq!(state.group, None, "a group that is gone clears");
     }
 
     #[test]
