@@ -1968,6 +1968,12 @@ pub struct VariablesPanelState {
     pub collection_drag_at: Option<gpui::Point<gpui::Pixels>>,
     /// The collection rows recorded by the last frame: shown index and bounds.
     pub collection_drag_rows: Vec<RowExtent>,
+    /// The group rows' drag, kept across frames.
+    pub group_drag: Option<ListDrag>,
+    /// The pointer as the group list last saw it.
+    pub group_drag_at: Option<gpui::Point<gpui::Pixels>>,
+    /// The group rows recorded by the last frame: shown index and bounds.
+    pub group_drag_rows: Vec<RowExtent>,
     /// What the variable picker is narrowed by.
     pub picker_query: String,
     /// The keyboard focus the in-place rename field takes.
@@ -2936,20 +2942,85 @@ fn group_rows<T: VariablesHost>(
         None,
         "All variables",
         total,
+        0,
         state,
         cx,
     ));
-    for group in groups {
+    for (index, group) in groups.iter().enumerate() {
         column = column.child(group_row(
             model,
             collection,
             Some(group.path.clone()),
             &group.label,
             group.count,
+            index + 1,
             state,
             cx,
         ));
     }
+    let move_state = Rc::clone(state);
+    column = column.on_mouse_move(cx.listener(
+        move |_host, event: &gpui::MouseMoveEvent, _window, _cx| {
+            move_state.borrow_mut().group_drag_at = Some(event.position);
+        },
+    ));
+    let up_state = Rc::clone(state);
+    let up_model = model.clone();
+    let up_collection = collection.clone();
+    column = column.on_mouse_up(
+        gpui::MouseButton::Left,
+        cx.listener(move |host, event: &gpui::MouseUpEvent, _window, cx| {
+            let from = {
+                let mut state = up_state.borrow_mut();
+                let Some(drag) = state.group_drag.as_mut() else {
+                    return;
+                };
+                let from = drag.dragging();
+                drag.cancel();
+                from
+            };
+            let Some(from) = from else {
+                return;
+            };
+            // The row under the pointer is what it drops onto.
+            let rows = up_state.borrow().group_drag_rows.clone();
+            let Some((index, _)) = rows
+                .iter()
+                .find(|(_, bounds)| bounds.contains(&event.position))
+            else {
+                return;
+            };
+            let paths: Vec<String> = std::iter::once(String::new())
+                .chain(
+                    up_model
+                        .groups(&up_collection.id)
+                        .into_iter()
+                        .map(|group| group.path),
+                )
+                .collect();
+            let (Some(group), Some(onto)) = (paths.get(from), paths.get(*index)) else {
+                return;
+            };
+            if group.is_empty() {
+                return;
+            }
+            let members: Vec<&VariableEntry> = up_model
+                .variables_in(&up_collection.id)
+                .into_iter()
+                .filter(|variable| variable.name.starts_with(&format!("{group}/")))
+                .collect();
+            if let Some((to, moves)) = group_drop(&members, group, onto) {
+                host.run_variables_action(
+                    VariablesAction::MoveGroup {
+                        group: group.clone(),
+                        to,
+                        moves,
+                    },
+                    cx,
+                );
+            }
+        }),
+    );
     column.into_any_element()
 }
 
@@ -2962,6 +3033,7 @@ fn group_row<T: VariablesHost>(
     group: Option<String>,
     label: &str,
     count: usize,
+    position: usize,
     state: &Rc<RefCell<VariablesPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
@@ -2992,7 +3064,42 @@ fn group_row<T: VariablesHost>(
         })
         .text_xs()
         .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
-        .cursor_pointer();
+        .cursor_pointer()
+        .relative();
+    // The row is what a group drag starts on (All variables is not a group), and it
+    // records its bounds for the drop.
+    let draggable = group.is_some();
+    let down_state = Rc::clone(state);
+    let extent_state = Rc::clone(state);
+    row = row
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(move |_host, event: &gpui::MouseDownEvent, _window, _cx| {
+                if !draggable {
+                    return;
+                }
+                let mut state = down_state.borrow_mut();
+                state.group_drag_at = Some(event.position);
+                let drag = state
+                    .group_drag
+                    .get_or_insert_with(|| ListDrag::in_order("variables-groups"));
+                drag.begin(position);
+            }),
+        )
+        .child(
+            canvas(
+                move |bounds, _window, _app| {
+                    extent_state
+                        .borrow_mut()
+                        .group_drag_rows
+                        .push((position, bounds));
+                    bounds
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        );
     let shared = Rc::clone(state);
     let chosen = group.clone();
     let renaming = {
@@ -8287,6 +8394,51 @@ mod tests {
                 renames: vec![("v1".to_owned(), "new/brand".to_owned())]
             }),
             "the typed name is asked for, with every variable under it"
+        );
+    }
+
+    #[gpui::test]
+    fn a_group_row_drags_onto_another(cx: &mut gpui::TestAppContext) {
+        let (mut doc, id) = document_with_variables();
+        doc.variables.variables.push(variable(
+            "v2",
+            "size/gap",
+            "c1",
+            VariableType::Number,
+            &[("c1/mode1", VariableValue::Number(4.0))],
+        ));
+        let model = VariablesModel::read(&doc, &[id]);
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        let size = bounds(window, "variables-group-size");
+        let color = bounds(window, "variables-group-color");
+        window.simulate_mouse_down(
+            size.center(),
+            gpui::MouseButton::Left,
+            gpui::Modifiers::none(),
+        );
+        draw(&root, window);
+        window.simulate_mouse_move(
+            color.center(),
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        draw(&root, window);
+        window.simulate_mouse_up(
+            color.center(),
+            gpui::MouseButton::Left,
+            gpui::Modifiers::none(),
+        );
+        window.run_until_parked();
+        let asked =
+            window.update(|_, cx| root.read_with(cx, |host, _| host.asked.borrow().clone()));
+        assert!(
+            matches!(
+                asked.last(),
+                Some(VariablesAction::MoveGroup { group, to, .. })
+                    if group == "size" && to == "color/size"
+            ),
+            "the group nests in the one it was dropped on: {asked:?}"
         );
     }
 
