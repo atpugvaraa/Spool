@@ -974,6 +974,18 @@ pub enum ProtoAction {
         /// The action to add.
         action: Action,
     },
+    /// Set an action from the engine's own JSON, for the actions the typed enum cannot
+    /// spell - a set-variable expression is text the engine reads.
+    SetActionJson {
+        /// The layers it is changed on.
+        ids: Vec<NodeId>,
+        /// The interaction's index.
+        index: usize,
+        /// The action's path in the interaction.
+        path: Vec<usize>,
+        /// The action, as `proto.interaction.add` reads it.
+        action: Value,
+    },
     /// Take one action out of an interaction's list.
     RemoveAction {
         /// The layers it is changed on.
@@ -1162,6 +1174,15 @@ impl ProtoAction {
                     "path": path,
                     "action": serde_json::to_value(action).unwrap_or(Value::Null),
                 }),
+            ),
+            Self::SetActionJson {
+                ids,
+                index,
+                path,
+                action,
+            } => (
+                "proto.action.set".to_owned(),
+                json!({ "ids": ids, "index": index, "path": path, "action": action }),
             ),
             Self::RemoveAction { ids, index, path } => (
                 "proto.action.remove".to_owned(),
@@ -1376,6 +1397,13 @@ pub enum ProtoField {
         easing: Easing,
         /// Which number: the four bezier ones, or mass, stiffness and damping.
         part: usize,
+    },
+    /// A set-variable action's expression, as text the engine reads.
+    SetVariableExpression {
+        /// The interaction's index.
+        index: usize,
+        /// The action's index in the interaction.
+        action: usize,
     },
     /// A set-variable action's value, as text, read by the variable's kind.
     SetVariableValue {
@@ -1739,6 +1767,23 @@ impl ProtoPanelState {
                     ids: draft.ids,
                     index,
                     patch: json!({ "easing": serde_json::to_value(next).unwrap_or(Value::Null) }),
+                })
+            }
+            ProtoField::SetVariableExpression { index, action } => {
+                let variable = draft.variable.clone()?;
+                let expression = draft.text.trim().to_owned();
+                if expression.is_empty() {
+                    return None;
+                }
+                Some(ProtoAction::SetActionJson {
+                    ids: draft.ids,
+                    index,
+                    path: vec![action],
+                    action: json!({
+                        "type": "setVariable",
+                        "variable": variable,
+                        "expression": expression,
+                    }),
                 })
             }
             ProtoField::SetVariableValue {
@@ -3645,6 +3690,70 @@ fn action_fields<T: ProtoHost>(
                         cx,
                     ),
                 ));
+            }
+            // A fixed value or an expression: the toggle ends the value's row.
+            match expr {
+                Some(expression) => {
+                    let text = expression.display(&model.variables);
+                    let field = ProtoField::SetVariableExpression {
+                        index,
+                        action: action_index,
+                    };
+                    block = block.child(labeled_row(
+                        "Expression",
+                        typed_field(
+                            text.clone(),
+                            format!("proto-set-variable-expression-{index}-{action_index}"),
+                            is_editing(state, field),
+                            ProtoDraft {
+                                variable: Some(variable.clone()),
+                                field,
+                                text,
+                                select_all: true,
+                                ids: model.targets.clone(),
+                                index: Some(index),
+                                trigger: None,
+                            },
+                            state,
+                            cx,
+                        ),
+                    ));
+                    let ids = model.targets.clone();
+                    block = block.child(action_button(
+                        "Use a fixed value",
+                        format!("proto-set-variable-fixed-{index}-{action_index}"),
+                        ProtoAction::SetAction {
+                            ids,
+                            index,
+                            path: vec![action_index],
+                            action: Action::SetVariable {
+                                variable: variable.clone(),
+                                value: value.clone(),
+                                expr: None,
+                            },
+                        },
+                        cx,
+                    ));
+                }
+                None => {
+                    let ids = model.targets.clone();
+                    block = block.child(action_button(
+                        "Use an expression",
+                        format!("proto-set-variable-expression-toggle-{index}-{action_index}"),
+                        ProtoAction::SetAction {
+                            ids,
+                            index,
+                            path: vec![action_index],
+                            // It starts from the variable itself: type "+ 1" after it.
+                            action: Action::SetVariable {
+                                variable: variable.clone(),
+                                value: value.clone(),
+                                expr: Some(figcraft_doc::proto::Expr::var(variable.clone())),
+                            },
+                        },
+                        cx,
+                    ));
+                }
             }
         }
         Action::Video { .. } | Action::Back | Action::CloseOverlay => {}
@@ -6544,6 +6653,34 @@ mod tests {
             trigger: None,
         });
         assert!(state.remove_open_interaction().is_none());
+    }
+
+    #[test]
+    fn an_expression_is_sent_as_the_engines_own_text() {
+        // The typed enum cannot spell an expression, so the engine reads its text.
+        let mut state = ProtoPanelState::new();
+        state.draft = Some(ProtoDraft {
+            variable: Some("v1".to_owned()),
+            field: ProtoField::SetVariableExpression {
+                index: 0,
+                action: 2,
+            },
+            text: "count + 1".to_owned(),
+            select_all: true,
+            ids: vec![NodeId(7)],
+            index: Some(0),
+            trigger: None,
+        });
+        let (command, params) = state
+            .handle_key("enter")
+            .expect("Enter commits the expression")
+            .command();
+        assert_eq!(command, "proto.action.set");
+        assert_eq!(params["path"], json!([2]));
+        assert_eq!(
+            params["action"],
+            json!({ "type": "setVariable", "variable": "v1", "expression": "count + 1" })
+        );
     }
 
     #[test]
