@@ -41,6 +41,7 @@ use crate::engine::framework::{InputBatch, Reply, Request};
 use crate::engine::home::{HomeHost, HomeModel, Section};
 use crate::engine::home_projects::{Favorite, Page, ProjectsHost, Toggle, View};
 use crate::engine::home_recents::{RecentsHost, Sort};
+use crate::engine::i18n;
 use crate::engine::panel_shortcuts::ShortcutsState;
 use crate::engine::panel_variables::VariablesModel;
 use crate::engine::pending_open::{beside, ImportTarget, PendingOpen, PendingOpens};
@@ -579,6 +580,8 @@ pub struct AppShell {
     share_open: bool,
     export_open: bool,
     zoom_open: bool,
+    /// Whether the language menu is open.
+    language_open: bool,
     shortcuts: Rc<RefCell<ShortcutsState>>,
     /// The dialogs base: which dialogs are open.
     dialogs: DialogRegistry,
@@ -956,6 +959,7 @@ impl AppShell {
             share_open: false,
             export_open: false,
             zoom_open: false,
+            language_open: false,
             shortcuts: Rc::new(RefCell::new(ShortcutsState::new(
                 figcraft_engine::keymap::Platform::current(),
             ))),
@@ -1137,6 +1141,7 @@ impl AppShell {
                 || self.share_open
                 || self.export_open
                 || self.zoom_open
+                || self.language_open
                 || self.dialogs.is_open(Dialog::Find)
                 || self.dialogs.is_open(Dialog::Credits)
                 || self.shortcuts.borrow().is_open(),
@@ -1161,6 +1166,7 @@ impl AppShell {
                 self.share_open = false;
                 self.export_open = false;
                 self.zoom_open = false;
+                self.language_open = false;
                 self.dialogs.close(Dialog::Find);
                 self.find_toast = None;
                 self.dialogs.close(Dialog::Credits);
@@ -2515,6 +2521,7 @@ impl AppShell {
                     .child(share)
                     .child(export)
                     .child(agent)
+                    .child(self.language_control(cx))
                     .child(self.notices_button(cx)),
             )
     }
@@ -2699,6 +2706,102 @@ impl AppShell {
                 cx.notify();
             }))
             .child(label)
+    }
+
+    /// The language menu's button: the current language's code, and a caret.
+    ///
+    /// Choosing a language is [`i18n::set`] and a repaint. Nothing re-renders
+    /// itself: every string is looked up through `tr` while it is drawn, so the
+    /// next frame is the switch.
+    fn language_control(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut control = div().relative().child(
+            div()
+                .id("language-control")
+                .debug_selector(|| "language-control".to_owned())
+                .flex()
+                .items_center()
+                .gap_2()
+                .px(px(10.0))
+                .py(px(8.0))
+                .rounded_md()
+                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .text_xs()
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.language_open = !this.language_open;
+                    this.share_open = false;
+                    this.export_open = false;
+                    this.zoom_open = false;
+                    cx.notify();
+                }))
+                .child(i18n::current_code().to_uppercase())
+                .child("⌄"),
+        );
+        if self.language_open {
+            control = control.child(self.language_menu(cx));
+        }
+        control
+    }
+
+    /// Every catalog by its own name, the current one marked.
+    fn language_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let current = i18n::current_code();
+        let mut menu = div()
+            .id("language-menu")
+            .debug_selector(|| "language-menu".to_owned())
+            .absolute()
+            .top(px(38.0))
+            .right(px(0.0))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .w(px(200.0))
+            .max_h(px(360.0))
+            .overflow_y_scroll()
+            .p(px(6.0))
+            .rounded_lg()
+            .bg(rgb(theme::SURFACE_RAISED))
+            .border_1()
+            .border_color(rgb(theme::BORDER))
+            .shadow_lg()
+            .child(
+                div()
+                    .px(px(9.0))
+                    .py(px(6.0))
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(theme::TEXT_MUTED))
+                    .child(i18n::tr("Language")),
+            );
+        for lang in i18n::languages() {
+            let selected = lang.code == current;
+            menu = menu.child(
+                div()
+                    .id(SharedString::from(format!("language-option-{}", lang.code)))
+                    .debug_selector(move || format!("language-option-{}", lang.code))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px(px(9.0))
+                    .py(px(8.0))
+                    .rounded_md()
+                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .text_xs()
+                    .text_color(rgb(if selected {
+                        theme::TEXT
+                    } else {
+                        theme::TEXT_SECONDARY
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        i18n::set(lang.code, None);
+                        this.language_open = false;
+                        cx.notify();
+                    }))
+                    .child(lang.name)
+                    .when(selected, |row| row.child("✓")),
+            );
+        }
+        menu
     }
 
     fn left_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -4146,6 +4249,7 @@ fn popover_row(label: &'static str, shortcut: &'static str) -> impl IntoElement 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::{point, size, TestAppContext, VisualTestContext};
 
     fn path(value: &str) -> PathBuf {
         PathBuf::from(value)
@@ -4344,5 +4448,44 @@ mod tests {
         assert_eq!(partial.inspector_width, 300.0);
 
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// Render the shell into the window at the size the real app opens at.
+    fn draw(shell: &Entity<AppShell>, window: &mut VisualTestContext) {
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(1480.0), px(960.0)),
+            |_, _| shell.clone().into_any_element(),
+        );
+        window.run_until_parked();
+    }
+
+    /// The language menu opens from the top bar and choosing a language
+    /// switches the UI language.
+    ///
+    /// The language is global, so it is put back before the assertion: another
+    /// test running in parallel must not inherit a French UI.
+    #[gpui::test]
+    fn choosing_a_language_in_the_menu_switches_the_ui_language(cx: &mut TestAppContext) {
+        let (shell, window) = cx.add_window_view(|_, cx| AppShell::new_with_project(None, cx));
+        draw(&shell, window);
+        let button = window
+            .debug_bounds("language-control")
+            .expect("the language control is in the top bar");
+        window.simulate_click(button.center(), Modifiers::none());
+        window.run_until_parked();
+        draw(&shell, window);
+        assert!(
+            window.debug_bounds("language-menu").is_some(),
+            "the control opens the language menu"
+        );
+        let french = window
+            .debug_bounds("language-option-fr")
+            .expect("French is listed");
+        window.simulate_click(french.center(), Modifiers::none());
+        window.run_until_parked();
+        let code = i18n::current_code();
+        i18n::set("en", None);
+        assert_eq!(code, "fr");
     }
 }
