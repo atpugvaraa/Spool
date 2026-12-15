@@ -24,22 +24,27 @@
 //!
 //! # What is not here
 //!
-//! The reference's Online files, Templates, join-with-a-code, Getting started
-//! and drag-and-drop are separate slices; the search therefore covers the
-//! recent files and the project library only.
+//! The reference's Online files, Templates, join-with-a-code and drag-and-drop
+//! are separate slices; the search therefore covers the recent files and the
+//! project library only. The Getting started card is drawn on the Recents page,
+//! and putting it away lasts for the session: the reference also saves that to
+//! preferences, which waits for the preferences store.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    Context, Div, FocusHandle, FontWeight, IntoElement, KeyDownEvent, SharedString, Stateful, div,
-    prelude::*, px, rgb,
+    div, prelude::*, px, rgb, Context, Div, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
+    SharedString, Stateful,
 };
 
 use crate::engine::home_projects::{
     self, KindFilter, Page, ProjectsHost, ProjectsModel, ProjectsState,
 };
 use crate::engine::home_recents::{self, RecentsHost, RecentsModel, RecentsState};
+use crate::engine::i18n::{tr, tr_noop};
+use crate::engine::icons::{self, Icon};
+use crate::engine::keymap;
 use crate::theme;
 
 /// The section the home screen shows.
@@ -127,6 +132,12 @@ const GAP: f32 = 20.0;
 pub struct HomeState {
     /// The search field's keyboard focus.
     search_focus: Option<FocusHandle>,
+    /// Whether the Getting started card was put away this session.
+    ///
+    /// The reference persists this in preferences (and offers the card again
+    /// from Help ▸ Getting started); persistence waits for the preferences
+    /// store.
+    getting_started_dismissed: bool,
 }
 
 impl HomeState {
@@ -538,6 +549,10 @@ where
             Section::Recents => {
                 out = out.child(heading("Recents"));
                 out = out.child(actions(cx));
+                let tips = !model.state.borrow().getting_started_dismissed;
+                if tips {
+                    out = out.child(getting_started(model, cx));
+                }
                 out = out.child(home_recents::section(
                     &model.recents,
                     &model.recents_state,
@@ -618,6 +633,163 @@ where
         )
 }
 
+/// The Getting started tips: (title, what to do, the command whose shortcut
+/// shows).
+const TIPS: [(&str, &str, &str); 6] = [
+    (
+        tr_noop("Draw a frame"),
+        tr_noop("Pick the Frame tool, then drag on the canvas or choose a device size"),
+        "tool.frame",
+    ),
+    (
+        tr_noop("Add auto layout"),
+        tr_noop("Select layers and they space themselves as their content changes"),
+        "layout.add",
+    ),
+    (
+        tr_noop("Make a component"),
+        tr_noop("Turn a layer into a component, reuse it, and change every copy at once"),
+        "component.create",
+    ),
+    (
+        tr_noop("Prototype"),
+        tr_noop("Link frames on the Prototype tab, then present the flow"),
+        "proto.present",
+    ),
+    (
+        tr_noop("Share with a code"),
+        tr_noop("Start sharing with the Share button, then pass on the code it gives"),
+        "collab.share",
+    ),
+    (
+        tr_noop("Export"),
+        tr_noop("Export frames and layers as PNG, JPG, SVG or PDF"),
+        "file.export",
+    ),
+];
+
+/// The Getting started card: short tips with their shortcuts as the keymap has
+/// them now, and a button that puts the card away.
+///
+/// The reference persists the dismissal in preferences and offers the card
+/// again from Help ▸ Getting started; here it lasts for the session, until the
+/// preferences store is ported.
+fn getting_started<T>(model: &HomeModel, cx: &mut Context<T>) -> Stateful<Div>
+where
+    T: HomeHost,
+{
+    let mut tips = div().flex().flex_wrap().gap(px(8.0));
+    for (i, (title, line, command)) in TIPS.into_iter().enumerate() {
+        let mut head = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .w(px(20.0))
+                    .h(px(20.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(rgb(theme::SURFACE_RAISED))
+                    .text_size(px(10.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .child((i + 1).to_string()),
+            )
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(theme::TEXT))
+                    .child(tr(title)),
+            );
+        if let Some(key) = shortcut(command) {
+            head = head.child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(rgb(theme::TEXT_MUTED))
+                    .child(key),
+            );
+        }
+        tips = tips.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .w(px(232.0))
+                .pt(px(4.0))
+                .child(head)
+                .child(
+                    div()
+                        .pl(px(28.0))
+                        .text_size(px(11.0))
+                        .text_color(rgb(theme::TEXT_SECONDARY))
+                        .line_clamp(2)
+                        .child(tr(line)),
+                ),
+        );
+    }
+
+    let state = Rc::clone(&model.state);
+    div()
+        .id("home-getting-started")
+        .debug_selector(|| "home-getting-started".to_owned())
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .w_full()
+        .max_w(px(784.0))
+        .p(px(16.0))
+        .rounded_md()
+        .bg(rgb(theme::SURFACE))
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(theme::TEXT))
+                        .child(tr("Getting started")),
+                )
+                .child(
+                    div()
+                        .id("home-getting-started-close")
+                        .debug_selector(|| "home-getting-started-close".to_owned())
+                        .w(px(24.0))
+                        .h(px(24.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                        .on_click(cx.listener(move |_host, _, _, cx| {
+                            state.borrow_mut().getting_started_dismissed = true;
+                            cx.notify();
+                        }))
+                        .child(icons::icon(
+                            Icon::Close,
+                            12.0,
+                            rgb(theme::TEXT_MUTED).into(),
+                        )),
+                ),
+        )
+        .child(tips)
+}
+
+/// A command's shortcut as this platform writes it, as the keymap has it now.
+fn shortcut(command: &str) -> Option<String> {
+    keymap::display_shortcut(command, figcraft_engine::keymap::Platform::current())
+}
+
 /// What the search says when neither section matched.
 fn no_search_hits<T>(cx: &mut Context<T>) -> Div
 where
@@ -682,11 +854,14 @@ mod tests {
     use super::*;
     use crate::engine::home_projects::{Favorite, FileEntry, Toggle, View};
     use crate::engine::home_recents::{Shown, Sort};
+    use gpui::{Modifiers, Render, VisualTestContext};
 
-    /// A host that only records what the home screen asked it to do.
+    /// A host that records what the home screen asked it to do, and owns the
+    /// model a window test draws.
     #[derive(Default)]
     struct TestHost {
         calls: Vec<String>,
+        model: HomeModel,
     }
 
     fn page_id(page: &Page) -> &'static str {
@@ -760,6 +935,51 @@ mod tests {
         fn preferences(&mut self, _cx: &mut Context<Self>) {
             self.calls.push("preferences".to_owned());
         }
+    }
+
+    impl Render for TestHost {
+        fn render(
+            &mut self,
+            _window: &mut gpui::Window,
+            cx: &mut Context<Self>,
+        ) -> impl IntoElement {
+            home(&self.model, cx)
+        }
+    }
+
+    /// Draw the home screen in a window and settle.
+    fn draw_home(host: &gpui::Entity<TestHost>, window: &mut VisualTestContext) {
+        window.draw(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(1000.0), px(800.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn the_getting_started_card_draws_and_goes_on_close(cx: &mut gpui::TestAppContext) {
+        let (host, window) = cx.add_window_view(|_, _| TestHost::default());
+        draw_home(&host, window);
+        assert!(
+            window.debug_bounds("home-getting-started").is_some(),
+            "the card draws on the Recents page"
+        );
+        let at = window
+            .debug_bounds("home-getting-started-close")
+            .expect("the card draws its close button")
+            .center();
+        window.simulate_click(at, Modifiers::none());
+        window.run_until_parked();
+        draw_home(&host, window);
+        assert!(
+            window.debug_bounds("home-getting-started").is_none(),
+            "the card goes when it is put away"
+        );
+        assert!(
+            window.update(|_, cx| host.read(cx).model.state.borrow().getting_started_dismissed),
+            "the close button sets the session's dismissal"
+        );
     }
 
     #[test]
