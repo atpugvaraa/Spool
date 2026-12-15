@@ -1277,6 +1277,29 @@ pub enum ProtoField {
         /// Which axis: 0 is X, 1 is Y.
         axis: usize,
     },
+    /// An overlay's background colour: its hex, or its alpha.
+    ///
+    /// The action's parts come along because the command replaces it whole.
+    OverlayBackground {
+        /// The interaction's index.
+        index: usize,
+        /// The action's index in the interaction.
+        action: usize,
+        /// The layer the overlay shows.
+        dest: NodeId,
+        /// Where on its anchor it sits.
+        position: OverlayPosition,
+        /// Whether an outside click closes it.
+        close_on_outside: bool,
+        /// What it hangs off.
+        anchor: OverlayAnchor,
+        /// The action's manual offset.
+        offset: Option<[f64; 2]>,
+        /// The colour as it stands.
+        background: figcraft_doc::color::Color,
+        /// Whether the text is the alpha percentage, not the hex.
+        alpha: bool,
+    },
     /// An overlay's manual offset, on one axis.
     ///
     /// The action's parts come along because the command replaces it whole.
@@ -1536,6 +1559,48 @@ impl ProtoPanelState {
                         close_on_outside,
                         background,
                         offset: Some(offset),
+                        anchor,
+                    },
+                })
+            }
+            ProtoField::OverlayBackground {
+                index,
+                action,
+                dest,
+                position,
+                close_on_outside,
+                anchor,
+                offset,
+                background,
+                alpha,
+            } => {
+                let text = draft.text.trim();
+                let next = if alpha {
+                    let percent = text.trim_end_matches('%').trim().parse::<f32>().ok()?;
+                    if !percent.is_finite() {
+                        return None;
+                    }
+                    background.with_alpha(percent.clamp(0.0, 100.0) / 100.0)
+                } else {
+                    let color = figcraft_doc::color::Color::from_hex_or_name(text)?;
+                    // Six digits (or a name) keep the alpha; eight set it.
+                    let digits = text.trim_start_matches('#');
+                    if digits.len() == 8 && digits.chars().all(|ch| ch.is_ascii_hexdigit()) {
+                        color
+                    } else {
+                        color.with_alpha(background.a)
+                    }
+                };
+                Some(ProtoAction::SetAction {
+                    ids: draft.ids,
+                    index,
+                    path: vec![action],
+                    action: Action::OpenOverlay {
+                        dest,
+                        position,
+                        close_on_outside,
+                        background: Some(next),
+                        offset,
                         anchor,
                     },
                 })
@@ -2841,6 +2906,63 @@ fn action_fields<T: ProtoHost>(
                 )));
             }
             block = block.child(row);
+            // A wash behind the overlay, off until asked for.
+            block = block.child(checkbox_row(
+                "Add background behind overlay",
+                background.is_some(),
+                &format!("proto-interaction-overlay-background-{index}-{action_index}"),
+                ProtoAction::SetAction {
+                    ids: model.targets.clone(),
+                    index,
+                    path: vec![action_index],
+                    action: Action::OpenOverlay {
+                        dest,
+                        position: *position,
+                        close_on_outside: *close_on_outside,
+                        background: match background {
+                            Some(_) => None,
+                            None => Some(figcraft_doc::color::Color::new(0.0, 0.0, 0.0, 0.25)),
+                        },
+                        offset: *offset,
+                        anchor: *anchor,
+                    },
+                },
+                cx,
+            ));
+            if let Some(bg) = background {
+                let mut row = div().flex().items_center().gap_2();
+                for (alpha, label, text) in [
+                    (false, "Hex", bg.to_hex()),
+                    (true, "%", format!("{}", (bg.a * 100.0).round())),
+                ] {
+                    row = row.child(div().flex_1().child(field_row(
+                        label,
+                        &text,
+                        format!(
+                            "proto-interaction-overlay-background-{}-{index}-{action_index}",
+                            if alpha { "alpha" } else { "hex" }
+                        ),
+                        ProtoField::OverlayBackground {
+                            index,
+                            action: action_index,
+                            dest,
+                            position: *position,
+                            close_on_outside: *close_on_outside,
+                            anchor: *anchor,
+                            offset: *offset,
+                            background: *bg,
+                            alpha,
+                        },
+                        text.clone(),
+                        model.targets.clone(),
+                        index,
+                        None,
+                        state,
+                        cx,
+                    )));
+                }
+                block = block.child(row);
+            }
             block = block.child(checkbox_row(
                 "Close when clicking outside",
                 *close_on_outside,
@@ -4696,6 +4818,49 @@ mod tests {
     }
 
     #[test]
+    fn an_overlay_background_edits_its_hex_and_alpha() {
+        let draft = |text: &str, alpha: bool| ProtoDraft {
+            field: ProtoField::OverlayBackground {
+                index: 0,
+                action: 0,
+                dest: NodeId(9),
+                position: OverlayPosition::TopLeft,
+                close_on_outside: true,
+                anchor: OverlayAnchor::Screen,
+                offset: None,
+                background: figcraft_doc::color::Color::new(0.1, 0.2, 0.3, 0.5),
+                alpha,
+            },
+            text: text.to_owned(),
+            select_all: true,
+            ids: vec![NodeId(7)],
+            index: Some(0),
+            trigger: None,
+        };
+        let mut state = ProtoPanelState::new();
+        let mut read = |state: &mut ProtoPanelState, draft| {
+            state.draft = Some(draft);
+            let (command, params) = state
+                .handle_key("enter")
+                .expect("Enter commits the background")
+                .command();
+            assert_eq!(command, "proto.action.set");
+            serde_json::from_value::<figcraft_doc::color::Color>(
+                params["action"]["background"].clone(),
+            )
+            .expect("a colour")
+        };
+        let color = read(&mut state, draft("#ff0000", false));
+        assert!((color.r - 1.0).abs() < 1e-6, "the hex is read");
+        assert!((color.a - 0.5).abs() < 1e-6, "six digits keep the alpha");
+        let color = read(&mut state, draft("50", true));
+        assert!(
+            (color.a - 0.5).abs() < 1e-6,
+            "the alpha field is a percentage"
+        );
+    }
+
+    #[test]
     fn an_overlay_offset_keeps_the_other_axis_and_the_rest() {
         let mut state = ProtoPanelState::new();
         state.draft = Some(ProtoDraft {
@@ -5116,6 +5281,12 @@ mod tests {
                 .debug_bounds("proto-interaction-overlay-offset-x-0-0")
                 .is_some(),
             "the manual offset is drawn"
+        );
+        assert!(
+            window
+                .debug_bounds("proto-interaction-overlay-background-0-0")
+                .is_some(),
+            "the background toggle is drawn"
         );
         let control = window
             .debug_bounds("proto-interaction-overlay-anchor-0-0")
