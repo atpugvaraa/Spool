@@ -962,12 +962,15 @@ pub enum ProtoAction {
         /// The expression, e.g. `count >= 3`.
         expression: String,
     },
-    /// Add an action to an interaction's list, at its end.
+    /// Add an action to an interaction's list.
     AddAction {
         /// The layers it is changed on.
         ids: Vec<NodeId>,
         /// The interaction's index.
         index: usize,
+        /// Where it goes: `[i]` is the top-level list at `i`, `[i, block, j]` a
+        /// conditional block's.
+        path: Vec<usize>,
         /// The action to add.
         action: Action,
     },
@@ -1146,11 +1149,17 @@ impl ProtoAction {
                     "expression": expression,
                 }),
             ),
-            Self::AddAction { ids, index, action } => (
+            Self::AddAction {
+                ids,
+                index,
+                path,
+                action,
+            } => (
                 "proto.action.add".to_owned(),
                 json!({
                     "ids": ids,
                     "index": index,
+                    "path": path,
                     "action": serde_json::to_value(action).unwrap_or(Value::Null),
                 }),
             ),
@@ -1290,6 +1299,10 @@ pub enum ProtoMenu {
     OverlayPosition { index: usize, action: usize },
     /// The overlay anchor picker of one action of an interaction.
     OverlayAnchor { index: usize, action: usize },
+    /// The collection picker of one set-variable-mode action.
+    Collection { index: usize, action: usize },
+    /// The mode picker of one set-variable-mode action.
+    Mode { index: usize, action: usize },
     /// The transition picker of one interaction.
     Transition(usize),
     /// The easing picker of one interaction.
@@ -1444,6 +1457,9 @@ pub struct ProtoDraft {
 pub struct ProtoPanelState {
     /// Which menu is open, if any.
     pub open: Option<ProtoMenu>,
+    /// Where the open kind menu inserts: `[i]` at the end of the top level, or a
+    /// conditional block's path.
+    pub add_path: Vec<usize>,
     /// The text being typed, if any.
     pub draft: Option<ProtoDraft>,
     /// The interaction whose editor is open, if any: the layer it belongs to
@@ -2365,36 +2381,21 @@ fn interaction_editor<T: ProtoHost>(
             cx,
         ));
     }
-    // A new action goes at the end, of a kind picked first.
-    let add_menu = ProtoMenu::AddAction { index };
-    let add_open = state.borrow().open == Some(add_menu.clone());
-    let add_shared = Rc::clone(state);
-    block = block.child(
-        div()
-            .id(SharedString::from(format!(
-                "proto-interaction-{index}-add-action"
-            )))
-            .debug_selector(move || format!("proto-interaction-{index}-add-action"))
-            .px(px(6.0))
-            .py(px(3.0))
-            .rounded_sm()
-            .text_xs()
-            .text_color(rgb(theme::TEXT_MUTED))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
-            .cursor_pointer()
-            .child("+ Add action")
-            .on_click(cx.listener(move |_host, _event, _window, cx| {
-                let mut state = add_shared.borrow_mut();
-                state.open = if state.open == Some(add_menu.clone()) {
-                    None
-                } else {
-                    Some(add_menu.clone())
-                };
-                state.draft = None;
-                cx.notify();
-            })),
-    );
-    if add_open {
+    // A new action, of a kind picked first: at the end of the list, or in a block.
+    block = block.child(add_action_button(
+        format!("proto-interaction-{index}-add-action"),
+        index,
+        vec![interaction.actions.len()],
+        state,
+        cx,
+    ));
+    let add_open = match state.borrow().open {
+        Some(ProtoMenu::AddAction { index: at }) if at == index => {
+            Some(state.borrow().add_path.clone())
+        }
+        _ => None,
+    };
+    if let Some(path) = add_open {
         let ids = model.targets.clone();
         let mut list = menu_box();
         for kind in ACTION_KINDS {
@@ -2407,6 +2408,7 @@ fn interaction_editor<T: ProtoHost>(
                 ProtoAction::AddAction {
                     ids: ids.clone(),
                     index,
+                    path: path.clone(),
                     action: next,
                 },
                 cx,
@@ -3200,6 +3202,38 @@ fn action_fields<T: ProtoHost>(
                     cx,
                 ));
                 block = block.child(row);
+                // Its actions: each can go, and another can be added.
+                for (position, inner) in branch.actions.iter().enumerate() {
+                    let mut row = div().flex().items_center().gap_2();
+                    row = row.child(
+                        div()
+                            .flex_1()
+                            .pl(px(16.0))
+                            .text_xs()
+                            .text_color(rgb(theme::TEXT))
+                            .child(inner.label()),
+                    );
+                    row = row.child(action_button(
+                        "×",
+                        format!(
+                            "proto-conditional-{index}-{action_index}-{branch_index}-remove-{position}"
+                        ),
+                        ProtoAction::RemoveAction {
+                            ids: model.targets.clone(),
+                            index,
+                            path: vec![action_index, branch_index, position],
+                        },
+                        cx,
+                    ));
+                    block = block.child(row);
+                }
+                block = block.child(add_action_button(
+                    format!("proto-conditional-{index}-{action_index}-{branch_index}-add-action"),
+                    index,
+                    vec![action_index, branch_index, branch.actions.len()],
+                    state,
+                    cx,
+                ));
             }
             let mut adds = div().flex().items_center().gap_2();
             for (label, else_block, slug) in
@@ -3245,11 +3279,88 @@ fn action_fields<T: ProtoHost>(
                 }
             }
         }
-        Action::SetVariable { .. }
-        | Action::SetVariableMode { .. }
-        | Action::Video { .. }
-        | Action::Back
-        | Action::CloseOverlay => {}
+        Action::SetVariableMode { collection, mode } => {
+            let ids = model.targets.clone();
+            let current = model
+                .variables
+                .collections
+                .iter()
+                .find(|candidate| candidate.id == *collection);
+            block = block.child(sublabel("Collection"));
+            let choices = model
+                .variables
+                .collections
+                .iter()
+                .filter_map(|candidate| {
+                    let first = candidate.modes.first()?;
+                    Some((
+                        candidate.name.clone(),
+                        ProtoAction::SetAction {
+                            ids: ids.clone(),
+                            index,
+                            path: vec![action_index],
+                            action: Action::SetVariableMode {
+                                collection: candidate.id.clone(),
+                                mode: first.id.clone(),
+                            },
+                        },
+                    ))
+                })
+                .collect();
+            block = block.child(picker(
+                ProtoMenu::Collection {
+                    index,
+                    action: action_index,
+                },
+                current
+                    .map(|candidate| candidate.name.clone())
+                    .unwrap_or_else(|| "Choose collection".to_owned()),
+                format!("proto-set-variable-mode-collection-{index}-{action_index}"),
+                choices,
+                state,
+                cx,
+            ));
+            block = block.child(sublabel("Mode"));
+            let choices = current
+                .map(|candidate| {
+                    candidate
+                        .modes
+                        .iter()
+                        .map(|choice| {
+                            (
+                                choice.name.clone(),
+                                ProtoAction::SetAction {
+                                    ids: ids.clone(),
+                                    index,
+                                    path: vec![action_index],
+                                    action: Action::SetVariableMode {
+                                        collection: collection.clone(),
+                                        mode: choice.id.clone(),
+                                    },
+                                },
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let label = current
+                .and_then(|candidate| candidate.modes.iter().find(|choice| &choice.id == mode))
+                .map(|choice| choice.name.clone())
+                .unwrap_or_else(|| "Choose mode".to_owned());
+            block = block.child(picker(
+                ProtoMenu::Mode {
+                    index,
+                    action: action_index,
+                },
+                label,
+                format!("proto-set-variable-mode-mode-{index}-{action_index}"),
+                choices,
+                state,
+                cx,
+            ));
+        }
+        Action::SetVariable { .. } | Action::Video { .. } | Action::Back | Action::CloseOverlay => {
+        }
     }
     block.into_any_element()
 }
@@ -3825,6 +3936,84 @@ fn section_header<T: ProtoHost>(
     }
     header = header.child(right);
     div().flex().flex_col().gap_2().child(header)
+}
+
+/// The button that opens the kind menu for a new action at `path`.
+fn add_action_button<T: ProtoHost>(
+    selector: String,
+    index: usize,
+    path: Vec<usize>,
+    state: &Rc<RefCell<ProtoPanelState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let menu = ProtoMenu::AddAction { index };
+    let open = state.borrow().open == Some(menu);
+    let shared = Rc::clone(state);
+    let debug = selector.clone();
+    div()
+        .id(SharedString::from(selector))
+        .debug_selector(move || debug.clone())
+        .px(px(6.0))
+        .py(px(3.0))
+        .rounded_sm()
+        .text_xs()
+        .text_color(rgb(theme::TEXT_MUTED))
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .cursor_pointer()
+        .child("+ Action")
+        .on_click(cx.listener(move |_host, _event, _window, cx| {
+            let mut state = shared.borrow_mut();
+            state.add_path = path.clone();
+            state.open = if open { None } else { Some(menu) };
+            state.draft = None;
+            cx.notify();
+        }))
+        .into_any_element()
+}
+
+/// A dropdown and its menu: `choices` are what it offers, each with the action it runs.
+fn picker<T: ProtoHost>(
+    menu: ProtoMenu,
+    label: String,
+    selector: String,
+    choices: Vec<(String, ProtoAction)>,
+    state: &Rc<RefCell<ProtoPanelState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let open = state.borrow().open == Some(menu);
+    let shared = Rc::clone(state);
+    let mut out =
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                dropdown(&label, selector.clone(), open).on_click(cx.listener(
+                    move |_host, _event, _window, cx| {
+                        let mut state = shared.borrow_mut();
+                        state.open = if state.open == Some(menu) {
+                            None
+                        } else {
+                            Some(menu)
+                        };
+                        state.draft = None;
+                        cx.notify();
+                    },
+                )),
+            );
+    if open {
+        let mut list = menu_box();
+        for (choice, action) in choices {
+            list = list.child(menu_item(
+                &choice,
+                &format!("{selector}-option-{choice}"),
+                action,
+                cx,
+            ));
+        }
+        out = out.child(list);
+    }
+    out.into_any_element()
 }
 
 /// A small button that runs a change.
@@ -5157,6 +5346,7 @@ mod tests {
         let (command, params) = ProtoAction::AddAction {
             ids: vec![NodeId(7)],
             index: 0,
+            path: vec![0],
             action: Action::Back,
         }
         .command();
@@ -5164,7 +5354,16 @@ mod tests {
         assert_eq!(params["ids"], json!([7]));
         assert_eq!(params["index"], json!(0));
         assert_eq!(params["action"], json!({ "type": "back" }));
-        assert!(params.get("path").is_none(), "no path appends");
+        assert_eq!(params["path"], json!([0]), "the end of the top-level list");
+        // A conditional block's path is the whole way in.
+        let (_, params) = ProtoAction::AddAction {
+            ids: vec![NodeId(7)],
+            index: 0,
+            path: vec![1, 0, 2],
+            action: Action::Back,
+        }
+        .command();
+        assert_eq!(params["path"], json!([1, 0, 2]));
     }
 
     #[test]
@@ -5478,6 +5677,84 @@ mod tests {
         assert!(
             window.debug_bounds("proto-interaction-0").is_none(),
             "the empty state has no interaction rows"
+        );
+    }
+
+    #[gpui::test]
+    fn a_set_variable_mode_picks_its_collection_and_mode(cx: &mut TestAppContext) {
+        let mut fixture = fixture();
+        let collection = fixture
+            .session
+            .execute("variable.createCollection", &json!({ "name": "Theme" }))
+            .expect("a collection")["id"]
+            .as_str()
+            .expect("an id")
+            .to_owned();
+        fixture
+            .session
+            .execute(
+                "variable.addMode",
+                &json!({ "collection": collection, "name": "Dark" }),
+            )
+            .expect("a second mode");
+        let doc = fixture.doc();
+        let modes: Vec<String> = doc
+            .variables
+            .collections
+            .iter()
+            .find(|candidate| candidate.id == collection)
+            .map(|candidate| candidate.modes.iter().map(|mode| mode.id.clone()).collect())
+            .expect("the collection has modes");
+        let mut session = fixture.session;
+        session
+            .execute(
+                "proto.interaction.add",
+                &json!({
+                    "ids": [fixture.button],
+                    "trigger": { "type": "onClick" },
+                    "action": { "type": "setVariableMode", "collection": collection, "mode": modes[0] },
+                }),
+            )
+            .expect("an interaction");
+        let doc = session.doc().expect("a document").clone();
+        let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
+        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        window.update(|_, cx| {
+            host.update(cx, |host, _cx| {
+                host.state.borrow_mut().editing = Some((fixture.button, 0));
+            });
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(900.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let control = window
+            .debug_bounds("proto-set-variable-mode-mode-0-0")
+            .expect("the mode control is drawn");
+        window.simulate_click(control.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(900.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let option = window
+            .debug_bounds(selector(format!(
+                "proto-set-variable-mode-mode-0-0-option-Dark"
+            )))
+            .expect("the second mode is offered");
+        window.simulate_click(option.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let actions = window.update(|_, cx| host.read_with(cx, |host, _| host.actions.clone()));
+        assert!(
+            matches!(
+                actions.last(),
+                Some(ProtoAction::SetAction { action: Action::SetVariableMode { mode, .. }, path, .. }) if mode == &modes[1] && path == &vec![0]
+            ),
+            "the mode is asked for: {actions:?}"
         );
     }
 
