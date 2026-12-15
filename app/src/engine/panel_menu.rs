@@ -24,6 +24,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use figcraft_doc::color::BlendMode;
+use figcraft_doc::{Document, NodeId};
 use gpui::{
     canvas, div, px, rgb, AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled,
@@ -43,6 +44,13 @@ pub const MENU_GAP: f32 = 24.0;
 
 /// The width of a check column: the mark, or nothing, so labels line up.
 pub const CHECK_COL: f32 = 14.0;
+
+/// The indent of one level of a nested list in a menu row.
+pub const INDENT: f32 = 12.0;
+
+/// The deepest layer tree a Select layer menu walks: a malformed document cannot
+/// recurse past this.
+const MAX_DEPTH: usize = 64;
 
 /// The height of one menu row.
 pub const MENU_ROW_H: f32 = 26.0;
@@ -180,6 +188,8 @@ pub struct MenuItem {
     pub command: MenuCommand,
     /// The blend mode this row previews on the canvas while hovered, if any.
     pub preview: Option<BlendMode>,
+    /// How many levels of a nested list the label sits under: the row is indented by it.
+    pub indent: usize,
 }
 
 impl MenuItem {
@@ -191,7 +201,14 @@ impl MenuItem {
             enabled: true,
             command,
             preview: None,
+            indent: 0,
         }
+    }
+
+    /// Indent the row by `depth` levels of a nested list.
+    pub fn indented(mut self, depth: usize) -> Self {
+        self.indent = depth;
+        self
     }
 }
 
@@ -322,6 +339,7 @@ fn entry_width(entry: &MenuEntry) -> f32 {
         MenuEntry::Separator => 0.0,
         MenuEntry::Item(item) => {
             let mut width = 2.0 * MENU_PAD + text_width(&item.label, LABEL_PX);
+            width += item.indent as f32 * INDENT;
             if item.check.column() {
                 width += CHECK_COL;
             }
@@ -405,6 +423,80 @@ pub fn blend_menu(
         ) {
             menu.push(MenuEntry::Separator);
         }
+    }
+    menu
+}
+
+// ---------------------------------------------------------------------------
+// The Select layer menu
+// ---------------------------------------------------------------------------
+
+/// One layer of a page, as the Select layer submenu lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LayerRow {
+    /// The layer's id: what its row selects.
+    id: NodeId,
+    /// Its name, or its type's when it has none.
+    name: SharedString,
+    /// How deep under the page it sits: its row is indented by this.
+    depth: usize,
+}
+
+/// The layers of `page`, front-most first, each container followed by its children.
+///
+/// This is the canvas's stacking order, so the submenu reads like the canvas looks: the
+/// top layer first, nested ones under their parent. The page itself is not a layer, and
+/// a child the document does not have is skipped.
+fn page_layers(doc: &Document, page: NodeId) -> Vec<LayerRow> {
+    fn collect(doc: &Document, id: NodeId, depth: usize, out: &mut Vec<LayerRow>) {
+        let Some(node) = doc.node(id) else { return };
+        if depth > MAX_DEPTH {
+            return;
+        }
+        for child in node.children.iter().rev() {
+            let Some(child_node) = doc.node(*child) else {
+                continue;
+            };
+            let name = if child_node.name.is_empty() {
+                child_node.kind.label()
+            } else {
+                child_node.name.as_str()
+            };
+            out.push(LayerRow {
+                id: *child,
+                name: SharedString::from(name.to_owned()),
+                depth,
+            });
+            collect(doc, *child, depth + 1, out);
+        }
+    }
+    let mut rows = Vec::new();
+    collect(doc, page, 0, &mut rows);
+    rows
+}
+
+/// The Select layer submenu (figcraft's `menus/select_layer.rs`): every layer of `page`
+/// by name, nested ones indented, the selected ones checked. Picking a row runs
+/// `select.set` with that layer's id.
+///
+/// The menu catalog's `Object/Select layer` rows are `select.children`, `select.parent`,
+/// `select.next` and `select.previous` -- selection navigation, not this dynamic list --
+/// and the engine command for the list's data is `select.layersAt`, which needs a pointer.
+/// Listing the page from the document needs no new command id.
+pub fn select_layer_menu(doc: &Document, page: NodeId, selection: &[NodeId]) -> Menu {
+    let mut menu = Menu::new();
+    for layer in page_layers(doc, page) {
+        let mut item = MenuItem::new(
+            layer.name,
+            MenuCommand::new("select.set", serde_json::json!({ "ids": [layer.id] })),
+        );
+        item.indent = layer.depth;
+        item.check = if selection.contains(&layer.id) {
+            Check::Mark
+        } else {
+            Check::Blank
+        };
+        menu.push(MenuEntry::Item(item));
     }
     menu
 }
@@ -999,7 +1091,8 @@ fn item_row<T: MenuHost>(
         .flex()
         .items_center()
         .h(px(MENU_ROW_H))
-        .px(px(MENU_PAD))
+        .pl(px(MENU_PAD + item.indent as f32 * INDENT))
+        .pr(px(MENU_PAD))
         .rounded_md()
         .text_size(px(LABEL_PX))
         .text_color(rgb(if item.enabled {
@@ -1168,6 +1261,7 @@ fn submenu_row<T: MenuHost>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use figcraft_doc::NodeKind;
     use gpui::{point, size, Render, TestAppContext, Window};
     use serde_json::json;
 
@@ -1580,27 +1674,29 @@ mod tests {
     struct MenuHostView {
         state: Rc<RefCell<MenuState>>,
         menu: Menu,
+        ran: Vec<MenuCommand>,
     }
 
     impl MenuHost for MenuHostView {
-        fn run_menu_command(&mut self, _command: MenuCommand, _cx: &mut Context<Self>) {}
+        fn run_menu_command(&mut self, command: MenuCommand, _cx: &mut Context<Self>) {
+            self.ran.push(command);
+        }
     }
 
     impl Render for MenuHostView {
         fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            div().relative().w(px(300.0)).h(px(200.0)).child(
-                menu_popup(
-                    "test-menu",
-                    &self.menu,
-                    self.state.clone(),
-                    Size {
-                        width: 300.0,
-                        height: 200.0,
-                    },
-                    cx,
-                )
-                .expect("the menu is open"),
+            let popup = menu_popup(
+                "test-menu",
+                &self.menu,
+                self.state.clone(),
+                Size {
+                    width: 300.0,
+                    height: 200.0,
+                },
+                cx,
             )
+            .unwrap_or_else(|| div().into_any_element());
+            div().relative().w(px(300.0)).h(px(200.0)).child(popup)
         }
     }
 
@@ -1633,6 +1729,7 @@ mod tests {
         let (view, window) = cx.add_window_view(|_, _| MenuHostView {
             state: host_state,
             menu: nested_menu(),
+            ran: Vec::new(),
         });
         window.draw(
             point(px(0.0), px(0.0)),
@@ -1674,6 +1771,7 @@ mod tests {
         let (view, window) = cx.add_window_view(|_, _| MenuHostView {
             state: host_state,
             menu,
+            ran: Vec::new(),
         });
         let origin = point(px(0.0), px(0.0));
         let viewport = size(px(300.0), px(200.0));
@@ -1709,6 +1807,69 @@ mod tests {
         assert!(
             window.debug_bounds("test-menu-0-submenu").is_some(),
             "and the flyout is still drawn"
+        );
+    }
+
+    /// A page with a group holding a rectangle: two layers, the child one level in.
+    fn doc_with_layers() -> (Document, NodeId, NodeId, NodeId) {
+        let mut doc = Document::new("T");
+        let page = doc.pages[0];
+        let group = doc
+            .create(page, NodeKind::Group, "Card", 0.0, 0.0, 10.0, 10.0)
+            .expect("a group");
+        let inner = doc
+            .create(group, NodeKind::Rectangle, "Inner", 0.0, 0.0, 10.0, 10.0)
+            .expect("an inner rectangle");
+        (doc, page, group, inner)
+    }
+
+    #[gpui::test]
+    fn the_select_layer_submenu_lists_a_layer_and_clicking_it_runs_select_set(
+        cx: &mut TestAppContext,
+    ) {
+        let (doc, page, group, inner) = doc_with_layers();
+        let menu = Menu::new().submenu("Select layer", select_layer_menu(&doc, page, &[group]));
+        let rows = items(&menu);
+        assert_eq!(rows.len(), 2, "the group and its child");
+        assert_eq!(rows[0].label, "Card");
+        assert_eq!(rows[0].check, Check::Mark, "the selected layer is checked");
+        assert_eq!(rows[0].indent, 0);
+        assert_eq!(rows[1].label, "Inner");
+        assert_eq!(rows[1].check, Check::Blank);
+        assert_eq!(rows[1].indent, 1, "a nested layer is indented");
+        assert_eq!(rows[1].command.id, "select.set");
+        assert_eq!(rows[1].command.params, json!({"ids": [inner]}));
+
+        let state = Rc::new(RefCell::new(MenuState::new()));
+        state
+            .borrow_mut()
+            .open("test-menu", Rect::new(10.0, 10.0, 100.0, 20.0));
+        state
+            .borrow_mut()
+            .tree_mut()
+            .set_open("", Some("test-menu-0"));
+        let host_state = state.clone();
+        let (view, window) = cx.add_window_view(|_, _| MenuHostView {
+            state: host_state,
+            menu,
+            ran: Vec::new(),
+        });
+        let origin = point(px(0.0), px(0.0));
+        let viewport = size(px(300.0), px(200.0));
+        window.draw(origin, viewport, |_, _| view.clone().into_any_element());
+        window.run_until_parked();
+
+        let row = window
+            .debug_bounds("test-menu-0-0")
+            .expect("the first layer row draws in the submenu");
+        window.simulate_click(row.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+
+        let ran = view.read_with(cx, |view, _| view.ran.clone());
+        assert_eq!(
+            ran,
+            [MenuCommand::new("select.set", json!({"ids": [group]}))],
+            "clicking a layer row selects it"
         );
     }
 }
