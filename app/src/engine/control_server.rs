@@ -59,6 +59,10 @@ const TOKEN_WAIT: Duration = Duration::from_millis(300);
 /// retrying at once would keep a core busy until it recovers.
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 
+/// How long binding keeps retrying a busy port: an app started again starts beside the
+/// one ending, which still holds it.
+const BIND_WAIT: Duration = Duration::from_secs(1);
+
 /// One request's reply, between the socket thread and the UI.
 ///
 /// The client may stop waiting (its timeout) while the UI still holds the
@@ -130,6 +134,15 @@ fn timeout_of(line: &str) -> Duration {
     }
 }
 
+/// What a request that got no reply within its timeout is told. The UI may still hold
+/// it: giving up drops the answer, not the request, so it may take effect later.
+fn timeout_message(waited: Duration) -> String {
+    let secs = waited.as_secs_f64().ceil();
+    format!(
+        "timed out after {secs} s waiting for the UI: the request may still take effect, but its reply is lost. Check the document before retrying"
+    )
+}
+
 /// The running server: requests come out of it, and the shell answers them.
 pub struct ControlServer {
     incoming: Receiver<Incoming>,
@@ -143,22 +156,49 @@ pub struct ControlServer {
 pub fn token() -> String {
     let mut bytes = [0u8; 16];
     #[cfg(unix)]
-    {
+    let from_os = {
         use std::io::Read as _;
-        if let Ok(mut source) = std::fs::File::open("/dev/urandom") {
-            let _ = source.read_exact(&mut bytes);
-        }
+        std::fs::File::open("/dev/urandom")
+            .and_then(|mut source| source.read_exact(&mut bytes))
+            .is_ok()
+    };
+    #[cfg(unix)]
+    if !from_os {
+        // The clock and the process are weaker, but never all zeros.
+        bytes = fallback_bytes();
     }
     #[cfg(not(unix))]
     {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|since| since.as_nanos())
-            .unwrap_or_default();
-        let mixed = now ^ u128::from(std::process::id()) << 64;
-        bytes.copy_from_slice(&mixed.to_le_bytes());
+        bytes = fallback_bytes();
     }
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Token bytes where the operating system's entropy cannot be read: the clock and
+/// the process, mixed - weaker, since a local attacker could guess them.
+fn fallback_bytes() -> [u8; 16] {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_nanos())
+        .unwrap_or_default();
+    let mixed = now ^ u128::from(std::process::id()) << 64;
+    mixed.to_le_bytes()
+}
+
+/// Whether `given` is `want`, compared in constant time over their bytes: a mismatch
+/// anywhere takes as long as one at the end, so the token can't be guessed a byte at a
+/// time from how long the check takes.
+fn tokens_match(given: &str, want: &str) -> bool {
+    let (given, want) = (given.as_bytes(), want.as_bytes());
+    // A length difference always means "no match"; the loop runs over the longer
+    // token so a length shows only in that difference, never in an early exit.
+    let mut different = given.len() ^ want.len();
+    for index in 0..given.len().max(want.len()) {
+        let a = given.get(index).copied().unwrap_or(0);
+        let b = want.get(index).copied().unwrap_or(0);
+        different |= usize::from(a ^ b);
+    }
+    different == 0
 }
 
 /// Where a client finds the token: `SPOOL_CONTROL_TOKEN_FILE` if set, else the
@@ -188,13 +228,38 @@ pub fn write_token(path: &std::path::Path, token: &str) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(path, token)?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        // Made 0600 from the start: a file written world-readable and then
+        // chmodded is readable in between.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)?
+            .write_all(token.as_bytes())?;
     }
+    #[cfg(not(unix))]
+    std::fs::write(path, token)?;
     Ok(())
+}
+
+/// Bind `127.0.0.1:port`, retrying while another process holds it for up to `busy`.
+fn bind(port: u16, busy: Duration) -> std::io::Result<TcpListener> {
+    let since = Instant::now();
+    loop {
+        match TcpListener::bind(("127.0.0.1", port)) {
+            Err(error)
+                if error.kind() == std::io::ErrorKind::AddrInUse && since.elapsed() < busy =>
+            {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            bound => return bound,
+        }
+    }
 }
 
 impl ControlServer {
@@ -203,7 +268,7 @@ impl ControlServer {
     /// The thread is detached: the listener closes when the process ends, and a
     /// connection that outlives the shell just sees its queue drop.
     pub fn start(port: u16) -> std::io::Result<Self> {
-        let listener = TcpListener::bind(("127.0.0.1", port))?;
+        let listener = bind(port, BIND_WAIT)?;
         let port = listener.local_addr()?.port();
         let token = token();
         let served = token.clone();
@@ -230,14 +295,19 @@ impl ControlServer {
                     serving.fetch_add(1, Ordering::SeqCst);
                     let tx = served_tx.clone();
                     let token = served.clone();
-                    let serving = Arc::clone(&serving);
+                    let thread_slot = Arc::clone(&serving);
                     let budget = Arc::clone(&budget);
-                    let _ = std::thread::Builder::new()
+                    let started = std::thread::Builder::new()
                         .name("spool-control-connection".to_owned())
                         .spawn(move || {
                             serve(stream, &tx, &token, &budget);
-                            serving.fetch_sub(1, Ordering::SeqCst);
+                            thread_slot.fetch_sub(1, Ordering::SeqCst);
                         });
+                    if started.is_err() {
+                        // The slot is given back, or a thread that never ran would
+                        // hold it until the process ends.
+                        serving.fetch_sub(1, Ordering::SeqCst);
+                    }
                 }
             })?;
         Ok(Self {
@@ -389,12 +459,20 @@ fn serve(stream: TcpStream, tx: &Sender<Incoming>, token: &str, budget: &AtomicU
             let shown_token = serde_json::from_str::<serde_json::Value>(&line)
                 .ok()
                 .and_then(|line| line.get("token")?.as_str().map(str::to_owned));
-            if shown_token.as_deref() != Some(token) {
+            let carries = shown_token
+                .as_deref()
+                .is_some_and(|shown| tokens_match(shown, token));
+            if !carries {
                 break;
             }
             shown = true;
             let _ = writer.set_read_timeout(None);
         }
+        // The request's id, for an error that has to answer in its place.
+        let id = serde_json::from_str::<serde_json::Value>(&line)
+            .ok()
+            .and_then(|line| line.get("id").cloned())
+            .unwrap_or(serde_json::Value::Null);
         let timeout = timeout_of(&line);
         let (reply, wait) = channel();
         let gate = Gate::new(reply);
@@ -410,8 +488,15 @@ fn serve(stream: TcpStream, tx: &Sender<Incoming>, token: &str, budget: &AtomicU
         let text = match wait.recv_timeout(timeout) {
             Ok(text) => text,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => match gate.give_up(&wait) {
+                // The answer was already in flight: it is the reply.
                 Some(text) => text,
-                None => break,
+                // Nothing came: say so, and keep the connection for the next request.
+                None => serde_json::json!({
+                    "id": id,
+                    "ok": false,
+                    "error": timeout_message(timeout),
+                })
+                .to_string(),
             },
             // The UI went away: the connection ends.
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
@@ -486,6 +571,52 @@ mod tests {
     }
 
     #[test]
+    fn a_token_is_only_matched_whole() {
+        assert!(tokens_match("abcd", "abcd"));
+        assert!(!tokens_match("abce", "abcd"), "same length, one byte off");
+        assert!(!tokens_match("abc", "abcd"), "shorter");
+        assert!(!tokens_match("abcde", "abcd"), "longer");
+    }
+
+    #[test]
+    fn a_timed_out_request_is_answered_with_an_error() {
+        let server = ControlServer::start(0).expect("a free port");
+        let mut client = TcpStream::connect(("127.0.0.1", server.port())).expect("accepts");
+        client.set_read_timeout(Some(Duration::from_secs(5))).ok();
+        writeln!(
+            client,
+            r#"{{"id":7,"method":"ui.inspect","params":{{}},"timeoutMs":100,"token":"{}"}}"#,
+            server.token()
+        )
+        .expect("written");
+        // The line reaches the UI, which never answers it: the wait ends on its own.
+        let started = std::time::Instant::now();
+        let incoming = loop {
+            if let Some(incoming) = server.try_recv() {
+                break incoming;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "the line arrived"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        drop(incoming);
+        let mut line = String::new();
+        BufReader::new(client).read_line(&mut line).expect("read");
+        let reply: serde_json::Value = serde_json::from_str(line.trim()).expect("a JSON line");
+        assert_eq!(reply.get("id"), Some(&serde_json::json!(7)), "{reply}");
+        assert_eq!(reply.get("ok"), Some(&serde_json::json!(false)), "{reply}");
+        assert!(
+            reply
+                .get("error")
+                .and_then(|error| error.as_str())
+                .is_some_and(|error| error.contains("timed out")),
+            "an error line: {reply}"
+        );
+    }
+
+    #[test]
     fn two_connections_are_served_at_once() {
         let server = ControlServer::start(0).expect("a port");
         let token = server.token().to_owned();
@@ -528,6 +659,32 @@ mod tests {
         writeln!(
             client,
             r#"{{"id":1,"method":"ui.inspect","params":{{}},"token":"not the token"}}"#
+        )
+        .expect("written");
+        let mut line = String::new();
+        let read = BufReader::new(client).read_line(&mut line);
+        // The server hangs up: end of the stream, and no answer.
+        assert!(
+            matches!(read, Ok(0) | Err(_)),
+            "closed, not answered: {read:?}"
+        );
+        assert!(line.is_empty(), "no reply line: {line:?}");
+        assert!(server.try_recv().is_none(), "nothing reached the UI");
+    }
+
+    #[test]
+    fn a_wrong_token_of_the_same_length_is_refused() {
+        let server = ControlServer::start(0).expect("a free port");
+        let mut wrong = server.token().as_bytes().to_vec();
+        wrong[0] = if wrong[0] == b'0' { b'1' } else { b'0' };
+        let wrong = String::from_utf8(wrong).expect("hex characters");
+        assert_eq!(wrong.len(), server.token().len(), "same length");
+        assert_ne!(wrong, server.token(), "but not the token");
+        let mut client = TcpStream::connect(("127.0.0.1", server.port())).expect("accepts");
+        client.set_read_timeout(Some(Duration::from_secs(2))).ok();
+        writeln!(
+            client,
+            r#"{{"id":1,"method":"ui.inspect","params":{{}},"token":"{wrong}"}}"#
         )
         .expect("written");
         let mut line = String::new();
@@ -617,5 +774,20 @@ mod tests {
             assert_eq!(mode, 0o600, "only its user reads it");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_busy_port_is_retried_briefly() {
+        let held = TcpListener::bind(("127.0.0.1", 0)).expect("a free port");
+        let port = held.local_addr().expect("its address").port();
+        let busy = bind(port, Duration::ZERO).expect_err("the port is held");
+        assert_eq!(busy.kind(), std::io::ErrorKind::AddrInUse);
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(held);
+        });
+        let bound = bind(port, Duration::from_secs(2));
+        release.join().expect("released");
+        assert!(bound.is_ok(), "bound once the other listener let go");
     }
 }
