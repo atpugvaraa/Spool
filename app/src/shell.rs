@@ -712,6 +712,17 @@ impl AppShell {
         // thing this architecture exists to prevent.
         let document = engine.map_or_else(Default::default, |engine| engine.document);
         let session = figcraft_engine::Session::with_document(document);
+        let control_server = std::env::var("SPOOL_CONTROL_PORT")
+            .ok()
+            .and_then(|port| port.parse::<u16>().ok())
+            .and_then(|port| crate::engine::control_server::ControlServer::start(port).ok());
+        if let (Some(server), Some(path)) = (
+            control_server.as_ref(),
+            crate::engine::control_server::token_path(),
+        ) {
+            // A client reads the token from there: only this user's processes can.
+            let _ = crate::engine::control_server::write_token(&path, server.token());
+        }
         let engine_canvas = cx.new(|cx| crate::engine::canvas::EngineCanvas::new(session, cx));
         // Frame the content, deferred to the first paint that knows the canvas's
         // size. Without this the camera sits at the default origin looking at
@@ -857,10 +868,7 @@ impl AppShell {
             mobile_panel: None,
             next_autosave: None,
             control: ControlChannel::new(),
-            control_server: std::env::var("SPOOL_CONTROL_PORT")
-                .ok()
-                .and_then(|port| port.parse::<u16>().ok())
-                .and_then(|port| crate::engine::control_server::ControlServer::start(port).ok()),
+            control_server,
             control_waiting: Vec::new(),
             notices: crate::engine::notices::Notices::new(),
             status_clock: ToastClock::Raised,

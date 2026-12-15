@@ -1400,12 +1400,18 @@ fn the_control_socket_answers_a_request(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     let server = crate::engine::control_server::ControlServer::start(0).expect("a free port");
     let port = server.port();
+    let token = server.token().to_owned();
     window.update(|_, cx| {
         shell.update(cx, |shell, _| shell.test_set_control_server(server));
     });
     let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connects");
     client
-        .write_all(b"{\"id\":1,\"method\":\"ui.inspect\",\"params\":{}}\n")
+        .write_all(
+            format!(
+                "{{\"id\":1,\"method\":\"ui.inspect\",\"params\":{{}},\"token\":\"{token}\"}}\n"
+            )
+            .as_bytes(),
+        )
         .expect("written");
     client
         .set_read_timeout(Some(std::time::Duration::from_millis(200)))
