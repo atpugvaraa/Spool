@@ -491,6 +491,8 @@ pub struct VariablesModel {
     pub modes: Vec<CollectionMode>,
     /// The fields a variable can be bound to on the selection.
     pub fields: Vec<BindableField>,
+    /// The document's variables themselves: what the engine's alias check reads.
+    pub variables: figcraft_doc::Variables,
 }
 
 impl VariablesModel {
@@ -510,6 +512,7 @@ impl VariablesModel {
             bindings,
             modes,
             fields,
+            variables: doc.variables.clone(),
         }
     }
 
@@ -2133,14 +2136,15 @@ impl VariablesPanelState {
                 let collection = draft.collection?;
                 let group = draft.mode.clone()?;
                 // The group's last part changes, and every variable under it
-                // moves with it. A name with a `/` in it cannot be a group.
-                let new = draft.text.trim().replace('/', "-");
+                // moves with it. A `/` in the typed name nests: "tone/brand"
+                // makes a group inside a group, as the reference allows.
+                let new = draft.text.trim();
                 if new.is_empty() {
                     return None;
                 }
                 let renamed = match group.rsplit_once('/') {
                     Some((parent, _)) => format!("{parent}/{new}"),
-                    None => new.clone(),
+                    None => new.to_owned(),
                 };
                 let renames = draft
                     .renames
@@ -4652,6 +4656,19 @@ fn value_cell<T: VariablesHost>(
 ///
 /// An alias names a variable of the same type, and the engine refuses an alias
 /// that leads back to itself, so the variable itself is not offered.
+/// Whether `target` can become the alias of `variable`: the engine refuses a cycle, and
+/// the reference's picker asks it the same way.
+fn alias_allowed(model: &VariablesModel, variable: &str, target: &str) -> bool {
+    model
+        .variables
+        .variables
+        .iter()
+        .find(|source| source.id == variable)
+        .is_none_or(|source| {
+            figcraft_engine::cmd::variables::alias_target(&model.variables, source, target).is_ok()
+        })
+}
+
 fn alias_menu<T: VariablesHost>(
     model: &VariablesModel,
     variable: &VariableEntry,
@@ -4661,6 +4678,11 @@ fn alias_menu<T: VariablesHost>(
     let mut menu = menu_box();
     for target in model.variables_of_kind(variable.kind) {
         if target.id == variable.id {
+            continue;
+        }
+        // A target that reaches back to this variable through aliases is a cycle
+        // the engine refuses.
+        if !alias_allowed(model, &variable.id, &target.id) {
             continue;
         }
         let action = VariablesAction::SetValue {
@@ -6921,6 +6943,28 @@ mod tests {
     }
 
     #[test]
+    fn a_group_rename_nests_with_a_slash() {
+        let mut state = VariablesPanelState::new();
+        state.draft = Some(VariableDraft {
+            field: VariableField::GroupName,
+            text: "tone/brand".to_owned(),
+            collection: Some("c1".to_owned()),
+            mode: Some("color".to_owned()),
+            renames: vec![("v1".to_owned(), "blue".to_owned())],
+            ..VariableDraft::default()
+        });
+        assert_eq!(
+            state.commit_open(),
+            Some(VariablesAction::RenameGroup {
+                collection: "c1".to_owned(),
+                group: "color".to_owned(),
+                renames: vec![("v1".to_owned(), "tone/brand/blue".to_owned())],
+            }),
+            "a slash in the typed name nests"
+        );
+    }
+
+    #[test]
     fn a_group_rename_and_delete_are_one_undo_step() {
         let (id, params) = VariablesAction::RenameGroup {
             collection: "c1".to_owned(),
@@ -7298,6 +7342,31 @@ mod tests {
         let selected = window
             .update(|_, cx| root.read_with(cx, |host, _| host.state.borrow().selected.clone()));
         assert!(selected.is_empty(), "a click below the rows clears it");
+    }
+
+    #[test]
+    fn an_alias_target_that_would_cycle_is_left_out() {
+        let (mut doc, id) = document_with();
+        let value = |v: &str| ("c1/mode1", VariableValue::Alias(v.to_owned()));
+        let plain = (
+            "c1/mode1",
+            VariableValue::Color(Color::from_rgb8_const(1, 2, 3)),
+        );
+        doc.variables = Variables {
+            collections: vec![collection("c1", "Theme", &["Light"])],
+            variables: vec![
+                variable("v1", "color/a", "c1", VariableType::Color, &[plain.clone()]),
+                variable("v2", "color/b", "c1", VariableType::Color, &[value("v1")]),
+                variable("v3", "color/c", "c1", VariableType::Color, &[plain]),
+            ],
+        };
+        let model = VariablesModel::read(&doc, &[id]);
+        assert!(
+            !alias_allowed(&model, "v1", "v2"),
+            "v2 already aliases v1: a cycle"
+        );
+        assert!(alias_allowed(&model, "v1", "v3"));
+        assert!(alias_allowed(&model, "v2", "v3"));
     }
 
     #[test]
