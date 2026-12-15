@@ -253,6 +253,8 @@ pub struct ProtoModel {
     pub count: Fold<usize>,
     /// The interactions themselves, one row per index.
     pub interactions: Vec<InteractionRow>,
+    /// The document's variables: a condition prints its operands by name.
+    pub variables: figcraft_doc::Variables,
     /// The layers an edit of an interaction applies to.
     ///
     /// The whole selection when every selected layer holds the same
@@ -306,6 +308,7 @@ impl Default for ProtoModel {
             count: Fold::Unset,
             interactions: Vec::new(),
             targets: Vec::new(),
+            variables: figcraft_doc::Variables::default(),
             settings: PrototypeSettings::default(),
             destinations: Vec::new(),
             frames: Vec::new(),
@@ -481,6 +484,7 @@ impl ProtoModel {
             count,
             interactions,
             targets,
+            variables: doc.variables.clone(),
             settings: settings_of(doc, page),
             destinations,
             frames,
@@ -923,6 +927,41 @@ pub enum ProtoAction {
         /// The action to put there.
         action: Action,
     },
+    /// Add an if / else if / else block to a conditional action.
+    AddBlock {
+        /// The layers it is changed on.
+        ids: Vec<NodeId>,
+        /// The interaction's index.
+        index: usize,
+        /// The conditional action's path in the interaction.
+        path: Vec<usize>,
+        /// Whether it is the else block (else an else if, before it).
+        else_block: bool,
+    },
+    /// Remove one of a conditional action's blocks.
+    RemoveBlock {
+        /// The layers it is changed on.
+        ids: Vec<NodeId>,
+        /// The interaction's index.
+        index: usize,
+        /// The conditional action's path in the interaction.
+        path: Vec<usize>,
+        /// The block's index.
+        block: usize,
+    },
+    /// Set one conditional block's condition from its text.
+    SetCondition {
+        /// The layers it is changed on.
+        ids: Vec<NodeId>,
+        /// The interaction's index.
+        index: usize,
+        /// The conditional action's path in the interaction.
+        path: Vec<usize>,
+        /// The block's index.
+        block: usize,
+        /// The expression, e.g. `count >= 3`.
+        expression: String,
+    },
     /// Add an action to an interaction's list, at its end.
     AddAction {
         /// The layers it is changed on.
@@ -1068,6 +1107,43 @@ impl ProtoAction {
                     "index": index,
                     "path": path,
                     "action": serde_json::to_value(action).unwrap_or(Value::Null),
+                }),
+            ),
+            Self::AddBlock {
+                ids,
+                index,
+                path,
+                else_block,
+            } => {
+                let mut params = json!({ "ids": ids, "index": index, "path": path });
+                if *else_block {
+                    params["else"] = json!(true);
+                }
+                ("proto.conditional.addBlock".to_owned(), params)
+            }
+            Self::RemoveBlock {
+                ids,
+                index,
+                path,
+                block,
+            } => (
+                "proto.conditional.removeBlock".to_owned(),
+                json!({ "ids": ids, "index": index, "path": path, "block": block }),
+            ),
+            Self::SetCondition {
+                ids,
+                index,
+                path,
+                block,
+                expression,
+            } => (
+                "proto.conditional.setCondition".to_owned(),
+                json!({
+                    "ids": ids,
+                    "index": index,
+                    "path": path,
+                    "block": block,
+                    "expression": expression,
                 }),
             ),
             Self::AddAction { ids, index, action } => (
@@ -1276,6 +1352,15 @@ pub enum ProtoField {
         offset: [f64; 2],
         /// Which axis: 0 is X, 1 is Y.
         axis: usize,
+    },
+    /// One conditional block's condition, as text.
+    Condition {
+        /// The interaction's index.
+        index: usize,
+        /// The action's index in the interaction.
+        action: usize,
+        /// The block's index.
+        block: usize,
     },
     /// An overlay's background colour: its hex, or its alpha.
     ///
@@ -1561,6 +1646,23 @@ impl ProtoPanelState {
                         offset: Some(offset),
                         anchor,
                     },
+                })
+            }
+            ProtoField::Condition {
+                index,
+                action,
+                block,
+            } => {
+                let expression = draft.text.trim().to_owned();
+                if expression.is_empty() {
+                    return None;
+                }
+                Some(ProtoAction::SetCondition {
+                    ids: draft.ids,
+                    index,
+                    path: vec![action],
+                    block,
+                    expression,
                 })
             }
             ProtoField::OverlayBackground {
@@ -3064,9 +3166,87 @@ fn action_fields<T: ProtoHost>(
         // Back and Close overlay have no settings, and the set-variable,
         // conditional and video actions have their own editors in figcraft,
         // which this slice does not port (Spool has no video layers yet).
+        Action::Conditional { blocks } => {
+            // Each block: if / else if / else, how many actions it runs, and the
+            // way to remove it.
+            for (branch_index, branch) in blocks.iter().enumerate() {
+                let title = match &branch.condition {
+                    Some(condition) => format!("If {}", condition.display(&model.variables)),
+                    None => "Else".to_owned(),
+                };
+                let mut row = div().flex().items_center().gap_2();
+                row = row.child(
+                    div()
+                        .flex_1()
+                        .text_xs()
+                        .text_color(rgb(theme::TEXT_SECONDARY))
+                        .child(title),
+                );
+                row = row.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(theme::TEXT_MUTED))
+                        .child(format!("{} actions", branch.actions.len())),
+                );
+                row = row.child(action_button(
+                    "×",
+                    format!("proto-conditional-{index}-{action_index}-remove-{branch_index}"),
+                    ProtoAction::RemoveBlock {
+                        ids: model.targets.clone(),
+                        index,
+                        path: vec![action_index],
+                        block: branch_index,
+                    },
+                    cx,
+                ));
+                block = block.child(row);
+            }
+            let mut adds = div().flex().items_center().gap_2();
+            for (label, else_block, slug) in
+                [("+ Else if", false, "add-if"), ("+ Else", true, "add-else")]
+            {
+                adds = adds.child(action_button(
+                    label,
+                    format!("proto-conditional-{index}-{action_index}-{slug}"),
+                    ProtoAction::AddBlock {
+                        ids: model.targets.clone(),
+                        index,
+                        path: vec![action_index],
+                        else_block,
+                    },
+                    cx,
+                ));
+            }
+            block = block.child(adds);
+            // The first block's condition, edited as text.
+            if let Some(first) = blocks.first() {
+                if first.condition.is_some() {
+                    let text = first
+                        .condition
+                        .as_ref()
+                        .map(|condition| condition.display(&model.variables))
+                        .unwrap_or_default();
+                    block = block.child(field_row(
+                        "Condition",
+                        &text,
+                        format!("proto-conditional-{index}-{action_index}-condition-0"),
+                        ProtoField::Condition {
+                            index,
+                            action: action_index,
+                            block: 0,
+                        },
+                        text.clone(),
+                        model.targets.clone(),
+                        index,
+                        None,
+                        state,
+                        cx,
+                    ));
+                }
+            }
+        }
         Action::SetVariable { .. }
         | Action::SetVariableMode { .. }
-        | Action::Conditional { .. }
         | Action::Video { .. }
         | Action::Back
         | Action::CloseOverlay => {}
@@ -4818,6 +4998,59 @@ mod tests {
     }
 
     #[test]
+    fn a_conditional_block_is_added_edited_and_removed() {
+        let ids = vec![NodeId(7)];
+        let (command, params) = ProtoAction::AddBlock {
+            ids: ids.clone(),
+            index: 0,
+            path: vec![1],
+            else_block: false,
+        }
+        .command();
+        assert_eq!(command, "proto.conditional.addBlock");
+        assert_eq!(params["path"], json!([1]));
+        assert!(params.get("else").is_none(), "an else if by default");
+        let (_, params) = ProtoAction::AddBlock {
+            ids: ids.clone(),
+            index: 0,
+            path: vec![1],
+            else_block: true,
+        }
+        .command();
+        assert_eq!(params["else"], json!(true), "the else block asks for it");
+        let (command, params) = ProtoAction::RemoveBlock {
+            ids: ids.clone(),
+            index: 0,
+            path: vec![1],
+            block: 2,
+        }
+        .command();
+        assert_eq!(command, "proto.conditional.removeBlock");
+        assert_eq!(params["block"], json!(2));
+        // The condition field sends the text the block was typed with.
+        let mut state = ProtoPanelState::new();
+        state.draft = Some(ProtoDraft {
+            field: ProtoField::Condition {
+                index: 0,
+                action: 1,
+                block: 0,
+            },
+            text: "count >= 3".to_owned(),
+            select_all: true,
+            ids,
+            index: Some(0),
+            trigger: None,
+        });
+        let (command, params) = state
+            .handle_key("enter")
+            .expect("Enter commits the condition")
+            .command();
+        assert_eq!(command, "proto.conditional.setCondition");
+        assert_eq!(params["path"], json!([1]));
+        assert_eq!(params["expression"], json!("count >= 3"));
+    }
+
+    #[test]
     fn an_overlay_background_edits_its_hex_and_alpha() {
         let draft = |text: &str, alpha: bool| ProtoDraft {
             field: ProtoField::OverlayBackground {
@@ -5245,6 +5478,52 @@ mod tests {
         assert!(
             window.debug_bounds("proto-interaction-0").is_none(),
             "the empty state has no interaction rows"
+        );
+    }
+
+    #[gpui::test]
+    fn a_conditional_offers_its_blocks(cx: &mut TestAppContext) {
+        let mut fixture = fixture();
+        fixture
+            .session
+            .execute(
+                "proto.interaction.add",
+                &json!({
+                    "ids": [fixture.button],
+                    "trigger": { "type": "onClick" },
+                    "action": { "type": "conditional", "blocks": [] },
+                }),
+            )
+            .expect("a conditional interaction");
+        let doc = fixture.doc();
+        let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
+        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        window.update(|_, cx| {
+            host.update(cx, |host, _cx| {
+                host.state.borrow_mut().editing = Some((fixture.button, 0));
+            });
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(720.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let add = window
+            .debug_bounds("proto-conditional-0-0-add-else")
+            .expect("the else block can be added");
+        window.simulate_click(add.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let actions = window.update(|_, cx| host.read_with(cx, |host, _| host.actions.clone()));
+        assert!(
+            matches!(
+                actions.last(),
+                Some(ProtoAction::AddBlock {
+                    else_block: true,
+                    ..
+                })
+            ),
+            "the else is asked for: {actions:?}"
         );
     }
 
