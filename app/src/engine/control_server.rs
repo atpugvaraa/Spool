@@ -19,7 +19,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// One request line waiting for the UI, and the gate its reply goes through.
 pub struct Incoming {
@@ -36,6 +36,28 @@ const MAX_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// How many connections are served at once.
 const MAX_CONNECTIONS: usize = 8;
+
+/// The longest request line: a longer one is refused and its connection closed.
+const MAX_LINE: usize = 32 * 1024 * 1024;
+
+/// Bytes of request lines all connections hold at once: a line is counted as it is
+/// read and until its reply is written, so eight clients can't make the app hold
+/// eight full lines.
+const MAX_IN_FLIGHT: usize = 64 * 1024 * 1024;
+
+/// How long a new connection has to show the token. A client sends it with its
+/// first request, so a connection that stays silent this long is no client of ours
+/// and gives its slot back. Shorter in tests, so waiting it out holds no test
+/// thread for long.
+#[cfg(not(test))]
+const TOKEN_WAIT: Duration = Duration::from_secs(5);
+#[cfg(test)]
+const TOKEN_WAIT: Duration = Duration::from_millis(300);
+
+/// How long the accepting thread waits after a failed accept. Accepting can keep
+/// failing, for example while the process has no file descriptors left, and
+/// retrying at once would keep a core busy until it recovers.
+const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 
 /// One request's reply, between the socket thread and the UI.
 ///
@@ -191,8 +213,16 @@ impl ControlServer {
             .name("spool-control".to_owned())
             .spawn(move || {
                 let serving = Arc::new(AtomicUsize::new(0));
+                let budget = Arc::new(AtomicUsize::new(0));
                 for stream in listener.incoming() {
-                    let Ok(stream) = stream else { continue };
+                    let stream = match stream {
+                        Ok(stream) => stream,
+                        // Accepting can keep failing: back off instead of spinning.
+                        Err(_) => {
+                            std::thread::sleep(ACCEPT_RETRY);
+                            continue;
+                        }
+                    };
                     // A connection over the limit is turned away rather than waiting.
                     if serving.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
                         continue;
@@ -201,10 +231,11 @@ impl ControlServer {
                     let tx = served_tx.clone();
                     let token = served.clone();
                     let serving = Arc::clone(&serving);
+                    let budget = Arc::clone(&budget);
                     let _ = std::thread::Builder::new()
                         .name("spool-control-connection".to_owned())
                         .spawn(move || {
-                            serve(stream, &tx, &token);
+                            serve(stream, &tx, &token, &budget);
                             serving.fetch_sub(1, Ordering::SeqCst);
                         });
                 }
@@ -232,29 +263,137 @@ impl ControlServer {
     }
 }
 
+/// Bytes of a line reserved from the shared budget, given back when dropped.
+struct Held<'a> {
+    budget: &'a AtomicUsize,
+    bytes: usize,
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        self.budget.fetch_sub(self.bytes, Ordering::SeqCst);
+    }
+}
+
+/// What [`read_line_by`] read.
+enum Line<'a> {
+    End,
+    /// A line, its newline included if it had one; longer than [`MAX_LINE`] when it was too long.
+    Read(Held<'a>),
+    /// The connections hold [`MAX_IN_FLIGHT`] bytes already.
+    Busy,
+}
+
+/// Read a line of at most [`MAX_LINE`] bytes plus its newline into `line`, taking its
+/// bytes from `budget` as they arrive. With a `deadline` (an instant, and the socket
+/// whose read timeout counts down to it) it ends then however the line arrives: a
+/// client trickling bytes can't stretch it.
+fn read_line_by<'a>(
+    reader: &mut impl BufRead,
+    line: &mut Vec<u8>,
+    budget: &'a AtomicUsize,
+    deadline: Option<(Instant, &TcpStream)>,
+) -> std::io::Result<Line<'a>> {
+    let mut held = Held { budget, bytes: 0 };
+    loop {
+        // Data already buffered is returned without a read; the timeout only bounds the next one.
+        if let Some((at, socket)) = deadline {
+            let left = at.saturating_duration_since(Instant::now());
+            // A timeout that rounds down to zero would mean "wait forever": end instead.
+            if left < Duration::from_millis(1) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "the token wait ended",
+                ));
+            }
+            socket.set_read_timeout(Some(left))?;
+        }
+        let buf = reader.fill_buf()?;
+        if buf.is_empty() {
+            return Ok(if line.is_empty() {
+                Line::End
+            } else {
+                Line::Read(held)
+            });
+        }
+        let room = MAX_LINE + 1 - line.len();
+        let (take, done) = match buf.iter().position(|b| *b == b'\n') {
+            Some(i) if i < room => (i + 1, true),
+            _ => (buf.len().min(room), false),
+        };
+        if budget
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
+                used.checked_add(take)
+                    .filter(|total| *total <= MAX_IN_FLIGHT)
+            })
+            .is_err()
+        {
+            return Ok(Line::Busy);
+        }
+        held.bytes += take;
+        line.extend_from_slice(&buf[..take]);
+        reader.consume(take);
+        if done || line.len() > MAX_LINE {
+            return Ok(Line::Read(held));
+        }
+    }
+}
+
 /// Serve one connection until it closes: a line in, the UI's reply out.
 ///
-/// The first line must carry the launch token; a connection without it is
-/// closed without an answer.
-fn serve(stream: TcpStream, tx: &Sender<Incoming>, token: &str) {
+/// The first line must carry the launch token; a connection that shows none within
+/// [`TOKEN_WAIT`] - or shows the wrong one - is closed without an answer. A line
+/// longer than [`MAX_LINE`] closes it too, and one that would put the connections
+/// past [`MAX_IN_FLIGHT`] bytes is refused with an error.
+fn serve(stream: TcpStream, tx: &Sender<Incoming>, token: &str, budget: &AtomicUsize) {
     let Ok(mut writer) = stream.try_clone() else {
         return;
     };
-    let reader = BufReader::new(stream);
-    let mut first = true;
-    for line in reader.lines() {
-        let Ok(line) = line else { break };
+    let mut reader = BufReader::new(stream);
+    let mut shown = false;
+    let token_by = Instant::now() + TOKEN_WAIT;
+    loop {
+        // A new buffer each time: an idle connection keeps no large line's capacity.
+        let mut line = Vec::new();
+        let deadline = (!shown).then_some((token_by, &writer));
+        // The line's bytes stay counted until its reply is written.
+        let _held = match read_line_by(&mut reader, &mut line, budget, deadline) {
+            Ok(Line::End) => break,
+            Ok(Line::Read(held)) => held,
+            Ok(Line::Busy) => {
+                let error =
+                    "the control server holds too many large requests: retry when they are answered";
+                let _ = writeln!(
+                    writer,
+                    "{}",
+                    serde_json::json!({"id": null, "ok": false, "error": error})
+                );
+                break;
+            }
+            // A read error, or the token wait ending.
+            Err(_) => break,
+        };
+        if line.last() == Some(&b'\n') {
+            line.pop();
+        }
+        if line.len() > MAX_LINE {
+            break;
+        }
+        let Ok(line) = String::from_utf8(line) else {
+            break;
+        };
         if line.trim().is_empty() {
             continue;
         }
-        if first {
-            first = false;
-            let shown = serde_json::from_str::<serde_json::Value>(&line)
+        if !shown {
+            let shown_token = serde_json::from_str::<serde_json::Value>(&line)
                 .ok()
                 .and_then(|line| line.get("token")?.as_str().map(str::to_owned));
-            if shown.as_deref() != Some(token) {
+            if shown_token.as_deref() != Some(token) {
                 break;
             }
+            shown = true;
+            let _ = writer.set_read_timeout(None);
         }
         let timeout = timeout_of(&line);
         let (reply, wait) = channel();
@@ -287,7 +426,7 @@ fn serve(stream: TcpStream, tx: &Sender<Incoming>, token: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write as _;
+    use std::io::Read as _;
 
     #[test]
     fn a_line_goes_to_the_ui_and_its_reply_comes_back() {
@@ -399,6 +538,65 @@ mod tests {
             "closed, not answered: {read:?}"
         );
         assert!(line.is_empty(), "no reply line: {line:?}");
+        assert!(server.try_recv().is_none(), "nothing reached the UI");
+    }
+
+    #[test]
+    fn a_connection_silent_at_the_token_wait_is_closed() {
+        let server = ControlServer::start(0).expect("a free port");
+        let client = TcpStream::connect(("127.0.0.1", server.port())).expect("accepts");
+        client.set_read_timeout(Some(Duration::from_secs(5))).ok();
+        let mut line = String::new();
+        let read = BufReader::new(client).read_line(&mut line);
+        match read {
+            Ok(0) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {}
+            other => panic!("the silent connection is closed, not left open: {other:?}"),
+        }
+        assert!(line.is_empty(), "no reply line: {line:?}");
+        assert!(server.try_recv().is_none(), "nothing reached the UI");
+    }
+
+    #[test]
+    fn an_oversized_line_is_closed_without_reaching_the_ui() {
+        let server = ControlServer::start(0).expect("a free port");
+        let mut client = TcpStream::connect(("127.0.0.1", server.port())).expect("accepts");
+        client.set_read_timeout(Some(Duration::from_secs(10))).ok();
+        // The token line first: the oversized line below is then read with no deadline.
+        writeln!(
+            client,
+            r#"{{"id":0,"method":"ui.inspect","params":{{}},"token":"{}"}}"#,
+            server.token()
+        )
+        .expect("written");
+        let started = std::time::Instant::now();
+        let incoming = loop {
+            if let Some(incoming) = server.try_recv() {
+                break incoming;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "the line arrived"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert!(incoming.gate.answer("ok".to_owned()));
+        let mut reply = String::new();
+        BufReader::new(client.try_clone().expect("a handle"))
+            .read_line(&mut reply)
+            .expect("read");
+        assert_eq!(reply.trim(), "ok");
+        // A line past the cap is refused: the server hangs up, and the UI sees nothing.
+        client
+            .write_all(&vec![b'a'; MAX_LINE + 1])
+            .expect("written");
+        let mut rest = Vec::new();
+        match BufReader::new(client).read_to_end(&mut rest) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {}
+            Err(error) => panic!("the connection is closed: {error}"),
+        }
+        assert!(rest.is_empty(), "no reply line: {} bytes", rest.len());
         assert!(server.try_recv().is_none(), "nothing reached the UI");
     }
 
