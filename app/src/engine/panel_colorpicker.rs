@@ -77,14 +77,13 @@ use figcraft_doc::color::{ColorProfile, Hsb, Hsl, Paint};
 use figcraft_doc::{Document, Node, NodeId, VariableValue};
 use gpui::{
     canvas, checkerboard, div, linear_color_stop, linear_gradient, point, prelude::*, px, rgb,
-    rgba, size, AnyElement, Bounds, Context, Corners, Entity, Hsla, MouseButton, PaintQuad, Pixels,
-    Point, SharedString,
+    rgba, size, AnyElement, Bounds, Context, Corners, Hsla, MouseButton, PaintQuad, Pixels, Point,
+    SharedString,
 };
 use serde_json::Value as JsonValue;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::engine::canvas::EngineCanvas;
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
@@ -944,7 +943,9 @@ pub fn panel<T: ColorHost>(
 /// the model and draws the picker, or draws nothing when the picker is
 /// closed.
 pub fn picker<T: ColorHost>(
-    canvas: &Entity<EngineCanvas>,
+    doc: &Document,
+    selection: &[NodeId],
+    page: Option<NodeId>,
     target: ColorTarget,
     state: Rc<RefCell<ColorPickerState>>,
     cx: &mut Context<T>,
@@ -953,18 +954,7 @@ pub fn picker<T: ColorHost>(
         return None;
     }
     let recent = state.borrow().recent.clone();
-    let model = canvas.read(cx).with_session(|session| {
-        let Ok(doc) = session.doc() else {
-            return None;
-        };
-        Some(ColorPickerModel::read(
-            doc,
-            &session.selection(),
-            target,
-            session.page().ok(),
-            &recent,
-        ))
-    })?;
+    let model = ColorPickerModel::read(doc, selection, target, page, &recent);
     Some(panel(&model, state, cx))
 }
 
@@ -1683,7 +1673,7 @@ fn apply<T: ColorHost>(
 mod tests {
     use super::*;
     use figcraft_doc::{NodeKind, TextData};
-    use gpui::{point, size, IntoElement, TestAppContext, VisualTestContext, Window};
+    use gpui::{point, size, Entity, IntoElement, TestAppContext, VisualTestContext, Window};
 
     /// A document with one rectangle on it, painted with a colour.
     fn document_with_a_filled_rectangle() -> (Document, NodeId) {

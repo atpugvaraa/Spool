@@ -5899,7 +5899,14 @@ impl Inspector {
             StyleProperty::Stroke => panel_colorpicker::ColorTarget::Stroke,
             StyleProperty::TextColor => panel_colorpicker::ColorTarget::TextColor,
         };
-        panel_colorpicker::picker(&engine, target, self.color_state.clone(), cx)
+        // The picker reads the document, not the canvas: the shared document and the
+        // selection are all it needs, and any surface holding those can host it.
+        let (doc, selection, page) = {
+            let canvas = engine.read(cx);
+            let doc = canvas.doc_arc()?;
+            canvas.with_session(|session| (doc, session.selection(), session.page().ok()))
+        };
+        panel_colorpicker::picker(&doc, &selection, page, target, self.color_state.clone(), cx)
     }
 }
 

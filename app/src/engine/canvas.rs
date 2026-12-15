@@ -4384,7 +4384,9 @@ impl EngineCanvas {
         Some((data.characters.clone(), data.char_count()))
     }
 
-    fn doc_arc(&self) -> Option<Arc<Document>> {
+    /// The front document, shared rather than copied: what a caller outside the
+    /// canvas needs to read it without borrowing the session.
+    pub fn doc_arc(&self) -> Option<Arc<Document>> {
         self.session.borrow().ds().ok().map(|ds| ds.doc.clone())
     }
 
