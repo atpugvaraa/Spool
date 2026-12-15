@@ -1368,6 +1368,15 @@ pub enum ProtoField {
         /// Which axis: 0 is X, 1 is Y.
         axis: usize,
     },
+    /// One number of a custom easing.
+    EasingNumber {
+        /// The interaction's index.
+        index: usize,
+        /// The easing being edited.
+        easing: Easing,
+        /// Which number: the four bezier ones, or mass, stiffness and damping.
+        part: usize,
+    },
     /// A set-variable action's value, as text, read by the variable's kind.
     SetVariableValue {
         /// The interaction's index.
@@ -1689,6 +1698,47 @@ impl ProtoPanelState {
                         offset: Some(offset),
                         anchor,
                     },
+                })
+            }
+            ProtoField::EasingNumber {
+                index,
+                easing,
+                part,
+            } => {
+                let value = draft.text.trim().parse::<f64>().ok()?;
+                if !value.is_finite() {
+                    return None;
+                }
+                let next = match easing {
+                    Easing::CustomBezier { x1, y1, x2, y2 } => {
+                        let mut values = [x1, y1, x2, y2];
+                        *values.get_mut(part)? = value;
+                        Easing::CustomBezier {
+                            x1: values[0],
+                            y1: values[1],
+                            x2: values[2],
+                            y2: values[3],
+                        }
+                    }
+                    Easing::CustomSpring {
+                        mass,
+                        stiffness,
+                        damping,
+                    } => {
+                        let mut values = [mass, stiffness, damping];
+                        *values.get_mut(part)? = value;
+                        Easing::CustomSpring {
+                            mass: values[0],
+                            stiffness: values[1],
+                            damping: values[2],
+                        }
+                    }
+                    _ => return None,
+                };
+                Some(ProtoAction::PatchInteraction {
+                    ids: draft.ids,
+                    index,
+                    patch: json!({ "easing": serde_json::to_value(next).unwrap_or(Value::Null) }),
                 })
             }
             ProtoField::SetVariableValue {
@@ -2632,6 +2682,43 @@ fn interaction_editor<T: ProtoHost>(
                 ));
             }
             block = block.child(list);
+        }
+        // A custom easing is edited by its own numbers.
+        let custom: Vec<(&str, f64)> = match interaction.easing {
+            Easing::CustomBezier { x1, y1, x2, y2 } => {
+                vec![("x1", x1), ("y1", y1), ("x2", x2), ("y2", y2)]
+            }
+            Easing::CustomSpring {
+                mass,
+                stiffness,
+                damping,
+            } => vec![
+                ("mass", f64::from(mass)),
+                ("stiffness", f64::from(stiffness)),
+                ("damping", f64::from(damping)),
+            ],
+            _ => Vec::new(),
+        };
+        if !custom.is_empty() {
+            block = block.child(sublabel("Custom easing"));
+            for (part, (label, value)) in custom.into_iter().enumerate() {
+                block = block.child(field_row(
+                    label,
+                    &value.to_string(),
+                    format!("proto-interaction-easing-{label}-{index}"),
+                    ProtoField::EasingNumber {
+                        index,
+                        easing: interaction.easing,
+                        part,
+                    },
+                    value.to_string(),
+                    model.targets.clone(),
+                    index,
+                    None,
+                    state,
+                    cx,
+                ));
+            }
         }
         block = block.child(field_row(
             "Duration",
@@ -6023,6 +6110,46 @@ mod tests {
                 .debug_bounds("proto-set-variable-value-0-0")
                 .is_some(),
             "the value field is drawn"
+        );
+    }
+
+    #[test]
+    fn a_custom_easing_number_edits_its_part() {
+        let mut state = ProtoPanelState::new();
+        state.draft = Some(ProtoDraft {
+            variable: None,
+            field: ProtoField::EasingNumber {
+                index: 0,
+                easing: Easing::CustomBezier {
+                    x1: 0.1,
+                    y1: 0.2,
+                    x2: 0.3,
+                    y2: 0.4,
+                },
+                part: 2,
+            },
+            text: "0.9".to_owned(),
+            select_all: true,
+            ids: vec![NodeId(7)],
+            index: Some(0),
+            trigger: None,
+        });
+        let (command, params) = state
+            .handle_key("enter")
+            .expect("Enter commits the number")
+            .command();
+        assert_eq!(command, "proto.interaction.set");
+        let back: Easing =
+            serde_json::from_value(params["easing"].clone()).expect("an easing comes back");
+        assert_eq!(
+            back,
+            Easing::CustomBezier {
+                x1: 0.1,
+                y1: 0.2,
+                x2: 0.9,
+                y2: 0.4
+            },
+            "the third number changed and the others stayed"
         );
     }
 
