@@ -1212,6 +1212,8 @@ pub enum ProtoMenu {
     Destination { index: usize, action: usize },
     /// The overlay position picker of one action of an interaction.
     OverlayPosition { index: usize, action: usize },
+    /// The overlay anchor picker of one action of an interaction.
+    OverlayAnchor { index: usize, action: usize },
     /// The transition picker of one interaction.
     Transition(usize),
     /// The easing picker of one interaction.
@@ -2633,6 +2635,7 @@ fn action_fields<T: ProtoHost>(
         Action::OpenOverlay {
             position,
             close_on_outside,
+            anchor,
             ..
         } => {
             let Some(dest) = action.dest() else {
@@ -2682,6 +2685,58 @@ fn action_fields<T: ProtoHost>(
                         &format!(
                             "proto-interaction-overlay-position-option-{index}-{action_index}-{}",
                             candidate.label()
+                        ),
+                        ProtoAction::SetAction {
+                            ids: ids.clone(),
+                            index,
+                            path: vec![action_index],
+                            action: next,
+                        },
+                        cx,
+                    ));
+                }
+                block = block.child(list);
+            }
+            // Where it hangs off: the screen, or the layer that opened it.
+            block = block.child(sublabel("Anchor"));
+            let menu = ProtoMenu::OverlayAnchor {
+                index,
+                action: action_index,
+            };
+            let open = state.borrow().open == Some(menu.clone());
+            let shared = Rc::clone(state);
+            let anchor_label = OVERLAY_ANCHORS
+                .iter()
+                .find(|(candidate, _)| candidate == anchor)
+                .map(|(_, label)| *label)
+                .unwrap_or("Whole screen");
+            let control = dropdown(
+                anchor_label,
+                format!("proto-interaction-overlay-anchor-{index}-{action_index}"),
+                open,
+            )
+            .on_click(cx.listener(move |_host, _event, _window, cx| {
+                {
+                    let mut state = shared.borrow_mut();
+                    state.open = if state.open == Some(menu.clone()) {
+                        None
+                    } else {
+                        Some(menu.clone())
+                    };
+                    state.draft = None;
+                }
+                cx.notify();
+            }));
+            block = block.child(control);
+            if open {
+                let ids = model.targets.clone();
+                let mut list = menu_box();
+                for (candidate, label) in OVERLAY_ANCHORS {
+                    let next = with_overlay_anchor(action, candidate);
+                    list = list.child(menu_item(
+                        label,
+                        &format!(
+                            "proto-interaction-overlay-anchor-option-{index}-{action_index}-{label}"
                         ),
                         ProtoAction::SetAction {
                             ids: ids.clone(),
@@ -2928,6 +2983,35 @@ fn with_overlay_position(action: &Action, position: OverlayPosition) -> Action {
             background: *background,
             offset: *offset,
             anchor: *anchor,
+        },
+        other => other.clone(),
+    }
+}
+
+/// The anchors an overlay can hang off, with their words.
+const OVERLAY_ANCHORS: [(OverlayAnchor, &str); 3] = [
+    (OverlayAnchor::Screen, "Whole screen"),
+    (OverlayAnchor::TriggerInside, "Inside the layer"),
+    (OverlayAnchor::TriggerOutside, "Outside the layer"),
+];
+
+/// The overlay action, anchored somewhere else.
+fn with_overlay_anchor(action: &Action, anchor: OverlayAnchor) -> Action {
+    match action {
+        Action::OpenOverlay {
+            dest,
+            position,
+            close_on_outside,
+            background,
+            offset,
+            ..
+        } => Action::OpenOverlay {
+            dest: *dest,
+            position: *position,
+            close_on_outside: *close_on_outside,
+            background: *background,
+            offset: *offset,
+            anchor,
         },
         other => other.clone(),
     }
@@ -4520,6 +4604,30 @@ mod tests {
     }
 
     #[test]
+    fn an_anchor_change_keeps_the_rest_of_the_overlay() {
+        let action = Action::OpenOverlay {
+            dest: NodeId(9),
+            position: OverlayPosition::BottomRight,
+            close_on_outside: false,
+            background: None,
+            offset: Some([10.0, 60.0]),
+            anchor: OverlayAnchor::Screen,
+        };
+        let next = with_overlay_anchor(&action, OverlayAnchor::TriggerOutside);
+        assert_eq!(
+            next,
+            Action::OpenOverlay {
+                dest: NodeId(9),
+                position: OverlayPosition::BottomRight,
+                close_on_outside: false,
+                background: None,
+                offset: Some([10.0, 60.0]),
+                anchor: OverlayAnchor::TriggerOutside,
+            }
+        );
+    }
+
+    #[test]
     fn a_new_action_is_added_at_the_end() {
         let (command, params) = ProtoAction::AddAction {
             ids: vec![NodeId(7)],
@@ -4845,6 +4953,63 @@ mod tests {
         assert!(
             window.debug_bounds("proto-interaction-0").is_none(),
             "the empty state has no interaction rows"
+        );
+    }
+
+    #[gpui::test]
+    fn the_overlay_anchor_picks_from_its_menu(cx: &mut TestAppContext) {
+        let mut fixture = fixture();
+        fixture
+            .session
+            .execute(
+                "proto.interaction.add",
+                &json!({
+                    "ids": [fixture.button],
+                    "trigger": { "type": "onClick" },
+                    "action": { "type": "openOverlay", "dest": fixture.first },
+                }),
+            )
+            .expect("an interaction");
+        let doc = fixture.doc();
+        let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
+        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        window.update(|_, cx| {
+            host.update(cx, |host, _cx| {
+                host.state.borrow_mut().editing = Some((fixture.button, 0));
+            });
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(720.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let control = window
+            .debug_bounds("proto-interaction-overlay-anchor-0-0")
+            .expect("the anchor control is drawn");
+        window.simulate_click(control.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(720.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let option = window
+            .debug_bounds(selector(format!(
+                "proto-interaction-overlay-anchor-option-0-0-{}",
+                OVERLAY_ANCHORS[1].1
+            )))
+            .expect("the anchors are offered");
+        window.simulate_click(option.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let actions = window.update(|_, cx| host.read_with(cx, |host, _| host.actions.clone()));
+        assert!(
+            actions.iter().any(|action| matches!(
+                action,
+                ProtoAction::SetAction { action: Action::OpenOverlay { anchor: OverlayAnchor::TriggerInside, .. }, path, .. } if path == &vec![0]
+            )),
+            "the anchor is asked for: {actions:?}"
         );
     }
 
