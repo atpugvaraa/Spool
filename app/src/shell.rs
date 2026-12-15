@@ -3,7 +3,7 @@ use gpui::{
     Subscription, Window,
 };
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -435,6 +435,122 @@ fn take_waiting(waiting: &mut Vec<(String, BackgroundDone)>, id: &str) -> Option
         .map(|index| waiting.remove(index).1)
 }
 
+/// The Inspector's opening width, in points: the shell fits it to the window.
+const INSPECTOR_DEFAULT: f32 = 264.0;
+
+/// The shell's UI preferences, kept between runs: the side panels' widths and
+/// which panel a narrow window shows.
+///
+/// A preference is a convenience, never state: a missing, unreadable or
+/// malformed file is the defaults, and nothing in the editor depends on one
+/// having been kept.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Preferences {
+    /// The left panel's width, in points.
+    left_width: f32,
+    /// The Inspector's width, in points.
+    inspector_width: f32,
+    /// Which side panel a narrow window shows, if any.
+    mobile_panel: Option<crate::engine::state::MobilePanel>,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            left_width: crate::engine::state::PANEL_DEFAULT,
+            inspector_width: INSPECTOR_DEFAULT,
+            mobile_panel: None,
+        }
+    }
+}
+
+impl Preferences {
+    /// The preferences as the file holds them: one JSON object.
+    fn to_json(self) -> serde_json::Value {
+        use crate::engine::state::MobilePanel;
+
+        serde_json::json!({
+            "left_width": self.left_width,
+            "inspector_width": self.inspector_width,
+            "mobile_panel": self.mobile_panel.map(|panel| match panel {
+                MobilePanel::Left => "left",
+                MobilePanel::Right => "right",
+            }),
+        })
+    }
+
+    /// The preferences in `value`, each field falling back to its default when
+    /// it is missing or not the right shape.
+    ///
+    /// Field by field, because a file written by an older version may not have
+    /// a newer field, and one bad number must not throw away the rest.
+    fn from_json(value: &serde_json::Value) -> Self {
+        use crate::engine::state::MobilePanel;
+
+        let defaults = Self::default();
+        let width = |key: &str, fallback: f32| {
+            value
+                .get(key)
+                .and_then(serde_json::Value::as_f64)
+                .map(|width| width as f32)
+                .filter(|width| width.is_finite())
+                .unwrap_or(fallback)
+        };
+        Self {
+            left_width: width("left_width", defaults.left_width),
+            inspector_width: width("inspector_width", defaults.inspector_width),
+            mobile_panel: match value
+                .get("mobile_panel")
+                .and_then(serde_json::Value::as_str)
+            {
+                Some("left") => Some(MobilePanel::Left),
+                Some("right") => Some(MobilePanel::Right),
+                _ => None,
+            },
+        }
+    }
+}
+
+/// Read the preferences kept at `path`.
+///
+/// A missing, unreadable or malformed file is the defaults: preferences are a
+/// convenience, and a broken one must not keep the editor from opening.
+fn read_preferences(path: &Path) -> Preferences {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .map_or_else(Preferences::default, |value| Preferences::from_json(&value))
+}
+
+/// Write `preferences` to `path`, creating its folder when it is missing.
+fn write_preferences(path: &Path, preferences: &Preferences) -> std::io::Result<()> {
+    if let Some(folder) = path
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+    {
+        std::fs::create_dir_all(folder)?;
+    }
+    std::fs::write(path, preferences.to_json().to_string())
+}
+
+/// Where the shell's preferences are kept: `SPOOL_PREFERENCES_FILE` when it is
+/// set, else a file beside the control token.
+///
+/// A test build resolves no file unless the variable names one: a test must
+/// never read or write the preferences of the person running it. The file
+/// functions take a path, so a test uses a temporary one instead.
+fn preferences_path() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("SPOOL_PREFERENCES_FILE") {
+        return Some(PathBuf::from(path));
+    }
+    if cfg!(test) {
+        return None;
+    }
+    crate::engine::control_server::token_path()?
+        .parent()
+        .map(|folder| folder.join("preferences.json"))
+}
+
 /// The editor shell.
 ///
 /// The shell arranges the three surfaces and owns the editor-wide keyboard: which
@@ -529,6 +645,12 @@ pub struct AppShell {
     narrow: bool,
     /// Which side panel a narrow window shows, if any.
     mobile_panel: Option<crate::engine::state::MobilePanel>,
+    /// The UI preferences as last read or written: the panels' widths and the
+    /// narrow window's panel.
+    ///
+    /// Kept so a change is written once, not on every frame that draws the same
+    /// layout. It is never authority over the live fields beside it.
+    preferences: Preferences,
     /// When the next autosave checkpoint is due (UI clock, seconds): `None` until the first
     /// frame starts the clock.
     next_autosave: Option<f64>,
@@ -704,7 +826,14 @@ impl AppShell {
         let request = project_request(requested, development_override());
         let (message, engine, root) = load_requested_project(request.as_ref());
         let status = message.map(|message| (message, true));
+        // The UI preferences kept by the last run. A missing or broken file is
+        // the defaults, never an error: the editor opens either way.
+        let preferences =
+            preferences_path().map_or_else(Preferences::default, |path| read_preferences(&path));
         let inspector = cx.new(|_| inspector::Inspector::new());
+        inspector.update(cx, |inspector, _| {
+            inspector.set_width(preferences.inspector_width)
+        });
 
         // The engine frontend. ONE session is built here and shared: the canvas
         // owns it, and the layers panel takes the same `Rc<RefCell<Session>>`.
@@ -863,9 +992,10 @@ impl AppShell {
             present_actions: Rc::new(RefCell::new(Vec::new())),
             present_focus: cx.focus_handle(),
             save_status: status,
-            left_width: crate::engine::state::PANEL_DEFAULT,
+            left_width: preferences.left_width,
             narrow: false,
-            mobile_panel: None,
+            mobile_panel: preferences.mobile_panel,
+            preferences,
             next_autosave: None,
             control: ControlChannel::new(),
             control_server,
@@ -873,6 +1003,35 @@ impl AppShell {
             notices: crate::engine::notices::Notices::new(),
             status_clock: ToastClock::Raised,
             status_shown: None,
+        }
+    }
+
+    /// Keep the UI preferences if they changed since they were last read or
+    /// written.
+    ///
+    /// A narrow window's widths are the window's, worked out again every frame,
+    /// so only which panel it shows is a preference there; the widths keep the
+    /// values the wide layout had. A write that fails is ignored: the settings
+    /// folder may be read-only, and the editor works without the preference.
+    fn save_preferences(&mut self, cx: &App) {
+        let next = if self.narrow {
+            Preferences {
+                mobile_panel: self.mobile_panel,
+                ..self.preferences
+            }
+        } else {
+            Preferences {
+                left_width: self.left_width,
+                inspector_width: self.inspector.read(cx).width(),
+                mobile_panel: self.mobile_panel,
+            }
+        };
+        if next == self.preferences {
+            return;
+        }
+        self.preferences = next;
+        if let Some(path) = preferences_path() {
+            let _ = write_preferences(&path, &next);
         }
     }
 
@@ -2994,6 +3153,7 @@ impl AppShell {
                     .child(icon)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.mobile_panel = if open { None } else { Some(side) };
+                        this.save_preferences(cx);
                         cx.notify();
                     })),
             );
@@ -3463,12 +3623,17 @@ impl Render for AppShell {
                     .update(cx, |inspector, _| inspector.set_width(right));
             }
         } else {
-            let (left, right) =
-                crate::engine::state::fit_panels(avail, Some(self.left_width), Some(264.0));
+            let (left, right) = crate::engine::state::fit_panels(
+                avail,
+                Some(self.left_width),
+                Some(INSPECTOR_DEFAULT),
+            );
             self.left_width = left;
             self.inspector
                 .update(cx, |inspector, _| inspector.set_width(right));
         }
+        // What the layout settled on is what the next run opens with.
+        self.save_preferences(cx);
         // The open documents, in the strip under the top bar.
         let tabs_model = self.engine_canvas.read(cx).with_session(TabsModel::read);
         let tabs = crate::engine::tabs::tabs_strip(&tabs_model, &self.tabs, cx);
@@ -4146,5 +4311,38 @@ mod tests {
         );
         assert_eq!(waiting.len(), 1);
         assert_eq!(waiting[0].0, "b", "the other command keeps its completion");
+    }
+
+    /// The preferences round-trip through their file, and anything unreadable
+    /// is the defaults: a broken preference is never an error the editor has to
+    /// stop for.
+    #[test]
+    fn preferences_round_trip_and_garbage_reads_as_defaults() {
+        let folder = std::env::temp_dir().join(format!("spool-preferences-{}", std::process::id()));
+        let path = folder.join("preferences.json");
+        let _ = std::fs::remove_dir_all(&folder);
+
+        // Nothing kept yet: the defaults, not an error.
+        assert_eq!(read_preferences(&path), Preferences::default());
+
+        let kept = Preferences {
+            left_width: 321.0,
+            inspector_width: 432.0,
+            mobile_panel: Some(crate::engine::state::MobilePanel::Right),
+        };
+        write_preferences(&path, &kept).expect("the preferences are written");
+        assert_eq!(read_preferences(&path), kept, "what was written comes back");
+
+        std::fs::write(&path, "not json at all").expect("garbage is written");
+        assert_eq!(read_preferences(&path), Preferences::default());
+
+        // A field of the wrong shape falls back on its own, keeping the rest.
+        std::fs::write(&path, r#"{"left_width": "wide", "inspector_width": 300.0}"#)
+            .expect("a partial file is written");
+        let partial = read_preferences(&path);
+        assert_eq!(partial.left_width, Preferences::default().left_width);
+        assert_eq!(partial.inspector_width, 300.0);
+
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }
