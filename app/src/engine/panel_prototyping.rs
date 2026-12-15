@@ -1277,6 +1277,29 @@ pub enum ProtoField {
         /// Which axis: 0 is X, 1 is Y.
         axis: usize,
     },
+    /// An overlay's manual offset, on one axis.
+    ///
+    /// The action's parts come along because the command replaces it whole.
+    OverlayOffset {
+        /// The interaction's index.
+        index: usize,
+        /// The action's index in the interaction.
+        action: usize,
+        /// The layer the overlay shows.
+        dest: NodeId,
+        /// Where on its anchor it sits.
+        position: OverlayPosition,
+        /// Whether an outside click closes it.
+        close_on_outside: bool,
+        /// The colour behind it.
+        background: Option<figcraft_doc::color::Color>,
+        /// What it hangs off.
+        anchor: OverlayAnchor,
+        /// The action's offset on both axes.
+        offset: [f64; 2],
+        /// Which axis: 0 is X, 1 is Y.
+        axis: usize,
+    },
 }
 
 /// The menu of the controller buttons a key trigger can name.
@@ -1480,6 +1503,40 @@ impl ProtoPanelState {
                     edit: SettingsEdit {
                         height: Some(height),
                         ..SettingsEdit::default()
+                    },
+                })
+            }
+            ProtoField::OverlayOffset {
+                index,
+                action,
+                dest,
+                position,
+                close_on_outside,
+                background,
+                anchor,
+                offset,
+                axis,
+            } => {
+                let value = draft.text.trim().parse::<f64>().ok()?;
+                if !value.is_finite() {
+                    return None;
+                }
+                let mut offset = offset;
+                let Some(slot) = offset.get_mut(axis) else {
+                    return None;
+                };
+                *slot = value.clamp(-100_000.0, 100_000.0).round();
+                Some(ProtoAction::SetAction {
+                    ids: draft.ids,
+                    index,
+                    path: vec![action],
+                    action: Action::OpenOverlay {
+                        dest,
+                        position,
+                        close_on_outside,
+                        background,
+                        offset: Some(offset),
+                        anchor,
                     },
                 })
             }
@@ -2635,6 +2692,8 @@ fn action_fields<T: ProtoHost>(
         Action::OpenOverlay {
             position,
             close_on_outside,
+            background,
+            offset,
             anchor,
             ..
         } => {
@@ -2749,6 +2808,39 @@ fn action_fields<T: ProtoHost>(
                 }
                 block = block.child(list);
             }
+            // A manual place, from the top-left of what it hangs off.
+            block = block.child(sublabel("Offset"));
+            let offset_now = offset.unwrap_or([0.0, 0.0]);
+            let mut row = div().flex().items_center().gap_2();
+            for (axis, label) in ["X", "Y"].into_iter().enumerate() {
+                let value = offset_now[axis].to_string();
+                row = row.child(div().flex_1().child(field_row(
+                    label,
+                    &value,
+                    format!(
+                        "proto-interaction-overlay-offset-{}-{index}-{action_index}",
+                        label.to_ascii_lowercase()
+                    ),
+                    ProtoField::OverlayOffset {
+                        index,
+                        action: action_index,
+                        dest,
+                        position: *position,
+                        close_on_outside: *close_on_outside,
+                        background: *background,
+                        anchor: *anchor,
+                        offset: offset_now,
+                        axis,
+                    },
+                    value.clone(),
+                    model.targets.clone(),
+                    index,
+                    None,
+                    state,
+                    cx,
+                )));
+            }
+            block = block.child(row);
             block = block.child(checkbox_row(
                 "Close when clicking outside",
                 *close_on_outside,
@@ -4604,6 +4696,41 @@ mod tests {
     }
 
     #[test]
+    fn an_overlay_offset_keeps_the_other_axis_and_the_rest() {
+        let mut state = ProtoPanelState::new();
+        state.draft = Some(ProtoDraft {
+            field: ProtoField::OverlayOffset {
+                index: 0,
+                action: 0,
+                dest: NodeId(9),
+                position: OverlayPosition::BottomRight,
+                close_on_outside: false,
+                background: None,
+                anchor: OverlayAnchor::TriggerOutside,
+                offset: [10.0, 60.0],
+                axis: 0,
+            },
+            text: "25".to_owned(),
+            select_all: true,
+            ids: vec![NodeId(7)],
+            index: Some(0),
+            trigger: None,
+        });
+        let (command, params) = state
+            .handle_key("enter")
+            .expect("Enter commits the offset")
+            .command();
+        assert_eq!(command, "proto.action.set");
+        assert_eq!(params["path"], json!([0]));
+        assert_eq!(params["action"]["dest"], json!(9));
+        assert_eq!(
+            params["action"]["offset"],
+            json!([25.0, 60.0]),
+            "X changed, Y kept"
+        );
+    }
+
+    #[test]
     fn an_anchor_change_keeps_the_rest_of_the_overlay() {
         let action = Action::OpenOverlay {
             dest: NodeId(9),
@@ -4984,6 +5111,12 @@ mod tests {
             |_, _| host.clone().into_any_element(),
         );
         window.run_until_parked();
+        assert!(
+            window
+                .debug_bounds("proto-interaction-overlay-offset-x-0-0")
+                .is_some(),
+            "the manual offset is drawn"
+        );
         let control = window
             .debug_bounds("proto-interaction-overlay-anchor-0-0")
             .expect("the anchor control is drawn");
