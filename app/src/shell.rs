@@ -3390,6 +3390,9 @@ impl Render for AppShell {
         // The open documents, in the strip under the top bar.
         let tabs_model = self.engine_canvas.read(cx).with_session(TabsModel::read);
         let tabs = crate::engine::tabs::tabs_strip(&tabs_model, &self.tabs, cx);
+        // The home screen is the whole surface: the editor's chrome belongs to a
+        // document, not to it.
+        let home = self.shows_home();
         let element = div()
             .id("spool-shell")
             .relative()
@@ -3622,17 +3625,20 @@ impl Render for AppShell {
                     cx,
                 );
             }))
-            .child(self.top_bar(cx))
-            .child(tabs)
-            // With no project open the home screen IS the body; once a project
-            // is, the editor is exactly what it was, so nothing in it moves.
-            .child(if self.shows_home() {
+            .children((!home).then(|| self.top_bar(cx)))
+            .children((!home).then_some(tabs))
+            // With no project open the home screen IS the surface; once a
+            // project is, the editor is exactly what it was, so nothing in it
+            // moves.
+            .child(if home {
                 crate::engine::home::home(&self.home, cx).into_any_element()
             } else {
                 self.render_body(cx).into_any_element()
             })
             // The floating tool pill, over the canvas's foot.
-            .child(
+            .child(if home {
+                div().into_any_element()
+            } else {
                 div()
                     .absolute()
                     .left(px(0.0))
@@ -3640,8 +3646,9 @@ impl Render for AppShell {
                     .bottom(px(16.0))
                     .flex()
                     .justify_center()
-                    .child(self.toolbar.clone()),
-            )
+                    .child(self.toolbar.clone())
+                    .into_any_element()
+            })
             .child(if self.shortcuts.borrow().is_open() {
                 div()
                     .absolute()
