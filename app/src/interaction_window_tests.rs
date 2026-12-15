@@ -1393,6 +1393,36 @@ fn a_place_queue_paints_over_the_canvas(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_control_socket_answers_a_request(cx: &mut TestAppContext) {
+    // A real client connection: the line goes into the control channel on a
+    // frame, and the inspect's answer is written back on the same socket.
+    use std::io::{BufRead, BufReader, Write};
+    let (shell, window) = open_shell(cx);
+    let server = crate::engine::control_server::ControlServer::start(0).expect("a free port");
+    let port = server.port();
+    window.update(|_, cx| {
+        shell.update(cx, |shell, _| shell.test_set_control_server(server));
+    });
+    let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connects");
+    client
+        .write_all(b"{\"id\":1,\"method\":\"ui.inspect\",\"params\":{}}\n")
+        .expect("written");
+    client
+        .set_read_timeout(Some(std::time::Duration::from_millis(200)))
+        .ok();
+    let mut reader = BufReader::new(client);
+    let mut line = String::new();
+    for _ in 0..50 {
+        redraw(&shell, window);
+        if reader.read_line(&mut line).is_ok() && !line.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(line.contains("\"id\":1"), "the reply came back: {line:?}");
+}
+
+#[gpui::test]
 fn a_queued_scroll_is_played(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     let at = window

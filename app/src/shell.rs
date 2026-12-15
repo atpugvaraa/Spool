@@ -534,6 +534,11 @@ pub struct AppShell {
     next_autosave: Option<f64>,
     /// The control channel: input queued from outside, and the replies waiting for it.
     control: ControlChannel,
+    /// The localhost control server, when `SPOOL_CONTROL_PORT` asked for one.
+    control_server: Option<crate::engine::control_server::ControlServer>,
+    /// Requests whose reply comes from a later frame's outbox: the id, and where
+    /// the reply line goes.
+    control_waiting: Vec<(serde_json::Value, std::sync::mpsc::Sender<String>)>,
     /// Every message the window showed, for the session.
     notices: crate::engine::notices::Notices,
     /// How long the last status message has shown.
@@ -852,6 +857,11 @@ impl AppShell {
             mobile_panel: None,
             next_autosave: None,
             control: ControlChannel::new(),
+            control_server: std::env::var("SPOOL_CONTROL_PORT")
+                .ok()
+                .and_then(|port| port.parse::<u16>().ok())
+                .and_then(|port| crate::engine::control_server::ControlServer::start(port).ok()),
+            control_waiting: Vec::new(),
             notices: crate::engine::notices::Notices::new(),
             status_clock: ToastClock::Raised,
             status_shown: None,
@@ -1754,6 +1764,59 @@ impl AppShell {
         }
     }
 
+    /// Take the socket's lines into the control channel, and keep the ones whose
+    /// reply comes from a later frame.
+    fn serve_control(&mut self, cx: &mut Context<Self>) {
+        loop {
+            let Some(incoming) = self
+                .control_server
+                .as_ref()
+                .and_then(crate::engine::control_server::ControlServer::try_recv)
+            else {
+                break;
+            };
+            let id = serde_json::from_str::<serde_json::Value>(&incoming.line)
+                .ok()
+                .and_then(|line| line.get("id").cloned())
+                .unwrap_or(serde_json::Value::Null);
+            match self.control(&incoming.line, cx) {
+                // Answered now: the connection writes it.
+                Some(answer) => {
+                    let _ = incoming.reply.send(answer.to_string());
+                }
+                // Queued: the outbox answers it once a frame took it.
+                None => self.control_waiting.push((id, incoming.reply)),
+            }
+        }
+    }
+
+    /// Send the outbox's replies to the connections waiting for them.
+    ///
+    /// A reply no connection waits for stays in the outbox: it is another
+    /// consumer's (a test's, or a surface added later), and taking it would be
+    /// losing it.
+    fn drain_control_replies(&mut self) {
+        let mut kept = Vec::new();
+        for reply in self.control.drain_outbox() {
+            let id = reply.id.clone();
+            let line = reply.to_json().to_string();
+            let position = self
+                .control_waiting
+                .iter()
+                .position(|(waiting, _)| *waiting == id);
+            match position {
+                Some(position) => {
+                    let (_, sender) = self.control_waiting.remove(position);
+                    let _ = sender.send(line);
+                }
+                None => kept.push(reply),
+            }
+        }
+        for reply in kept {
+            self.control.push_reply(reply);
+        }
+    }
+
     /// One injected pointer event, at a window point.
     fn control_pointer(
         &mut self,
@@ -1766,6 +1829,15 @@ impl AppShell {
         self.engine_canvas.update(cx, |canvas, cx| {
             canvas.control_pointer(kind, at, crate::engine::canvas::Mods::default(), cx)
         });
+    }
+
+    /// The control server to serve, for the window-level tests.
+    #[cfg(test)]
+    pub fn test_set_control_server(
+        &mut self,
+        server: crate::engine::control_server::ControlServer,
+    ) {
+        self.control_server = Some(server);
     }
 
     /// The replies the control channel has ready, for the window-level tests.
@@ -3361,7 +3433,9 @@ impl Render for AppShell {
             }
         }
         self.open_pending(cx);
+        self.serve_control(cx);
         self.play_control_input(window, cx);
+        self.drain_control_replies();
         // Background completions arrive on the engine's time, not on an event:
         // every frame is where they get their chance to run.
         self.background_done(cx);
