@@ -2939,16 +2939,46 @@ fn table<T: VariablesHost>(
     cx: &mut Context<T>,
 ) -> AnyElement {
     let mut column = div().flex().flex_col().gap_2();
+    let create_state = Rc::clone(state);
     column = column.child(
         div()
             .flex()
             .items_center()
             .gap_2()
             .child(div().flex_1().child(search_field(state, cx)))
-            .child(sort_chip(collection, state, cx)),
+            .child(sort_chip(collection, state, cx))
+            .child(
+                div()
+                    .id(SharedString::from("variables-create-variable-top"))
+                    .debug_selector(|| "variables-create-variable-top".to_owned())
+                    .px(px(6.0))
+                    .py(px(5.0))
+                    .rounded_sm()
+                    .bg(rgb(theme::WINDOW))
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .child("+ Create variable")
+                    .on_click(cx.listener(move |_host, _, _, cx| {
+                        {
+                            let mut state = create_state.borrow_mut();
+                            state.menu = if state.menu == Some(VariablesMenu::CreateVariable) {
+                                None
+                            } else {
+                                Some(VariablesMenu::CreateVariable)
+                            };
+                            state.draft = None;
+                        }
+                        cx.notify();
+                    })),
+            ),
     );
     if state.borrow().menu == Some(VariablesMenu::Sort) {
         column = column.child(sort_menu(collection, state, cx));
+    }
+    if let Some(menu) = create_variable_menu(model, collection, state, cx) {
+        column = column.child(menu);
     }
     column = column.child(modes_strip(model, collection, state, cx));
     {
@@ -3091,7 +3121,7 @@ fn table<T: VariablesHost>(
         },
     ));
     column = column.child(rows_column);
-    column = column.child(create_variable_row(model, collection, state, cx));
+    column = column.child(create_variable_row(state, cx));
     // A click on the empty space below the rows clears the selection, as the reference's does.
     let clear_state = Rc::clone(state);
     column = column.child(
@@ -4687,6 +4717,56 @@ fn alias_allowed(model: &VariablesModel, variable: &str, target: &str) -> bool {
         })
 }
 
+/// The empty picker's sentence, per type, word for word as figcraft words it.
+///
+/// One kind gets its own sentence; a picker that offers several (a field can
+/// take more than one kind) gets the generic one, because a sentence naming one
+/// of them would be wrong for the others. "Fit here" when the document has a
+/// variable of that kind at all, "yet" when it has none: the reference's
+/// `groups_any_kind`.
+fn empty_picker_message(model: &VariablesModel, kinds: &[VariableType]) -> String {
+    let kind = match kinds {
+        [kind] => Some(*kind),
+        _ => None,
+    };
+    let (fit, none) = match kind {
+        Some(VariableType::Color) => (
+            "No colour variables fit here.",
+            "No colour variables yet. Create them in Local variables.",
+        ),
+        Some(VariableType::Number) => (
+            "No number variables fit here.",
+            "No number variables yet. Create them in Local variables.",
+        ),
+        Some(VariableType::String) => (
+            "No string variables fit here.",
+            "No string variables yet. Create them in Local variables.",
+        ),
+        Some(VariableType::Boolean) => (
+            "No boolean variables fit here.",
+            "No boolean variables yet. Create them in Local variables.",
+        ),
+        Some(VariableType::Easing) => (
+            "No easing variables fit here.",
+            "No easing variables yet. Create them in Local variables.",
+        ),
+        None => (
+            "No variables fit here.",
+            "No variables yet. Create them in Local variables.",
+        ),
+    };
+    let any = model
+        .collections
+        .iter()
+        .flat_map(|collection| &collection.variables)
+        .any(|variable| kind.is_none_or(|kind| variable.kind == kind));
+    if any {
+        fit.to_owned()
+    } else {
+        none.to_owned()
+    }
+}
+
 fn alias_menu<T: VariablesHost>(
     model: &VariablesModel,
     variable: &VariableEntry,
@@ -4694,6 +4774,7 @@ fn alias_menu<T: VariablesHost>(
     cx: &mut Context<T>,
 ) -> AnyElement {
     let mut menu = menu_box();
+    let mut offered = false;
     for target in model.variables_of_kind(variable.kind) {
         if target.id == variable.id {
             continue;
@@ -4703,6 +4784,7 @@ fn alias_menu<T: VariablesHost>(
         if !alias_allowed(model, &variable.id, &target.id) {
             continue;
         }
+        offered = true;
         let action = VariablesAction::SetValue {
             variable: variable.id.clone(),
             mode: Some(mode.id.clone()),
@@ -4715,20 +4797,26 @@ fn alias_menu<T: VariablesHost>(
             cx,
         ));
     }
+    if !offered {
+        menu = menu.child(
+            div()
+                .px(px(6.0))
+                .py(px(5.0))
+                .text_xs()
+                .text_color(rgb(theme::TEXT_MUTED))
+                .child(empty_picker_message(model, &[variable.kind])),
+        );
+    }
     menu.into_any_element()
 }
 
-/// The way to make a new variable, and the kinds it can be.
+/// The way to make a new variable.
 fn create_variable_row<T: VariablesHost>(
-    model: &VariablesModel,
-    collection: &VariableCollection,
     state: &Rc<RefCell<VariablesPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let mut column = div().flex().flex_col().gap_1();
     let shared = Rc::clone(state);
-    let collection_id = collection.id.clone();
-    let mut button = div()
+    div()
         .id(SharedString::from("variables-create-variable"))
         .debug_selector(|| "variables-create-variable".to_owned())
         .text_xs()
@@ -4743,24 +4831,38 @@ fn create_variable_row<T: VariablesHost>(
                 state.draft = None;
             }
             cx.notify();
-        }));
-    let create_menu_open = state.borrow().menu == Some(VariablesMenu::CreateVariable);
-    if create_menu_open {
-        let mut menu = menu_box();
-        for kind in VARIABLE_TYPES {
-            let action = VariablesAction::CreateVariable {
-                collection: collection_id.clone(),
-                name: model.next_variable_name(&collection_id, kind),
-                kind,
-                value: VariableValue::default_for(kind),
-            };
-            let selector = format!("variables-create-variable-{}", kind.id());
-            menu = menu.child(menu_item(&selector, kind_label(kind), action, cx));
-        }
-        button = button.child(menu);
+        }))
+        .into_any_element()
+}
+
+/// The kinds a new variable can be.
+///
+/// One menu for both "+ Create variable" buttons: the header chip and the row
+/// below the variables open it, and it is drawn once, under the header. `None`
+/// when it is closed.
+fn create_variable_menu<T: VariablesHost>(
+    model: &VariablesModel,
+    collection: &VariableCollection,
+    state: &Rc<RefCell<VariablesPanelState>>,
+    cx: &mut Context<T>,
+) -> Option<AnyElement> {
+    if state.borrow().menu != Some(VariablesMenu::CreateVariable) {
+        return None;
     }
-    column = column.child(button);
-    column.into_any_element()
+    let mut menu = menu_box()
+        .id(SharedString::from("variables-create-variable-menu"))
+        .debug_selector(|| "variables-create-variable-menu".to_owned());
+    for kind in VARIABLE_TYPES {
+        let action = VariablesAction::CreateVariable {
+            collection: collection.id.clone(),
+            name: model.next_variable_name(&collection.id, kind),
+            kind,
+            value: VariableValue::default_for(kind),
+        };
+        let selector = format!("variables-create-variable-{}", kind.id());
+        menu = menu.child(menu_item(&selector, kind_label(kind), action, cx));
+    }
+    Some(menu.into_any_element())
 }
 
 /// The empty state, word for word as figcraft says it.
@@ -5129,12 +5231,17 @@ fn bind_variable_menu<T: VariablesHost>(
     let mut list = div().flex().flex_col().gap_1();
     let groups = picker_groups(model, field, &query);
     if groups.is_empty() {
+        let kinds: &[VariableType] = model
+            .fields
+            .iter()
+            .find(|entry| entry.field == field)
+            .map_or(&[], |entry| entry.kinds.as_slice());
         list = list.child(
             div()
                 .px(px(6.0))
                 .text_xs()
                 .text_color(rgb(theme::TEXT_MUTED))
-                .child("No variables match"),
+                .child(empty_picker_message(model, kinds)),
         );
     }
     for (collection, variables) in groups {
@@ -6119,6 +6226,27 @@ mod tests {
         assert!(
             picker_groups(&model, &field, "zzz").is_empty(),
             "nothing matches, nothing is listed"
+        );
+    }
+
+    #[test]
+    fn the_empty_picker_names_the_kind_it_wanted() {
+        // One colour variable exists, so a colour picker with nothing to offer
+        // says the variables exist but do not fit; an easing picker has none.
+        let (doc, id) = document_with_variables();
+        let model = VariablesModel::read(&doc, &[id]);
+        assert_eq!(
+            empty_picker_message(&model, &[VariableType::Color]),
+            "No colour variables fit here."
+        );
+        assert_eq!(
+            empty_picker_message(&model, &[VariableType::Easing]),
+            "No easing variables yet. Create them in Local variables."
+        );
+        assert_eq!(
+            empty_picker_message(&model, &[VariableType::Color, VariableType::Number]),
+            "No variables fit here.",
+            "a picker for several kinds cannot name one of them"
         );
     }
 
@@ -7267,6 +7395,43 @@ mod tests {
         let details = window
             .update(|_, cx| root.read_with(cx, |host, _| host.state.borrow().details.clone()));
         assert!(details.is_none(), "the details window closes");
+    }
+
+    #[gpui::test]
+    fn the_header_create_button_opens_the_kind_menu(cx: &mut gpui::TestAppContext) {
+        // The chip in the table's header row opens the same kinds menu as the row
+        // below the variables, drawn once under the header.
+        let (doc, id) = document_with_variables();
+        let model = VariablesModel::read(&doc, &[id]);
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        assert!(
+            window
+                .debug_bounds("variables-create-variable-menu")
+                .is_none(),
+            "the kind menu starts closed"
+        );
+        let chip = bounds(window, "variables-create-variable-top");
+        window.simulate_click(chip.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        draw(&root, window);
+        assert!(
+            window
+                .debug_bounds("variables-create-variable-menu")
+                .is_some(),
+            "the header chip opens the kind menu"
+        );
+        for kind in VARIABLE_TYPES {
+            let selector: &'static str =
+                Box::leak(format!("variables-create-variable-{}", kind.id()).into_boxed_str());
+            assert!(
+                window.debug_bounds(selector).is_some(),
+                "the menu offers {kind:?}"
+            );
+        }
+        let menu =
+            window.update(|_, cx| root.read_with(cx, |host, _| host.state.borrow().menu.clone()));
+        assert_eq!(menu, Some(VariablesMenu::CreateVariable));
     }
 
     #[gpui::test]
