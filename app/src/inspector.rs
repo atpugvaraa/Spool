@@ -59,7 +59,7 @@ use gpui::{
 };
 use serde_json::Value as JsonValue;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::engine::canvas::EngineCanvas;
@@ -1686,6 +1686,14 @@ pub struct Inspector {
     typography_state: Rc<RefCell<TypographyPanelState>>,
     /// The font picker's own state: its search, filter and mark.
     typography_picker_state: Rc<RefCell<crate::engine::typography_picker::FontPickerState>>,
+    /// Whether the font picker was mounted the last time the Typography
+    /// section drew.
+    ///
+    /// The family row opens and closes the picker, but the picker's own Escape
+    /// closes it while the row stays open: mounting on the row's edge, rather
+    /// than mirroring it every frame, keeps that Escape from being undone by
+    /// the next repaint.
+    typography_picker_mounted: Cell<bool>,
     /// The colour picker's state: the colour being edited and the draft.
     color_state: Rc<RefCell<ColorPickerState>>,
     tab: usize,
@@ -1760,6 +1768,7 @@ impl Inspector {
             typography_picker_state: Rc::new(RefCell::new(
                 crate::engine::typography_picker::FontPickerState::new(),
             )),
+            typography_picker_mounted: Cell::new(false),
             color_state: Rc::new(RefCell::new(ColorPickerState::default())),
             tab: 0,
             sections: Sections::new(),
@@ -3089,6 +3098,19 @@ impl Inspector {
             recent,
         );
         let picker_state = self.typography_picker_state.clone();
+        // The family row is what opens the picker: while it is open the picker
+        // is mounted, and when it closes the picker goes with it. Only the edge
+        // is acted on, so a repaint cannot undo the picker's own Escape.
+        let family_open = state.borrow().open == Some(panel_typography::TypographyMenu::FontFamily);
+        let was_open = self.typography_picker_mounted.replace(family_open);
+        if family_open != was_open {
+            let mut picker = picker_state.borrow_mut();
+            if family_open {
+                picker.open();
+            } else {
+                picker.close();
+            }
+        }
         panel_typography::section(
             &model,
             &state,
@@ -7127,6 +7149,29 @@ mod tests {
         (session, id.0)
     }
 
+    /// A session over a document with one text layer on it, selected.
+    fn session_with_a_selected_text() -> (Rc<RefCell<figcraft_engine::Session>>, u64) {
+        let mut doc = figcraft_doc::Document::new("test");
+        let page = doc.add_page("Page 1");
+        let id = doc
+            .create(
+                page,
+                figcraft_doc::NodeKind::Text(figcraft_doc::TextData::new("Headline").into()),
+                "Text",
+                0.0,
+                0.0,
+                100.0,
+                30.0,
+            )
+            .expect("a text layer");
+        let session = Rc::new(RefCell::new(figcraft_engine::Session::with_document(doc)));
+        session
+            .borrow_mut()
+            .execute("select.set", &serde_json::json!({ "ids": [id.0] }))
+            .expect("the layer is selected");
+        (session, id.0)
+    }
+
     /// A session over a document with one frame on it, selected, with an auto
     /// layout.
     ///
@@ -7287,6 +7332,62 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_typography_family_row_mounts_the_font_picker(cx: &mut gpui::TestAppContext) {
+        // The family menu is the ported picker, not a plain list: opening the
+        // row draws the picker's search field and its list, and closing the row
+        // takes them away again.
+        let (session, id) = session_with_a_selected_text();
+        let (root, window, _session, _id) = open_panel_over(cx, session, id);
+        // The panel is taller than a window: the click has to land in it.
+        window.update(|window, cx| {
+            window.resize(size(px(300.0), px(6000.0)));
+            window.bounds_changed(cx);
+        });
+        draw_tall(&root, window);
+        assert!(
+            window.debug_bounds("font-picker-search").is_none(),
+            "the picker is not drawn while the family row is closed"
+        );
+
+        click(window, "typography-family-trigger");
+        draw_tall(&root, window);
+        let inspector = window.update(|_, cx| root.read_with(cx, |panel, _| panel.0.clone()));
+        let opened = window.update(|_, cx| {
+            inspector.read_with(cx, |inspector, _| {
+                (
+                    inspector.typography_state.borrow().open,
+                    inspector.typography_picker_state.borrow().open,
+                    inspector.typography_picker_mounted.get(),
+                )
+            })
+        });
+        assert_eq!(
+            opened,
+            (
+                Some(panel_typography::TypographyMenu::FontFamily),
+                true,
+                true
+            ),
+            "the family row opened and mounted the picker"
+        );
+        assert!(
+            window.debug_bounds("font-picker-search").is_some(),
+            "the family menu is the ported picker's search field"
+        );
+        assert!(
+            window.debug_bounds("font-picker-list").is_some(),
+            "and the picker draws its family list"
+        );
+
+        click(window, "typography-family-trigger");
+        draw_tall(&root, window);
+        assert!(
+            window.debug_bounds("font-picker-search").is_none(),
+            "the picker goes when the family row closes"
+        );
+    }
+
+    #[gpui::test]
     fn a_number_the_panel_commits_reaches_the_engines_document(cx: &mut gpui::TestAppContext) {
         // The write path, end to end: the panel's own commit, the engine's
         // command, and the engine's document.
@@ -7395,6 +7496,21 @@ mod tests {
             size(px(300.0), px(900.0)),
             |_, _| root.clone().into_any_element(),
         );
+        window.run_until_parked();
+    }
+
+    /// Draw the panel in a window tall enough for the Typography section to be
+    /// on screen, so a click reaches it.
+    ///
+    /// The window is resized as well as the drawn root: a window's viewport is
+    /// what clips hit testing, so drawing tall into a short window would show
+    /// the row and still not let the click through.
+    fn draw_tall(root: &Entity<Panel>, window: &mut gpui::VisualTestContext) {
+        let tall = size(px(300.0), px(2400.0));
+        window.simulate_resize(tall);
+        window.draw(point(px(0.0), px(0.0)), tall, |_, _| {
+            root.clone().into_any_element()
+        });
         window.run_until_parked();
     }
 
