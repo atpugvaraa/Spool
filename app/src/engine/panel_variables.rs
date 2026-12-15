@@ -85,6 +85,8 @@ use figcraft_doc::color::Color;
 use figcraft_doc::proto::Easing;
 use figcraft_doc::{Document, Node, NodeId, Variable, VariableType, VariableValue};
 use figcraft_engine::cmd::variables::{tidy_name, NAME_MAX};
+
+use super::panel_colorpicker::ColorTarget;
 use gpui::{
     canvas, div, prelude::*, px, rgb, rgba, AnyElement, Context, Div, FocusHandle, SharedString,
     Subscription, Window,
@@ -1894,6 +1896,9 @@ pub struct VariablesPanelState {
     pub scrub: Option<Scrub>,
     /// A scrub just ended on a cell: its click is that release, not an open draft.
     pub scrub_consumed: bool,
+    /// The colour picker shared with the surface drawing the section, when one is: a
+    /// swatch opens it for its variable.
+    pub color_state: Option<Rc<RefCell<crate::engine::panel_colorpicker::ColorPickerState>>>,
     /// The row drag, kept across frames.
     pub drag: Option<ListDrag>,
     /// The pointer as the table last saw it.
@@ -4157,16 +4162,29 @@ fn value_cell<T: VariablesHost>(
                         })
                         .cursor_pointer()
                         .on_click(cx.listener(move |_host, _event, _window, cx| {
-                            let mut state = swatch_shared.borrow_mut();
-                            state.draft = Some(VariableDraft {
-                                field: VariableField::Value,
-                                text: swatch_text.clone(),
-                                variable: Some(swatch_variable.clone()),
-                                mode: Some(swatch_mode.clone()),
-                                kind: Some(VariableType::Color),
-                                current: Some(swatch_current.clone()),
-                                ..VariableDraft::default()
-                            });
+                            let hosted = swatch_shared.borrow().color_state.clone();
+                            match hosted {
+                                // The picker, when the surface hosts one.
+                                Some(color_state) => {
+                                    color_state.borrow_mut().toggle(ColorTarget::Variable {
+                                        id: swatch_variable.clone(),
+                                        mode: swatch_mode.clone(),
+                                    });
+                                }
+                                // Else the text draft, as before.
+                                None => {
+                                    let mut state = swatch_shared.borrow_mut();
+                                    state.draft = Some(VariableDraft {
+                                        field: VariableField::Value,
+                                        text: swatch_text.clone(),
+                                        variable: Some(swatch_variable.clone()),
+                                        mode: Some(swatch_mode.clone()),
+                                        kind: Some(VariableType::Color),
+                                        current: Some(swatch_current.clone()),
+                                        ..VariableDraft::default()
+                                    });
+                                }
+                            }
                             cx.notify();
                         }))
                         .child(swatch(Some(*color))),
@@ -7249,6 +7267,35 @@ mod tests {
         let details = window
             .update(|_, cx| root.read_with(cx, |host, _| host.state.borrow().details.clone()));
         assert!(details.is_none(), "the details window closes");
+    }
+
+    #[gpui::test]
+    fn a_colour_swatch_opens_the_picker_when_one_is_hosted(cx: &mut gpui::TestAppContext) {
+        // With a picker shared by the surface, the swatch opens it for its variable;
+        // without one it opens the text draft (pinned by the test above).
+        let (doc, id) = document_with_variables();
+        let model = VariablesModel::read(&doc, &[id]);
+        let (root, window) = open_section(cx, model);
+        let color_state = Rc::new(RefCell::new(
+            crate::engine::panel_colorpicker::ColorPickerState::default(),
+        ));
+        window.update(|_, cx| {
+            root.update(cx, |host, _| {
+                host.state.borrow_mut().color_state = Some(color_state.clone());
+            })
+        });
+        draw(&root, window);
+        let swatch = bounds(window, "variables-value-v1-c1/mode1-swatch");
+        window.simulate_click(swatch.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        assert_eq!(
+            color_state.borrow().open,
+            Some(crate::engine::panel_colorpicker::ColorTarget::Variable {
+                id: "v1".to_owned(),
+                mode: "c1/mode1".to_owned()
+            }),
+            "the swatch opens the picker for its variable"
+        );
     }
 
     #[gpui::test]

@@ -2987,7 +2987,10 @@ impl Inspector {
             VariablesModel::read(doc, &session.selection())
         });
         let state = self.variables_state.clone();
-        div()
+        // The table's swatches open this picker: the same one the Appearance rows use,
+        // so two pickers can never be open at once.
+        state.borrow_mut().color_state = Some(self.color_state.clone());
+        let mut out = div()
             .flex()
             .flex_col()
             .gap_2()
@@ -2997,8 +3000,34 @@ impl Inspector {
                     .justify_end()
                     .child(self.open_variables_button(cx)),
             )
-            .child(panel_variables::variables_section(&model, &state, cx))
-            .into_any_element()
+            .child(panel_variables::variables_section(&model, &state, cx));
+        // A variable's picker is drawn under the table it was opened from.
+        let variable_target = match self.color_state.borrow().open.clone() {
+            Some(target @ panel_colorpicker::ColorTarget::Variable { .. }) => Some(target),
+            _ => None,
+        };
+        if let Some(target) = variable_target {
+            let context = {
+                let canvas = engine.read(cx);
+                let doc = canvas.doc_arc();
+                doc.map(|doc| {
+                    canvas.with_session(|session| (doc, session.selection(), session.page().ok()))
+                })
+            };
+            if let Some((doc, selection, page)) = context {
+                if let Some(element) = panel_colorpicker::picker(
+                    &doc,
+                    &selection,
+                    page,
+                    target,
+                    self.color_state.clone(),
+                    cx,
+                ) {
+                    out = out.child(element);
+                }
+            }
+        }
+        out.into_any_element()
     }
 
     /// The button that opens the Variables window.
