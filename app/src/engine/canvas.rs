@@ -418,6 +418,9 @@ pub struct OverlayView {
     pub marquee: Option<[f64; 4]>,
     pub guides: Vec<Guide>,
     pub cursor: Cursor,
+    /// The placement crosshair in page coordinates, where Enter puts the next shape or frame.
+    /// The session publishes it beside the overlay (`tool_info()["crosshair"]`), not inside it.
+    pub crosshair: Option<[f64; 2]>,
     pub pen: Vec<[f64; 2]>,
     pub rubber: Option<[f64; 4]>,
     pub pen_handles: Vec<[f64; 4]>,
@@ -449,6 +452,9 @@ impl OverlayView {
             marquee: o.marquee,
             guides: o.guides.clone(),
             cursor: o.cursor,
+            // Not part of the tool's overlay: the session publishes it beside it, and
+            // [`Self::with_crosshair`] fills it.
+            crosshair: None,
             pen: o.pen.clone(),
             rubber: o.rubber,
             pen_handles: o.pen_handles.clone(),
@@ -474,7 +480,7 @@ impl OverlayView {
         }
     }
 
-    /// The JSON read: `tool_info()["overlay"]`.
+    /// The JSON read: `tool_info()["overlay"]`, and the crosshair beside it.
     ///
     /// Parsed field by field because [`Overlay`] and everything in it are `Serialize` only. `None`
     /// when the value is not an object — a `tool_info` from something that is not the engine —
@@ -488,6 +494,8 @@ impl OverlayView {
             marquee: json_rect(o.get("marquee")),
             guides: json_guides(o.get("guides")),
             cursor: json_cursor(o.get("cursor")),
+            // Published beside the overlay, not inside it.
+            crosshair: json_point(info.get("crosshair")),
             pen: json_points(o.get("pen")),
             rubber: json_rect(o.get("rubber")),
             pen_handles: json_rects(o.get("pen_handles")),
@@ -516,10 +524,24 @@ impl OverlayView {
         })
     }
 
+    /// The typed read of a whole session: its overlay, plus the crosshair the session publishes
+    /// beside it.
+    pub fn from_session(s: &Session) -> Self {
+        Self::from_overlay(&s.tool.overlay).with_crosshair(s.crosshair())
+    }
+
+    /// Fill the placement crosshair, which is session state rather than part of the tool's
+    /// overlay.
+    pub fn with_crosshair(mut self, at: Option<Point>) -> Self {
+        self.crosshair = at.map(|p| [p.x, p.y]);
+        self
+    }
+
     /// Whether anything at all is to be drawn over the page.
     pub fn is_empty(&self) -> bool {
         self.marquee.is_none()
             && self.guides.is_empty()
+            && self.crosshair.is_none()
             && self.pen.is_empty()
             && self.rubber.is_none()
             && self.pen_handles.is_empty()
@@ -2077,7 +2099,7 @@ impl EngineCanvas {
 
     /// The overlay the engine wants drawn this frame.
     pub fn overlay(&self) -> OverlayView {
-        OverlayView::from_overlay(&self.session.borrow().tool.overlay)
+        OverlayView::from_session(&self.session.borrow())
     }
 
     /// The overlay as [`Session::tool_info`] reports it.
@@ -3194,7 +3216,7 @@ impl EngineCanvas {
                 view: ds.view.clone(),
                 focus: ds.focused(),
                 tool: session.tool.tool,
-                overlay: OverlayView::from_overlay(&session.tool.overlay),
+                overlay: OverlayView::from_session(&session),
                 show_dimensions: session.prefs.show_dimensions,
                 highlight_hover: session.prefs.highlight_on_hover,
                 scale_anchor: session.tool.scale_anchor,
@@ -3319,6 +3341,14 @@ impl EngineCanvas {
         }
         self.paint_guides(ov, s);
         self.paint_pen(ov, s);
+        // The placement crosshair: where Enter puts the next shape or frame, with a
+        // shape or frame tool chosen.
+        let crosshair = s
+            .overlay
+            .crosshair
+            .map(|[x, y]| Point::new(x, y))
+            .filter(|_| s.tool.draws_shape());
+        overlays::crosshair_overlay(ov, crosshair);
         self.paint_lasso(ov, s);
         self.paint_zoom_area(ov);
 
@@ -3378,9 +3408,9 @@ impl EngineCanvas {
         };
         // The selected and hovered regions hatched under the segments and points.
         builder::region_hatch(&self.session.borrow(), ov);
-        // The Variable width tool shows width points in place of the path's; its own overlay is
-        // not ported, so it draws the path's points like every other vector edit.
-        let points = ve.tool != figcraft_engine::vectoredit::VTool::Width;
+        // The Variable width tool shows width points in place of the path's points.
+        let width_tool = ve.tool == figcraft_engine::vectoredit::VTool::Width;
+        let points = !width_tool;
         // Other layers edited at once go under the active one.
         for part in &ve.others {
             if let Some(po) = figcraft_engine::vectoredit::overlay(doc, &ve.view(part)) {
@@ -3391,7 +3421,9 @@ impl EngineCanvas {
             return;
         };
         self.paint_vector_overlay(ov, &o, points, s.overlay.vector_hover, true, s);
-        if let Some(c) = s.edit_box {
+        if width_tool {
+            overlays::width_overlay(ov, doc, ve, s.overlay.width_hover, s.view.zoom);
+        } else if let Some(c) = s.edit_box {
             let label = size_label((c[1] - c[0]).hypot(), (c[3] - c[0]).hypot(), false);
             self.transform_box(
                 ov,
@@ -3426,6 +3458,11 @@ impl EngineCanvas {
             // The shape builder reshapes by region; there is no transform box.
             return;
         }
+        // Constraint guides belong to the normal selection overlay: not while
+        // measuring to another layer (Alt held), whose lines take over.
+        if s.overlay.measure_box.is_none() {
+            overlays::constraint_lines(ov, doc, &s.selection);
+        }
         let Some(b) = figcraft_engine::tools::selection_box(doc, &s.selection) else {
             return;
         };
@@ -3437,7 +3474,11 @@ impl EngineCanvas {
                 .first()
                 .and_then(|i| doc.node(*i))
                 .is_some_and(|n| matches!(n.kind, NodeKind::Line));
-        let mut label = size_label(w, h, is_line);
+        let mut label = if is_line {
+            size_label(w, h, true)
+        } else {
+            overlays::dimensions_label(doc, &s.selection, w, h)
+        };
         if let Some(hint) = s.overlay.scale {
             label = format!("{label} · {}x", fmt(hint.factor.abs()));
         }
@@ -4592,6 +4633,96 @@ pub mod selection_spacing;
 pub mod stamp_wheel;
 pub mod variant_add;
 pub mod widget_bar;
+
+#[cfg(test)]
+mod overlay_mount_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Every painter mounted into [`EngineCanvas::paint_overlays`] draws without
+    /// failing: the Variable width tool's points and preview, then the
+    /// constraint guides, the size label and the placement crosshair of a
+    /// selection.
+    #[gpui::test]
+    fn the_canvas_paints_with_the_mounted_overlays_active(cx: &mut gpui::TestAppContext) {
+        let mut doc = Document::new("overlay-mounts");
+        let page = doc.first_page().expect("a new document has a page");
+        let frame = doc
+            .create(page, NodeKind::Frame, "Frame", 40.0, 40.0, 300.0, 200.0)
+            .expect("a frame can be created");
+        let child = doc
+            .create(frame, NodeKind::Rectangle, "Child", 20.0, 20.0, 80.0, 60.0)
+            .expect("a child can be created");
+        let mut session = Session::with_document(doc);
+
+        // A stroked path, in vector edit with the Variable width tool: the width
+        // points paint, and a hover on the path adds the ghost preview.
+        let path = session
+            .execute(
+                "vector.create",
+                &json!({"points": [[0, 300], [100, 300]], "closed": false}),
+            )
+            .expect("a vector can be created");
+        let path = figcraft_engine::params::id_of(&path["id"]).expect("the command returns an id");
+        session
+            .execute(
+                "node.set",
+                &json!({"id": path, "props": {"strokes": ["#000000"], "strokeWeight": 10, "strokeAlign": "center"}}),
+            )
+            .expect("the path can be stroked");
+        session
+            .execute("vector.edit.begin", &json!({"id": path}))
+            .expect("the path can be edited");
+        figcraft_engine::vectoredit::key(&mut session, "W", true, false, false)
+            .expect("the width tool is a key");
+        session
+            .pointer(&PointerEvent::at(PointerKind::Hover, 50.0, 302.0, 1.0))
+            .expect("a hover is not an error");
+        assert!(
+            matches!(session.tool.overlay.width_hover, Some(WHit::Path { .. })),
+            "the hover offers a width point"
+        );
+
+        let session = Rc::new(RefCell::new(session));
+        let (canvas, window) =
+            cx.add_window_view(|_, cx| EngineCanvas::from_handle(Rc::clone(&session), cx));
+        // The first draw is still in vector edit with the width tool, so the
+        // width points and their preview really paint.
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(800.0), px(600.0)),
+            |_, _| canvas.clone().into_any_element(),
+        );
+        window.run_until_parked();
+
+        // A selection inside a frame with a shape tool and the crosshair shown:
+        // the constraint guides, the size label and the crosshair paint.
+        {
+            let mut session = session.borrow_mut();
+            session
+                .execute("vector.edit.end", &json!({}))
+                .expect("the edit can end");
+            session
+                .execute("select.set", &json!({"ids": [child]}))
+                .expect("a layer can be selected");
+            session
+                .execute("tool.rectangle", &json!({}))
+                .expect("the rectangle tool can be chosen");
+            session
+                .execute("tool.crosshair", &json!({}))
+                .expect("a shape tool shows the crosshair");
+            assert!(session.crosshair().is_some(), "the crosshair is shown");
+        }
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(800.0), px(600.0)),
+            |_, _| canvas.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let paints = window.update(|_, cx| canvas.read_with(cx, |c, _| c.state.paints));
+        assert!(paints > 0, "the canvas paint ran");
+    }
+}
 
 #[cfg(test)]
 mod tests;
