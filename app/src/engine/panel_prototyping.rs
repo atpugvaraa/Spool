@@ -923,6 +923,15 @@ pub enum ProtoAction {
         /// The action to put there.
         action: Action,
     },
+    /// Add an action to an interaction's list, at its end.
+    AddAction {
+        /// The layers it is changed on.
+        ids: Vec<NodeId>,
+        /// The interaction's index.
+        index: usize,
+        /// The action to add.
+        action: Action,
+    },
     /// Take one action out of an interaction's list.
     RemoveAction {
         /// The layers it is changed on.
@@ -1061,6 +1070,14 @@ impl ProtoAction {
                     "action": serde_json::to_value(action).unwrap_or(Value::Null),
                 }),
             ),
+            Self::AddAction { ids, index, action } => (
+                "proto.action.add".to_owned(),
+                json!({
+                    "ids": ids,
+                    "index": index,
+                    "action": serde_json::to_value(action).unwrap_or(Value::Null),
+                }),
+            ),
             Self::RemoveAction { ids, index, path } => (
                 "proto.action.remove".to_owned(),
                 json!({ "ids": ids, "index": index, "path": path }),
@@ -1189,6 +1206,8 @@ pub enum ProtoMenu {
     Trigger(usize),
     /// The action picker of one action of an interaction.
     ActionKind { index: usize, action: usize },
+    /// The kind picker for a new action of one interaction.
+    AddAction { index: usize },
     /// The destination picker of one action of an interaction.
     Destination { index: usize, action: usize },
     /// The overlay position picker of one action of an interaction.
@@ -2119,6 +2138,55 @@ fn interaction_editor<T: ProtoHost>(
             state,
             cx,
         ));
+    }
+    // A new action goes at the end, of a kind picked first.
+    let add_menu = ProtoMenu::AddAction { index };
+    let add_open = state.borrow().open == Some(add_menu.clone());
+    let add_shared = Rc::clone(state);
+    block = block.child(
+        div()
+            .id(SharedString::from(format!(
+                "proto-interaction-{index}-add-action"
+            )))
+            .debug_selector(move || format!("proto-interaction-{index}-add-action"))
+            .px(px(6.0))
+            .py(px(3.0))
+            .rounded_sm()
+            .text_xs()
+            .text_color(rgb(theme::TEXT_MUTED))
+            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .cursor_pointer()
+            .child("+ Add action")
+            .on_click(cx.listener(move |_host, _event, _window, cx| {
+                let mut state = add_shared.borrow_mut();
+                state.open = if state.open == Some(add_menu.clone()) {
+                    None
+                } else {
+                    Some(add_menu.clone())
+                };
+                state.draft = None;
+                cx.notify();
+            })),
+    );
+    if add_open {
+        let ids = model.targets.clone();
+        let mut list = menu_box();
+        for kind in ACTION_KINDS {
+            let Some(next) = model.action_of(kind, &None) else {
+                continue;
+            };
+            list = list.child(menu_item(
+                kind,
+                &format!("proto-add-action-option-{index}-{kind}"),
+                ProtoAction::AddAction {
+                    ids: ids.clone(),
+                    index,
+                    action: next,
+                },
+                cx,
+            ));
+        }
+        block = block.child(list);
     }
 
     // ── The animation ──
@@ -4452,6 +4520,21 @@ mod tests {
     }
 
     #[test]
+    fn a_new_action_is_added_at_the_end() {
+        let (command, params) = ProtoAction::AddAction {
+            ids: vec![NodeId(7)],
+            index: 0,
+            action: Action::Back,
+        }
+        .command();
+        assert_eq!(command, "proto.action.add");
+        assert_eq!(params["ids"], json!([7]));
+        assert_eq!(params["index"], json!(0));
+        assert_eq!(params["action"], json!({ "type": "back" }));
+        assert!(params.get("path").is_none(), "no path appends");
+    }
+
+    #[test]
     fn an_action_moves_and_is_removed_by_path() {
         let ids = vec![NodeId(7)];
         let (command, params) = ProtoAction::MoveAction {
@@ -4762,6 +4845,63 @@ mod tests {
         assert!(
             window.debug_bounds("proto-interaction-0").is_none(),
             "the empty state has no interaction rows"
+        );
+    }
+
+    #[gpui::test]
+    fn the_add_action_button_picks_a_kind(cx: &mut TestAppContext) {
+        let mut fixture = fixture();
+        fixture
+            .session
+            .execute(
+                "proto.interaction.add",
+                &json!({
+                    "ids": [fixture.button],
+                    "trigger": { "type": "onClick" },
+                    "action": { "type": "back" },
+                }),
+            )
+            .expect("an interaction");
+        let doc = fixture.doc();
+        let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
+        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        window.update(|_, cx| {
+            host.update(cx, |host, _cx| {
+                host.state.borrow_mut().editing = Some((fixture.button, 0));
+            });
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(720.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let add = window
+            .debug_bounds("proto-interaction-0-add-action")
+            .expect("the list offers a new action");
+        window.simulate_click(add.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(720.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let option = window
+            .debug_bounds(selector(format!(
+                "proto-add-action-option-0-{}",
+                ACTION_KINDS[0]
+            )))
+            .expect("the kinds are offered");
+        window.simulate_click(option.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let actions = window.update(|_, cx| host.read_with(cx, |host, _| host.actions.clone()));
+        assert!(
+            matches!(
+                actions.last(),
+                Some(ProtoAction::AddAction { index: 0, .. })
+            ),
+            "the add is asked for: {actions:?}"
         );
     }
 
