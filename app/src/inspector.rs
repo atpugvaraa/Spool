@@ -2456,6 +2456,19 @@ impl Inspector {
             cx.notify();
             return true;
         }
+        // Delete takes the open interaction away, as the reference's panel does. Only
+        // when no field has the keyboard - a draft's Delete is a character's.
+        if matches!(key, "delete" | "backspace") {
+            let removal = self
+                .prototyping_state
+                .borrow_mut()
+                .remove_open_interaction();
+            if let Some(action) = removal {
+                self.run_proto_action(action, cx);
+                cx.notify();
+                return true;
+            }
+        }
         if self.rename.is_some() {
             return self.rename_key(key, cx);
         }

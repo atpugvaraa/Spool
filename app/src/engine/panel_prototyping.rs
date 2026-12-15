@@ -1484,6 +1484,8 @@ pub struct ProtoPanelState {
     pub editing: Option<(NodeId, usize)>,
     /// When the easing curve preview of an interaction started playing, and for which.
     pub curve: Option<(usize, std::time::Instant)>,
+    /// The layers the open interaction editor is for: what a Delete removes it from.
+    pub editing_ids: Vec<NodeId>,
 }
 
 impl ProtoPanelState {
@@ -1510,6 +1512,18 @@ impl ProtoPanelState {
         let was_typing = self.draft.take().is_some();
         self.open = None;
         was_editing || was_typing
+    }
+
+    /// The removal of the interaction whose editor is open, if one is and no
+    /// field has the keyboard: what Delete does, as in the reference.
+    pub fn remove_open_interaction(&mut self) -> Option<ProtoAction> {
+        if self.draft.is_some() {
+            return None;
+        }
+        let (_, index) = self.editing.take()?;
+        let ids = std::mem::take(&mut self.editing_ids);
+        self.open = None;
+        Some(ProtoAction::RemoveInteraction { ids, index })
     }
 
     /// Handle one keystroke.
@@ -2220,6 +2234,7 @@ fn interaction_editor<T: ProtoHost>(
     let Some(interaction) = row.interaction.clone() else {
         return div().into_any_element();
     };
+    state.borrow_mut().editing_ids = model.targets.clone();
     let mut block = div()
         .id(SharedString::from(format!(
             "proto-interaction-editor-{index}"
@@ -6009,6 +6024,35 @@ mod tests {
                 .is_some(),
             "the value field is drawn"
         );
+    }
+
+    #[test]
+    fn delete_removes_the_open_interaction() {
+        let mut state = ProtoPanelState::new();
+        state.editing = Some((NodeId(4), 2));
+        state.editing_ids = vec![NodeId(4)];
+        assert_eq!(
+            state.remove_open_interaction(),
+            Some(ProtoAction::RemoveInteraction {
+                ids: vec![NodeId(4)],
+                index: 2
+            }),
+            "the open interaction is removed from the layers it is on"
+        );
+        assert!(state.editing.is_none(), "and the editor closes");
+        // A field has the keyboard: Delete is a character's.
+        let mut state = ProtoPanelState::new();
+        state.editing = Some((NodeId(4), 2));
+        state.draft = Some(ProtoDraft {
+            variable: None,
+            field: ProtoField::Key(0),
+            text: String::new(),
+            select_all: true,
+            ids: vec![NodeId(4)],
+            index: Some(0),
+            trigger: None,
+        });
+        assert!(state.remove_open_interaction().is_none());
     }
 
     #[test]
