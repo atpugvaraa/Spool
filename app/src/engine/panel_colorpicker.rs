@@ -59,13 +59,14 @@
 //! a colour picker — and the gradient stop bar, the image filters and the
 //! pattern controls come with it.
 //!
-//! The other things figcraft's picker opens for are things Spool's Inspector
-//! has no row for: the page's background (`page.setBackground`), a colour
-//! variable's value in one mode (`variable.set`), one paint of a colour style
-//! (`style.update`), a character range of a text layer being edited
-//! (`text.style`) and a plugin's own colour field. The engine has all of
-//! those commands; they are a *target*, and Spool's Inspector edits a
-//! selection's own paint.
+//! A colour variable's value in one mode is a target too
+//! ([`ColorTarget::Variable`], written with `variable.set`): the Variables
+//! table opens the picker for it. The other things figcraft's picker opens for
+//! are things Spool's Inspector has no row for: the page's background
+//! (`page.setBackground`), one paint of a colour style (`style.update`), a
+//! character range of a text layer being edited (`text.style`) and a plugin's
+//! own colour field. The engine has all of those commands; they are a
+//! *target*, and Spool's Inspector edits a selection's own paint.
 //!
 //! The eyedropper is not here either: figcraft's picker offers a button that
 //! runs `edit.pickColor`, which hands the screen to the engine's own picker
@@ -73,7 +74,7 @@
 //! nothing answers is a button that lies.
 
 use figcraft_doc::color::{ColorProfile, Hsb, Hsl, Paint};
-use figcraft_doc::{Document, Node, NodeId};
+use figcraft_doc::{Document, Node, NodeId, VariableValue};
 use gpui::{
     canvas, checkerboard, div, linear_color_stop, linear_gradient, point, prelude::*, px, rgb,
     rgba, size, AnyElement, Bounds, Context, Corners, Entity, Hsla, MouseButton, PaintQuad, Pixels,
@@ -124,7 +125,7 @@ pub const ALPHA_NOT_SAVED: &str = "This alpha does not survive a save: the sourc
 /// The three the Inspector's Appearance and Typography sections draw, and the
 /// three the engine's `node.set` writes: a layer's fill, a layer's stroke and
 /// a text layer's own colour.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ColorTarget {
     /// The layer's fill.
     Fill,
@@ -132,24 +133,33 @@ pub enum ColorTarget {
     Stroke,
     /// The text's colour.
     TextColor,
+    /// A variable's colour in one mode: the Variables table's picker.
+    Variable {
+        /// The variable.
+        id: String,
+        /// The mode whose value is edited.
+        mode: String,
+    },
 }
 
 impl ColorTarget {
     /// The label the Inspector's row shows.
-    pub fn label(self) -> &'static str {
+    pub fn label(&self) -> &'static str {
         match self {
             Self::Fill => "Fill",
             Self::Stroke => "Stroke",
             Self::TextColor => "Text colour",
+            Self::Variable { .. } => "Variable",
         }
     }
 
     /// A short stable name, used for element ids and for nothing else.
-    pub fn slug(self) -> &'static str {
+    pub fn slug(&self) -> &'static str {
         match self {
             Self::Fill => "fill",
             Self::Stroke => "stroke",
             Self::TextColor => "text-color",
+            Self::Variable { .. } => "variable",
         }
     }
 
@@ -158,11 +168,13 @@ impl ColorTarget {
     /// The engine's own names, read out of the engine's prop list
     /// (`figcraft_engine::cmd::props::KEYS`) and checked against it in the
     /// tests. Never guessed.
-    pub fn prop_key(self) -> &'static str {
+    pub fn prop_key(&self) -> &'static str {
         match self {
             Self::Fill => "fill",
             Self::Stroke => "stroke",
             Self::TextColor => "textFills",
+            // A variable is written by its own command, not node.set.
+            Self::Variable { .. } => "color",
         }
     }
 }
@@ -334,11 +346,32 @@ impl ColorPickerModel {
         page: Option<NodeId>,
         recent: &[EngineColor],
     ) -> Self {
-        let readings: Vec<Option<EngineColor>> = selection
-            .iter()
-            .filter_map(|id| doc.node(*id))
-            .map(|node| color_of(node, target))
-            .collect();
+        let readings: Vec<Option<EngineColor>> = match &target {
+            // A variable's colour is the document's, resolved in its own mode.
+            ColorTarget::Variable { id, mode } => {
+                let variable = doc
+                    .variables
+                    .variables
+                    .iter()
+                    .find(|variable| variable.id == *id);
+                let value = variable.and_then(|variable| {
+                    let modes = std::collections::BTreeMap::from([(
+                        variable.collection.clone(),
+                        mode.clone(),
+                    )]);
+                    doc.variables.resolve(&variable.id, &modes)
+                });
+                vec![match value {
+                    Some(VariableValue::Color(color)) => Some(color),
+                    _ => None,
+                }]
+            }
+            _ => selection
+                .iter()
+                .filter_map(|id| doc.node(*id))
+                .map(|node| color_of(node, &target))
+                .collect(),
+        };
         let color = Fold::from_iter(readings.iter().copied());
         let representative = readings.iter().copied().flatten().next();
         let working = color
@@ -383,7 +416,7 @@ impl ColorPickerModel {
 ///
 /// The first *visible* solid paint, the way the Inspector's own rows read a
 /// fill: a hidden paint is not the colour the layer looks like.
-fn color_of(node: &Node, target: ColorTarget) -> Option<EngineColor> {
+fn color_of(node: &Node, target: &ColorTarget) -> Option<EngineColor> {
     match target {
         ColorTarget::Fill => solid_color(&node.fills),
         ColorTarget::Stroke => solid_color(&node.strokes),
@@ -395,6 +428,8 @@ fn color_of(node: &Node, target: ColorTarget) -> Option<EngineColor> {
             .and_then(|text| text.style.fills.as_ref())
             .and_then(|paints| solid_color(paints))
             .or_else(|| solid_color(&node.fills)),
+        // A variable is no layer's paint: its colour is read from the document's variables.
+        ColorTarget::Variable { .. } => None,
     }
 }
 
@@ -424,11 +459,20 @@ pub fn color_command(
     ids: &[NodeId],
 ) -> (String, JsonValue) {
     let hex = color.to_css_hex();
+    // A variable's colour is its own command, not a node property.
+    if let ColorTarget::Variable { id, mode } = &target {
+        return (
+            "variable.set".to_owned(),
+            serde_json::json!({ "variable": id, "mode": mode, "value": hex }),
+        );
+    }
     let value = match target {
         // `fill` and `stroke` take a colour; `textFills` takes a list of
         // paints, and a plain colour is one paint.
         ColorTarget::Fill | ColorTarget::Stroke => JsonValue::String(hex),
         ColorTarget::TextColor => JsonValue::Array(vec![JsonValue::String(hex)]),
+        // Answered above.
+        ColorTarget::Variable { .. } => JsonValue::Null,
     };
     let mut props = serde_json::Map::new();
     props.insert(target.prop_key().to_owned(), value);
@@ -459,7 +503,7 @@ impl ColorAction {
     /// The engine command this action is.
     pub fn command(&self) -> (String, JsonValue) {
         match self {
-            ColorAction::Set { target, color, ids } => color_command(*target, *color, ids),
+            ColorAction::Set { target, color, ids } => color_command(target.clone(), *color, ids),
         }
     }
 }
@@ -571,7 +615,7 @@ impl ColorPickerState {
     /// at once would be two places to change the same document, and only one
     /// of them would be the one the user is looking at.
     pub fn toggle(&mut self, target: ColorTarget) {
-        if self.is_open(target) {
+        if self.is_open(target.clone()) {
             self.close();
         } else {
             self.open = Some(target);
@@ -619,7 +663,7 @@ impl ColorPickerState {
             // Enter: the text is a colour, when it is one.
             KeyOutcome::Commit => {
                 let draft = self.draft.take()?;
-                let target = self.open?;
+                let target = self.open.clone()?;
                 let color = field_value(self.model, draft.field, &draft.text, self.working)?;
                 // A typed colour is a choice, not a preview: it joins the
                 // recent colours.
@@ -833,7 +877,7 @@ pub fn panel<T: ColorHost>(
     let moving = state.clone();
     let releasing = state.clone();
     let moving_areas = areas.clone();
-    let target = model.target;
+    let target = model.target.clone();
     let ids = model.ids.clone();
     let mut column = div()
         .flex()
@@ -845,7 +889,7 @@ pub fn panel<T: ColorHost>(
             cx.listener(move |host, event: &gpui::MouseMoveEvent, _window, cx| {
                 drag_moved(
                     host,
-                    target,
+                    target.clone(),
                     &ids,
                     &moving_areas,
                     &moving,
@@ -905,7 +949,7 @@ pub fn picker<T: ColorHost>(
     state: Rc<RefCell<ColorPickerState>>,
     cx: &mut Context<T>,
 ) -> Option<AnyElement> {
-    if !state.borrow().is_open(target) {
+    if !state.borrow().is_open(target.clone()) {
         return None;
     }
     let recent = state.borrow().recent.clone();
@@ -1014,7 +1058,7 @@ fn square<T: ColorHost>(
             linear_color_stop(gpui::transparent_black(), 0.0),
             linear_color_stop(gpui::black(), 1.0),
         )));
-    let target = model.target;
+    let target = model.target.clone();
     let ids = model.ids.clone();
     let alpha = model.working.a;
     let hue_at_down = hsb.h;
@@ -1046,7 +1090,7 @@ fn square<T: ColorHost>(
                     from: color,
                     current: color,
                 });
-                apply(host, target, color, &ids, &dragging, true, cx);
+                apply(host, target.clone(), color, &ids, &dragging, true, cx);
             }),
         )
 }
@@ -1112,7 +1156,7 @@ fn hue_slider<T: ColorHost>(
     .absolute()
     .inset_0();
     let knob = knob_at((hsb.h / 360.0) * SLIDER, 0.0, gpui_color(model.working));
-    let target = model.target;
+    let target = model.target.clone();
     let ids = model.ids.clone();
     let working = model.working;
     div()
@@ -1143,7 +1187,7 @@ fn hue_slider<T: ColorHost>(
                     from: color,
                     current: color,
                 });
-                apply(host, target, color, &ids, &dragging, true, cx);
+                apply(host, target.clone(), color, &ids, &dragging, true, cx);
             }),
         )
 }
@@ -1167,7 +1211,7 @@ fn alpha_slider<T: ColorHost>(
         linear_color_stop(gpui_color(model.working).alpha(1.0), 1.0),
     ));
     let knob = knob_at(alpha * SLIDER, 0.0, gpui_color(model.working));
-    let target = model.target;
+    let target = model.target.clone();
     let ids = model.ids.clone();
     div()
         .on_children_prepainted(move |bounds, _window, _cx| {
@@ -1198,7 +1242,7 @@ fn alpha_slider<T: ColorHost>(
                     from: color,
                     current: color,
                 });
-                apply(host, target, color, &ids, &dragging, true, cx);
+                apply(host, target.clone(), color, &ids, &dragging, true, cx);
             }),
         )
 }
@@ -1382,7 +1426,7 @@ fn swatch_row<T: ColorHost>(
             label.to_lowercase().replace(' ', "-"),
             index
         );
-        let target = model.target;
+        let target = model.target.clone();
         let ids = model.ids.clone();
         let color = *color;
         row = row.child(
@@ -1397,7 +1441,7 @@ fn swatch_row<T: ColorHost>(
                 .cursor_pointer()
                 .hover(|style| style.opacity(0.8))
                 .on_click(cx.listener(move |host, _event, _window, cx| {
-                    apply(host, target, color, &ids, &picking, false, cx);
+                    apply(host, target.clone(), color, &ids, &picking, false, cx);
                 })),
         );
     }
@@ -1734,6 +1778,52 @@ mod tests {
             Some(EngineColor::from_rgb8_const(0x33, 0x66, 0x99)),
             "the square draws the first colour the selection really has"
         );
+    }
+
+    #[test]
+    fn a_variable_target_reads_and_writes_its_value() {
+        let (mut doc, id) = document_with_a_filled_rectangle();
+        let collection = figcraft_doc::Collection {
+            id: "c1".to_owned(),
+            name: "Theme".to_owned(),
+            modes: vec![figcraft_doc::Mode {
+                id: "c1/mode1".to_owned(),
+                name: "Light".to_owned(),
+            }],
+            extends: None,
+        };
+        doc.variables.collections.push(collection);
+        doc.variables.variables.push(figcraft_doc::Variable {
+            id: "v1".to_owned(),
+            name: "color/brand".to_owned(),
+            collection: "c1".to_owned(),
+            kind: figcraft_doc::VariableType::Color,
+            values: std::collections::BTreeMap::from([(
+                "c1/mode1".to_owned(),
+                VariableValue::Color(EngineColor::from_rgb8_const(0x22, 0x66, 0xcc)),
+            )]),
+            description: String::new(),
+            scopes: None,
+            hidden_from_publishing: false,
+            extends: None,
+            overrides: std::collections::BTreeSet::new(),
+            code_syntax: std::collections::BTreeMap::new(),
+        });
+        let target = ColorTarget::Variable {
+            id: "v1".to_owned(),
+            mode: "c1/mode1".to_owned(),
+        };
+        let model = ColorPickerModel::read(&doc, &[id], target.clone(), None, &[]);
+        assert_eq!(
+            model.working,
+            EngineColor::from_rgb8_const(0x22, 0x66, 0xcc),
+            "the variable's colour is read from the document"
+        );
+        let (command, params) = color_command(target, model.working, &[id]);
+        assert_eq!(command, "variable.set");
+        assert_eq!(params["variable"], serde_json::json!("v1"));
+        assert_eq!(params["mode"], serde_json::json!("c1/mode1"));
+        assert_eq!(params["value"], serde_json::json!("#2266CC"));
     }
 
     #[test]
