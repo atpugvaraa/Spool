@@ -2644,91 +2644,127 @@ fn interaction_editor<T: ProtoHost>(
             }
             block = block.child(row);
         }
-        // The easing and the duration.
-        let open = state.borrow().open == Some(ProtoMenu::Easing(index));
-        let shared = Rc::clone(state);
-        let control = dropdown(
-            interaction.easing.label(),
-            format!("proto-interaction-easing-{index}"),
-            open,
-        )
-        .on_click(cx.listener(move |_host, _event, _window, cx| {
-            {
-                let mut state = shared.borrow_mut();
-                state.open = if state.open == Some(ProtoMenu::Easing(index)) {
-                    None
-                } else {
-                    Some(ProtoMenu::Easing(index))
-                };
-                state.draft = None;
-            }
-            cx.notify();
-        }));
-        block = block.child(control);
-        if open {
-            let ids = model.targets.clone();
-            let mut list = menu_box();
-            for easing in Easing::ALL {
-                let next = easing;
-                list = list.child(menu_item(
-                    easing.label(),
-                    &format!("proto-interaction-easing-option-{index}-{}", easing.label()),
-                    ProtoAction::PatchInteraction {
-                        ids: ids.clone(),
+        // The easing and the duration. An instant transition shows nothing in
+        // between, so the reference hides the whole timing block for it.
+        if !matches!(interaction.transition, Transition::Instant) {
+            let open = state.borrow().open == Some(ProtoMenu::Easing(index));
+            let shared = Rc::clone(state);
+            let control = dropdown(
+                interaction.easing.label(),
+                format!("proto-interaction-easing-{index}"),
+                open,
+            )
+            .on_click(cx.listener(move |_host, _event, _window, cx| {
+                {
+                    let mut state = shared.borrow_mut();
+                    let opening = state.open != Some(ProtoMenu::Easing(index));
+                    state.open = if opening {
+                        Some(ProtoMenu::Easing(index))
+                    } else {
+                        None
+                    };
+                    if opening {
+                        // The curve plays when the easing control opens, so the
+                        // easing is shown as a curve and not only as its name.
+                        state.curve = Some((index, std::time::Instant::now()));
+                    }
+                    state.draft = None;
+                }
+                cx.notify();
+            }));
+            block = block.child(control);
+            if open {
+                let ids = model.targets.clone();
+                let mut list = menu_box();
+                for easing in Easing::ALL {
+                    list = list.child(easing_item(
+                        easing.label(),
+                        &format!("proto-interaction-easing-option-{index}-{}", easing.label()),
                         index,
-                        patch: json!({ "easing": serde_json::to_value(next).unwrap_or(Value::Null) }),
-                    },
-                    cx,
-                ));
-            }
-            // A custom easing starts at the reference's own default and is then
-            // edited by its numbers below.
-            for (label, next) in [
-                ("Custom bezier", Easing::CUSTOM_BEZIER),
-                ("Custom spring", Easing::CUSTOM_SPRING),
-            ] {
-                list = list.child(menu_item(
-                    label,
-                    &format!("proto-interaction-easing-option-{index}-{label}"),
-                    ProtoAction::PatchInteraction {
-                        ids: ids.clone(),
+                        easing,
+                        ids.clone(),
+                        state,
+                        cx,
+                    ));
+                }
+                // A custom easing starts at the reference's own default and is then
+                // edited by its numbers below.
+                for (label, next) in [
+                    ("Custom bezier", Easing::CUSTOM_BEZIER),
+                    ("Custom spring", Easing::CUSTOM_SPRING),
+                ] {
+                    list = list.child(easing_item(
+                        label,
+                        &format!("proto-interaction-easing-option-{index}-{label}"),
                         index,
-                        patch: json!({ "easing": serde_json::to_value(next).unwrap_or(Value::Null) }),
-                    },
-                    cx,
+                        next,
+                        ids.clone(),
+                        state,
+                        cx,
+                    ));
+                }
+                block = block.child(list);
+            }
+            // A custom easing is edited by its own numbers.
+            let custom: Vec<(&str, f64)> = match interaction.easing {
+                Easing::CustomBezier { x1, y1, x2, y2 } => {
+                    vec![("x1", x1), ("y1", y1), ("x2", x2), ("y2", y2)]
+                }
+                Easing::CustomSpring {
+                    mass,
+                    stiffness,
+                    damping,
+                } => vec![
+                    ("mass", f64::from(mass)),
+                    ("stiffness", f64::from(stiffness)),
+                    ("damping", f64::from(damping)),
+                ],
+                _ => Vec::new(),
+            };
+            if !custom.is_empty() {
+                block = block.child(sublabel("Custom easing"));
+                for (part, (label, value)) in custom.into_iter().enumerate() {
+                    block = block.child(field_row(
+                        label,
+                        &value.to_string(),
+                        format!("proto-interaction-easing-{label}-{index}"),
+                        ProtoField::EasingNumber {
+                            index,
+                            easing: interaction.easing,
+                            part,
+                        },
+                        value.to_string(),
+                        model.targets.clone(),
+                        index,
+                        None,
+                        state,
+                        cx,
+                    ));
+                }
+            }
+            if interaction.easing.is_spring() {
+                // A spring plays until it settles: its duration follows from its
+                // settings, so it is shown rather than edited.
+                let selector = format!("proto-interaction-spring-duration-{index}");
+                block = block.child(labeled_row(
+                    "Duration",
+                    div()
+                        .id(SharedString::from(selector.clone()))
+                        .debug_selector(move || selector.clone())
+                        .text_xs()
+                        .text_color(rgb(theme::TEXT_SECONDARY))
+                        .child(duration_text(interaction.easing, interaction.duration_ms)),
                 ));
-            }
-            block = block.child(list);
-        }
-        // A custom easing is edited by its own numbers.
-        let custom: Vec<(&str, f64)> = match interaction.easing {
-            Easing::CustomBezier { x1, y1, x2, y2 } => {
-                vec![("x1", x1), ("y1", y1), ("x2", x2), ("y2", y2)]
-            }
-            Easing::CustomSpring {
-                mass,
-                stiffness,
-                damping,
-            } => vec![
-                ("mass", f64::from(mass)),
-                ("stiffness", f64::from(stiffness)),
-                ("damping", f64::from(damping)),
-            ],
-            _ => Vec::new(),
-        };
-        if !custom.is_empty() {
-            block = block.child(sublabel("Custom easing"));
-            for (part, (label, value)) in custom.into_iter().enumerate() {
+                block = block.child(note(
+                    "A spring plays until it settles: its mass, stiffness and damping set how long",
+                ));
+            } else {
                 block = block.child(field_row(
-                    label,
-                    &value.to_string(),
-                    format!("proto-interaction-easing-{label}-{index}"),
-                    ProtoField::EasingNumber {
-                        index,
-                        easing: interaction.easing,
-                        part,
-                    },
-                    value.to_string(),
+                    "Duration",
+                    &format!("{} ms", interaction.duration_ms),
+                    format!("proto-interaction-duration-{index}"),
+                    ProtoField::Duration(index),
+                    interaction.duration_ms.to_string(),
                     model.targets.clone(),
                     index,
                     None,
@@ -2736,26 +2772,14 @@ fn interaction_editor<T: ProtoHost>(
                     cx,
                 ));
             }
+            block = block.child(easing_curve(
+                index,
+                interaction.easing,
+                interaction.duration_ms,
+                state,
+                cx,
+            ));
         }
-        block = block.child(field_row(
-            "Duration",
-            &format!("{} ms", interaction.duration_ms),
-            format!("proto-interaction-duration-{index}"),
-            ProtoField::Duration(index),
-            interaction.duration_ms.to_string(),
-            model.targets.clone(),
-            index,
-            None,
-            state,
-            cx,
-        ));
-        block = block.child(easing_curve(
-            index,
-            interaction.easing,
-            interaction.duration_ms,
-            state,
-            cx,
-        ));
     }
 
     block.into_any_element()
@@ -2875,6 +2899,12 @@ const CURVE_PAD: GPoint<f32> = point(10.0, 12.0);
 const CURVE_STEPS: u32 = 48;
 /// The dot rests at the end this long each time round (seconds).
 const CURVE_HOLD: f64 = 0.6;
+
+/// How long an interaction's animation lasts, as the panel words it: a
+/// spring's own settling time, or the duration that was set.
+fn duration_text(easing: Easing, duration_ms: u32) -> String {
+    format!("{:.0} ms", easing.seconds(duration_ms) * 1000.0)
+}
 
 /// The easing curve, with a dot running along it while the pointer is over it
 /// (it rests at the end otherwise, so an idle panel draws no frames).
@@ -4238,7 +4268,6 @@ fn default_literal(kind: figcraft_doc::VariableType) -> figcraft_doc::VariableVa
         K::String => V::String(String::new()),
         K::Boolean => V::Boolean(false),
         K::Easing => V::Easing(figcraft_doc::proto::Easing::Linear),
-        _ => V::String(String::new()),
     }
 }
 
@@ -4380,13 +4409,8 @@ fn dropdown(label: &str, selector: String, open: bool) -> Stateful<Div> {
         )
 }
 
-/// One choice in a menu.
-fn menu_item<T: ProtoHost>(
-    label: &str,
-    selector: &str,
-    action: ProtoAction,
-    cx: &mut Context<T>,
-) -> Stateful<Div> {
+/// The look of one menu choice: its name and its selector.
+fn menu_choice(label: &str, selector: &str) -> Stateful<Div> {
     let selector = selector.to_owned();
     div()
         .id(SharedString::from(selector.clone()))
@@ -4399,9 +4423,44 @@ fn menu_item<T: ProtoHost>(
         .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
         .cursor_pointer()
         .child(label.to_owned())
-        .on_click(cx.listener(move |host, _event, _window, cx| {
-            host.run_proto_action(action.clone(), cx);
-        }))
+}
+
+/// One choice in a menu.
+fn menu_item<T: ProtoHost>(
+    label: &str,
+    selector: &str,
+    action: ProtoAction,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    menu_choice(label, selector).on_click(cx.listener(move |host, _event, _window, cx| {
+        host.run_proto_action(action.clone(), cx);
+    }))
+}
+
+/// One easing in the easing menu: it changes the interaction's easing and
+/// starts the curve preview over, so the curve that is shown is the one that
+/// plays.
+fn easing_item<T: ProtoHost>(
+    label: &str,
+    selector: &str,
+    index: usize,
+    easing: Easing,
+    ids: Vec<NodeId>,
+    state: &Rc<RefCell<ProtoPanelState>>,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let shared = Rc::clone(state);
+    menu_choice(label, selector).on_click(cx.listener(move |host, _event, _window, cx| {
+        shared.borrow_mut().curve = Some((index, std::time::Instant::now()));
+        host.run_proto_action(
+            ProtoAction::PatchInteraction {
+                ids: ids.clone(),
+                index,
+                patch: json!({ "easing": serde_json::to_value(easing).unwrap_or(Value::Null) }),
+            },
+            cx,
+        );
+    }))
 }
 
 /// The box every menu is drawn in.
@@ -5064,6 +5123,22 @@ mod tests {
             self.session
                 .execute("proto.flow.add", &json!({ "start": self.first }))
                 .expect("the first frame starts a flow");
+            self
+        }
+
+        /// The button's interaction animates: a dissolve, so the timing
+        /// controls (which an instant transition hides) are drawn.
+        fn with_dissolve(&mut self) -> &mut Self {
+            self.session
+                .execute(
+                    "proto.interaction.set",
+                    &json!({
+                        "ids": [self.button],
+                        "index": 0,
+                        "transition": { "type": "dissolve" },
+                    }),
+                )
+                .expect("the interaction animates");
             self
         }
 
@@ -5855,7 +5930,7 @@ mod tests {
     #[gpui::test]
     fn the_interaction_editors_easing_curve_draws(cx: &mut TestAppContext) {
         let mut fixture = fixture();
-        fixture.with_navigation().with_flow();
+        fixture.with_navigation().with_dissolve().with_flow();
         let doc = fixture.doc();
         let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
         let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
@@ -5876,6 +5951,202 @@ mod tests {
         assert!(
             curve.size.height > px(0.0),
             "the curve has no height: {curve:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn an_instant_transition_hides_the_timing_rows(cx: &mut TestAppContext) {
+        let mut fixture = fixture();
+        fixture.with_navigation();
+        let doc = fixture.doc();
+        let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
+        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        window.update(|_, cx| {
+            host.update(cx, |host, _cx| {
+                host.state.borrow_mut().editing = Some((fixture.button, 0));
+            });
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(900.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        // A new interaction's transition is Instant: nothing is shown in
+        // between, so there is no easing to pick, no duration to set and no
+        // curve to preview.
+        for selector in [
+            "proto-interaction-easing-0",
+            "proto-interaction-duration-0",
+            "proto-interaction-curve-0",
+        ] {
+            assert!(
+                window.debug_bounds(selector).is_none(),
+                "{selector} is hidden for an instant transition"
+            );
+        }
+
+        // A transition that animates shows them.
+        fixture.with_dissolve();
+        let doc = fixture.doc();
+        let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
+        window.update(|_, cx| {
+            host.update(cx, |host, _cx| {
+                host.model = model;
+            });
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(900.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        for selector in [
+            "proto-interaction-easing-0",
+            "proto-interaction-duration-0",
+            "proto-interaction-curve-0",
+        ] {
+            assert!(
+                window.debug_bounds(selector).is_some(),
+                "{selector} is shown for a transition that animates"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn a_spring_shows_its_settling_time_instead_of_the_duration_field(cx: &mut TestAppContext) {
+        let mut fixture = fixture();
+        fixture
+            .session
+            .execute(
+                "proto.interaction.add",
+                &json!({
+                    "ids": [fixture.button],
+                    "trigger": { "type": "onClick" },
+                    "action": { "type": "back" },
+                    "transition": { "type": "dissolve" },
+                    "easing": "gentle",
+                }),
+            )
+            .expect("a spring interaction");
+        let doc = fixture.doc();
+        let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
+        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        window.update(|_, cx| {
+            host.update(cx, |host, _cx| {
+                host.state.borrow_mut().editing = Some((fixture.button, 0));
+            });
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(900.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        assert!(
+            window
+                .debug_bounds("proto-interaction-spring-duration-0")
+                .is_some(),
+            "a spring shows how long it settles for"
+        );
+        assert!(
+            window
+                .debug_bounds("proto-interaction-duration-0")
+                .is_none(),
+            "and its duration is not a field: it follows from the spring"
+        );
+
+        // A curve's duration is the field again.
+        fixture
+            .session
+            .execute(
+                "proto.interaction.set",
+                &json!({ "ids": [fixture.button], "index": 0, "easing": "linear" }),
+            )
+            .expect("a curve");
+        let doc = fixture.doc();
+        let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
+        window.update(|_, cx| {
+            host.update(cx, |host, _cx| {
+                host.model = model;
+            });
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(900.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        assert!(
+            window
+                .debug_bounds("proto-interaction-duration-0")
+                .is_some(),
+            "a curve's duration is set by its field"
+        );
+        assert!(
+            window
+                .debug_bounds("proto-interaction-spring-duration-0")
+                .is_none(),
+            "and it has no settling time to show"
+        );
+    }
+
+    #[gpui::test]
+    fn the_curve_preview_starts_when_the_easing_opens_or_changes(cx: &mut TestAppContext) {
+        let mut fixture = fixture();
+        fixture.with_navigation().with_dissolve();
+        let doc = fixture.doc();
+        let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
+        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        window.update(|_, cx| {
+            host.update(cx, |host, _cx| {
+                host.state.borrow_mut().editing = Some((fixture.button, 0));
+            });
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(900.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        assert_eq!(
+            window.update(|_, cx| host.read_with(cx, |host, _| host.state.borrow().curve)),
+            None,
+            "the curve is not playing before its control opens"
+        );
+
+        let control = window
+            .debug_bounds("proto-interaction-easing-0")
+            .expect("the easing control is drawn");
+        window.simulate_click(control.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        assert!(
+            window
+                .update(|_, cx| host.read_with(cx, |host, _| host.state.borrow().curve))
+                .is_some_and(|(index, _)| index == 0),
+            "opening the easing control starts its curve"
+        );
+
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(900.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        // The play has ended: choosing an easing starts it over.
+        window.update(|_, cx| {
+            host.update(cx, |host, _cx| host.state.borrow_mut().curve = None);
+        });
+        let option = window
+            .debug_bounds("proto-interaction-easing-option-0-Ease in")
+            .expect("the easings are offered");
+        window.simulate_click(option.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        assert!(
+            window
+                .update(|_, cx| host.read_with(cx, |host, _| host.state.borrow().curve))
+                .is_some_and(|(index, _)| index == 0),
+            "choosing an easing starts its curve"
         );
     }
 
@@ -6007,6 +6278,7 @@ mod tests {
                 }),
             )
             .expect("an interaction");
+        fixture.with_dissolve();
         let doc = fixture.doc();
         let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
         let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
@@ -6223,6 +6495,25 @@ mod tests {
                 y2: 0.4
             },
             "the third number changed and the others stayed"
+        );
+    }
+
+    #[test]
+    fn a_springs_duration_is_its_settling_time_not_the_field() {
+        // A curve's duration is the one that was set.
+        assert_eq!(duration_text(Easing::Linear, 300), "300 ms");
+        // A spring plays until it settles: what the duration field says does
+        // not change how long it takes.
+        assert!(Easing::Gentle.is_spring());
+        assert_eq!(
+            duration_text(Easing::Gentle, 100),
+            duration_text(Easing::Gentle, 5_000),
+            "a spring ignores the duration that was set"
+        );
+        assert_ne!(
+            duration_text(Easing::Gentle, 300),
+            duration_text(Easing::Quick, 300),
+            "different springs settle at different times"
         );
     }
 
