@@ -332,6 +332,15 @@ pub struct Sort {
 }
 
 impl Sort {
+    /// The sort a header click sets: that column, ascending, or reversed when it
+    /// already is the sort - the reference's `Sort::clicked`.
+    pub fn clicked(sort: Option<&Sort>, mode: Option<&str>) -> Sort {
+        Sort {
+            mode: mode.map(str::to_owned),
+            descending: sort.is_some_and(|sort| sort.mode.as_deref() == mode && !sort.descending),
+        }
+    }
+
     /// By name, A to Z.
     pub const NAME: Sort = Sort {
         mode: None,
@@ -1870,6 +1879,8 @@ pub struct VariablesPanelState {
     pub draft: Option<VariableDraft>,
     /// The order the table is in, if not the stored one.
     pub sort: Option<Sort>,
+    /// The sort before a mode header's double click, put back when its rename starts.
+    pub sort_before: Option<Sort>,
     /// The variables selected in the table.
     pub selected: Vec<String>,
     /// The row a Shift click extends from.
@@ -3280,6 +3291,40 @@ fn modes_strip<T: VariablesHost>(
     cx: &mut Context<T>,
 ) -> AnyElement {
     let mut row = div().flex().flex_wrap().items_center().gap_1();
+    let name_shared = Rc::clone(state);
+    let name_descending = state
+        .borrow()
+        .sort
+        .as_ref()
+        .filter(|sort| sort.mode.is_none())
+        .map(|sort| sort.descending);
+    row = row.child(
+        div()
+            .id("variables-sort-name")
+            .debug_selector(|| "variables-sort-name".to_owned())
+            .flex()
+            .items_center()
+            .px(px(6.0))
+            .py(px(4.0))
+            .rounded_md()
+            .bg(rgb(theme::WINDOW))
+            .border_1()
+            .border_color(rgb(theme::BORDER_SOFT))
+            .text_xs()
+            .text_color(rgb(theme::TEXT_SECONDARY))
+            .cursor_pointer()
+            .child(match name_descending {
+                Some(true) => "Name ↓",
+                Some(false) => "Name ↑",
+                None => "Name",
+            })
+            .on_click(cx.listener(move |_host, _event, _window, cx| {
+                let mut state = name_shared.borrow_mut();
+                state.sort_before = state.sort.clone();
+                state.sort = Some(Sort::clicked(state.sort.as_ref(), None));
+                cx.notify();
+            })),
+    );
     for (index, mode) in collection.modes.iter().enumerate() {
         let mut chip = div()
             .id(SharedString::from(format!("variables-mode-{}", mode.id)))
@@ -3329,13 +3374,23 @@ fn modes_strip<T: VariablesHost>(
                     )))
                     .debug_selector(move || format!("variables-mode-{}-name", mode.id))
                     .child(name)
-                    // A double click renames, as the reference's mode header does.
+                    // A click sorts by the mode (again: the other way round); a double
+                    // click renames, putting the sort back first, as the reference's header.
                     .on_click(
                         cx.listener(move |host, event: &gpui::ClickEvent, window, cx| {
                             if event.click_count() < 2 {
+                                let mut state = shared.borrow_mut();
+                                state.sort_before = state.sort.clone();
+                                state.sort =
+                                    Some(Sort::clicked(state.sort.as_ref(), Some(&mode_id)));
+                                cx.notify();
                                 return;
                             }
-                            shared.borrow_mut().menu = None;
+                            {
+                                let mut state = shared.borrow_mut();
+                                state.menu = None;
+                                state.sort = state.sort_before.take();
+                            }
                             open_rename(
                                 host,
                                 &shared,
@@ -7246,6 +7301,18 @@ mod tests {
     }
 
     #[test]
+    fn a_header_click_sorts_then_reverses() {
+        let first = Sort::clicked(None, Some("m1"));
+        assert_eq!(first.mode.as_deref(), Some("m1"));
+        assert!(!first.descending, "a new column starts ascending");
+        let again = Sort::clicked(Some(&first), Some("m1"));
+        assert!(again.descending, "the same column reverses");
+        let other = Sort::clicked(Some(&again), None);
+        assert_eq!(other.mode, None);
+        assert!(!other.descending, "another column starts ascending");
+    }
+
+    #[test]
     fn a_gone_group_and_a_gone_mode_sort_clear() {
         let mut state = VariablesPanelState::new();
         state.group = Some("color".to_owned());
@@ -7630,6 +7697,24 @@ mod tests {
                 renames: vec![("v1".to_owned(), "new/brand".to_owned())]
             }),
             "the typed name is asked for, with every variable under it"
+        );
+    }
+
+    #[gpui::test]
+    fn a_mode_header_click_sorts(cx: &mut gpui::TestAppContext) {
+        let (doc, id) = document_with_variables();
+        let model = VariablesModel::read(&doc, &[id]);
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        let name = bounds(window, "variables-mode-c1/mode1-name");
+        window.simulate_click(name.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let sort =
+            window.update(|_, cx| root.read_with(cx, |host, _| host.state.borrow().sort.clone()));
+        assert_eq!(
+            sort.map(|sort| sort.mode),
+            Some(Some("c1/mode1".to_owned())),
+            "the mode header sorts by its column"
         );
     }
 
