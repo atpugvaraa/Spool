@@ -100,10 +100,10 @@ use std::rc::Rc;
 
 use figcraft_doc::color::Color;
 use figcraft_doc::proto::{
-    Action, DeviceRotation, Direction, Easing, Flow, Interaction, KeyMods, Overflow, OverlayAnchor,
-    OverlayPosition, PrototypeSettings, ScrollPosition, Transition, Trigger,
+    Action, DeviceRotation, Direction, Easing, Expr, ExprOp, Flow, Interaction, KeyMods, Overflow,
+    OverlayAnchor, OverlayPosition, PrototypeSettings, ScrollPosition, Transition, Trigger,
 };
-use figcraft_doc::{Document, Node, NodeId, NodeKind};
+use figcraft_doc::{Document, Node, NodeId, NodeKind, VariableType, VariableValue};
 use figcraft_engine::ViewState;
 use gpui::{
     canvas, div, point, prelude::*, px, rgb, rgba, size, AnyElement, Bounds, Context, Corners, Div,
@@ -829,6 +829,91 @@ fn action_summaries(doc: &Document, actions: &[Action]) -> String {
         .join(", ")
 }
 
+// ── The words of a condition ────────────────────────────────────────────────
+
+/// The operators the condition builder offers: the comparisons, then the two
+/// that join two conditions.
+///
+/// The engine's own operators, in the reference's order. `not` and the
+/// arithmetic ones are left out because the builder is one variable, one
+/// operator and one value: `not` takes a single operand, and arithmetic makes
+/// a condition that is not true or false.
+pub const CONDITION_OPS: [ExprOp; 8] = [
+    ExprOp::Equals,
+    ExprOp::NotEqual,
+    ExprOp::Less,
+    ExprOp::LessOrEqual,
+    ExprOp::Greater,
+    ExprOp::GreaterOrEqual,
+    ExprOp::And,
+    ExprOp::Or,
+];
+
+/// A condition the builder edits: a variable, an operator, and a value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConditionDraft {
+    /// The variable tested.
+    pub variable: String,
+    /// The operator.
+    pub op: ExprOp,
+    /// What it compares with.
+    pub value: VariableValue,
+}
+
+impl ConditionDraft {
+    /// The condition as an expression: `variable op value`.
+    pub fn expr(&self) -> Expr {
+        Expr::op(
+            self.op,
+            vec![
+                Expr::var(self.variable.clone()),
+                Expr::Value(self.value.clone()),
+            ],
+        )
+    }
+}
+
+/// The kind of a literal the value field can edit, if it can.
+///
+/// An easing is picked rather than typed, and an alias or a colour calculation
+/// is not a literal, so none of them is one the field reads back.
+pub fn literal_kind(value: &VariableValue) -> Option<VariableType> {
+    match value {
+        VariableValue::Color(_) => Some(VariableType::Color),
+        VariableValue::Number(_) => Some(VariableType::Number),
+        VariableValue::String(_) => Some(VariableType::String),
+        VariableValue::Boolean(_) => Some(VariableType::Boolean),
+        VariableValue::Easing(_)
+        | VariableValue::Alias(_)
+        | VariableValue::ColorAlpha { .. }
+        | VariableValue::ColorMix { .. } => None,
+    }
+}
+
+/// `condition` as the builder's pieces, when it is one variable compared with
+/// one literal by one of [`CONDITION_OPS`].
+///
+/// Anything else (`not done`, `a and b` with a nested operand, a comparison
+/// with another variable, a sum) is not what the builder composes, and stays
+/// in the text field.
+pub fn condition_draft(condition: &Expr) -> Option<ConditionDraft> {
+    let Expr::Op { op, args } = condition else {
+        return None;
+    };
+    if !CONDITION_OPS.contains(op) {
+        return None;
+    }
+    let [Expr::Value(VariableValue::Alias(variable)), Expr::Value(value)] = args.as_slice() else {
+        return None;
+    };
+    literal_kind(value)?;
+    Some(ConditionDraft {
+        variable: variable.clone(),
+        op: *op,
+        value: value.clone(),
+    })
+}
+
 /// The scroll positions, in the order the picker shows them.
 pub const SCROLL_POSITIONS: [(&str, ScrollPosition); 3] = [
     ("Scroll with parent", ScrollPosition::Scrolls),
@@ -986,6 +1071,19 @@ pub enum ProtoAction {
         block: usize,
         /// The expression, e.g. `count >= 3`.
         expression: String,
+    },
+    /// Set one conditional block's condition from the builder's expression.
+    SetConditionExpr {
+        /// The layers it is changed on.
+        ids: Vec<NodeId>,
+        /// The interaction's index.
+        index: usize,
+        /// The conditional action's path in the interaction.
+        path: Vec<usize>,
+        /// The block's index.
+        block: usize,
+        /// The condition, composed from a variable, an operator and a value.
+        condition: Expr,
     },
     /// Add an action to an interaction's list.
     AddAction {
@@ -1186,6 +1284,22 @@ impl ProtoAction {
                     "expression": expression,
                 }),
             ),
+            Self::SetConditionExpr {
+                ids,
+                index,
+                path,
+                block,
+                condition,
+            } => (
+                "proto.conditional.setCondition".to_owned(),
+                json!({
+                    "ids": ids,
+                    "index": index,
+                    "path": path,
+                    "block": block,
+                    "condition": serde_json::to_value(condition).unwrap_or(Value::Null),
+                }),
+            ),
             Self::AddAction {
                 ids,
                 index,
@@ -1341,6 +1455,21 @@ pub struct ActionAt {
     pub path: Vec<usize>,
 }
 
+/// One conditional block's condition, addressed the way an edit addresses it.
+///
+/// The interaction's index, the conditional action's path in it, and the
+/// block's index: a conditional inside a conditional has two blocks called 0,
+/// and the path tells them apart.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConditionAt {
+    /// The interaction's index.
+    pub index: usize,
+    /// The conditional action's path in the interaction.
+    pub path: Vec<usize>,
+    /// The block's index.
+    pub block: usize,
+}
+
 /// Which menu of the panel is open.
 ///
 /// Not `Copy`: a menu that names an action carries the action's path, and a
@@ -1374,6 +1503,10 @@ pub enum ProtoMenu {
     Mode(ActionAt),
     /// The variable picker of one set-variable action.
     Variable(ActionAt),
+    /// The variable picker of one conditional block's condition.
+    ConditionVariable(ConditionAt),
+    /// The operator picker of one conditional block's condition.
+    ConditionOp(ConditionAt),
     /// The transition picker of one interaction.
     Transition(usize),
     /// The easing picker of one interaction.
@@ -1483,6 +1616,19 @@ pub enum ProtoField {
         action: usize,
         /// The block's index.
         block: usize,
+    },
+    /// A condition builder's value, as text, read by the variable's kind.
+    ConditionValue {
+        /// The interaction's index.
+        index: usize,
+        /// The action's index in the interaction.
+        action: usize,
+        /// The block's index.
+        block: usize,
+        /// The operator the value is compared with.
+        op: ExprOp,
+        /// The variable's kind, which says what the text means.
+        kind: VariableType,
     },
     /// An overlay's background colour: its hex, or its alpha.
     ///
@@ -1959,6 +2105,29 @@ impl ProtoPanelState {
                     expression,
                 })
             }
+            ProtoField::ConditionValue {
+                index,
+                action,
+                block,
+                op,
+                kind,
+            } => {
+                let variable = draft.variable.clone()?;
+                let value = parse_literal(kind, draft.text.trim())?;
+                let condition = ConditionDraft {
+                    variable,
+                    op,
+                    value,
+                }
+                .expr();
+                Some(ProtoAction::SetConditionExpr {
+                    ids: draft.ids,
+                    index,
+                    path: action_path(&draft.path, action),
+                    block,
+                    condition,
+                })
+            }
             ProtoField::OverlayBackground {
                 index,
                 action,
@@ -2219,14 +2388,16 @@ fn flow_section<T: ProtoHost>(
 ) -> impl IntoElement {
     let mut actions = Vec::new();
     if model.flow.is_none() {
-        if let Some(frame) = model.free_frame {
+        // The frame the section is about is the selected one, so both
+        // buttons act on it: preview it, or start its flow. The reference
+        // offers them whenever the frame has no flow, not only while some
+        // other frame is free to start one.
+        if let Some(start) = model.ids.first().copied() {
             actions.push((
                 "▣".to_owned(),
                 "proto-flow-preview-frame".to_owned(),
-                ProtoAction::Preview { start: Some(frame) },
+                ProtoAction::Preview { start: Some(start) },
             ));
-        }
-        if let Some(start) = model.ids.first().copied() {
             actions.push((
                 "＋".to_owned(),
                 "proto-flow-add".to_owned(),
@@ -2297,23 +2468,14 @@ fn interactions<T: ProtoHost>(
     state: &Rc<RefCell<ProtoPanelState>>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
-    let mut actions = Vec::new();
+    let mut right = div().flex().items_center().gap_2();
     if !model.targets.is_empty() {
-        actions.push((
-            "＋".to_owned(),
-            "proto-interaction-add".to_owned(),
-            ProtoAction::AddInteraction {
-                ids: model.targets.clone(),
-                trigger: Trigger::OnClick,
-                action: model.default_action(),
-            },
-        ));
+        right = right.child(add_interaction_button(model, state, cx));
     }
-    let mut section = section_header(
+    let mut section = section_header_with(
         "Interactions",
-        actions,
+        right,
         matches!(model.count, Fold::One(0)) || model.count.is_unset(),
-        cx,
     );
     for row in &model.interactions {
         section = section.child(interaction_row(model, row, state, cx));
@@ -2330,6 +2492,34 @@ fn interactions<T: ProtoHost>(
     }
     section = section.child(note(SAVE_PATH_NOTE));
     section
+}
+
+/// The button that adds an interaction and opens its editor.
+///
+/// The reference opens the editor of the interaction it just made. An add
+/// appends to the list, so the new one's index is the number of rows there
+/// are now, which the panel knows before the command runs.
+fn add_interaction_button<T: ProtoHost>(
+    model: &ProtoModel,
+    state: &Rc<RefCell<ProtoPanelState>>,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let index = model.interactions.len();
+    let node = model.ids.first().copied();
+    let action = ProtoAction::AddInteraction {
+        ids: model.targets.clone(),
+        trigger: Trigger::OnClick,
+        action: model.default_action(),
+    };
+    let shared = Rc::clone(state);
+    action_button_look("＋", "proto-interaction-add").on_click(cx.listener(
+        move |host, _event, _window, cx| {
+            if let Some(node) = node {
+                shared.borrow_mut().editing = Some((node, index));
+            }
+            host.run_proto_action(action.clone(), cx);
+        },
+    ))
 }
 
 /// The selected layers hold different interactions.
@@ -3635,6 +3825,20 @@ fn action_fields<T: ProtoHost>(
                     state,
                     cx,
                 ));
+                // Its condition: the builder when the condition is one it can
+                // compose, and the text field that writes anything else.
+                if let Some(condition) = &branch.condition {
+                    block = block.child(condition_fields(
+                        model,
+                        index,
+                        action_index,
+                        branch_index,
+                        &path,
+                        condition,
+                        state,
+                        cx,
+                    ));
+                }
             }
             let mut adds = div().flex().items_center().gap_2();
             for (label, else_block, slug) in
@@ -3653,33 +3857,6 @@ fn action_fields<T: ProtoHost>(
                 ));
             }
             block = block.child(adds);
-            // The first block's condition, edited as text.
-            if let Some(first) = blocks.first() {
-                if first.condition.is_some() {
-                    let text = first
-                        .condition
-                        .as_ref()
-                        .map(|condition| condition.display(&model.variables))
-                        .unwrap_or_default();
-                    block = block.child(field_row(
-                        "Condition",
-                        &text,
-                        format!("proto-conditional-{index}-{action_index}-condition-0"),
-                        ProtoField::Condition {
-                            index,
-                            action: action_index,
-                            block: 0,
-                        },
-                        text.clone(),
-                        model.targets.clone(),
-                        index,
-                        None,
-                        path.clone(),
-                        state,
-                        cx,
-                    ));
-                }
-            }
         }
         Action::SetVariableMode { collection, mode } => {
             let ids = model.targets.clone();
@@ -4467,23 +4644,34 @@ fn section_header<T: ProtoHost>(
     dim: bool,
     cx: &mut Context<T>,
 ) -> Div {
-    let mut header = div().flex().items_center().justify_between().gap_2().child(
-        div()
-            .text_sm()
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(rgb(if dim {
-                theme::TEXT_SECONDARY
-            } else {
-                theme::TEXT
-            }))
-            .child(title.to_owned()),
-    );
     let mut right = div().flex().items_center().gap_2();
     for (label, selector, action) in actions {
         right = right.child(action_button(&label, selector, action, cx));
     }
-    header = header.child(right);
-    div().flex().flex_col().gap_2().child(header)
+    section_header_with(title, right, dim)
+}
+
+/// A section's header with its right-hand controls already built.
+fn section_header_with(title: &str, right: Div, dim: bool) -> Div {
+    div().flex().flex_col().gap_2().child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(if dim {
+                        theme::TEXT_SECONDARY
+                    } else {
+                        theme::TEXT
+                    }))
+                    .child(title.to_owned()),
+            )
+            .child(right),
+    )
 }
 
 /// The button that opens the kind menu for a new action at `path`.
@@ -4611,6 +4799,169 @@ fn picker<T: ProtoHost>(
     out.into_any_element()
 }
 
+/// A block's condition: the builder when it can compose the condition, and the
+/// text field that writes anything else.
+#[allow(clippy::too_many_arguments)]
+fn condition_fields<T: ProtoHost>(
+    model: &ProtoModel,
+    index: usize,
+    action_index: usize,
+    block_index: usize,
+    path: &[usize],
+    condition: &Expr,
+    state: &Rc<RefCell<ProtoPanelState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let at = ConditionAt {
+        index,
+        path: path.to_vec(),
+        block: block_index,
+    };
+    match condition_draft(condition) {
+        Some(draft) => condition_builder(model, &at, &draft, state, cx),
+        None => {
+            let field = ProtoField::Condition {
+                index,
+                action: action_index,
+                block: block_index,
+            };
+            let text = condition.display(&model.variables);
+            labeled_row(
+                "Condition",
+                typed_field(
+                    text.clone(),
+                    format!(
+                        "proto-conditional-{}-condition-{block_index}",
+                        path_slug(path)
+                    ),
+                    is_editing(state, field),
+                    path.to_vec(),
+                    ProtoDraft {
+                        variable: None,
+                        field,
+                        text,
+                        select_all: true,
+                        ids: model.targets.clone(),
+                        index: Some(index),
+                        trigger: None,
+                        path: Vec::new(),
+                    },
+                    state,
+                    cx,
+                ),
+            )
+            .into_any_element()
+        }
+    }
+}
+
+/// The condition as a variable, an operator and a value, each its own control.
+fn condition_builder<T: ProtoHost>(
+    model: &ProtoModel,
+    at: &ConditionAt,
+    draft: &ConditionDraft,
+    state: &Rc<RefCell<ProtoPanelState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let slug = path_slug(&at.path);
+    let mut row = div().flex().items_center().gap_1();
+    // The variable tested.
+    let variable_label = model
+        .variables
+        .get_by_id(&draft.variable)
+        .map(|variable| variable.name.clone())
+        .unwrap_or_else(|| draft.variable.clone());
+    let choices = model
+        .variables
+        .variables
+        .iter()
+        .map(|variable| {
+            (
+                variable.name.clone(),
+                ProtoAction::SetConditionExpr {
+                    ids: model.targets.clone(),
+                    index: at.index,
+                    path: at.path.clone(),
+                    block: at.block,
+                    condition: ConditionDraft {
+                        variable: variable.id.clone(),
+                        op: draft.op,
+                        value: draft.value.clone(),
+                    }
+                    .expr(),
+                },
+            )
+        })
+        .collect();
+    row = row.child(picker(
+        ProtoMenu::ConditionVariable(at.clone()),
+        variable_label,
+        format!("proto-conditional-{slug}-condition-variable-{}", at.block),
+        choices,
+        state,
+        cx,
+    ));
+    // The operator.
+    let choices = CONDITION_OPS
+        .iter()
+        .map(|op| {
+            (
+                op.symbol().to_owned(),
+                ProtoAction::SetConditionExpr {
+                    ids: model.targets.clone(),
+                    index: at.index,
+                    path: at.path.clone(),
+                    block: at.block,
+                    condition: ConditionDraft {
+                        variable: draft.variable.clone(),
+                        op: *op,
+                        value: draft.value.clone(),
+                    }
+                    .expr(),
+                },
+            )
+        })
+        .collect();
+    row = row.child(picker(
+        ProtoMenu::ConditionOp(at.clone()),
+        draft.op.symbol().to_owned(),
+        format!("proto-conditional-{slug}-condition-op-{}", at.block),
+        choices,
+        state,
+        cx,
+    ));
+    // The value, typed in its own kind.
+    if let Some(kind) = literal_kind(&draft.value) {
+        let field = ProtoField::ConditionValue {
+            index: at.index,
+            action: at.path.last().copied().unwrap_or(0),
+            block: at.block,
+            op: draft.op,
+            kind,
+        };
+        let text = literal_text(&draft.value);
+        row = row.child(typed_field(
+            text.clone(),
+            format!("proto-conditional-{slug}-condition-value-{}", at.block),
+            is_editing(state, field),
+            at.path.clone(),
+            ProtoDraft {
+                variable: Some(draft.variable.clone()),
+                field,
+                text,
+                select_all: true,
+                ids: model.targets.clone(),
+                index: Some(at.index),
+                trigger: None,
+                path: Vec::new(),
+            },
+            state,
+            cx,
+        ));
+    }
+    row.into_any_element()
+}
+
 /// A small button that runs a change.
 fn action_button<T: ProtoHost>(
     label: &str,
@@ -4618,9 +4969,17 @@ fn action_button<T: ProtoHost>(
     action: ProtoAction,
     cx: &mut Context<T>,
 ) -> Stateful<Div> {
+    action_button_look(label, &selector).on_click(cx.listener(move |host, _event, _window, cx| {
+        host.run_proto_action(action.clone(), cx);
+    }))
+}
+
+/// The look of a small button that runs a change.
+fn action_button_look(label: &str, selector: &str) -> Stateful<Div> {
+    let debug = selector.to_owned();
     div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
+        .id(SharedString::from(selector.to_owned()))
+        .debug_selector(move || debug.clone())
         .flex()
         .items_center()
         .justify_center()
@@ -4632,9 +4991,6 @@ fn action_button<T: ProtoHost>(
         .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
         .cursor_pointer()
         .child(label.to_owned())
-        .on_click(cx.listener(move |host, _event, _window, cx| {
-            host.run_proto_action(action.clone(), cx);
-        }))
 }
 
 /// A control that opens a menu: the value, and a chevron.
@@ -6258,6 +6614,60 @@ mod tests {
         assert!(
             row.origin.y >= panel.origin.y && row.bottom() <= panel.bottom(),
             "the row is drawn inside the panel: row {row:?} panel {panel:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn adding_an_interaction_opens_its_editor(cx: &mut TestAppContext) {
+        let mut fixture = fixture();
+        let doc = fixture.doc();
+        let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
+        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(720.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+
+        let add = window
+            .debug_bounds("proto-interaction-add")
+            .expect("the add button is drawn");
+        window.simulate_click(add.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+
+        let (command, params) = window.update(|_, cx| {
+            host.read_with(cx, |host, _| {
+                assert_eq!(
+                    host.state.borrow().editing,
+                    Some((fixture.button, 0)),
+                    "the new interaction's editor opens"
+                );
+                host.actions.last().expect("the add was run").command()
+            })
+        });
+        assert_eq!(command, "proto.interaction.add");
+
+        // The host only records the change; the engine is what makes it, so
+        // run it here and show the panel the document it makes.
+        fixture
+            .session
+            .execute(&command, &params)
+            .expect("the engine adds the interaction");
+        let doc = fixture.doc();
+        let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
+        window.update(|_, cx| {
+            host.update(cx, |host, _cx| host.model = model);
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(720.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        assert!(
+            window.debug_bounds("proto-interaction-editor-0").is_some(),
+            "the editor is drawn under the interaction it made"
         );
     }
 
