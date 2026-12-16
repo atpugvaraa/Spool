@@ -2628,6 +2628,7 @@ fn interaction_editor<T: ProtoHost>(
         block = block.child(action_editor(
             model,
             index,
+            &[],
             action_index,
             interaction.actions.len(),
             action,
@@ -2914,19 +2915,21 @@ fn interaction_editor<T: ProtoHost>(
 /// One action of an interaction: its kind (a menu that replaces it) and its
 /// own fields.
 ///
-/// `action_index` is the action's place in the interaction's list, and it is
+/// `action_index` is the action's place in the list `prefix` names, and it is
 /// what every edit here addresses: `proto.action.set` takes the interaction's
-/// index and the action's path, so an edit of the second action cannot land on
-/// the first.
+/// index and the action's whole path, so an edit of the second action cannot
+/// land on the first.
 fn action_editor<T: ProtoHost>(
     model: &ProtoModel,
     index: usize,
+    prefix: &[usize],
     action_index: usize,
     count: usize,
     action: &Action,
     state: &Rc<RefCell<ProtoPanelState>>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
+    let path: Vec<usize> = prefix.iter().copied().chain([action_index]).collect();
     let mut block = div().flex().flex_col().gap_2();
     let menu = ProtoMenu::ActionKind {
         index,
@@ -2961,7 +2964,7 @@ fn action_editor<T: ProtoHost>(
             ProtoAction::MoveAction {
                 ids: ids.clone(),
                 index,
-                path: vec![action_index],
+                path: path.clone(),
                 to: action_index - 1,
             },
             cx,
@@ -2974,7 +2977,7 @@ fn action_editor<T: ProtoHost>(
             ProtoAction::MoveAction {
                 ids: ids.clone(),
                 index,
-                path: vec![action_index],
+                path: path.clone(),
                 to: action_index + 1,
             },
             cx,
@@ -2986,7 +2989,7 @@ fn action_editor<T: ProtoHost>(
         ProtoAction::RemoveAction {
             ids,
             index,
-            path: vec![action_index],
+            path: path.clone(),
         },
         cx,
     ));
@@ -3005,7 +3008,7 @@ fn action_editor<T: ProtoHost>(
                 ProtoAction::SetAction {
                     ids: ids.clone(),
                     index,
-                    path: vec![action_index],
+                    path: path.clone(),
                     action: next,
                 },
                 cx,
@@ -3013,7 +3016,15 @@ fn action_editor<T: ProtoHost>(
         }
         block = block.child(list);
     }
-    block = block.child(action_fields(model, index, action_index, action, state, cx));
+    block = block.child(action_fields(
+        model,
+        index,
+        prefix,
+        action_index,
+        action,
+        state,
+        cx,
+    ));
     block
 }
 
@@ -3157,16 +3168,18 @@ fn animates(action: &Action) -> bool {
 
 /// The action's own fields: where it goes, and what else it does.
 ///
-/// `action_index` is the action's place in the interaction's list: every edit
+/// `action_index` is the action's place in the list `prefix` names: every edit
 /// here replaces that action and no other.
 fn action_fields<T: ProtoHost>(
     model: &ProtoModel,
     index: usize,
+    prefix: &[usize],
     action_index: usize,
     action: &Action,
     state: &Rc<RefCell<ProtoPanelState>>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
+    let path: Vec<usize> = prefix.iter().copied().chain([action_index]).collect();
     let mut block = div().flex().flex_col().gap_2();
     match action {
         Action::Navigate {
@@ -3177,6 +3190,7 @@ fn action_fields<T: ProtoHost>(
                 model,
                 index,
                 action_index,
+                &path,
                 action,
                 *dest,
                 state,
@@ -3189,7 +3203,7 @@ fn action_fields<T: ProtoHost>(
                 ProtoAction::SetAction {
                     ids: model.targets.clone(),
                     index,
-                    path: vec![action_index],
+                    path: path.clone(),
                     action: Action::Navigate {
                         dest: *dest,
                         preserve_scroll: !preserve_scroll,
@@ -3213,6 +3227,7 @@ fn action_fields<T: ProtoHost>(
                 model,
                 index,
                 action_index,
+                &path,
                 action,
                 dest,
                 state,
@@ -3257,7 +3272,7 @@ fn action_fields<T: ProtoHost>(
                         ProtoAction::SetAction {
                             ids: ids.clone(),
                             index,
-                            path: vec![action_index],
+                            path: path.clone(),
                             action: next,
                         },
                         cx,
@@ -3309,7 +3324,7 @@ fn action_fields<T: ProtoHost>(
                         ProtoAction::SetAction {
                             ids: ids.clone(),
                             index,
-                            path: vec![action_index],
+                            path: path.clone(),
                             action: next,
                         },
                         cx,
@@ -3345,7 +3360,7 @@ fn action_fields<T: ProtoHost>(
                     model.targets.clone(),
                     index,
                     None,
-                    Vec::new(),
+                    path.clone(),
                     state,
                     cx,
                 )));
@@ -3359,7 +3374,7 @@ fn action_fields<T: ProtoHost>(
                 ProtoAction::SetAction {
                     ids: model.targets.clone(),
                     index,
-                    path: vec![action_index],
+                    path: path.clone(),
                     action: Action::OpenOverlay {
                         dest,
                         position: *position,
@@ -3402,7 +3417,7 @@ fn action_fields<T: ProtoHost>(
                         model.targets.clone(),
                         index,
                         None,
-                        Vec::new(),
+                        path.clone(),
                         state,
                         cx,
                     )));
@@ -3416,7 +3431,7 @@ fn action_fields<T: ProtoHost>(
                 ProtoAction::SetAction {
                     ids: model.targets.clone(),
                     index,
-                    path: vec![action_index],
+                    path: path.clone(),
                     action: with_close_on_outside(action),
                 },
                 cx,
@@ -3427,6 +3442,7 @@ fn action_fields<T: ProtoHost>(
                 model,
                 index,
                 action_index,
+                &path,
                 action,
                 *dest,
                 state,
@@ -3439,6 +3455,7 @@ fn action_fields<T: ProtoHost>(
                 model,
                 index,
                 action_index,
+                &path,
                 action,
                 dest,
                 state,
@@ -3468,7 +3485,7 @@ fn action_fields<T: ProtoHost>(
                     model.targets.clone(),
                     index,
                     None,
-                    Vec::new(),
+                    path.clone(),
                     state,
                     cx,
                 )));
@@ -3489,7 +3506,7 @@ fn action_fields<T: ProtoHost>(
                 model.targets.clone(),
                 index,
                 None,
-                Vec::new(),
+                path.clone(),
                 state,
                 cx,
             ));
@@ -3500,7 +3517,7 @@ fn action_fields<T: ProtoHost>(
                 ProtoAction::SetAction {
                     ids: model.targets.clone(),
                     index,
-                    path: vec![action_index],
+                    path: path.clone(),
                     action: Action::OpenUrl {
                         url: url.clone(),
                         new_tab: !new_tab,
@@ -3516,6 +3533,7 @@ fn action_fields<T: ProtoHost>(
             // Each block: if / else if / else, how many actions it runs, and the
             // way to remove it.
             for (branch_index, branch) in blocks.iter().enumerate() {
+                let branch_path: Vec<usize> = path.iter().copied().chain([branch_index]).collect();
                 let title = match &branch.condition {
                     Some(condition) => format!("If {}", condition.display(&model.variables)),
                     None => "Else".to_owned(),
@@ -3540,41 +3558,34 @@ fn action_fields<T: ProtoHost>(
                     ProtoAction::RemoveBlock {
                         ids: model.targets.clone(),
                         index,
-                        path: vec![action_index],
+                        path: path.clone(),
                         block: branch_index,
                     },
                     cx,
                 ));
                 block = block.child(row);
-                // Its actions: each can go, and another can be added.
+                // Its actions: each is a real editor at its own path, and
+                // another can be added.
                 for (position, inner) in branch.actions.iter().enumerate() {
-                    let mut row = div().flex().items_center().gap_2();
-                    row = row.child(
-                        div()
-                            .flex_1()
-                            .pl(px(16.0))
-                            .text_xs()
-                            .text_color(rgb(theme::TEXT))
-                            .child(inner.label()),
-                    );
-                    row = row.child(action_button(
-                        "×",
-                        format!(
-                            "proto-conditional-{index}-{action_index}-{branch_index}-remove-{position}"
-                        ),
-                        ProtoAction::RemoveAction {
-                            ids: model.targets.clone(),
-                            index,
-                            path: vec![action_index, branch_index, position],
-                        },
+                    block = block.child(action_editor(
+                        model,
+                        index,
+                        &branch_path,
+                        position,
+                        branch.actions.len(),
+                        inner,
+                        state,
                         cx,
                     ));
-                    block = block.child(row);
                 }
                 block = block.child(add_action_button(
                     format!("proto-conditional-{index}-{action_index}-{branch_index}-add-action"),
                     index,
-                    vec![action_index, branch_index, branch.actions.len()],
+                    branch_path
+                        .iter()
+                        .copied()
+                        .chain([branch.actions.len()])
+                        .collect(),
                     state,
                     cx,
                 ));
@@ -3589,7 +3600,7 @@ fn action_fields<T: ProtoHost>(
                     ProtoAction::AddBlock {
                         ids: model.targets.clone(),
                         index,
-                        path: vec![action_index],
+                        path: path.clone(),
                         else_block,
                     },
                     cx,
@@ -3617,7 +3628,7 @@ fn action_fields<T: ProtoHost>(
                         model.targets.clone(),
                         index,
                         None,
-                        Vec::new(),
+                        path.clone(),
                         state,
                         cx,
                     ));
@@ -3643,7 +3654,7 @@ fn action_fields<T: ProtoHost>(
                         ProtoAction::SetAction {
                             ids: ids.clone(),
                             index,
-                            path: vec![action_index],
+                            path: path.clone(),
                             action: Action::SetVariableMode {
                                 collection: candidate.id.clone(),
                                 mode: first.id.clone(),
@@ -3677,7 +3688,7 @@ fn action_fields<T: ProtoHost>(
                                 ProtoAction::SetAction {
                                     ids: ids.clone(),
                                     index,
-                                    path: vec![action_index],
+                                    path: path.clone(),
                                     action: Action::SetVariableMode {
                                         collection: collection.clone(),
                                         mode: choice.id.clone(),
@@ -3721,7 +3732,7 @@ fn action_fields<T: ProtoHost>(
                         ProtoAction::SetAction {
                             ids: ids.clone(),
                             index,
-                            path: vec![action_index],
+                            path: path.clone(),
                             action: Action::SetVariable {
                                 variable: choice.id.clone(),
                                 value: value.clone(),
@@ -3763,7 +3774,7 @@ fn action_fields<T: ProtoHost>(
                         text.clone(),
                         format!("proto-set-variable-value-{index}-{action_index}"),
                         is_editing(state, field),
-                        Vec::new(),
+                        path.clone(),
                         ProtoDraft {
                             field,
                             text,
@@ -3772,7 +3783,7 @@ fn action_fields<T: ProtoHost>(
                             index: Some(index),
                             trigger: None,
                             variable: Some(choice.id.clone()),
-                            path: Vec::new(),
+                            path: path.clone(),
                         },
                         state,
                         cx,
@@ -3793,7 +3804,7 @@ fn action_fields<T: ProtoHost>(
                             text.clone(),
                             format!("proto-set-variable-expression-{index}-{action_index}"),
                             is_editing(state, field),
-                            Vec::new(),
+                            path.clone(),
                             ProtoDraft {
                                 variable: Some(variable.clone()),
                                 field,
@@ -3802,7 +3813,7 @@ fn action_fields<T: ProtoHost>(
                                 ids: model.targets.clone(),
                                 index: Some(index),
                                 trigger: None,
-                                path: Vec::new(),
+                                path: path.clone(),
                             },
                             state,
                             cx,
@@ -3815,7 +3826,7 @@ fn action_fields<T: ProtoHost>(
                         ProtoAction::SetAction {
                             ids,
                             index,
-                            path: vec![action_index],
+                            path: path.clone(),
                             action: Action::SetVariable {
                                 variable: variable.clone(),
                                 value: value.clone(),
@@ -3833,7 +3844,7 @@ fn action_fields<T: ProtoHost>(
                         ProtoAction::SetAction {
                             ids,
                             index,
-                            path: vec![action_index],
+                            path: path.clone(),
                             // It starts from the variable itself: type "+ 1" after it.
                             action: Action::SetVariable {
                                 variable: variable.clone(),
@@ -3856,6 +3867,7 @@ fn destination_field<T: ProtoHost>(
     model: &ProtoModel,
     index: usize,
     action_index: usize,
+    path: &[usize],
     action: &Action,
     dest: NodeId,
     state: &Rc<RefCell<ProtoPanelState>>,
@@ -3912,7 +3924,7 @@ fn destination_field<T: ProtoHost>(
                 ProtoAction::SetAction {
                     ids: ids.clone(),
                     index,
-                    path: vec![action_index],
+                    path: path.to_vec(),
                     action: next,
                 },
                 cx,
@@ -7110,6 +7122,66 @@ mod tests {
                 })
             ),
             "the else is asked for: {actions:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn a_nested_action_edit_asks_for_its_whole_path(cx: &mut TestAppContext) {
+        let mut fixture = fixture();
+        fixture
+            .session
+            .execute(
+                "proto.interaction.add",
+                &json!({
+                    "ids": [fixture.button],
+                    "trigger": { "type": "onClick" },
+                    "action": {
+                        "type": "conditional",
+                        "blocks": [{
+                            "actions": [
+                                { "type": "back" },
+                                { "type": "openUrl", "url": "https://spool.example", "newTab": false },
+                            ],
+                        }],
+                    },
+                }),
+            )
+            .expect("a conditional interaction");
+        let doc = fixture.doc();
+        let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
+        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        window.update(|_, cx| {
+            host.update(cx, |host, _cx| {
+                host.state.borrow_mut().editing = Some((fixture.button, 0));
+            });
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(2000.0)),
+            |_, _| host.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        // The second action inside the first block is a real editor: its link
+        // field is drawn and can be opened.
+        let field = window
+            .debug_bounds("proto-interaction-url-0-1")
+            .expect("the nested action's field is editable");
+        window.simulate_click(field.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let action = window
+            .update(|_, cx| {
+                host.update(cx, |host, _cx| {
+                    host.state
+                        .borrow_mut()
+                        .handle_key("enter", gpui::Modifiers::none())
+                })
+            })
+            .expect("Enter commits the nested link");
+        let (_, params) = action.command();
+        assert_eq!(
+            params["path"],
+            json!([0, 0, 1]),
+            "the second action of the first block is addressed by the whole path"
         );
     }
 
