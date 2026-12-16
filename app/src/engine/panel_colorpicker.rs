@@ -83,12 +83,14 @@
 //! tool. Spool has no such surface yet, and a button that runs a command
 //! nothing answers is a button that lies.
 
-use figcraft_doc::color::{ColorProfile, Hsb, Hsl, ImageFilters, ImagePaint, Paint, PaintKind};
+use figcraft_doc::color::{
+    ColorProfile, Hsb, Hsl, ImageFilters, ImagePaint, ImageScaleMode, Paint, PaintKind,
+};
 use figcraft_doc::{Document, Node, NodeId, VariableValue};
 use gpui::{
     canvas, checkerboard, div, linear_color_stop, linear_gradient, point, prelude::*, px, rgb,
     rgba, size, AnyElement, Bounds, Context, Corners, Hsla, MouseButton, PaintQuad, Pixels, Point,
-    SharedString,
+    SharedString, Window,
 };
 use serde_json::Value as JsonValue;
 use std::cell::RefCell;
@@ -1211,15 +1213,21 @@ pub fn panel<T: ColorHost>(
             }),
         );
     column = column.child(header(model, state.clone(), cx));
-    column = column.child(square(model, &areas, state.clone(), cx));
-    column = column.child(hue_slider(model, &areas, state.clone(), cx));
-    column = column.child(alpha_slider(model, &areas, state.clone(), cx));
-    column = column.child(model_row(model, state.clone(), cx));
-    if model.outside_srgb {
-        column = column.child(note("Outside sRGB"));
-    }
-    if model.alpha_is_not_opaque() {
-        column = column.child(note(ALPHA_NOT_SAVED));
+    // An image paint has no colour to pick: its own controls take the place
+    // of the square, the sliders and the colour fields.
+    if model.image.is_some() {
+        column = column.child(image_controls(model, state.clone(), cx));
+    } else {
+        column = column.child(square(model, &areas, state.clone(), cx));
+        column = column.child(hue_slider(model, &areas, state.clone(), cx));
+        column = column.child(alpha_slider(model, &areas, state.clone(), cx));
+        column = column.child(model_row(model, state.clone(), cx));
+        if model.outside_srgb {
+            column = column.child(note("Outside sRGB"));
+        }
+        if model.alpha_is_not_opaque() {
+            column = column.child(note(ALPHA_NOT_SAVED));
+        }
     }
     if !model.page_colors.is_empty() {
         column = column.child(swatch_row(
@@ -1263,10 +1271,15 @@ fn header<T: ColorHost>(
     state: Rc<RefCell<ColorPickerState>>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
-    let word = match model.color {
-        Fold::One(_) => "",
-        Fold::Mixed => MIXED,
-        Fold::Unset => NOT_SET,
+    let word = if model.image.is_some() {
+        // An image paint is not a colour: "Not set" would be a lie about it.
+        "Image"
+    } else {
+        match model.color {
+            Fold::One(_) => "",
+            Fold::Mixed => MIXED,
+            Fold::Unset => NOT_SET,
+        }
     };
     let closing = state.clone();
     div()
@@ -1968,12 +1981,620 @@ fn apply<T: ColorHost>(
     );
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// The image paint's controls
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// The image paint's controls, in the reference's order.
+///
+/// # The video fill's row
+///
+/// figcraft draws `video_fill::controls` first: a video image has play, scrub
+/// and time controls above its other settings. Spool has that row ported
+/// (`widget_video_fill::video_fill_controls`), but it takes a
+/// `VideoPreviewHandle`, the video's `Timing` and the base document, and this
+/// picker holds none of them: its model is a paint, not a media session. So
+/// the row is not mounted here; the surface that holds those three draws it
+/// above this column. This is the seam, and it is the only part of the
+/// reference's image controls that is not here.
+fn image_controls<T: ColorHost>(
+    model: &ColorPickerModel,
+    state: Rc<RefCell<ColorPickerState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let Some(target) = model.image.clone() else {
+        return div().into_any_element();
+    };
+    let Some(image) = target.image().cloned() else {
+        return div().into_any_element();
+    };
+    let mut column = div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(scale_row(model, &target, &image, state.clone(), cx))
+        .child(profile_row(&target))
+        .child(presets_row(model, &target, &image, state.clone(), cx));
+    for filter in ImageFilter::ALL {
+        column = column.child(filter_row(model, &target, &image, filter, cx));
+    }
+    column.into_any_element()
+}
+
+/// Write an image paint back through the picker's write path.
+///
+/// The whole paint goes back, not just the image: the engine replaces the
+/// paint at its index, so everything around it has to come along.
+fn write_image<T: ColorHost>(
+    host: &mut T,
+    target: &ImageTarget,
+    image: ImagePaint,
+    ids: &[NodeId],
+    cx: &mut Context<T>,
+) {
+    let mut paint = target.paint.clone();
+    paint.kind = PaintKind::Image(image);
+    host.run_color_action(
+        ColorAction::SetPaint {
+            slot: target.slot,
+            ids: ids.to_vec(),
+            index: target.index,
+            paint,
+        },
+        cx,
+    );
+}
+
+/// The label a scale mode shows.
+fn scale_label(mode: ImageScaleMode) -> &'static str {
+    match mode {
+        ImageScaleMode::Fill => "Fill",
+        ImageScaleMode::Fit => "Fit",
+        ImageScaleMode::Crop => "Crop",
+        ImageScaleMode::Tile => "Tile",
+    }
+}
+
+/// A short stable name for a scale mode, used for element ids.
+fn scale_slug(mode: ImageScaleMode) -> &'static str {
+    match mode {
+        ImageScaleMode::Fill => "fill",
+        ImageScaleMode::Fit => "fit",
+        ImageScaleMode::Crop => "crop",
+        ImageScaleMode::Tile => "tile",
+    }
+}
+
+/// One entry of an image menu: a label, whether it is the current value, and
+/// what choosing it does.
+fn image_menu_item<T: ColorHost>(
+    id: String,
+    label: String,
+    chosen: bool,
+    on_click: impl Fn(&mut T, &mut Context<T>) + 'static,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let selector = id.clone();
+    div()
+        .id(SharedString::from(id))
+        .debug_selector(move || selector.clone())
+        .px(px(6.0))
+        .py(px(4.0))
+        .rounded_sm()
+        .text_xs()
+        .text_color(rgb(if chosen {
+            theme::ACCENT
+        } else {
+            theme::TEXT_SECONDARY
+        }))
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .cursor_pointer()
+        .child(label)
+        .on_click(cx.listener(move |host, _event, _window, cx| on_click(host, cx)))
+}
+
+/// The image's scale mode, and the button that turns it by a quarter.
+fn scale_row<T: ColorHost>(
+    model: &ColorPickerModel,
+    target: &ImageTarget,
+    image: &ImagePaint,
+    state: Rc<RefCell<ColorPickerState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let open = state.borrow().image_menu == Some(ImageMenu::Scale);
+    let toggling = state.clone();
+    let trigger = div()
+        .id("color-picker-image-scale")
+        .debug_selector(|| "color-picker-image-scale".to_owned())
+        .min_w(px(64.0))
+        .px(px(6.0))
+        .py(px(5.0))
+        .rounded_sm()
+        .bg(rgb(theme::WINDOW))
+        .border_1()
+        .border_color(rgb(theme::BORDER_SOFT))
+        .text_xs()
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .child(scale_label(image.scale_mode))
+        .on_click(cx.listener(move |_host, _event, _window, cx| {
+            let mut state = toggling.borrow_mut();
+            state.image_menu = if state.image_menu == Some(ImageMenu::Scale) {
+                None
+            } else {
+                Some(ImageMenu::Scale)
+            };
+            drop(state);
+            cx.notify();
+        }));
+    let rotating = {
+        let target = target.clone();
+        let ids = model.ids.clone();
+        div()
+            .id("color-picker-image-rotate")
+            .debug_selector(|| "color-picker-image-rotate".to_owned())
+            .px(px(6.0))
+            .py(px(3.0))
+            .rounded_sm()
+            .text_xs()
+            .text_color(rgb(theme::TEXT_SECONDARY))
+            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .cursor_pointer()
+            .child("↻")
+            .on_click(cx.listener(move |host, _event, _window, cx| {
+                let Some(mut image) = target.image().cloned() else {
+                    return;
+                };
+                image.rotation = (image.rotation + 1) % 4;
+                // A crop is placed for the picture it was drawn on: a turned
+                // picture starts from the fill placement again.
+                if image.scale_mode == ImageScaleMode::Crop {
+                    image.crop = None;
+                }
+                write_image(host, &target, image, &ids, cx);
+            }))
+    };
+    let mut column = div().flex().flex_col().gap_1().child(
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(trigger)
+            .child(rotating),
+    );
+    if open {
+        let mut menu = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p(px(5.0))
+            .rounded_md()
+            .bg(rgb(theme::WINDOW))
+            .border_1()
+            .border_color(rgb(theme::BORDER));
+        for mode in [
+            ImageScaleMode::Fill,
+            ImageScaleMode::Fit,
+            ImageScaleMode::Crop,
+            ImageScaleMode::Tile,
+        ] {
+            let choosing = state.clone();
+            let target = target.clone();
+            let ids = model.ids.clone();
+            let image = image.clone();
+            let chosen = image.scale_mode == mode;
+            menu = menu.child(image_menu_item::<T>(
+                format!("color-picker-image-scale-{}", scale_slug(mode)),
+                scale_label(mode).to_owned(),
+                chosen,
+                move |host, cx| {
+                    choosing.borrow_mut().image_menu = None;
+                    let mut next = image.clone();
+                    next.scale_mode = mode;
+                    write_image(host, &target, next, &ids, cx);
+                    cx.notify();
+                },
+                cx,
+            ));
+        }
+        column = column.child(menu);
+    }
+    column.into_any_element()
+}
+
+/// The image's own colour profile: where its colours came from.
+fn profile_row(target: &ImageTarget) -> impl IntoElement {
+    let source = match target.profile.as_deref() {
+        None => "Unknown — treated as sRGB".to_owned(),
+        Some("") => "Embedded profile".to_owned(),
+        Some(name) => name.to_owned(),
+    };
+    div()
+        .id("color-picker-image-profile")
+        .debug_selector(|| "color-picker-image-profile".to_owned())
+        .text_xs()
+        .text_color(rgb(theme::TEXT_MUTED))
+        .child(format!("Color profile: {source}"))
+}
+
+/// The name the presets menu shows for a set of adjustments.
+fn preset_name(filters: &ImageFilters, saved: &[(String, ImageFilters)]) -> String {
+    let current = *filters;
+    for (id, label, preset) in ImageFilters::PRESETS.iter() {
+        if *id != "reset" && preset.in_model(current.model) == current {
+            return (*label).to_owned();
+        }
+    }
+    for (name, preset) in saved {
+        if preset.in_model(current.model) == current {
+            return name.clone();
+        }
+    }
+    if current.is_identity() {
+        "No preset".to_owned()
+    } else {
+        "Custom".to_owned()
+    }
+}
+
+/// The adjustment presets: the menu, Reset, and the name field while a preset
+/// is being saved.
+fn presets_row<T: ColorHost>(
+    model: &ColorPickerModel,
+    target: &ImageTarget,
+    image: &ImagePaint,
+    state: Rc<RefCell<ColorPickerState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let open = state.borrow().image_menu == Some(ImageMenu::Presets);
+    let toggling = state.clone();
+    let trigger = div()
+        .id("color-picker-image-preset")
+        .debug_selector(|| "color-picker-image-preset".to_owned())
+        .min_w(px(80.0))
+        .px(px(6.0))
+        .py(px(5.0))
+        .rounded_sm()
+        .bg(rgb(theme::WINDOW))
+        .border_1()
+        .border_color(rgb(theme::BORDER_SOFT))
+        .text_xs()
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .child(preset_name(&image.filters, &target.presets))
+        .on_click(cx.listener(move |_host, _event, _window, cx| {
+            let mut state = toggling.borrow_mut();
+            state.image_menu = if state.image_menu == Some(ImageMenu::Presets) {
+                None
+            } else {
+                Some(ImageMenu::Presets)
+            };
+            drop(state);
+            cx.notify();
+        }));
+    let resetting = {
+        let target = target.clone();
+        let ids = model.ids.clone();
+        let image = image.clone();
+        div()
+            .id("color-picker-image-reset")
+            .debug_selector(|| "color-picker-image-reset".to_owned())
+            .px(px(6.0))
+            .py(px(3.0))
+            .rounded_sm()
+            .text_xs()
+            .text_color(rgb(theme::TEXT_SECONDARY))
+            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .cursor_pointer()
+            .child("Reset")
+            .on_click(cx.listener(move |host, _event, _window, cx| {
+                let mut next = image.clone();
+                next.filters = ImageFilters::NONE.in_model(next.filters.model);
+                write_image(host, &target, next, &ids, cx);
+            }))
+    };
+    let mut column = div().flex().flex_col().gap_1().child(
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(trigger)
+            .child(resetting),
+    );
+    if open {
+        let mut menu = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p(px(5.0))
+            .rounded_md()
+            .bg(rgb(theme::WINDOW))
+            .border_1()
+            .border_color(rgb(theme::BORDER));
+        for (id, label, filters) in ImageFilters::PRESETS.iter() {
+            // Reset is the button beside the menu, not an entry in it.
+            if *id == "reset" {
+                continue;
+            }
+            let choosing = state.clone();
+            let target = target.clone();
+            let ids = model.ids.clone();
+            let image = image.clone();
+            let filters = *filters;
+            let chosen = filters.in_model(image.filters.model) == image.filters;
+            menu = menu.child(image_menu_item::<T>(
+                format!("color-picker-image-preset-{id}"),
+                (*label).to_owned(),
+                chosen,
+                move |host, cx| {
+                    choosing.borrow_mut().image_menu = None;
+                    let mut next = image.clone();
+                    next.filters = filters.in_model(next.filters.model);
+                    write_image(host, &target, next, &ids, cx);
+                    cx.notify();
+                },
+                cx,
+            ));
+        }
+        for (name, filters) in target.presets.clone() {
+            let choosing = state.clone();
+            let target = target.clone();
+            let ids = model.ids.clone();
+            let image = image.clone();
+            let deleting = name.clone();
+            let item_id = format!("color-picker-image-preset-saved-{name}");
+            let delete_id = format!("{item_id}-delete");
+            let delete_selector = delete_id.clone();
+            menu = menu.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(image_menu_item::<T>(
+                        item_id,
+                        name,
+                        false,
+                        move |host, cx| {
+                            choosing.borrow_mut().image_menu = None;
+                            let mut next = image.clone();
+                            next.filters = filters.in_model(next.filters.model);
+                            write_image(host, &target, next, &ids, cx);
+                            cx.notify();
+                        },
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .id(SharedString::from(delete_id))
+                            .debug_selector(move || delete_selector.clone())
+                            .px(px(4.0))
+                            .rounded_sm()
+                            .text_xs()
+                            .text_color(rgb(theme::TEXT_MUTED))
+                            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                            .cursor_pointer()
+                            .child("✕")
+                            .on_click(cx.listener(move |host, _event, _window, cx| {
+                                host.run_color_action(
+                                    ColorAction::DeleteImagePreset {
+                                        name: deleting.clone(),
+                                    },
+                                    cx,
+                                );
+                            })),
+                    ),
+            );
+        }
+        let naming = state.clone();
+        let filters = image.filters;
+        let saved = target.presets.len();
+        menu = menu.child(image_menu_item::<T>(
+            "color-picker-image-preset-save".to_owned(),
+            "Save as preset…".to_owned(),
+            false,
+            move |_host, cx| {
+                let mut state = naming.borrow_mut();
+                state.image_menu = None;
+                state.preset = Some(PresetDraft {
+                    text: format!("Preset {}", saved + 1),
+                    select_all: true,
+                    filters,
+                });
+                drop(state);
+                cx.notify();
+            },
+            cx,
+        ));
+        column = column.child(menu);
+    }
+    let draft = state.borrow().preset.clone();
+    if let Some(draft) = draft {
+        column = column.child(preset_name_row(draft, state, cx));
+    }
+    column.into_any_element()
+}
+
+/// The field a preset's name is typed into, and the button that saves it.
+///
+/// The text is edited by the picker's key handler, like the colour fields:
+/// this draws the buffer and takes the clicks, and Enter or Save commits it.
+fn preset_name_row<T: ColorHost>(
+    draft: PresetDraft,
+    state: Rc<RefCell<ColorPickerState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let selecting = state.clone();
+    let saving = state.clone();
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .id("color-picker-image-preset-name")
+                .debug_selector(|| "color-picker-image-preset-name".to_owned())
+                .min_w(px(96.0))
+                .px(px(6.0))
+                .py(px(5.0))
+                .rounded_sm()
+                .bg(rgb(theme::WINDOW))
+                .border_1()
+                .border_color(rgb(theme::BORDER_SOFT))
+                .text_xs()
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .cursor_text()
+                .child(draft.text)
+                .on_click(cx.listener(move |_host, _event, _window, cx| {
+                    if let Some(draft) = selecting.borrow_mut().preset.as_mut() {
+                        draft.select_all = true;
+                    }
+                    cx.notify();
+                })),
+        )
+        .child(
+            div()
+                .id("color-picker-image-preset-save-button")
+                .debug_selector(|| "color-picker-image-preset-save-button".to_owned())
+                .px(px(6.0))
+                .py(px(3.0))
+                .rounded_sm()
+                .text_xs()
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .cursor_pointer()
+                .child("Save")
+                .on_click(cx.listener(move |host, _event, _window, cx| {
+                    let Some(draft) = saving.borrow_mut().preset.take() else {
+                        return;
+                    };
+                    let name = draft.text.trim().to_owned();
+                    if name.is_empty() {
+                        return;
+                    }
+                    host.run_color_action(
+                        ColorAction::SaveImagePreset {
+                            name,
+                            filters: draft.filters,
+                        },
+                        cx,
+                    );
+                    cx.notify();
+                })),
+        )
+}
+
+/// One image adjustment: its label, a track a click sets, and its value.
+fn filter_row<T: ColorHost>(
+    model: &ColorPickerModel,
+    target: &ImageTarget,
+    image: &ImagePaint,
+    filter: ImageFilter,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let value = filter.value(image.filters);
+    // The track is -1 at its left edge and 1 at its right.
+    let at = ((value.clamp(-1.0, 1.0) + 1.0) / 2.0).clamp(0.0, 1.0);
+    let recorded: Rc<RefCell<Option<Bounds<Pixels>>>> = Rc::new(RefCell::new(None));
+    let writer = recorded.clone();
+    let reader = recorded.clone();
+    let target = target.clone();
+    let ids = model.ids.clone();
+    let selector = format!("color-picker-image-filter-{}", filter.slug());
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .w(px(72.0))
+                .text_xs()
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child(filter.label()),
+        )
+        .child(
+            div()
+                .id(SharedString::from(selector.clone()))
+                .debug_selector(move || selector.clone())
+                .relative()
+                .flex_1()
+                .h(px(8.0))
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |host, event: &gpui::MouseDownEvent, _window, cx| {
+                        let Some(bounds) = *reader.borrow() else {
+                            return;
+                        };
+                        let t = ((event.position.x - bounds.origin.x) / bounds.size.width)
+                            .clamp(0.0, 1.0);
+                        let Some(mut image) = target.image().cloned() else {
+                            return;
+                        };
+                        filter.set(&mut image.filters, t * 2.0 - 1.0);
+                        write_image(host, &target, image, &ids, cx);
+                    }),
+                )
+                .child(
+                    canvas(
+                        |_bounds, _window, _cx| {},
+                        move |bounds, _prepaint, window, _cx| {
+                            *writer.borrow_mut() = Some(bounds);
+                            paint_filter_track(window, bounds, at);
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
+                ),
+        )
+        .child(
+            div()
+                .w(px(36.0))
+                .text_xs()
+                .text_color(rgb(theme::TEXT_MUTED))
+                .child(format!("{value:+.2}")),
+        )
+}
+
+/// Paint one filter's track: the rail, and the part from the middle to the
+/// value, so a neutral adjustment shows nothing.
+fn paint_filter_track(window: &mut Window, bounds: Bounds<Pixels>, at: f32) {
+    let quad = |bounds: Bounds<Pixels>, color: Hsla| PaintQuad {
+        bounds,
+        corner_radii: Corners::all(px(2.0)),
+        background: color.into(),
+        border_widths: Default::default(),
+        border_color: gpui::transparent_black(),
+        border_style: Default::default(),
+    };
+    window.paint_quad(quad(bounds, Hsla::from(rgb(theme::BORDER_SOFT))));
+    let (low, high) = if at >= 0.5 { (0.5, at) } else { (at, 0.5) };
+    let width = f32::from(bounds.size.width) * (high - low);
+    if width <= 0.0 {
+        return;
+    }
+    let origin = point(
+        bounds.origin.x + px(f32::from(bounds.size.width) * low),
+        bounds.origin.y,
+    );
+    window.paint_quad(quad(
+        Bounds {
+            origin,
+            size: size(px(width), bounds.size.height),
+        },
+        Hsla::from(rgb(theme::ACCENT)),
+    ));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use figcraft_doc::color::{ImageFilterModel, ImageScaleMode};
     use figcraft_doc::{NodeKind, TextData};
-    use gpui::{point, size, Entity, IntoElement, TestAppContext, VisualTestContext, Window};
+    use gpui::{
+        point, size, Entity, IntoElement, Modifiers, TestAppContext, VisualTestContext, Window,
+    };
 
     /// A document with one rectangle on it, painted with a colour.
     fn document_with_a_filled_rectangle() -> (Document, NodeId) {
@@ -2010,6 +2631,18 @@ mod tests {
         doc.get_mut(second).expect("the layer").fills =
             vec![Paint::solid(EngineColor::from_rgb8_const(0x99, 0x66, 0x33))];
         (doc, first, second)
+    }
+
+    /// A document with one rectangle painted with an image.
+    fn document_with_an_image() -> (Document, NodeId) {
+        let mut doc = Document::new("test");
+        let page = doc.add_page("Page 1");
+        let id = doc
+            .create(page, NodeKind::Rectangle, "Image", 0.0, 0.0, 100.0, 100.0)
+            .expect("a rectangle");
+        doc.get_mut(id).expect("the layer").fills =
+            vec![Paint::image("hash", ImageScaleMode::Fill)];
+        (doc, id)
     }
 
     // ── The image paint ────────────────────────────────────────────────────
@@ -2584,11 +3217,25 @@ mod tests {
         model: ColorPickerModel,
     ) -> (Entity<TestHost>, &mut VisualTestContext) {
         let (host, window) = cx.add_window_view(move |_, cx| TestHost::new(model, cx));
+        draw(&host, window);
+        (host, window)
+    }
+
+    /// Draw the picker again, after a click changed what it shows.
+    fn draw(host: &Entity<TestHost>, window: &mut VisualTestContext) {
         window.draw(point(px(0.0), px(0.0)), window_size(), |_, _| {
             host.clone().into_any_element()
         });
         window.run_until_parked();
-        (host, window)
+    }
+
+    /// Click the centre of the element a selector names.
+    fn click(window: &mut VisualTestContext, selector: &'static str) {
+        let bounds = window
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("the picker draws {selector}"));
+        window.simulate_click(bounds.center(), Modifiers::none());
+        window.run_until_parked();
     }
 
     #[gpui::test]
@@ -2654,6 +3301,57 @@ mod tests {
         assert!(
             window.debug_bounds("color-picker-square").is_some(),
             "the picker is drawn for a mixed selection too"
+        );
+    }
+
+    #[gpui::test]
+    fn the_scale_menu_writes_the_scale_mode_back(cx: &mut TestAppContext) {
+        let (doc, id) = document_with_an_image();
+        let model = ColorPickerModel::read(&doc, &[id], ColorTarget::Fill, None, &[]);
+        let (host, window) = draw_picker(cx, model);
+        assert!(
+            window.debug_bounds("color-picker-square").is_none(),
+            "an image paint has no colour square: its controls take its place"
+        );
+        click(window, "color-picker-image-scale");
+        draw(&host, window);
+        click(window, "color-picker-image-scale-fit");
+        let commands = window.update(|_, cx| host.read_with(cx, |host, _| host.commands.clone()));
+        let (command, params) = commands.last().expect("a command");
+        assert_eq!(command, "fill.set");
+        assert_eq!(params["index"], serde_json::json!(0));
+        assert_eq!(params["paint"]["type"], serde_json::json!("image"));
+        assert_eq!(
+            params["paint"]["scale_mode"],
+            serde_json::json!("fit"),
+            "the menu writes the mode it chose"
+        );
+    }
+
+    #[gpui::test]
+    fn an_image_filter_track_sets_the_adjustment(cx: &mut TestAppContext) {
+        let (doc, id) = document_with_an_image();
+        let model = ColorPickerModel::read(&doc, &[id], ColorTarget::Fill, None, &[]);
+        let (host, window) = draw_picker(cx, model);
+        let track = window
+            .debug_bounds("color-picker-image-filter-exposure")
+            .expect("the exposure track is drawn");
+        // Three quarters along the track is halfway from -1 to 1.
+        let at = point(
+            track.origin.x + px(f32::from(track.size.width) * 0.75),
+            track.center().y,
+        );
+        window.simulate_click(at, Modifiers::none());
+        window.run_until_parked();
+        let commands = window.update(|_, cx| host.read_with(cx, |host, _| host.commands.clone()));
+        let (command, params) = commands.last().expect("a command");
+        assert_eq!(command, "fill.set");
+        let exposure = params["paint"]["filters"]["exposure"]
+            .as_f64()
+            .expect("a number");
+        assert!(
+            (exposure - 0.5).abs() < 0.1,
+            "three quarters along is 0.5, not {exposure}"
         );
     }
 
