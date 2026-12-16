@@ -52,6 +52,37 @@ pub struct VariablesDialogState {
 /// The Variables window's handle.
 pub type VariablesDialogHandle = Rc<RefCell<VariablesDialogState>>;
 
+/// What a key is for the Variables window.
+#[derive(Debug, PartialEq)]
+enum DialogKey<'a> {
+    /// A chord with the platform, control or alt modifier: the editor's.
+    Chord,
+    /// Escape: it gives up what the window has open.
+    Escape,
+    /// A character for the open draft.
+    Typed(&'a str),
+}
+
+/// What `key` is: the window's rule in one place.
+fn dialog_key<'a>(
+    key: &'a str,
+    key_char: Option<&'a str>,
+    modifiers: gpui::Modifiers,
+) -> DialogKey<'a> {
+    if modifiers.platform || modifiers.control || modifiers.alt {
+        return DialogKey::Chord;
+    }
+    if key == "escape" {
+        return DialogKey::Escape;
+    }
+    // What the platform says was typed, when it is one character.
+    DialogKey::Typed(
+        key_char
+            .filter(|typed| typed.chars().count() == 1)
+            .unwrap_or(key),
+    )
+}
+
 /// The window's size in a viewport: 1120 by 700, at least 560 by 320, never past the
 /// viewport less 64 by 96 (the reference's limits).
 pub fn window_size(viewport: (f32, f32)) -> (f32, f32) {
@@ -267,6 +298,7 @@ pub fn variables_dialog<T: VariablesDialogHost>(
 
     // A key goes to the open draft first; what it commits runs on the host.
     let key_panel = Rc::clone(&panel);
+    let key_state = Rc::clone(state);
     let key_host = cx.entity().downgrade();
     let body = div()
         .id("variables-dialog-body")
@@ -276,10 +308,28 @@ pub fn variables_dialog<T: VariablesDialogHost>(
         .overflow_y_scroll()
         .track_focus(&focus)
         .on_key_down(move |event, _window, cx| {
-            let action = key_panel.borrow_mut().handle_key(&event.keystroke.key);
-            if let Some(action) = action {
-                if let Some(host) = key_host.upgrade() {
-                    host.update(cx, |host, cx| host.run_variables_action(action, cx));
+            match dialog_key(
+                &event.keystroke.key,
+                event.keystroke.key_char.as_deref(),
+                event.keystroke.modifiers,
+            ) {
+                // A chord is the editor's (copy, paste, undo), not the draft's.
+                DialogKey::Chord => {}
+                // Escape gives up what the window has open before it goes further.
+                DialogKey::Escape => {
+                    let cancelled = key_panel.borrow_mut().cancel();
+                    key_state.borrow_mut().export_open = false;
+                    if cancelled {
+                        cx.stop_propagation();
+                    }
+                }
+                DialogKey::Typed(key) => {
+                    let action = key_panel.borrow_mut().handle_key(key);
+                    if let Some(action) = action {
+                        if let Some(host) = key_host.upgrade() {
+                            host.update(cx, |host, cx| host.run_variables_action(action, cx));
+                        }
+                    }
                 }
             }
         })
@@ -484,6 +534,35 @@ mod tests {
         window.simulate_click(close.center(), Modifiers::none());
         window.run_until_parked();
         assert_eq!(*closed.borrow(), 1, "the host was asked to close it");
+    }
+
+    #[test]
+    fn a_chord_is_the_editors_and_escape_gives_up() {
+        use gpui::Modifiers;
+        assert_eq!(
+            dialog_key(
+                "a",
+                None,
+                Modifiers {
+                    platform: true,
+                    ..Modifiers::none()
+                }
+            ),
+            DialogKey::Chord,
+            "cmd+a is a chord"
+        );
+        assert_eq!(
+            dialog_key("escape", None, Modifiers::none()),
+            DialogKey::Escape
+        );
+        assert_eq!(
+            dialog_key("a", Some("A"), Modifiers::none()),
+            DialogKey::Typed("A")
+        );
+        assert_eq!(
+            dialog_key("space", None, Modifiers::none()),
+            DialogKey::Typed("space")
+        );
     }
 
     #[gpui::test]
