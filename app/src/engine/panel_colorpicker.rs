@@ -346,6 +346,125 @@ impl ImageTarget {
     }
 }
 
+/// One of an image's adjustments.
+///
+/// The seven the reference's sliders edit, all `-1..=1` with 0 unchanged. The
+/// contrast is the one that needs converting: a paint from a binary format
+/// stores 30 percent of the panel's value, so the field reads and writes it
+/// through the engine's own conversion rather than showing a stored number as
+/// if it were the slider's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageFilter {
+    /// How bright the image is.
+    Exposure,
+    /// How far its lights and darks are from the middle.
+    Contrast,
+    /// How strong its colours are.
+    Saturation,
+    /// How warm or cool it is.
+    Temperature,
+    /// How green or magenta it is.
+    Tint,
+    /// How much its bright parts move.
+    Highlights,
+    /// How much its dark parts move.
+    Shadows,
+}
+
+impl ImageFilter {
+    /// Every adjustment, in the order the reference lists them.
+    pub const ALL: [ImageFilter; 7] = [
+        Self::Exposure,
+        Self::Contrast,
+        Self::Saturation,
+        Self::Temperature,
+        Self::Tint,
+        Self::Highlights,
+        Self::Shadows,
+    ];
+
+    /// The label the row shows.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Exposure => "Exposure",
+            Self::Contrast => "Contrast",
+            Self::Saturation => "Saturation",
+            Self::Temperature => "Temperature",
+            Self::Tint => "Tint",
+            Self::Highlights => "Highlights",
+            Self::Shadows => "Shadows",
+        }
+    }
+
+    /// A short stable name, used for element ids and for nothing else.
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Exposure => "exposure",
+            Self::Contrast => "contrast",
+            Self::Saturation => "saturation",
+            Self::Temperature => "temperature",
+            Self::Tint => "tint",
+            Self::Highlights => "highlights",
+            Self::Shadows => "shadows",
+        }
+    }
+
+    /// The adjustment as the panel shows it, in the panel's units.
+    pub fn value(self, filters: ImageFilters) -> f32 {
+        match self {
+            Self::Exposure => filters.exposure,
+            Self::Contrast => filters.panel_contrast(),
+            Self::Saturation => filters.saturation,
+            Self::Temperature => filters.temperature,
+            Self::Tint => filters.tint,
+            Self::Highlights => filters.highlights,
+            Self::Shadows => filters.shadows,
+        }
+    }
+
+    /// Set the adjustment from the panel's value, in the paint's own units.
+    pub fn set(self, filters: &mut ImageFilters, value: f32) {
+        let value = value.clamp(-1.0, 1.0);
+        match self {
+            Self::Exposure => filters.exposure = value,
+            Self::Contrast => filters.contrast = filters.model.from_panel_contrast(value),
+            Self::Saturation => filters.saturation = value,
+            Self::Temperature => filters.temperature = value,
+            Self::Tint => filters.tint = value,
+            Self::Highlights => filters.highlights = value,
+            Self::Shadows => filters.shadows = value,
+        }
+    }
+}
+
+/// Which menu of the image controls is open.
+///
+/// One at a time, like the model menu: two open menus would be two lists over
+/// the same picker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageMenu {
+    /// The scale mode menu.
+    Scale,
+    /// The adjustment presets menu.
+    Presets,
+}
+
+/// A preset name being typed.
+///
+/// A buffer, not a saved preset: the name becomes real only when Enter (or the
+/// Save button) asks the engine for it, as one `image.savePreset`. The
+/// adjustments the preset will hold are taken when the draft opens, so the
+/// name and the filters it names cannot disagree.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PresetDraft {
+    /// The text as typed.
+    pub text: String,
+    /// Whether the text is selected, so the next keystroke replaces it.
+    pub select_all: bool,
+    /// The adjustments the preset will hold.
+    pub filters: ImageFilters,
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // The model
 // ═══════════════════════════════════════════════════════════════════════════
@@ -726,6 +845,10 @@ pub struct ColorPickerState {
     pub menu: bool,
     /// The field being typed into, if one is.
     pub draft: Option<ColorDraft>,
+    /// Which menu of the image controls is open, if one is.
+    pub image_menu: Option<ImageMenu>,
+    /// The preset name being typed, if one is.
+    pub preset: Option<PresetDraft>,
     /// The drag in progress, if one is.
     pub drag: Option<ColorDrag>,
     /// The colours the picker has used, most recent first.
@@ -763,6 +886,8 @@ impl ColorPickerState {
             self.open = Some(target);
             self.menu = false;
             self.draft = None;
+            self.image_menu = None;
+            self.preset = None;
             self.drag = None;
         }
     }
@@ -772,6 +897,8 @@ impl ColorPickerState {
         self.open = None;
         self.menu = false;
         self.draft = None;
+        self.image_menu = None;
+        self.preset = None;
         self.drag = None;
     }
 
@@ -780,7 +907,7 @@ impl ColorPickerState {
     /// Read-only, and kept in step with [`Self::cancel`]: the editor's Escape
     /// ladder reads this to decide which rung is on top.
     pub fn is_busy(&self) -> bool {
-        self.draft.is_some()
+        self.draft.is_some() || self.preset.is_some()
     }
 
     /// Give up whatever the picker was part-way through.
@@ -788,17 +915,46 @@ impl ColorPickerState {
     /// Returns whether anything was given up, so the ladder knows the key was
     /// consumed.
     pub fn cancel(&mut self) -> bool {
-        self.draft.take().is_some()
+        let colour = self.draft.take().is_some();
+        let preset = self.preset.take().is_some();
+        colour || preset
     }
 
     /// Handle one keystroke.
     ///
     /// The buffer and the selection are [`TextDraft`]'s grammar; Enter and
-    /// Escape keep the picker's own meaning: Enter commits the colour, Escape
-    /// abandons without touching the document.
+    /// Escape keep the picker's own meaning: Enter commits the colour or the
+    /// preset name, Escape abandons without touching the document.
     ///
     /// Returns the change the key asks for, if the key was the picker's own.
     pub fn handle_key(&mut self, key: &str) -> Option<ColorAction> {
+        // A preset name being typed is the picker's own draft too, and it is
+        // handled first: only one draft can be open.
+        if self.preset.is_some() {
+            let draft = self.preset.as_mut()?;
+            let outcome = TextDraft::edit(&mut draft.text, &mut draft.select_all, key);
+            return match outcome {
+                // Enter: the name is a preset, when it is not empty.
+                KeyOutcome::Commit => {
+                    let draft = self.preset.take()?;
+                    let name = draft.text.trim().to_owned();
+                    if name.is_empty() {
+                        None
+                    } else {
+                        Some(ColorAction::SaveImagePreset {
+                            name,
+                            filters: draft.filters,
+                        })
+                    }
+                }
+                // Escape gives the name up and leaves the document alone.
+                KeyOutcome::Cancel => {
+                    self.preset = None;
+                    None
+                }
+                KeyOutcome::Consumed | KeyOutcome::Ignored => None,
+            };
+        }
         let draft = self.draft.as_mut()?;
         let outcome = TextDraft::edit(&mut draft.text, &mut draft.select_all, key);
         match outcome {
@@ -1815,7 +1971,7 @@ fn apply<T: ColorHost>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use figcraft_doc::color::ImageScaleMode;
+    use figcraft_doc::color::{ImageFilterModel, ImageScaleMode};
     use figcraft_doc::{NodeKind, TextData};
     use gpui::{point, size, Entity, IntoElement, TestAppContext, VisualTestContext, Window};
 
@@ -1941,6 +2097,78 @@ mod tests {
         .command();
         assert_eq!(command, "image.deletePreset");
         assert_eq!(params["name"], serde_json::json!("Mine"));
+    }
+
+    #[test]
+    fn the_contrast_filter_converts_between_the_panel_and_the_paints_units() {
+        // A native paint stores the slider's own value.
+        let native = ImageFilters {
+            contrast: 0.4,
+            ..ImageFilters::NONE
+        };
+        assert!((ImageFilter::Contrast.value(native) - 0.4).abs() < 1e-6);
+        let mut filters = native;
+        ImageFilter::Contrast.set(&mut filters, -0.2);
+        assert!((filters.contrast + 0.2).abs() < 1e-6);
+
+        // A paint from a binary format stores 30 percent of it, and the field
+        // still shows the slider's value.
+        let archive = ImageFilters {
+            model: ImageFilterModel::DesignArchive,
+            contrast: 0.15,
+            ..ImageFilters::NONE
+        };
+        assert!((ImageFilter::Contrast.value(archive) - 0.5).abs() < 1e-6);
+        let mut filters = archive;
+        ImageFilter::Contrast.set(&mut filters, 0.5);
+        assert!((filters.contrast - 0.15).abs() < 1e-6);
+        assert_eq!(
+            filters.model,
+            ImageFilterModel::DesignArchive,
+            "the paint keeps its units"
+        );
+    }
+
+    #[test]
+    fn a_preset_name_is_saved_on_enter_and_given_up_on_escape() {
+        let filters = ImageFilters {
+            exposure: 0.5,
+            ..ImageFilters::NONE
+        };
+        let mut state = ColorPickerState::new();
+        state.preset = Some(PresetDraft {
+            text: "Mine".to_owned(),
+            select_all: true,
+            filters,
+        });
+        assert!(state.is_busy(), "a name being typed holds the keys");
+        assert_eq!(
+            state.handle_key("enter"),
+            Some(ColorAction::SaveImagePreset {
+                name: "Mine".to_owned(),
+                filters,
+            }),
+            "Enter saves the name with the adjustments it was opened on"
+        );
+        assert!(!state.is_busy(), "the draft is finished");
+
+        let mut state = ColorPickerState::new();
+        state.preset = Some(PresetDraft {
+            text: "Mine".to_owned(),
+            select_all: true,
+            filters,
+        });
+        assert_eq!(state.handle_key("escape"), None, "Escape gives the name up");
+        assert!(state.preset.is_none());
+        assert!(!state.is_busy());
+
+        state.preset = Some(PresetDraft {
+            text: "Mine".to_owned(),
+            select_all: true,
+            filters,
+        });
+        assert!(state.cancel(), "cancel gives up the name");
+        assert!(state.preset.is_none());
     }
 
     // ── The engine's own spellings ──────────────────────────────────────────
