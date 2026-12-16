@@ -3081,6 +3081,9 @@ fn group_rows<T: VariablesHost>(
     state: &Rc<RefCell<VariablesPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
+    // The rows record themselves again this frame: last frame's go first, or a
+    // drop could read bounds that have moved.
+    state.borrow_mut().group_drag_rows.clear();
     let groups = model.groups(&collection.id);
     if groups.is_empty() {
         return div().into_any_element();
@@ -5968,10 +5971,9 @@ fn binding_row<T: VariablesHost>(
             .child(shown),
     );
     // The way to unbind the field.
-    if let Fold::One(id) = &binding.value {
+    if let Fold::One(_) = &binding.value {
         let ids = model.ids.clone();
         let field = binding.field.clone();
-        let variable = id.clone();
         row = row.child(
             div()
                 .id(SharedString::from(format!(
@@ -5989,7 +5991,8 @@ fn binding_row<T: VariablesHost>(
                         VariablesAction::Bind {
                             ids: ids.clone(),
                             field: field.clone(),
-                            variable: Some(variable.clone()),
+                            // No variable: the engine detaches the binding.
+                            variable: None,
                         },
                         cx,
                     );
@@ -6587,6 +6590,8 @@ fn menu_button<T: VariablesHost>(
                 state.menu = if open { None } else { Some(menu.clone()) };
                 state.draft = None;
             }
+            // The row it sits on must not take the click and close it again.
+            cx.stop_propagation();
             cx.notify();
         }))
         .into_any_element()
@@ -8938,6 +8943,25 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_menu_button_keeps_its_menu_open(cx: &mut gpui::TestAppContext) {
+        // The row under the button would close what the button opened.
+        let (doc, id) = document_with_variables();
+        let model = VariablesModel::read(&doc, &[id]);
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        let button = bounds(window, "variables-collection-c1-menu");
+        window.simulate_click(button.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        draw(&root, window);
+        assert!(
+            window
+                .debug_bounds("variables-collection-c1-rename")
+                .is_some(),
+            "the menu is still open"
+        );
+    }
+
+    #[gpui::test]
     fn a_collection_renames_in_place(cx: &mut gpui::TestAppContext) {
         // The same field as a variable's name, on the collection row: a double
         // click opens it, and Enter asks the engine for the typed name.
@@ -9256,11 +9280,19 @@ mod tests {
             window.debug_bounds(selector).is_some(),
             "the binding says which variable it holds"
         );
-        assert!(
-            window
-                .debug_bounds("variables-binding-fills/0/color-unbind")
-                .is_some(),
-            "and offers the way to unbind it"
+        let unbind = bounds(window, "variables-binding-fills/0/color-unbind");
+        window.simulate_click(unbind.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let asked =
+            window.update(|_, cx| root.read_with(cx, |host, _| host.asked.borrow().clone()));
+        assert_eq!(
+            asked.last(),
+            Some(&VariablesAction::Bind {
+                ids: vec![id],
+                field: "fills/0/color".to_owned(),
+                variable: None,
+            }),
+            "the × unbinds rather than binding the same variable again"
         );
     }
 
