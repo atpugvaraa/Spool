@@ -84,14 +84,14 @@
 //! nothing answers is a button that lies.
 
 use figcraft_doc::color::{
-    BlendMode, ColorProfile, Gradient, GradientKind, Hsb, Hsl, ImageFilters, ImagePaint,
+    BlendMode, ColorProfile, ColorStop, Gradient, GradientKind, Hsb, Hsl, ImageFilters, ImagePaint,
     ImageScaleMode, Paint, PaintKind,
 };
 use figcraft_doc::{Document, Node, NodeId, VariableValue};
 use gpui::{
     canvas, checkerboard, div, linear_color_stop, linear_gradient, point, prelude::*, px, rgb,
-    rgba, size, AnyElement, Bounds, Context, Corners, Hsla, MouseButton, PaintQuad, Pixels, Point,
-    SharedString, Window,
+    rgba, size, AnyElement, Bounds, Context, Corners, Edges, Hsla, MouseButton, PaintQuad, Pixels,
+    Point, SharedString, Window,
 };
 use serde_json::Value as JsonValue;
 use std::cell::RefCell;
@@ -952,6 +952,20 @@ pub struct ColorDrag {
     pub current: EngineColor,
 }
 
+/// A gradient stop being dragged.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GradientDrag {
+    /// The stop's index in the gradient.
+    pub stop: usize,
+    /// The paint list it lives in.
+    pub slot: PaintSlot,
+    /// The paint's index in that list.
+    pub index: usize,
+    /// The paint when the drag started: the move is computed from it, never
+    /// accumulated, so a dropped frame cannot leave the stop behind.
+    pub paint: Paint,
+}
+
 /// A field being typed into.
 ///
 /// A buffer, not a second copy of the property: the value becomes real only
@@ -987,6 +1001,10 @@ pub struct ColorPickerState {
     pub preset: Option<PresetDraft>,
     /// The drag in progress, if one is.
     pub drag: Option<ColorDrag>,
+    /// The selected gradient stop.
+    pub gradient_stop: usize,
+    /// The gradient stop being dragged, if one is.
+    pub gradient_drag: Option<GradientDrag>,
     /// The colours the picker has used, most recent first.
     pub recent: Vec<EngineColor>,
     /// The colour the picker is working on.
@@ -1026,6 +1044,8 @@ impl ColorPickerState {
             self.blend_menu = false;
             self.preset = None;
             self.drag = None;
+            self.gradient_stop = 0;
+            self.gradient_drag = None;
         }
     }
 
@@ -1038,6 +1058,8 @@ impl ColorPickerState {
         self.blend_menu = false;
         self.preset = None;
         self.drag = None;
+        self.gradient_stop = 0;
+        self.gradient_drag = None;
     }
 
     /// Whether the picker is part-way through something.
@@ -1287,6 +1309,7 @@ struct DragAreas {
     square: Rc<RefCell<Option<Bounds<Pixels>>>>,
     hue: Rc<RefCell<Option<Bounds<Pixels>>>>,
     alpha: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    gradient: Rc<RefCell<Option<Bounds<Pixels>>>>,
 }
 
 /// The colour picker, as an element.
@@ -1340,10 +1363,14 @@ pub fn panel<T: ColorHost>(
                 // The borrow ends with the statement, so the second one below
                 // is not a borrow of a borrow.
                 let drag = releasing.borrow_mut().drag.take();
+                let stop = releasing.borrow_mut().gradient_drag.take();
                 if let Some(drag) = drag {
                     // A drag records only the colour it ended on: the moves
                     // along the way are previews, not choices.
                     releasing.borrow_mut().remember(drag.current);
+                    host.commit_color_gesture(cx);
+                } else if stop.is_some() {
+                    // A stop's drag is one undo step, like the square's.
                     host.commit_color_gesture(cx);
                 }
             }),
@@ -1353,9 +1380,20 @@ pub fn panel<T: ColorHost>(
     // reference orders them.
     column = column.child(paint_rows(model, state.clone(), cx));
     // An image paint has no colour to pick: its own controls take the place
-    // of the square, the sliders and the colour fields.
+    // of the square, the sliders and the colour fields. A gradient's stops are
+    // its own bar, for the same reason.
     if model.image.is_some() {
         column = column.child(image_controls(model, state.clone(), cx));
+    } else if let Some(PaintKind::Gradient(gradient)) =
+        model.paint.as_ref().map(|target| &target.paint.kind)
+    {
+        column = column.child(gradient_controls(
+            model,
+            gradient,
+            &areas,
+            state.clone(),
+            cx,
+        ));
     } else {
         column = column.child(square(model, &areas, state.clone(), cx));
         column = column.child(hue_slider(model, &areas, state.clone(), cx));
@@ -1410,15 +1448,17 @@ fn header<T: ColorHost>(
     state: Rc<RefCell<ColorPickerState>>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
-    let word = if model.image.is_some() {
-        // An image paint is not a colour: "Not set" would be a lie about it.
-        "Image"
-    } else {
-        match model.color {
+    let word = match model.paint.as_ref().map(|target| &target.paint.kind) {
+        Some(PaintKind::Image(_)) => "Image",
+        Some(PaintKind::Gradient(_)) => "Gradient",
+        Some(PaintKind::Pattern(_)) => "Pattern",
+        // A solid paint's colour says its own name; a disagreement or an
+        // absence has its word.
+        Some(PaintKind::Solid { .. }) | None => match model.color {
             Fold::One(_) => "",
             Fold::Mixed => MIXED,
             Fold::Unset => NOT_SET,
-        }
+        },
     };
     let closing = state.clone();
     div()
@@ -2056,6 +2096,23 @@ fn drag_moved<T: ColorHost>(
     at: Point<Pixels>,
     cx: &mut Context<T>,
 ) {
+    // A gradient stop is dragged along its bar, and the paint it lives in is
+    // written as it moves.
+    let stop_drag = state.borrow().gradient_drag.clone();
+    if let Some(drag) = stop_drag {
+        let Some(bounds) = bounds_of(&areas.gradient) else {
+            return;
+        };
+        let position = ((at.x - bounds.origin.x) / bounds.size.width).clamp(0.0, 1.0);
+        let mut paint = drag.paint.clone();
+        if let PaintKind::Gradient(gradient) = &mut paint.kind {
+            if let Some(stop) = gradient.stops.get_mut(drag.stop) {
+                stop.position = position;
+            }
+        }
+        write_paint_at(host, drag.slot, drag.index, paint, ids, cx);
+        return;
+    }
     let Some(drag) = state.borrow().drag else {
         return;
     };
@@ -2388,11 +2445,23 @@ fn write_paint<T: ColorHost>(
     ids: &[NodeId],
     cx: &mut Context<T>,
 ) {
+    write_paint_at(host, target.slot, target.index, paint, ids, cx);
+}
+
+/// Write one paint of a list back through the picker's write path, by place.
+fn write_paint_at<T: ColorHost>(
+    host: &mut T,
+    slot: PaintSlot,
+    index: usize,
+    paint: Paint,
+    ids: &[NodeId],
+    cx: &mut Context<T>,
+) {
     host.run_color_action(
         ColorAction::SetPaint {
-            slot: target.slot,
+            slot,
             ids: ids.to_vec(),
-            index: target.index,
+            index,
             paint,
         },
         cx,
@@ -2942,6 +3011,329 @@ fn paint_filter_track(window: &mut Window, bounds: Bounds<Pixels>, at: f32) {
     ));
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// The gradient's controls
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// The height of the gradient stop bar.
+const GRADIENT_BAR: f32 = 20.0;
+
+/// The number of colour bands the bar is painted with: the reference's 24.
+const GRADIENT_BANDS: usize = 24;
+
+/// How near a press has to be to a stop, in bar widths, to take it.
+const STOP_REACH: f32 = 0.04;
+
+/// A gradient's stops: the bar, the stop actions and the selected stop.
+///
+/// The reference's order: the bar (a press on a stop takes it, a press between
+/// stops adds one there, a drag moves it), then Remove stop / Flip / Rotate
+/// 90°, then the selected stop's colour. The colour is a readout here: the
+/// picker's colour controls edit a paint's colour, and editing a stop's colour
+/// would be a different write, through the paint, which is the bar's own path.
+fn gradient_controls<T: ColorHost>(
+    model: &ColorPickerModel,
+    gradient: &Gradient,
+    areas: &DragAreas,
+    state: Rc<RefCell<ColorPickerState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let Some(target) = model.paint.clone() else {
+        return div().into_any_element();
+    };
+    let selected = state
+        .borrow()
+        .gradient_stop
+        .min(gradient.stops.len().saturating_sub(1));
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(gradient_bar(
+            model,
+            &target,
+            gradient,
+            selected,
+            areas,
+            state.clone(),
+            cx,
+        ))
+        .child(gradient_actions(
+            model, &target, gradient, selected, state, cx,
+        ))
+        .child(gradient_readout(gradient, selected))
+        .into_any_element()
+}
+
+/// The stops' bar: the gradient itself, a marker per stop, and the press and
+/// drag that take and move them.
+fn gradient_bar<T: ColorHost>(
+    model: &ColorPickerModel,
+    target: &PaintTarget,
+    gradient: &Gradient,
+    selected: usize,
+    areas: &DragAreas,
+    state: Rc<RefCell<ColorPickerState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let recorded = areas.gradient.clone();
+    let writer = recorded.clone();
+    let reader = recorded.clone();
+    let painting = gradient.clone();
+    let target = target.clone();
+    let ids = model.ids.clone();
+    div()
+        .id("color-picker-gradient-bar")
+        .debug_selector(|| "color-picker-gradient-bar".to_owned())
+        .relative()
+        .h(px(GRADIENT_BAR))
+        .rounded_sm()
+        .overflow_hidden()
+        .cursor_pointer()
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |host, event: &gpui::MouseDownEvent, _window, cx| {
+                let Some(bounds) = bounds_of(&reader) else {
+                    return;
+                };
+                let at = ((event.position.x - bounds.origin.x) / bounds.size.width).clamp(0.0, 1.0);
+                let mut paint = target.paint.clone();
+                let PaintKind::Gradient(mut gradient) = paint.kind.clone() else {
+                    return;
+                };
+                // The nearest stop within reach is the one pressed; a press
+                // anywhere else on the bar adds a stop there, as the
+                // reference does.
+                let nearest = gradient
+                    .stops
+                    .iter()
+                    .enumerate()
+                    .map(|(index, stop)| (index, (stop.position - at).abs()))
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .filter(|(_, distance)| *distance <= STOP_REACH)
+                    .map(|(index, _)| index);
+                host.begin_color_gesture("Color", cx);
+                let stop = match nearest {
+                    Some(index) => index,
+                    None => {
+                        let color = gradient.sample(at);
+                        gradient.stops.push(ColorStop {
+                            position: at,
+                            color,
+                        });
+                        paint.kind = PaintKind::Gradient(gradient.clone());
+                        write_paint(host, &target, paint.clone(), &ids, cx);
+                        gradient.stops.len() - 1
+                    }
+                };
+                let mut state = state.borrow_mut();
+                state.gradient_stop = stop;
+                state.gradient_drag = Some(GradientDrag {
+                    stop,
+                    slot: target.slot,
+                    index: target.index,
+                    paint,
+                });
+                drop(state);
+                cx.notify();
+            }),
+        )
+        .child(
+            canvas(
+                |_bounds, _window, _cx| {},
+                move |bounds, _prepaint, window, _cx| {
+                    *writer.borrow_mut() = Some(bounds);
+                    paint_gradient_bar(window, bounds, &painting, selected);
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
+}
+
+/// Paint a gradient's bar and its stop markers.
+fn paint_gradient_bar(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    gradient: &Gradient,
+    selected: usize,
+) {
+    for band in 0..GRADIENT_BANDS {
+        let low = band as f32 / GRADIENT_BANDS as f32;
+        let high = (band + 1) as f32 / GRADIENT_BANDS as f32;
+        let color = gradient.sample((low + high) / 2.0);
+        let segment = Bounds {
+            origin: point(
+                bounds.origin.x + px(f32::from(bounds.size.width) * low),
+                bounds.origin.y,
+            ),
+            // A half point of overlap, so two neighbouring bands cannot leave
+            // a hairline between them.
+            size: size(
+                px(f32::from(bounds.size.width) * (high - low) + 0.5),
+                bounds.size.height,
+            ),
+        };
+        window.paint_quad(PaintQuad {
+            bounds: segment,
+            corner_radii: Corners::all(px(0.0)),
+            background: gpui_color(color).into(),
+            border_widths: Default::default(),
+            border_color: gpui::transparent_black(),
+            border_style: Default::default(),
+        });
+    }
+    // A marker per stop, in its own colour, ringed when it is selected.
+    for (index, stop) in gradient.stops.iter().enumerate() {
+        let x = bounds.origin.x + px(f32::from(bounds.size.width) * stop.position.clamp(0.0, 1.0));
+        let marker = Bounds {
+            origin: point(x - px(4.0), bounds.origin.y),
+            size: size(px(8.0), bounds.size.height),
+        };
+        window.paint_quad(PaintQuad {
+            bounds: marker,
+            corner_radii: Corners::all(px(2.0)),
+            background: gpui_color(stop.color).into(),
+            border_widths: Edges::all(px(if index == selected { 2.0 } else { 1.0 })),
+            border_color: if index == selected {
+                gpui::white()
+            } else {
+                gpui::black()
+            },
+            border_style: Default::default(),
+        });
+    }
+}
+
+/// The stop actions, in the reference's order: remove, flip, rotate.
+fn gradient_actions<T: ColorHost>(
+    model: &ColorPickerModel,
+    target: &PaintTarget,
+    gradient: &Gradient,
+    selected: usize,
+    state: Rc<RefCell<ColorPickerState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let removing = {
+        let target = target.clone();
+        let ids = model.ids.clone();
+        let gradient = gradient.clone();
+        let clearing = state;
+        gradient_action(
+            "color-picker-gradient-remove",
+            "Remove stop",
+            move |host, cx| {
+                // The last two stops stay: a gradient needs two.
+                if gradient.stops.len() <= 2 {
+                    return;
+                }
+                let mut next = gradient.clone();
+                let selected = selected.min(next.stops.len() - 1);
+                next.stops.remove(selected);
+                clearing.borrow_mut().gradient_stop = 0;
+                let mut paint = target.paint.clone();
+                paint.kind = PaintKind::Gradient(next);
+                write_paint(host, &target, paint, &ids, cx);
+            },
+            cx,
+        )
+    };
+    let flipping = {
+        let target = target.clone();
+        let ids = model.ids.clone();
+        let gradient = gradient.clone();
+        gradient_action(
+            "color-picker-gradient-flip",
+            "Flip",
+            move |host, cx| {
+                let mut next = gradient.clone();
+                for stop in &mut next.stops {
+                    stop.position = 1.0 - stop.position;
+                }
+                let mut paint = target.paint.clone();
+                paint.kind = PaintKind::Gradient(next);
+                write_paint(host, &target, paint, &ids, cx);
+            },
+            cx,
+        )
+    };
+    let rotating = {
+        let target = target.clone();
+        let ids = model.ids.clone();
+        let gradient = gradient.clone();
+        gradient_action(
+            "color-picker-gradient-rotate",
+            "Rotate 90°",
+            move |host, cx| {
+                let mut next = gradient.clone();
+                next.rotate_90();
+                let mut paint = target.paint.clone();
+                paint.kind = PaintKind::Gradient(next);
+                write_paint(host, &target, paint, &ids, cx);
+            },
+            cx,
+        )
+    };
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .child(removing)
+        .child(flipping)
+        .child(rotating)
+}
+
+/// One button of the gradient's action row.
+fn gradient_action<T: ColorHost>(
+    id: &'static str,
+    label: &'static str,
+    on_click: impl Fn(&mut T, &mut Context<T>) + 'static,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .px(px(6.0))
+        .py(px(3.0))
+        .rounded_sm()
+        .text_xs()
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .cursor_pointer()
+        .child(label)
+        .on_click(cx.listener(move |host, _event, _window, cx| on_click(host, cx)))
+}
+
+/// The selected stop, as the reference's field names it.
+fn gradient_readout(gradient: &Gradient, selected: usize) -> impl IntoElement {
+    let (swatch, text) = match gradient.stops.get(selected) {
+        Some(stop) => (
+            rgba_u32(stop.color),
+            format!("Stop {}  {}", selected + 1, stop.color.to_hex()),
+        ),
+        None => (0, "No stop".to_owned()),
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .size(px(14.0))
+                .rounded_sm()
+                .border_1()
+                .border_color(rgb(theme::BORDER))
+                .bg(rgba(swatch)),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child(text),
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2997,6 +3389,39 @@ mod tests {
             .expect("a rectangle");
         doc.get_mut(id).expect("the layer").fills =
             vec![Paint::image("hash", ImageScaleMode::Fill)];
+        (doc, id)
+    }
+
+    /// A document with one rectangle painted with a two-stop gradient.
+    fn document_with_a_gradient() -> (Document, NodeId) {
+        let mut doc = Document::new("test");
+        let page = doc.add_page("Page 1");
+        let id = doc
+            .create(
+                page,
+                NodeKind::Rectangle,
+                "Gradient",
+                0.0,
+                0.0,
+                100.0,
+                100.0,
+            )
+            .expect("a rectangle");
+        let mut gradient = Gradient::default_for(
+            GradientKind::Linear,
+            EngineColor::from_rgb8_const(0xFF, 0x00, 0x00),
+        );
+        gradient.stops = vec![
+            ColorStop {
+                position: 0.25,
+                color: EngineColor::from_rgb8_const(0xFF, 0x00, 0x00),
+            },
+            ColorStop {
+                position: 0.75,
+                color: EngineColor::from_rgb8_const(0x00, 0x00, 0xFF),
+            },
+        ];
+        doc.get_mut(id).expect("the layer").fills = vec![Paint::gradient(gradient)];
         (doc, id)
     }
 
@@ -3730,6 +4155,53 @@ mod tests {
             params["paint"]["blend"],
             serde_json::json!("multiply"),
             "the menu writes the mode it chose"
+        );
+    }
+
+    #[gpui::test]
+    fn a_gradient_stop_is_selected_by_a_click(cx: &mut TestAppContext) {
+        let (doc, id) = document_with_a_gradient();
+        let model = ColorPickerModel::read(&doc, &[id], ColorTarget::Fill, None, &[]);
+        let (host, window) = draw_picker(cx, model);
+        let bar = window
+            .debug_bounds("color-picker-gradient-bar")
+            .expect("the stop bar is drawn");
+        // The second stop sits at three quarters of the bar.
+        let at = point(
+            bar.origin.x + px(f32::from(bar.size.width) * 0.75),
+            bar.center().y,
+        );
+        window.simulate_click(at, Modifiers::none());
+        window.run_until_parked();
+        let selected =
+            window.update(|_, cx| host.read_with(cx, |host, _| host.state.borrow().gradient_stop));
+        assert_eq!(selected, 1, "the click takes the stop under it");
+    }
+
+    #[gpui::test]
+    fn a_moved_stop_reaches_the_written_paint(cx: &mut TestAppContext) {
+        let (doc, id) = document_with_a_gradient();
+        let model = ColorPickerModel::read(&doc, &[id], ColorTarget::Fill, None, &[]);
+        let (host, window) = draw_picker(cx, model);
+        let bar = window
+            .debug_bounds("color-picker-gradient-bar")
+            .expect("the stop bar is drawn");
+        let width = f32::from(bar.size.width);
+        let from = point(bar.origin.x + px(width * 0.25), bar.center().y);
+        let to = point(bar.origin.x + px(width * 0.5), bar.center().y);
+        window.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        window.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        window.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        window.run_until_parked();
+        let commands = window.update(|_, cx| host.read_with(cx, |host, _| host.commands.clone()));
+        let (command, params) = commands.last().expect("a command");
+        assert_eq!(command, "fill.set");
+        let position = params["paint"]["stops"][0]["position"]
+            .as_f64()
+            .expect("a number");
+        assert!(
+            (position - 0.5).abs() < 0.05,
+            "the stop moved to the pointer: {position}"
         );
     }
 
