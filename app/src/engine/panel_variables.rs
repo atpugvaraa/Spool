@@ -8597,6 +8597,9 @@ mod tests {
         model: VariablesModel,
         state: Rc<RefCell<VariablesPanelState>>,
         asked: Rc<RefCell<Vec<VariablesAction>>>,
+        /// Borrows the state inside `run_variables_action`, as a re-entrant
+        /// observer could: a site that holds a borrow across the call panics.
+        reenter: bool,
     }
 
     impl Host {
@@ -8605,6 +8608,7 @@ mod tests {
                 model,
                 state: Rc::new(RefCell::new(VariablesPanelState::new())),
                 asked: Rc::new(RefCell::new(Vec::new())),
+                reenter: false,
             }
         }
     }
@@ -8612,6 +8616,9 @@ mod tests {
     impl VariablesHost for Host {
         fn run_variables_action(&mut self, action: VariablesAction, cx: &mut Context<Self>) {
             self.asked.borrow_mut().push(action);
+            if self.reenter {
+                let _ = self.state.borrow();
+            }
             cx.notify();
         }
     }
@@ -9416,6 +9423,22 @@ mod tests {
             }),
             "the × unbinds rather than binding the same variable again"
         );
+    }
+
+    #[gpui::test]
+    fn no_action_is_run_under_a_state_borrow(cx: &mut gpui::TestAppContext) {
+        // The host re-enters the state inside the call: a click path that holds a
+        // borrow across it panics instead of passing.
+        let (doc, id) = document_with_variables();
+        let model = VariablesModel::read(&doc, &[id]);
+        let (root, window) = open_section(cx, model);
+        window.update(|_, cx| {
+            root.update(cx, |host, _| host.reenter = true);
+        });
+        draw(&root, window);
+        let button = bounds(window, "variables-create-collection");
+        window.simulate_click(button.center(), gpui::Modifiers::none());
+        window.run_until_parked();
     }
 
     #[gpui::test]
