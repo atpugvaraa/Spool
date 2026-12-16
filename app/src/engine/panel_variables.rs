@@ -94,8 +94,8 @@ use gpui::{
 use serde_json::{json, Value};
 
 use super::panel_list_drag::{
-    self as panel_list_drag, drop_slot, insertion_line, InsertionLine, ListDrag, ListMove,
-    ListOrder, Pointer, PointerState, RowExtent,
+    drop_slot, insertion_line, InsertionLine, ListDrag, ListMove, ListOrder, Pointer, PointerState,
+    RowExtent,
 };
 use super::widget_combo_menu::ComboMenu;
 use crate::inspector::draft::{KeyOutcome, TextDraft};
@@ -2965,22 +2965,10 @@ fn group_menu<T: VariablesHost>(
         .into_iter()
         .filter(|variable| variable.name.starts_with(&format!("{group}/")))
         .collect();
-    let renames: Vec<(String, String)> = members
-        .iter()
-        .map(|variable| {
-            let rest = variable
-                .name
-                .strip_prefix(&format!("{group}/"))
-                .unwrap_or(&variable.name)
-                .to_owned();
-            (variable.id.clone(), rest)
-        })
-        .collect();
     let variables: Vec<String> = members.iter().map(|variable| variable.id.clone()).collect();
     let mut menu = menu_box();
     // Renaming a group renames every variable under it, in one undo step.
     let shared = Rc::clone(state);
-    let collection_id = collection.id.clone();
     let group = group.to_owned();
     let label = group.rsplit('/').next().unwrap_or(&group).to_owned();
     let selector_group = group.clone();
@@ -3521,10 +3509,8 @@ fn table<T: VariablesHost>(
         let card = variable_card(model, collection, variable, &order, state, cx);
         // The row is what a drag starts on, and it records its bounds for the drop.
         let down_state = Rc::clone(state);
-        let up_state = Rc::clone(state);
         let extent_state = Rc::clone(state);
         let name = variable.name.clone();
-        let move_order = order.clone();
         rows_column = rows_column.child(
             div()
                 .relative()
@@ -3560,8 +3546,6 @@ fn table<T: VariablesHost>(
         rows_column = rows_column.child(insertion_line(line));
     }
     let move_state = Rc::clone(state);
-    let up_state = Rc::clone(state);
-    let move_order = order.clone();
     rows_column = rows_column.on_mouse_move(cx.listener(
         move |_host, event: &gpui::MouseMoveEvent, _window, _cx| {
             move_state.borrow_mut().drag_at = Some(event.position);
@@ -3585,19 +3569,6 @@ fn table<T: VariablesHost>(
             })),
     );
     column.into_any_element()
-}
-
-/// A drag's own preview: the insertion line is the preview, so the carried element is empty.
-struct DragGhost;
-
-impl gpui::Render for DragGhost {
-    fn render(
-        &mut self,
-        _window: &mut gpui::Window,
-        _cx: &mut gpui::Context<Self>,
-    ) -> impl gpui::IntoElement {
-        div()
-    }
 }
 
 /// The search field.
