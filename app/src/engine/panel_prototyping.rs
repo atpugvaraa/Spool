@@ -1326,8 +1326,27 @@ fn overflow_spelling(overflow: Overflow) -> &'static str {
 // The panel's own state
 // ═══════════════════════════════════════════════════════════════════════════
 
+/// An action of an interaction, addressed the way an edit addresses it.
+///
+/// The interaction's index and the action's whole path in it: `[i]` is action
+/// `i` of the top-level list, and `[i, block, j]` is action `j` of the
+/// conditional block `block` of action `i`. Two nested actions can share their
+/// last index and are still two actions, so a menu that names one is keyed by
+/// the path and not by the index in its block.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActionAt {
+    /// The interaction's index.
+    pub index: usize,
+    /// The action's path in the interaction.
+    pub path: Vec<usize>,
+}
+
 /// Which menu of the panel is open.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+///
+/// Not `Copy`: a menu that names an action carries the action's path, and a
+/// path is a `Vec`. It stays `Clone`, and the few sites that need the menu
+/// twice clone it.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProtoMenu {
     /// The device picker.
     Device,
@@ -1336,21 +1355,25 @@ pub enum ProtoMenu {
     /// The trigger picker of one interaction.
     Trigger(usize),
     /// The action picker of one action of an interaction.
-    ActionKind { index: usize, action: usize },
+    ActionKind(ActionAt),
     /// The kind picker for a new action of one interaction.
+    ///
+    /// The path is the panel's `add_path`, set when the button opens it: the
+    /// button is drawn once per place a new action can go, and the place is
+    /// not part of the menu's identity.
     AddAction { index: usize },
     /// The destination picker of one action of an interaction.
-    Destination { index: usize, action: usize },
+    Destination(ActionAt),
     /// The overlay position picker of one action of an interaction.
-    OverlayPosition { index: usize, action: usize },
+    OverlayPosition(ActionAt),
     /// The overlay anchor picker of one action of an interaction.
-    OverlayAnchor { index: usize, action: usize },
+    OverlayAnchor(ActionAt),
     /// The collection picker of one set-variable-mode action.
-    Collection { index: usize, action: usize },
+    Collection(ActionAt),
     /// The mode picker of one set-variable-mode action.
-    Mode { index: usize, action: usize },
+    Mode(ActionAt),
     /// The variable picker of one set-variable action.
-    Variable { index: usize, action: usize },
+    Variable(ActionAt),
     /// The transition picker of one interaction.
     Transition(usize),
     /// The easing picker of one interaction.
@@ -1361,6 +1384,19 @@ pub enum ProtoMenu {
     ScrollPosition,
     /// The overflow picker.
     Overflow,
+}
+
+/// A path as a debug selector spells it: its indices, joined by dashes.
+///
+/// A top-level action's path is one index, so its selector is the one it had
+/// when a menu named only the local index; a nested action's is the whole way
+/// in (`0-0-1`), so two actions at the same local index in different blocks
+/// are two selectors.
+fn path_slug(path: &[usize]) -> String {
+    path.iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join("-")
 }
 
 /// Which field is being typed into.
@@ -2679,11 +2715,14 @@ fn interaction_editor<T: ProtoHost>(
         state,
         cx,
     ));
-    let add_open = match state.borrow().open {
-        Some(ProtoMenu::AddAction { index: at }) if at == index => {
-            Some(state.borrow().add_path.clone())
+    let add_open = {
+        let state = state.borrow();
+        match &state.open {
+            Some(ProtoMenu::AddAction { index: at }) if *at == index => {
+                Some(state.add_path.clone())
+            }
+            _ => None,
         }
-        _ => None,
     };
     if let Some(path) = add_open {
         let ids = model.targets.clone();
@@ -2965,25 +3004,26 @@ fn action_editor<T: ProtoHost>(
     cx: &mut Context<T>,
 ) -> impl IntoElement {
     let path: Vec<usize> = prefix.iter().copied().chain([action_index]).collect();
+    let at = path_slug(&path);
     let mut block = div().flex().flex_col().gap_2();
-    let menu = ProtoMenu::ActionKind {
+    let menu = ProtoMenu::ActionKind(ActionAt {
         index,
-        action: action_index,
-    };
-    let open = state.borrow().open == Some(menu);
+        path: path.clone(),
+    });
+    let open = state.borrow().open.as_ref() == Some(&menu);
     let shared = Rc::clone(state);
     let control = dropdown(
         action.label(),
-        format!("proto-interaction-action-{index}-{action_index}"),
+        format!("proto-interaction-action-{index}-{at}"),
         open,
     )
     .on_click(cx.listener(move |_host, _event, _window, cx| {
         {
             let mut state = shared.borrow_mut();
-            state.open = if state.open == Some(menu) {
+            state.open = if state.open.as_ref() == Some(&menu) {
                 None
             } else {
-                Some(menu)
+                Some(menu.clone())
             };
             state.draft = None;
         }
@@ -3039,7 +3079,7 @@ fn action_editor<T: ProtoHost>(
             };
             list = list.child(menu_item(
                 kind,
-                &format!("proto-interaction-action-option-{index}-{action_index}-{kind}"),
+                &format!("proto-interaction-action-option-{index}-{at}-{kind}"),
                 ProtoAction::SetAction {
                     ids: ids.clone(),
                     index,
@@ -3215,6 +3255,7 @@ fn action_fields<T: ProtoHost>(
     cx: &mut Context<T>,
 ) -> impl IntoElement {
     let path: Vec<usize> = prefix.iter().copied().chain([action_index]).collect();
+    let at = path_slug(&path);
     let mut block = div().flex().flex_col().gap_2();
     match action {
         Action::Navigate {
@@ -3222,14 +3263,7 @@ fn action_fields<T: ProtoHost>(
             preserve_scroll,
         } => {
             block = block.child(destination_field(
-                model,
-                index,
-                action_index,
-                &path,
-                action,
-                *dest,
-                state,
-                cx,
+                model, index, &path, action, *dest, state, cx,
             ));
             block = block.child(checkbox_row(
                 "Preserve scroll position",
@@ -3259,34 +3293,27 @@ fn action_fields<T: ProtoHost>(
                 return block.into_any_element();
             };
             block = block.child(destination_field(
-                model,
-                index,
-                action_index,
-                &path,
-                action,
-                dest,
-                state,
-                cx,
+                model, index, &path, action, dest, state, cx,
             ));
             block = block.child(sublabel("Overlay position"));
-            let menu = ProtoMenu::OverlayPosition {
+            let menu = ProtoMenu::OverlayPosition(ActionAt {
                 index,
-                action: action_index,
-            };
-            let open = state.borrow().open == Some(menu);
+                path: path.clone(),
+            });
+            let open = state.borrow().open.as_ref() == Some(&menu);
             let shared = Rc::clone(state);
             let control = dropdown(
                 position.label(),
-                format!("proto-interaction-overlay-position-{index}-{action_index}"),
+                format!("proto-interaction-overlay-position-{index}-{at}"),
                 open,
             )
             .on_click(cx.listener(move |_host, _event, _window, cx| {
                 {
                     let mut state = shared.borrow_mut();
-                    state.open = if state.open == Some(menu) {
+                    state.open = if state.open.as_ref() == Some(&menu) {
                         None
                     } else {
-                        Some(menu)
+                        Some(menu.clone())
                     };
                     state.draft = None;
                 }
@@ -3301,7 +3328,7 @@ fn action_fields<T: ProtoHost>(
                     list = list.child(menu_item(
                         candidate.label(),
                         &format!(
-                            "proto-interaction-overlay-position-option-{index}-{action_index}-{}",
+                            "proto-interaction-overlay-position-option-{index}-{at}-{}",
                             candidate.label()
                         ),
                         ProtoAction::SetAction {
@@ -3317,10 +3344,10 @@ fn action_fields<T: ProtoHost>(
             }
             // Where it hangs off: the screen, or the layer that opened it.
             block = block.child(sublabel("Anchor"));
-            let menu = ProtoMenu::OverlayAnchor {
+            let menu = ProtoMenu::OverlayAnchor(ActionAt {
                 index,
-                action: action_index,
-            };
+                path: path.clone(),
+            });
             let open = state.borrow().open == Some(menu.clone());
             let shared = Rc::clone(state);
             let anchor_label = OVERLAY_ANCHORS
@@ -3330,7 +3357,7 @@ fn action_fields<T: ProtoHost>(
                 .unwrap_or("Whole screen");
             let control = dropdown(
                 anchor_label,
-                format!("proto-interaction-overlay-anchor-{index}-{action_index}"),
+                format!("proto-interaction-overlay-anchor-{index}-{at}"),
                 open,
             )
             .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -3353,9 +3380,7 @@ fn action_fields<T: ProtoHost>(
                     let next = with_overlay_anchor(action, candidate);
                     list = list.child(menu_item(
                         label,
-                        &format!(
-                            "proto-interaction-overlay-anchor-option-{index}-{action_index}-{label}"
-                        ),
+                        &format!("proto-interaction-overlay-anchor-option-{index}-{at}-{label}"),
                         ProtoAction::SetAction {
                             ids: ids.clone(),
                             index,
@@ -3474,27 +3499,13 @@ fn action_fields<T: ProtoHost>(
         }
         Action::SwapOverlay { dest } | Action::ChangeTo { dest } => {
             block = block.child(destination_field(
-                model,
-                index,
-                action_index,
-                &path,
-                action,
-                *dest,
-                state,
-                cx,
+                model, index, &path, action, *dest, state, cx,
             ));
         }
         Action::ScrollTo { dest, offset } => {
             let (dest, offset) = (*dest, *offset);
             block = block.child(destination_field(
-                model,
-                index,
-                action_index,
-                &path,
-                action,
-                dest,
-                state,
-                cx,
+                model, index, &path, action, dest, state, cx,
             ));
             // Where the layer ends up from the top-left of what scrolls (room
             // for a fixed header).
@@ -3699,14 +3710,14 @@ fn action_fields<T: ProtoHost>(
                 })
                 .collect();
             block = block.child(picker(
-                ProtoMenu::Collection {
+                ProtoMenu::Collection(ActionAt {
                     index,
-                    action: action_index,
-                },
+                    path: path.clone(),
+                }),
                 current
                     .map(|candidate| candidate.name.clone())
                     .unwrap_or_else(|| "Choose collection".to_owned()),
-                format!("proto-set-variable-mode-collection-{index}-{action_index}"),
+                format!("proto-set-variable-mode-collection-{index}-{at}"),
                 choices,
                 state,
                 cx,
@@ -3739,12 +3750,12 @@ fn action_fields<T: ProtoHost>(
                 .map(|choice| choice.name.clone())
                 .unwrap_or_else(|| "Choose mode".to_owned());
             block = block.child(picker(
-                ProtoMenu::Mode {
+                ProtoMenu::Mode(ActionAt {
                     index,
-                    action: action_index,
-                },
+                    path: path.clone(),
+                }),
                 label,
-                format!("proto-set-variable-mode-mode-{index}-{action_index}"),
+                format!("proto-set-variable-mode-mode-{index}-{at}"),
                 choices,
                 state,
                 cx,
@@ -3783,12 +3794,12 @@ fn action_fields<T: ProtoHost>(
                 .map(|choice| choice.name.clone())
                 .unwrap_or_else(|| "Choose variable".to_owned());
             block = block.child(picker(
-                ProtoMenu::Variable {
+                ProtoMenu::Variable(ActionAt {
                     index,
-                    action: action_index,
-                },
+                    path: path.clone(),
+                }),
                 label,
-                format!("proto-set-variable-variable-{index}-{action_index}"),
+                format!("proto-set-variable-variable-{index}-{at}"),
                 choices,
                 state,
                 cx,
@@ -3901,37 +3912,37 @@ fn action_fields<T: ProtoHost>(
 fn destination_field<T: ProtoHost>(
     model: &ProtoModel,
     index: usize,
-    action_index: usize,
     path: &[usize],
     action: &Action,
     dest: NodeId,
     state: &Rc<RefCell<ProtoPanelState>>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
+    let at = path_slug(path);
     let choices = model.destinations_for(action);
     let current = choices
         .iter()
         .find(|choice| choice.id == dest)
         .map(|choice| choice.name.clone())
         .unwrap_or_else(|| NOT_SET.to_owned());
-    let menu = ProtoMenu::Destination {
+    let menu = ProtoMenu::Destination(ActionAt {
         index,
-        action: action_index,
-    };
-    let open = state.borrow().open == Some(menu);
+        path: path.to_vec(),
+    });
+    let open = state.borrow().open.as_ref() == Some(&menu);
     let shared = Rc::clone(state);
     let control = dropdown(
         &current,
-        format!("proto-interaction-destination-{index}-{action_index}"),
+        format!("proto-interaction-destination-{index}-{at}"),
         open,
     )
     .on_click(cx.listener(move |_host, _event, _window, cx| {
         {
             let mut state = shared.borrow_mut();
-            state.open = if state.open == Some(menu) {
+            state.open = if state.open.as_ref() == Some(&menu) {
                 None
             } else {
-                Some(menu)
+                Some(menu.clone())
             };
             state.draft = None;
         }
@@ -3953,7 +3964,7 @@ fn destination_field<T: ProtoHost>(
             list = list.child(menu_item(
                 &choice.name,
                 &format!(
-                    "proto-interaction-destination-option-{index}-{action_index}-{}",
+                    "proto-interaction-destination-option-{index}-{at}-{}",
                     choice.id.0
                 ),
                 ProtoAction::SetAction {
@@ -4484,7 +4495,7 @@ fn add_action_button<T: ProtoHost>(
     cx: &mut Context<T>,
 ) -> AnyElement {
     let menu = ProtoMenu::AddAction { index };
-    let open = state.borrow().open == Some(menu);
+    let open = state.borrow().open.as_ref() == Some(&menu);
     let shared = Rc::clone(state);
     let debug = selector.clone();
     div()
@@ -4501,7 +4512,7 @@ fn add_action_button<T: ProtoHost>(
         .on_click(cx.listener(move |_host, _event, _window, cx| {
             let mut state = shared.borrow_mut();
             state.add_path = path.clone();
-            state.open = if open { None } else { Some(menu) };
+            state.open = if open { None } else { Some(menu.clone()) };
             state.draft = None;
             cx.notify();
         }))
@@ -4564,7 +4575,7 @@ fn picker<T: ProtoHost>(
     state: &Rc<RefCell<ProtoPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let open = state.borrow().open == Some(menu);
+    let open = state.borrow().open.as_ref() == Some(&menu);
     let shared = Rc::clone(state);
     let mut out =
         div()
@@ -4575,10 +4586,10 @@ fn picker<T: ProtoHost>(
                 dropdown(&label, selector.clone(), open).on_click(cx.listener(
                     move |_host, _event, _window, cx| {
                         let mut state = shared.borrow_mut();
-                        state.open = if state.open == Some(menu) {
+                        state.open = if state.open.as_ref() == Some(&menu) {
                             None
                         } else {
-                            Some(menu)
+                            Some(menu.clone())
                         };
                         state.draft = None;
                         cx.notify();
@@ -5861,6 +5872,34 @@ mod tests {
             json!([1, 0, 2]),
             "an action in a block is addressed by the whole way in, not by its index in the block"
         );
+    }
+
+    /// Two actions at the same local index in different blocks are two menus.
+    ///
+    /// A menu used to be keyed by the local index alone, so opening action 0 of
+    /// one block opened action 0 of every block, and both rows answered one
+    /// debug selector. The path is what tells them apart.
+    #[test]
+    fn two_actions_at_the_same_local_index_in_different_blocks_have_different_menu_keys() {
+        let first = ProtoMenu::ActionKind(ActionAt {
+            index: 0,
+            path: vec![0, 0, 0],
+        });
+        let second = ProtoMenu::ActionKind(ActionAt {
+            index: 0,
+            path: vec![0, 1, 0],
+        });
+        assert_ne!(first, second, "the block is part of the menu's key");
+        assert_ne!(
+            path_slug(&[0, 0, 0]),
+            path_slug(&[0, 1, 0]),
+            "and of the debug selector its row answers"
+        );
+        // A top-level action's path is one index, so its selector is the one
+        // it had when the menu named only the local index.
+        assert_eq!(path_slug(&[2]), "2");
+        // The menu clones rather than copies now, and a clone is the same menu.
+        assert_eq!(first.clone(), first);
     }
 
     #[test]
