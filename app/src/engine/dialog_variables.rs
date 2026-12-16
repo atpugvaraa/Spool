@@ -47,6 +47,9 @@ pub struct VariablesDialogState {
     pub focus: Option<FocusHandle>,
     /// Whether the export format menu is open.
     pub export_open: bool,
+    /// What the last export or import did not do, shown under the header until
+    /// the next one.
+    pub message: Option<String>,
 }
 
 /// The Variables window's handle.
@@ -198,10 +201,17 @@ pub fn variables_dialog<T: VariablesDialogHost>(
                             serde_json::json!({ "format": format }),
                             cx,
                         );
-                        if let Some(text) =
-                            answer.as_ref().and_then(|answer| answer["text"].as_str())
-                        {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
+                        match answer.as_ref().and_then(|answer| answer["text"].as_str()) {
+                            Some(text) => {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                    text.to_owned(),
+                                ));
+                                entry_state.borrow_mut().message = None;
+                            }
+                            None => {
+                                entry_state.borrow_mut().message =
+                                    Some("Couldn't export the variables.".to_owned());
+                            }
                         }
                         cx.notify();
                     })),
@@ -209,20 +219,24 @@ pub fn variables_dialog<T: VariablesDialogHost>(
         }
         menu
     });
-    let import = cx.listener(|this, _, _, cx| {
+    let import_state = Rc::clone(state);
+    let import = cx.listener(move |this, _, _, cx| {
         let text = cx.read_from_clipboard().and_then(|item| {
             item.entries.into_iter().find_map(|entry| match entry {
                 gpui::ClipboardEntry::String(string) => Some(string.text),
                 _ => None,
             })
         });
-        if let Some(text) = text {
+        let answer = text.and_then(|text| {
             this.run_variables_command(
                 "variable.import",
                 serde_json::json!({ "variables": text }),
                 cx,
-            );
-        }
+            )
+        });
+        import_state.borrow_mut().message = answer
+            .is_none()
+            .then(|| "Couldn't import the variables.".to_owned());
         cx.notify();
     });
     let header = div()
@@ -352,6 +366,19 @@ pub fn variables_dialog<T: VariablesDialogHost>(
         .border_1()
         .border_color(rgb(theme::BORDER))
         .child(header)
+        // What the last export or import did not do, if anything.
+        .child(match state.borrow().message.clone() {
+            Some(message) => div()
+                .id("variables-dialog-message")
+                .debug_selector(|| "variables-dialog-message".to_owned())
+                .px(px(12.0))
+                .py(px(4.0))
+                .text_xs()
+                .text_color(rgb(theme::DANGER))
+                .child(message)
+                .into_any_element(),
+            None => div().into_any_element(),
+        })
         .child(body)
         .into_any_element()
 }
@@ -639,6 +666,39 @@ mod tests {
         });
         assert!(names.contains(&"Theme".to_owned()), "{names:?}");
     }
+    #[gpui::test]
+    fn a_failed_import_says_so(cx: &mut TestAppContext) {
+        // Garbage on the clipboard: the engine refuses it, and the window says so
+        // instead of looking like a successful import.
+        let (root, window, _closed) = open(cx);
+        window.update(|_, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                "not variables at all".to_owned(),
+            ));
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(1200.0), px(900.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let import = window
+            .debug_bounds("variables-dialog-import")
+            .expect("the window imports");
+        window.simulate_click(import.center(), Modifiers::none());
+        window.run_until_parked();
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(1200.0), px(900.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        assert!(
+            window.debug_bounds("variables-dialog-message").is_some(),
+            "the window says the import failed"
+        );
+    }
+
     #[gpui::test]
     fn the_export_menu_offers_every_format(cx: &mut TestAppContext) {
         // The engine writes five formats; the window's menu is their only way in.
