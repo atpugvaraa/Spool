@@ -5776,14 +5776,14 @@ fn bind_variable_menu<T: VariablesHost>(
     let current = model.binding(field).map(|binding| binding.value.clone());
     let (query, draft) = {
         let state = state.borrow();
-        (
-            state.picker_query.clone(),
-            state
-                .draft
-                .as_ref()
-                .filter(|draft| draft.field == VariableField::PickerSearch)
-                .map(|draft| draft.text.clone()),
-        )
+        let draft = state
+            .draft
+            .as_ref()
+            .filter(|draft| draft.field == VariableField::PickerSearch)
+            .map(|draft| draft.text.clone());
+        // Narrowed by what is typed, not only by what was committed on Enter.
+        let query = draft.clone().unwrap_or_else(|| state.picker_query.clone());
+        (query, draft)
     };
     // The search field: its text while it is typed into, else the query or the hint.
     let search_state = Rc::clone(state);
