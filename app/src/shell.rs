@@ -3954,6 +3954,19 @@ impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::diagnostics::count("shell_render", 1);
         let render_start = crate::diagnostics::start();
+        // The window's title follows the front document, with the unsaved mark.
+        {
+            let session = self.session.borrow();
+            let title = match session.doc() {
+                Ok(doc) => format!(
+                    "{}{} – Spool",
+                    doc.name,
+                    if doc.dirty().is_empty() { "" } else { " •" }
+                ),
+                Err(_) => "Spool".to_owned(),
+            };
+            window.set_window_title(&title);
+        }
         // The presentation's host cannot act itself (it gets no context), so
         // whatever it queued is carried out before this frame is built.
         self.drain_present_actions(cx);

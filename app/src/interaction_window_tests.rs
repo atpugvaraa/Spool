@@ -1429,6 +1429,59 @@ fn the_control_socket_answers_a_request(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_window_title_follows_the_document(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    redraw(&shell, window);
+    let (name, dirty) = window.update(|_, cx| {
+        shell.read_with(cx, |shell, cx| {
+            shell.engine_canvas().read(cx).with_session(|session| {
+                session
+                    .doc()
+                    .map(|doc| (doc.name.clone(), !doc.dirty().is_empty()))
+                    .unwrap_or_default()
+            })
+        })
+    });
+    assert_eq!(
+        window.window_title().unwrap_or_default(),
+        format!("{name}{} – Spool", if dirty { " •" } else { "" }),
+        "the title names the document, with its unsaved mark"
+    );
+    // An edit marks it unsaved.
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.test_run_engine_command(
+                "node.create",
+                serde_json::json!({
+                    "type": "rectangle",
+                    "x": 10.0,
+                    "y": 10.0,
+                    "width": 40.0,
+                    "height": 30.0,
+                }),
+                cx,
+            );
+        });
+    });
+    redraw(&shell, window);
+    let (name, dirty) = window.update(|_, cx| {
+        shell.read_with(cx, |shell, cx| {
+            shell.engine_canvas().read(cx).with_session(|session| {
+                session
+                    .doc()
+                    .map(|doc| (doc.name.clone(), !doc.dirty().is_empty()))
+                    .unwrap_or_default()
+            })
+        })
+    });
+    assert_eq!(
+        window.window_title().unwrap_or_default(),
+        format!("{name}{} – Spool", if dirty { " •" } else { "" }),
+        "the title follows the document after an edit too"
+    );
+}
+
+#[gpui::test]
 fn the_menu_bar_opens_a_menu(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     let title = window
