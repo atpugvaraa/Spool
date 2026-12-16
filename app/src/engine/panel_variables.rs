@@ -2851,18 +2851,20 @@ fn collection_menu<T: VariablesHost>(
             .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
             .cursor_pointer()
             .child("Rename")
-            .on_click(cx.listener(move |_host, _event, _window, cx| {
-                {
-                    let mut state = shared.borrow_mut();
-                    state.menu = None;
-                    state.draft = Some(VariableDraft {
+            .on_click(cx.listener(move |host, _event, window, cx| {
+                shared.borrow_mut().menu = None;
+                open_rename(
+                    host,
+                    &shared,
+                    VariableDraft {
                         field: VariableField::CollectionName,
                         text: name.clone(),
                         collection: Some(id.clone()),
                         ..VariableDraft::default()
-                    });
-                }
-                cx.notify();
+                    },
+                    window,
+                    cx,
+                );
             })),
     );
     // Where it is in the list decides whether it can move.
@@ -2990,13 +2992,9 @@ fn group_menu<T: VariablesHost>(
             .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
             .cursor_pointer()
             .child("Rename group")
-            .on_click(cx.listener(move |_host, _event, _window, cx| {
-                {
-                    let mut state = shared.borrow_mut();
-                    state.menu = None;
-                    state.draft = Some(rename_draft.clone());
-                }
-                cx.notify();
+            .on_click(cx.listener(move |host, _event, window, cx| {
+                shared.borrow_mut().menu = None;
+                open_rename(host, &shared, rename_draft.clone(), window, cx);
             })),
     );
     let groups: Vec<String> = model
@@ -3974,19 +3972,21 @@ fn mode_menu<T: VariablesHost>(
             .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
             .cursor_pointer()
             .child("Rename mode")
-            .on_click(cx.listener(move |_host, _event, _window, cx| {
-                {
-                    let mut state = shared.borrow_mut();
-                    state.menu = None;
-                    state.draft = Some(VariableDraft {
+            .on_click(cx.listener(move |host, _event, window, cx| {
+                shared.borrow_mut().menu = None;
+                open_rename(
+                    host,
+                    &shared,
+                    VariableDraft {
                         field: VariableField::ModeName,
                         text: name.clone(),
                         collection: Some(collection_id.clone()),
                         mode: Some(id.clone()),
                         ..VariableDraft::default()
-                    });
-                }
-                cx.notify();
+                    },
+                    window,
+                    cx,
+                );
             })),
     );
     // Duplicating a mode copies its values, the way the engine's own
@@ -8958,6 +8958,41 @@ mod tests {
                 .debug_bounds("variables-collection-c1-rename")
                 .is_some(),
             "the menu is still open"
+        );
+    }
+
+    #[gpui::test]
+    fn a_menu_rename_takes_the_keyboard(cx: &mut gpui::TestAppContext) {
+        // Opening a rename from a menu focuses its field, as double clicking does.
+        let (doc, id) = document_with_variables();
+        let model = VariablesModel::read(&doc, &[id]);
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        let button = bounds(window, "variables-collection-c1-menu");
+        window.simulate_click(button.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        draw(&root, window);
+        let rename = bounds(window, "variables-collection-c1-rename");
+        window.simulate_click(rename.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        draw(&root, window);
+        assert!(
+            window
+                .debug_bounds("variables-collection-c1-rename-field")
+                .is_some(),
+            "the field draws"
+        );
+        window.simulate_keystrokes("x y");
+        window.run_until_parked();
+        let text = window.update(|_, cx| {
+            root.read_with(cx, |host, _| {
+                host.state.borrow().draft.clone().map(|draft| draft.text)
+            })
+        });
+        assert_eq!(
+            text.as_deref(),
+            Some("xy"),
+            "the field had the keyboard: the first letter replaced the name, the second followed it"
         );
     }
 
