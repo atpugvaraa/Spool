@@ -2474,14 +2474,18 @@ pub fn variables_section<T: VariablesHost>(
                     )
                     .collect();
                 if let (Some(group), Some(id)) = (paths.get(onto), order.get(from)) {
-                    host.run_variables_action(
-                        VariablesAction::Batch {
-                            label: "Move to group".to_owned(),
-                            steps: up_model
-                                .move_steps(std::slice::from_ref(id), Some(group.as_str())),
-                        },
-                        cx,
-                    );
+                    let steps = up_model.move_steps(std::slice::from_ref(id), Some(group.as_str()));
+                    // Dropped on its own group: nothing moves, and nothing is
+                    // recorded in the history.
+                    if !steps.is_empty() {
+                        host.run_variables_action(
+                            VariablesAction::Batch {
+                                label: "Move to group".to_owned(),
+                                steps,
+                            },
+                            cx,
+                        );
+                    }
                 }
                 return;
             }
@@ -8889,6 +8893,31 @@ mod tests {
             ),
             "the variable moves into the group: {asked:?}"
         );
+        // Dropped on its own group: nothing is asked.
+        let before = asked.len();
+        let row = bounds(window, "variables-row-v2-name");
+        let own = bounds(window, "variables-group-size");
+        window.simulate_mouse_down(
+            row.center(),
+            gpui::MouseButton::Left,
+            gpui::Modifiers::none(),
+        );
+        draw(&root, window);
+        window.simulate_mouse_move(
+            own.center(),
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        draw(&root, window);
+        window.simulate_mouse_up(
+            own.center(),
+            gpui::MouseButton::Left,
+            gpui::Modifiers::none(),
+        );
+        window.run_until_parked();
+        let asked =
+            window.update(|_, cx| root.read_with(cx, |host, _| host.asked.borrow().clone()));
+        assert_eq!(asked.len(), before, "a drop on its own group asks nothing");
     }
 
     #[gpui::test]
