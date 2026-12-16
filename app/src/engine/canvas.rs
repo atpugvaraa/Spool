@@ -422,6 +422,9 @@ pub struct OverlayView {
     /// The session publishes it beside the overlay (`tool_info()["crosshair"]`), not inside it.
     pub crosshair: Option<[f64; 2]>,
     pub pen: Vec<[f64; 2]>,
+    /// Where each piece of the pen preview after the first starts in [`Self::pen`]: a
+    /// held marker stroke turned arrow draws its head apart from its shaft.
+    pub pen_breaks: Vec<usize>,
     pub rubber: Option<[f64; 4]>,
     pub pen_handles: Vec<[f64; 4]>,
     pub rubber_handle: Option<[f64; 2]>,
@@ -456,6 +459,7 @@ impl OverlayView {
             // [`Self::with_crosshair`] fills it.
             crosshair: None,
             pen: o.pen.clone(),
+            pen_breaks: o.pen_breaks.clone(),
             rubber: o.rubber,
             pen_handles: o.pen_handles.clone(),
             rubber_handle: o.rubber_handle,
@@ -497,6 +501,16 @@ impl OverlayView {
             // Published beside the overlay, not inside it.
             crosshair: json_point(info.get("crosshair")),
             pen: json_points(o.get("pen")),
+            pen_breaks: o
+                .get("pen_breaks")
+                .and_then(|breaks| breaks.as_array())
+                .map(|breaks| {
+                    breaks
+                        .iter()
+                        .filter_map(|at| at.as_u64().map(|at| at as usize))
+                        .collect()
+                })
+                .unwrap_or_default(),
             rubber: json_rect(o.get("rubber")),
             pen_handles: json_rects(o.get("pen_handles")),
             rubber_handle: json_point(o.get("rubber_handle")),
@@ -3588,7 +3602,9 @@ impl EngineCanvas {
         if !s.overlay.pen.is_empty() {
             let pts: Vec<GPoint<f32>> = s.overlay.pen.iter().map(|p| ov.at2(*p)).collect();
             if s.tool == ToolId::Pencil {
-                ov.stroke_poly(&pts, 2.0, pal.ink, false);
+                for piece in overlays::pieces(&pts, &s.overlay.pen_breaks) {
+                    ov.stroke_poly(piece, 2.0, pal.ink, false);
+                }
             } else {
                 for [x0, y0, x1, y1] in &s.overlay.pen_handles {
                     self.paint_bezier_handle(
