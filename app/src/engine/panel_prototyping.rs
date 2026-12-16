@@ -100,7 +100,7 @@ use std::rc::Rc;
 
 use figcraft_doc::color::Color;
 use figcraft_doc::proto::{
-    Action, DeviceRotation, Direction, Easing, Flow, Interaction, Overflow, OverlayAnchor,
+    Action, DeviceRotation, Direction, Easing, Flow, Interaction, KeyMods, Overflow, OverlayAnchor,
     OverlayPosition, PrototypeSettings, ScrollPosition, Transition, Trigger,
 };
 use figcraft_doc::{Document, Node, NodeId, NodeKind};
@@ -727,6 +727,31 @@ pub fn trigger_summary(trigger: &Trigger) -> String {
         Trigger::VideoTime { secs } => format!("Video reaches {secs}s"),
         other => trigger_kind(other).to_owned(),
     }
+}
+
+/// The engine's own spelling of a key press: its modifiers, then the key.
+///
+/// The key is [`figcraft_engine::keymap::normalize`]'s canonical name, so
+/// GPUI's `"left"` and the engine's `"ArrowLeft"` are one key, and the
+/// modifiers are [`KeyMods::combo`]'s order (`Ctrl+Alt+Shift+Cmd`), the
+/// spelling a key trigger stores and [`KeyMods::split`] reads back.
+fn key_spec(key: &str, modifiers: gpui::Modifiers) -> String {
+    // GPUI names keys its own way ("left", "enter", "a"); figcraft's parser
+    // knows the engine's ("ArrowLeft", "Enter", "A").
+    let name = crate::engine::keymap::figcraft_key(key);
+    let name = if name.chars().count() == 1 {
+        name.to_uppercase()
+    } else {
+        name.into_owned()
+    };
+    let (name, shifted) = figcraft_engine::keymap::normalize(&name).unwrap_or((&name, false));
+    KeyMods {
+        ctrl: modifiers.control,
+        alt: modifiers.alt,
+        shift: modifiers.shift || shifted,
+        cmd: modifiers.platform,
+    }
+    .combo(name)
 }
 
 /// The eight transitions, in the order the picker shows them.
@@ -6623,6 +6648,46 @@ mod tests {
             duration_text(Easing::Gentle, 300),
             duration_text(Easing::Quick, 300),
             "different springs settle at different times"
+        );
+    }
+
+    #[test]
+    fn a_key_spec_is_the_engines_spelling_of_the_key_and_its_modifiers() {
+        let none = gpui::Modifiers::none();
+        assert_eq!(key_spec("a", none), "A", "a plain key names itself");
+        assert_eq!(
+            key_spec(
+                "a",
+                gpui::Modifiers {
+                    shift: true,
+                    ..none
+                }
+            ),
+            "Shift+A"
+        );
+        // `KeyMods::combo` writes the modifiers in the engine's order:
+        // Ctrl, Alt, Shift, Cmd.
+        assert_eq!(
+            key_spec(
+                "a",
+                gpui::Modifiers {
+                    shift: true,
+                    platform: true,
+                    ..none
+                }
+            ),
+            "Shift+Cmd+A",
+            "the platform key is the engine's Cmd"
+        );
+        assert_eq!(
+            key_spec("enter", none),
+            "Enter",
+            "a named key keeps its name"
+        );
+        assert_eq!(
+            key_spec("left", none),
+            "ArrowLeft",
+            "GPUI's name is normalized to the engine's"
         );
     }
 
