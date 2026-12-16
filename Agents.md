@@ -206,6 +206,15 @@ elsewhere.
 - Run `cargo test` on the platform you are on and name the platforms you did not
   run in the PR description.
 
+## Bugs become tests
+
+Every bug found - by a person, an agent, a test or a review - becomes a
+regression test in the same commit that fixes it. The test must fail before the
+fix and pass after, and it stays in the suite: a bug that was worth fixing once
+is worth never seeing again. When a bug cannot be driven by the harness (a home
+screen the test build never shows, a paint no test can read), say so in the row
+or the commit instead of claiming a test you did not write.
+
 ## Git rules
 
 Preserve unrelated user work. Before editing:
