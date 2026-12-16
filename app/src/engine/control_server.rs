@@ -111,6 +111,20 @@ impl Gate {
         reply.is_some_and(|reply| reply.send(line).is_ok())
     }
 
+    /// The server is stopping: an answer not yet taken is dropped, and the
+    /// connection waiting for it is let go.
+    pub fn cancel(&self) {
+        let (state, reply) = &*self.0;
+        let mut state = state.lock().unwrap_or_else(|poison| poison.into_inner());
+        if *state == GateState::Open {
+            *state = GateState::GivenUp;
+            reply
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .take();
+        }
+    }
+
     /// The client stopped waiting: an answer that comes later is dropped, and
     /// one that is already in flight is taken instead. The reply, in that case.
     fn give_up(&self, wait: &Receiver<String>) -> Option<String> {
@@ -309,10 +323,11 @@ impl ControlServer {
                     let token = served.clone();
                     let thread_slot = Arc::clone(&serving);
                     let budget = Arc::clone(&budget);
+                    let connection_stop = Arc::clone(&thread_stop);
                     let started = std::thread::Builder::new()
                         .name("spool-control-connection".to_owned())
                         .spawn(move || {
-                            serve(stream, &tx, &token, &budget);
+                            serve(stream, &tx, &token, &budget, &connection_stop);
                             thread_slot.fetch_sub(1, Ordering::SeqCst);
                         });
                     if started.is_err() {
@@ -335,6 +350,11 @@ impl ControlServer {
     /// stay in the queue, which its owner drops.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
+        // What waits for an answer is let go: its connection is closed, and a
+        // later answer from the shell is dropped by its gate.
+        while let Ok(incoming) = self.incoming.try_recv() {
+            incoming.gate.cancel();
+        }
         // The accept is blocking: a connection of our own wakes it.
         let _ = TcpStream::connect(("127.0.0.1", self.port));
     }
@@ -451,6 +471,7 @@ fn serve(
     tx: &std::sync::mpsc::SyncSender<Incoming>,
     token: &str,
     budget: &AtomicUsize,
+    stop: &AtomicBool,
 ) {
     let Ok(mut writer) = stream.try_clone() else {
         return;
@@ -490,6 +511,10 @@ fn serve(
         };
         if line.trim().is_empty() {
             continue;
+        }
+        // The server stopped: nothing new is taken.
+        if stop.load(Ordering::SeqCst) {
+            break;
         }
         if !shown {
             let shown_token = serde_json::from_str::<serde_json::Value>(&line)
@@ -689,6 +714,30 @@ mod tests {
             BufReader::new(client).read_line(&mut line).expect("read");
             assert_eq!(line.trim(), "ok");
         }
+    }
+
+    #[test]
+    fn stopping_lets_waiting_requests_go() {
+        let server = ControlServer::start(0).expect("a port");
+        let port = server.port();
+        let token = server.token().to_owned();
+        let mut client = TcpStream::connect(("127.0.0.1", port)).expect("accepts");
+        writeln!(
+            client,
+            r#"{{"id":1,"method":"ui.inspect","params":{{}},"token":"{token}"}}"#
+        )
+        .expect("written");
+        // Let the line reach the queue.
+        std::thread::sleep(Duration::from_millis(100));
+        server.stop();
+        client.set_read_timeout(Some(Duration::from_secs(2))).ok();
+        let mut line = String::new();
+        let read = BufReader::new(client).read_line(&mut line);
+        assert!(
+            matches!(read, Ok(0) | Err(_)),
+            "the connection is let go, not answered: {read:?}"
+        );
+        assert!(line.is_empty());
     }
 
     #[test]
