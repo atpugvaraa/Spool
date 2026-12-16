@@ -2319,8 +2319,11 @@ impl Inspector {
         // that took one as text would type a `z` into a colour code. So a
         // keystroke with a command, control or alt key on it is not claimed
         // here — it belongs to whatever answers chords, and the editor's own
-        // table is the one that does.
-        if modifiers.platform || modifiers.control || modifiers.alt {
+        // table is the one that does. The exception is a key capture: there
+        // the chord IS the value being recorded, so it is the panel's.
+        if (modifiers.platform || modifiers.control || modifiers.alt)
+            && !self.prototyping_state.borrow().capturing_key()
+        {
             return false;
         }
         let shift = modifiers.shift;

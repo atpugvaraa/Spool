@@ -1588,6 +1588,17 @@ impl ProtoPanelState {
         Some(ProtoAction::RemoveInteraction { ids, index })
     }
 
+    /// Whether a key capture is open: the next key press, with its
+    /// modifiers, becomes a key trigger's key.
+    ///
+    /// The Inspector reads this to let a modifier chord through to the panel,
+    /// which a text field never takes.
+    pub fn capturing_key(&self) -> bool {
+        self.draft
+            .as_ref()
+            .is_some_and(|draft| matches!(draft.field, ProtoField::Key(_)))
+    }
+
     /// Handle one keystroke.
     ///
     /// Returns the change the key asks for, if the key was the panel's own.
@@ -1600,11 +1611,7 @@ impl ProtoPanelState {
     /// with the modifiers held, is the trigger's key, and Escape gives the
     /// capture up.
     pub fn handle_key(&mut self, key: &str, modifiers: gpui::Modifiers) -> Option<ProtoAction> {
-        if self
-            .draft
-            .as_ref()
-            .is_some_and(|draft| matches!(draft.field, ProtoField::Key(_)))
-        {
+        if self.capturing_key() {
             // Escape cancels the capture; the ladder also reaches it through
             // [`Self::cancel`], and both leave the same empty state.
             if key == "escape" {
@@ -6735,6 +6742,7 @@ mod tests {
         };
         let mut state = ProtoPanelState::new();
         state.draft = Some(draft(Trigger::KeyPress { key: String::new() }));
+        assert!(state.capturing_key(), "the key field is a capture");
         let action = state
             .handle_key(
                 "a",
@@ -6753,6 +6761,27 @@ mod tests {
             json!({ "type": "keyPress", "key": "Shift+A" })
         );
         assert!(state.draft.is_none(), "the capture closes on commit");
+        assert!(!state.capturing_key());
+
+        // A chord is one key too: the platform modifier is the engine's Cmd.
+        state.draft = Some(draft(Trigger::KeyPress { key: String::new() }));
+        let action = state
+            .handle_key(
+                "a",
+                gpui::Modifiers {
+                    platform: true,
+                    ..gpui::Modifiers::none()
+                },
+            )
+            .expect("the chord is a change");
+        let patch = match action {
+            ProtoAction::PatchInteraction { patch, .. } => patch,
+            other => panic!("a key capture patches the trigger: {other:?}"),
+        };
+        assert_eq!(
+            patch["trigger"],
+            json!({ "type": "keyPress", "key": "Cmd+A" })
+        );
 
         // A release trigger stays a release.
         state.draft = Some(draft(Trigger::KeyRelease { key: String::new() }));
