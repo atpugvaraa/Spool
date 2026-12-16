@@ -4462,6 +4462,30 @@ impl Render for EngineCanvas {
                 live_text::LiveTextLayer::with_state(self.session.clone(), self.live_state.clone())
                     .element(),
             )
+            // Slot badges: the component slots a selection (or a drop) is about,
+            // named over their frames. Its own element, because the outline
+            // painter takes the window and the app outside the canvas entity.
+            .child({
+                let session = self.session.clone();
+                let view = self.view();
+                let palette = self.palette;
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, cx| {
+                        let session = session.borrow();
+                        let Ok(doc) = session.doc() else { return };
+                        let selection = session.selection();
+                        let drop = session.tool.overlay.drop_target;
+                        let Ok(page) = session.page() else { return };
+                        let viewport = Viewport::new(bounds);
+                        let mut painter =
+                            outline::OutlinePainter::new(window, cx, view, viewport, palette);
+                        painter.slot_badges(doc, &selection, drop, page);
+                    },
+                )
+                .absolute()
+                .size_full()
+            })
             // The cursor: the pointer's glyph, and the system cursor it asks
             // for. Last, so it sits over every other layer.
             .child(
