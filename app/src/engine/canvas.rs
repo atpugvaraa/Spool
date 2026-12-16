@@ -3598,6 +3598,21 @@ impl EngineCanvas {
             Some(label),
             s.show_dimensions,
         );
+        // A width-only box (a code block or tape) gets a bar at each side edge, as
+        // the reference draws it beside the box.
+        if figcraft_engine::board::width_only(doc, &s.selection)
+            && !self.dev_mode
+            && s.overlay.measure_box.is_none()
+            && s.selection
+                .iter()
+                .all(|id| doc.node(*id).is_none_or(|node| !node.locked))
+        {
+            // q runs tl, tr, br, bl: the bars are on the right and left edges.
+            for (a, c) in [(b[1], b[2]), (b[3], b[0])] {
+                let (from, to) = (ov.at(a.x, a.y), ov.at(c.x, c.y));
+                overlays::edge_handle(ov, from, to, col);
+            }
+        }
         self.paint_arc_handles(ov, s, col);
         self.paint_shape_handles(ov, s, col);
         // The Scale tool's pivot: the point that stays put.
