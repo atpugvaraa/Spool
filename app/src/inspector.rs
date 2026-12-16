@@ -4442,7 +4442,14 @@ impl Inspector {
             selected,
             cx,
         );
-        let action = self.layout_action(&state, frames, cx);
+        // The engine adds a layout to frames and converts a single group in
+        // place, so the button is offered for both - the reference does.
+        let can_layout = frames
+            || (selected.len() == 1
+                && selected
+                    .first()
+                    .is_some_and(|object| object.kind.eq_ignore_ascii_case("group")));
+        let action = self.layout_action(&state, can_layout, cx);
         self.inspector_section_with(title, SectionSlot::LAYOUT, action, body, cx)
     }
 
@@ -4454,7 +4461,7 @@ impl Inspector {
     fn layout_action(
         &self,
         state: &LayoutState,
-        frames: bool,
+        can_layout: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let ids = self.selection(cx);
@@ -4465,7 +4472,7 @@ impl Inspector {
             // Adding a layout to a frame that already has one would wrap it in
             // a new frame instead, so the button is only offered when there is
             // none to add.
-            Fold::One(false) if frames => {
+            Fold::One(false) if can_layout => {
                 ("layout.add", "＋ Add auto layout", "inspector-layout-add")
             }
             Fold::One(true) | Fold::Mixed => (
@@ -8408,6 +8415,42 @@ mod tests {
             Sizing::Fixed,
             "an option not offered falls to the first"
         );
+    }
+
+    #[gpui::test]
+    fn a_group_can_get_an_auto_layout(cx: &mut gpui::TestAppContext) {
+        // The engine converts a single group in place, so the button is offered
+        // for it as the reference offers it.
+        let (root, window, session, id) = open_panel_with_a_frame(cx);
+        window.update(|window, cx| {
+            window.resize(size(px(300.0), px(6000.0)));
+            window.bounds_changed(cx);
+        });
+        let group = session
+            .borrow_mut()
+            .execute("object.group", &serde_json::json!({ "ids": [id] }))
+            .expect("a group")["id"]
+            .as_u64()
+            .expect("an id");
+        session
+            .borrow_mut()
+            .execute("select.set", &serde_json::json!({ "ids": [group] }))
+            .expect("the group is selected");
+        draw_tall(&root, window);
+        assert!(
+            window.debug_bounds("inspector-layout-add").is_some(),
+            "a group is offered an auto layout"
+        );
+        click(window, "inspector-layout-add");
+        let has_layout = {
+            let session = session.borrow();
+            let doc = session.doc().expect("a document");
+            doc.node(model::EngineObjectId(group))
+                .expect("the group")
+                .layout
+                .is_some()
+        };
+        assert!(has_layout, "the engine gave the group a layout");
     }
 
     #[gpui::test]
