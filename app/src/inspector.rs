@@ -4749,6 +4749,7 @@ impl Inspector {
                     )))
                     .child(self.grid_auto(anchored, enabled, cx)),
             );
+            let ids: Vec<model::EngineObjectId> = selected.iter().map(|object| object.id).collect();
             // Each track's size and sizing: the columns, then the rows. As many
             // rows as the layout has tracks (a track with no spec yet is the
             // engine's default).
@@ -4795,7 +4796,7 @@ impl Inspector {
                                 count,
                                 cx,
                             )))
-                            .child(self.track_sizing(axis, index, track.sizing, enabled, cx)),
+                            .child(self.track_sizing(axis, index, track.sizing, enabled, &ids, cx)),
                     );
                 }
             }
@@ -4839,24 +4840,42 @@ impl Inspector {
         index: usize,
         sizing: figcraft_doc::Sizing,
         enabled: bool,
+        ids: &[model::EngineObjectId],
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let next = match sizing {
-            figcraft_doc::Sizing::Fixed => figcraft_doc::Sizing::Hug,
-            figcraft_doc::Sizing::Hug => figcraft_doc::Sizing::Fill,
-            figcraft_doc::Sizing::Fill => figcraft_doc::Sizing::Fixed,
-        };
+        use figcraft_doc::Sizing;
         let word = match sizing {
-            figcraft_doc::Sizing::Fixed => "Fixed",
-            figcraft_doc::Sizing::Hug => "Hug",
-            figcraft_doc::Sizing::Fill => "Fill",
+            Sizing::Fixed => "Fixed",
+            Sizing::Hug => "Hug",
+            Sizing::Fill => "Fill",
         };
-        let mut chip = div()
-            .id(SharedString::from(format!(
-                "inspector-track-{}-{index}",
-                axis.key()
-            )))
-            .debug_selector(move || format!("inspector-track-{}-{index}", axis.key()))
+        let selector = format!("inspector-track-{}-{index}", axis.key());
+        let mut menu = Menu::new();
+        for option in [Sizing::Fixed, Sizing::Hug, Sizing::Fill] {
+            let (command, params) = model::layout_command(
+                &model::LayoutEdit::Track {
+                    axis,
+                    index,
+                    sizing: option,
+                    value: None,
+                },
+                ids,
+            );
+            let word = match option {
+                Sizing::Fixed => "Fixed",
+                Sizing::Hug => "Hug",
+                Sizing::Fill => "Fill",
+            };
+            menu = menu.check(
+                option == sizing,
+                word,
+                "",
+                MenuCommand::new(command, params),
+            );
+        }
+        let chip = div()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
             .flex()
             .items_center()
             .justify_center()
@@ -4869,22 +4888,22 @@ impl Inspector {
             .text_xs()
             .text_color(rgb(theme::TEXT_SECONDARY))
             .child(word);
-        if enabled {
-            chip = chip
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.commit_layout(
-                        model::LayoutEdit::Track {
-                            axis,
-                            index,
-                            sizing: next,
-                            value: None,
-                        },
-                        cx,
-                    );
-                }));
+        if !enabled {
+            return chip;
         }
-        chip
+        chip.cursor_pointer()
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                let at = event.position();
+                this.menu = Some(menu.clone());
+                this.menu_state.borrow_mut().toggle(
+                    "inspector-menu",
+                    MenuRect::new(f32::from(at.x), f32::from(at.y), 0.0, 0.0),
+                );
+                if !this.menu_state.borrow().is_open("inspector-menu") {
+                    this.menu = None;
+                }
+                cx.notify();
+            }))
     }
 
     /// One axis's alignment in a grid cell: its letter, the setting, and a click for the next.
@@ -7872,6 +7891,13 @@ mod tests {
             .expect("the first column track");
         window.simulate_click(chip.center(), gpui::Modifiers::none());
         window.run_until_parked();
+        draw(&root, window);
+        // The chip opens the sizings: pick Hug.
+        let hug = window
+            .debug_bounds("inspector-menu-1")
+            .expect("the menu offers Hug");
+        window.simulate_click(hug.center(), gpui::Modifiers::none());
+        window.run_until_parked();
         {
             let session = session.borrow();
             let doc = session.doc().expect("a document");
@@ -7884,7 +7910,7 @@ mod tests {
                 .column_tracks;
             assert_eq!(
                 tracks.first().map(|track| track.sizing),
-                Some(figcraft_doc::Sizing::Fixed),
+                Some(figcraft_doc::Sizing::Hug),
                 "the track sizing reached the engine"
             );
         }
