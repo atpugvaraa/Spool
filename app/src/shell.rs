@@ -4444,6 +4444,19 @@ impl Render for AppShell {
             } else {
                 self.render_body(cx).into_any_element()
             })
+            // The New Project prompt hangs under the top bar's button - but the
+            // home screen has no top bar, and its New design file card opens the
+            // same prompt, so it is drawn here when home is the surface.
+            .child(if home && self.new_project.is_some() {
+                div()
+                    .absolute()
+                    .top(px(40.0))
+                    .left(px(16.0))
+                    .child(self.new_project_prompt())
+                    .into_any_element()
+            } else {
+                div().into_any_element()
+            })
             // The menu bar's popup, over whatever it opened on.
             .child(match self.menu.clone() {
                 Some(menu) => {
