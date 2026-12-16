@@ -55,7 +55,7 @@ use figcraft_engine::vectoredit::{width_handles, width_preview, VectorEdit, WHit
 use figcraft_geom::Point;
 use gpui::{px, Hsla, PathBuilder, Point as GPoint};
 
-use super::{fmt, page_to_screen, Overlays, LINE_PX};
+use super::{fmt, page_to_screen, Overlays, Palette, LINE_PX};
 
 // ---------------------------------------------------------------------------
 // Pure geometry and text
@@ -391,6 +391,21 @@ pub(super) fn width_overlay(
         for h in width_preview(doc, ve, t, zoom) {
             width_handle(ov, &h, hover, ve.width_point, WidthDraw::Ghost);
         }
+    }
+}
+
+/// The attach points of the object under the pointer, while the Connector tool is in hand:
+/// side middles and the page's x, y. The nearest one is a wider, filled ring.
+pub(super) fn attach_points(ov: &mut Overlays<'_>, points: &[([f64; 2], bool)]) {
+    let col = ov.pal.accent;
+    for ([x, y], on) in points {
+        let at = ov.at(*x, *y);
+        let (radius, fill) = if *on {
+            (7.0, Palette::fade(col, 0.25))
+        } else {
+            (4.0, ov.pal.white)
+        };
+        ov.dot(at, radius, fill, Some(col));
     }
 }
 

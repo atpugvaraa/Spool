@@ -422,6 +422,9 @@ pub struct OverlayView {
     /// The session publishes it beside the overlay (`tool_info()["crosshair"]`), not inside it.
     pub crosshair: Option<[f64; 2]>,
     pub pen: Vec<[f64; 2]>,
+    /// Connector tool: the attach points (side middles, page x, y) of the object under the
+    /// pointer, each with whether it is the nearest.
+    pub attach: Vec<([f64; 2], bool)>,
     /// Where each piece of the pen preview after the first starts in [`Self::pen`]: a
     /// held marker stroke turned arrow draws its head apart from its shaft.
     pub pen_breaks: Vec<usize>,
@@ -459,6 +462,7 @@ impl OverlayView {
             // [`Self::with_crosshair`] fills it.
             crosshair: None,
             pen: o.pen.clone(),
+            attach: o.attach.clone(),
             pen_breaks: o.pen_breaks.clone(),
             rubber: o.rubber,
             pen_handles: o.pen_handles.clone(),
@@ -501,6 +505,24 @@ impl OverlayView {
             // Published beside the overlay, not inside it.
             crosshair: json_point(info.get("crosshair")),
             pen: json_points(o.get("pen")),
+            attach: o
+                .get("attach")
+                .and_then(|attach| attach.as_array())
+                .map(|attach| {
+                    attach
+                        .iter()
+                        .filter_map(|entry| {
+                            let at = json_point(entry.get("point").or_else(|| entry.get(0)))?;
+                            let on = entry
+                                .get("on")
+                                .or_else(|| entry.get(1))
+                                .and_then(|on| on.as_bool())
+                                .unwrap_or(false);
+                            Some((at, on))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
             pen_breaks: o
                 .get("pen_breaks")
                 .and_then(|breaks| breaks.as_array())
@@ -557,6 +579,7 @@ impl OverlayView {
             && self.guides.is_empty()
             && self.crosshair.is_none()
             && self.pen.is_empty()
+            && self.attach.is_empty()
             && self.rubber.is_none()
             && self.pen_handles.is_empty()
             && self.lasso.is_empty()
@@ -3325,6 +3348,11 @@ impl EngineCanvas {
                 let col = self.outline_colour(h);
                 self.paint_node_outline(ov, doc, h, LINE_PX + 0.5, col);
             }
+        }
+
+        // The attach points of what a connector would attach to.
+        if !s.overlay.attach.is_empty() {
+            overlays::attach_points(ov, &s.overlay.attach);
         }
 
         // Inside a boolean group (an operand selected or in vector edit): every
