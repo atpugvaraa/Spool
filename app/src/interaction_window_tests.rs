@@ -1429,6 +1429,25 @@ fn the_control_socket_answers_a_request(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_menu_bar_opens_a_menu(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    let title = window
+        .debug_bounds("menu-0")
+        .expect("the menu bar draws its first menu");
+    assert!(
+        window.debug_bounds("shell-menu-0").is_none(),
+        "nothing is open yet"
+    );
+    window.simulate_click(title.center(), Modifiers::none());
+    window.run_until_parked();
+    redraw(&shell, window);
+    assert!(
+        window.debug_bounds("shell-menu-0").is_some(),
+        "the menu's first row is drawn"
+    );
+}
+
+#[gpui::test]
 fn a_ui_set_resets_the_frame_stats(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     crate::diagnostics::enable_for_tests();

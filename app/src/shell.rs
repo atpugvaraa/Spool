@@ -672,6 +672,10 @@ pub struct AppShell {
     control_waiting: Vec<(serde_json::Value, crate::engine::control_server::Gate)>,
     /// Every message the window showed, for the session.
     notices: crate::engine::notices::Notices,
+    /// The menu bar's popup: which menu is open and where it is anchored.
+    menu_state: Rc<RefCell<crate::engine::panel_menu::MenuState>>,
+    /// The menu the popup shows, if one is open.
+    menu: Option<crate::engine::panel_menu::Menu>,
     /// How long the last status message has shown.
     status_clock: ToastClock,
     /// The message the clock is counting, so a new one starts over.
@@ -1013,6 +1017,8 @@ impl AppShell {
             control_server,
             control_waiting: Vec::new(),
             notices: crate::engine::notices::Notices::new(),
+            menu_state: Rc::new(RefCell::new(crate::engine::panel_menu::MenuState::default())),
+            menu: None,
             status_clock: ToastClock::Raised,
             status_shown: None,
         }
@@ -2419,6 +2425,59 @@ impl AppShell {
             ))
     }
 
+    /// The menu bar: the engine's catalog, each top-level menu a title that opens the
+    /// ported popup.
+    fn menu_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .px(px(8.0))
+            .h(px(26.0))
+            .bg(rgb(theme::SURFACE))
+            .border_b_1()
+            .border_color(rgb(theme::BORDER_SOFT))
+            .children({
+                let mut titles = Vec::new();
+                for (index, node) in crate::engine::menus::tree().iter().enumerate() {
+                    let Some(title) = node.title() else { continue };
+                    let items = node.items().to_vec();
+                    let title = title.to_owned();
+                    titles.push(
+                        div()
+                            .id(SharedString::from(format!("menu-{index}")))
+                            .debug_selector(move || format!("menu-{index}"))
+                            .px(px(8.0))
+                            .py(px(2.0))
+                            .rounded_md()
+                            .text_xs()
+                            .text_color(rgb(theme::TEXT_SECONDARY))
+                            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                            .cursor_pointer()
+                            .child(SharedString::from(title))
+                            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                                let at = event.position();
+                                this.menu = Some(menu_of(&items));
+                                this.menu_state.borrow_mut().toggle(
+                                    "shell-menu",
+                                    crate::engine::panel_menu::Rect::new(
+                                        f32::from(at.x),
+                                        f32::from(at.y),
+                                        0.0,
+                                        0.0,
+                                    ),
+                                );
+                                if !this.menu_state.borrow().is_open("shell-menu") {
+                                    this.menu = None;
+                                }
+                                cx.notify();
+                            })),
+                    );
+                }
+                titles
+            })
+    }
+
     fn top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let left = div()
             .flex()
@@ -3457,6 +3516,43 @@ impl AppShell {
     }
 }
 
+/// The popup menu for one catalog section: its items, submenus and separators.
+fn menu_of(nodes: &[crate::engine::menus::Node]) -> crate::engine::panel_menu::Menu {
+    use crate::engine::menus::Node;
+    use crate::engine::panel_menu::{Menu, MenuCommand};
+    let mut menu = Menu::new();
+    for node in nodes {
+        match node {
+            Node::Item(item) if item.id.is_empty() => menu = menu.separator(),
+            Node::Item(item) => {
+                let command = MenuCommand::new(item.id, serde_json::json!({}));
+                menu = match item.shortcut(figcraft_engine::keymap::Platform::current()) {
+                    Some(shortcut) => menu.item_with_shortcut(item.label, &shortcut, command),
+                    None => menu.item(item.label, command),
+                };
+            }
+            Node::Submenu { title, items } => {
+                menu = menu.submenu(title.clone(), menu_of(items));
+            }
+            Node::Separator => menu = menu.separator(),
+        }
+    }
+    menu
+}
+
+impl crate::engine::panel_menu::MenuHost for AppShell {
+    fn run_menu_command(
+        &mut self,
+        command: crate::engine::panel_menu::MenuCommand,
+        cx: &mut Context<Self>,
+    ) {
+        // The menu closes as its command runs, as the reference's does.
+        self.menu = None;
+        self.menu_state.borrow_mut().close();
+        self.run_engine_command(&command.id, command.params, cx);
+    }
+}
+
 impl ExportHost for AppShell {
     fn run_export(&mut self, request: ExportRequest, cx: &mut Context<Self>) {
         let _ = self
@@ -4168,6 +4264,7 @@ impl Render for AppShell {
                 );
             }))
             .children((!home).then(|| self.top_bar(cx)))
+            .children((!home).then(|| self.menu_bar(cx)))
             .children((!home).then_some(tabs))
             // With no project open the home screen IS the surface; once a
             // project is, the editor is exactly what it was, so nothing in it
@@ -4176,6 +4273,24 @@ impl Render for AppShell {
                 crate::engine::home::home(&self.home, cx).into_any_element()
             } else {
                 self.render_body(cx).into_any_element()
+            })
+            // The menu bar's popup, over whatever it opened on.
+            .child(match self.menu.clone() {
+                Some(menu) => {
+                    let viewport = window.viewport_size();
+                    crate::engine::panel_menu::menu_popup(
+                        "shell-menu",
+                        &menu,
+                        Rc::clone(&self.menu_state),
+                        crate::engine::panel_menu::Size {
+                            width: f32::from(viewport.width),
+                            height: f32::from(viewport.height),
+                        },
+                        cx,
+                    )
+                    .unwrap_or_else(|| div().into_any_element())
+                }
+                None => div().into_any_element(),
             })
             // The floating tool pill, over the canvas's foot.
             .child(if home {
