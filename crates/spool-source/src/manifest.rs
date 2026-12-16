@@ -1110,6 +1110,83 @@ nodes:
 color_profile: srgb
 "#;
 
+    /// One node record, as a person writes it.
+    const NODES: &str = r#"nodes:
+  - id: 1
+    key: root
+    name: Root
+    kind: frame
+    binding:
+      file: index.html
+      selector: "[data-spool-id=\"root\"]"
+"#;
+
+    /// A collection with one mode, as a person writes it.
+    const THEME: &str = r#"collections:
+  - id: c1
+    name: Theme
+    modes:
+      - id: c1/light
+        name: Light
+"#;
+
+    /// A colour variable belonging to [`THEME`], as a person writes it.
+    const BRAND: &str = r#"variables:
+  - id: v1
+    name: color/brand
+    collection: c1
+    resolvedType: color
+    values:
+      c1/light:
+        type: color
+        value:
+          r: 0.25
+          g: 0.5
+          b: 0.75
+          a: 1.0
+"#;
+
+    /// A metadata file with `before` above the node records and `after` below
+    /// them, ending in a document-level fact none of these tests changes.
+    fn authored(before: &str, after: &str) -> String {
+        format!("version: 2\n{before}{NODES}{after}color_profile: srgb\n")
+    }
+
+    /// [`THEME`] as the parser reads it.
+    fn theme_collection() -> figcraft_doc::Collection {
+        figcraft_doc::Collection {
+            id: "c1".to_owned(),
+            name: "Theme".to_owned(),
+            modes: vec![Mode {
+                id: "c1/light".to_owned(),
+                name: "Light".to_owned(),
+            }],
+            extends: None,
+        }
+    }
+
+    /// [`BRAND`] as the parser reads it.
+    fn brand_variable() -> figcraft_doc::Variable {
+        figcraft_doc::Variable {
+            id: "v1".to_owned(),
+            name: "color/brand".to_owned(),
+            collection: "c1".to_owned(),
+            kind: figcraft_doc::VariableType::Color,
+            values: BTreeMap::from([(
+                "c1/light".to_owned(),
+                figcraft_doc::VariableValue::Color(figcraft_doc::color::Color::new(
+                    0.25, 0.5, 0.75, 1.0,
+                )),
+            )]),
+            description: String::new(),
+            scopes: None,
+            hidden_from_publishing: false,
+            extends: None,
+            overrides: Default::default(),
+            code_syntax: Default::default(),
+        }
+    }
+
     #[test]
     fn a_merge_leaves_the_authors_bytes_alone() {
         // The file is edited, not rewritten: the comment the author wrote
@@ -1206,6 +1283,119 @@ color_profile: srgb
                 .expect("parses")
                 .variables_document(),
             figcraft_doc::Variables::default()
+        );
+    }
+
+    #[test]
+    fn a_variables_section_above_the_records_is_merged_where_it_stands() {
+        let text = authored(
+            &format!("# The theme, above the layers.\n{BRAND}{THEME}"),
+            "",
+        );
+        let mut merged = Manifest::from_yaml(&text).expect("the file parses");
+        merged.variables[0].name = "color/accent".to_owned();
+
+        let out = Manifest::merge_into(&text, &merged).expect("the file merges");
+        let back = Manifest::from_yaml(&out).expect("the merged file parses");
+        assert_eq!(back.variables_document(), merged.variables_document());
+        assert!(
+            out.contains("# The theme, above the layers."),
+            "the comment above the section survives: {out}"
+        );
+        assert!(
+            out.contains(NODES),
+            "the records below keep their bytes: {out}"
+        );
+        assert!(
+            out.contains(THEME),
+            "the collections below keep their bytes: {out}"
+        );
+        assert!(
+            out.find("variables:").expect("variables") < out.find("nodes:").expect("nodes"),
+            "the section keeps its place above the records: {out}"
+        );
+    }
+
+    #[test]
+    fn a_variables_section_below_the_records_is_merged_where_it_stands() {
+        let text = authored("", &format!("{BRAND}{THEME}"));
+        let mut merged = Manifest::from_yaml(&text).expect("the file parses");
+        merged.variables[0].values.insert(
+            "c1/light".to_owned(),
+            figcraft_doc::VariableValue::Color(figcraft_doc::color::Color::new(1.0, 0.0, 0.0, 1.0)),
+        );
+
+        let out = Manifest::merge_into(&text, &merged).expect("the file merges");
+        let back = Manifest::from_yaml(&out).expect("the merged file parses");
+        assert_eq!(back.variables_document(), merged.variables_document());
+        assert!(
+            out.contains(NODES),
+            "the records above keep their bytes: {out}"
+        );
+        assert!(
+            out.contains("color_profile: srgb"),
+            "the section below keeps its bytes: {out}"
+        );
+        assert!(
+            out.find("nodes:").expect("nodes") < out.find("variables:").expect("variables"),
+            "the section keeps its place below the records: {out}"
+        );
+    }
+
+    #[test]
+    fn collections_without_variables_gain_the_variables_section_at_the_end() {
+        let text = authored("", THEME);
+        let mut merged = Manifest::from_yaml(&text).expect("the file parses");
+        assert!(merged.variables.is_empty(), "the file has no variables yet");
+        merged.variables.push(brand_variable());
+
+        let out = Manifest::merge_into(&text, &merged).expect("the file merges");
+        let back = Manifest::from_yaml(&out).expect("the merged file parses");
+        assert_eq!(
+            back.variables_document(),
+            figcraft_doc::Variables {
+                collections: vec![theme_collection()],
+                variables: vec![brand_variable()],
+            }
+        );
+        assert!(
+            out.contains(THEME),
+            "the collections section keeps its bytes: {out}"
+        );
+        assert!(out.contains(NODES), "and so do the records: {out}");
+    }
+
+    #[test]
+    fn a_second_merge_that_only_changes_a_collection_keeps_the_variables_bytes() {
+        let text = authored(&format!("{BRAND}{THEME}"), "");
+        // The first merge changes the variables, so they are written out again.
+        let mut first = Manifest::from_yaml(&text).expect("the file parses");
+        first.variables[0].name = "color/accent".to_owned();
+        let once = Manifest::merge_into(&text, &first).expect("the first merge is accepted");
+
+        // The second changes only the collection.
+        let mut second = Manifest::from_yaml(&once).expect("the merged file parses");
+        second.collections[0].name = "Palette".to_owned();
+        let twice = Manifest::merge_into(&once, &second).expect("the second merge is accepted");
+
+        assert_eq!(
+            Manifest::from_yaml(&twice)
+                .expect("the twice-merged file parses")
+                .variables_document(),
+            second.variables_document()
+        );
+        let vars = mapping_entry_span(&once, "variables").expect("the variables section");
+        assert!(
+            twice.contains(&once[vars]),
+            "the untouched variables section keeps its bytes: {twice}"
+        );
+        assert!(
+            twice.contains("name: Palette"),
+            "the collection is the changed one: {twice}"
+        );
+        assert!(
+            twice.contains(NODES),
+            "and the records are untouched: {twice}"
         );
     }
 
