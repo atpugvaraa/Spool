@@ -49,15 +49,25 @@
 //! `docs/06-ui-parity.md` §7: a panel shows the value and says why it cannot
 //! be written back, rather than inventing a spelling the source has not got.
 //!
+//! # The image paint
+//!
+//! An image is a paint, not a colour, so the picker reads one through the
+//! paint's own list: [`ImageTarget`] is the image paint the selection agrees
+//! on (its list and index, the paint itself, the image's colour profile and
+//! the presets saved in the file), and `image` is `None` when the selection
+//! disagrees about it or the paint is not an image.
+//!
 //! # What is not here, and why
 //!
-//! figcraft's picker is a *paint* picker: it edits gradients, images and
-//! patterns as well as solid colours, and it edits a paint's blend mode. None
-//! of that is here, and none of it is in the Inspector either: the Appearance
-//! section's Fill and Stroke rows are solid colours, and a paint's kind is a
-//! different property with a different row. Adding them is a paint panel, not
-//! a colour picker — and the gradient stop bar, the image filters and the
-//! pattern controls come with it.
+//! figcraft's picker is a *paint* picker: it switches a paint between solid,
+//! gradients, images and patterns, edits a paint's blend mode, and draws the
+//! image's own controls (its scale mode, rotation, presets and adjustment
+//! sliders, under the video fill's row). Spool's picker edits a solid paint's
+//! colour and reads an image paint's model; the image controls, the video
+//! row, the paint-kind row, the blend row, the gradient stop bar and the
+//! pattern controls are still not here, and not in the Inspector either. The
+//! Appearance section's Fill and Stroke rows are solid colours, and a paint's
+//! kind is a different property with a different row.
 //!
 //! A colour variable's value in one mode is a target too
 //! ([`ColorTarget::Variable`], written with `variable.set`): the Variables
@@ -73,7 +83,7 @@
 //! tool. Spool has no such surface yet, and a button that runs a command
 //! nothing answers is a button that lies.
 
-use figcraft_doc::color::{ColorProfile, Hsb, Hsl, Paint};
+use figcraft_doc::color::{ColorProfile, Hsb, Hsl, ImageFilters, ImagePaint, Paint, PaintKind};
 use figcraft_doc::{Document, Node, NodeId, VariableValue};
 use gpui::{
     canvas, checkerboard, div, linear_color_stop, linear_gradient, point, prelude::*, px, rgb,
@@ -84,6 +94,7 @@ use serde_json::Value as JsonValue;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use super::panel_paints::PaintSlot;
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
@@ -301,6 +312,41 @@ impl ColorField {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// The image paint
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// The image paint the picker edits, and where it lives.
+///
+/// An image is a paint, not a colour: it has no hex, and editing it means
+/// replacing the paint in its list. The picker keeps the whole paint (not just
+/// the image) so a change writes back everything the engine held around it:
+/// its opacity, its visibility and its blend mode.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImageTarget {
+    /// The paint list it lives in.
+    pub slot: PaintSlot,
+    /// Its index in that list.
+    pub index: usize,
+    /// The paint, image and all.
+    pub paint: Paint,
+    /// The name of the image's own colour profile: `None` when unknown (read
+    /// as sRGB), `Some("")` when it has one but it is unnamed.
+    pub profile: Option<String>,
+    /// The presets saved in the file, by name.
+    pub presets: Vec<(String, ImageFilters)>,
+}
+
+impl ImageTarget {
+    /// The image, when the paint is one.
+    pub fn image(&self) -> Option<&ImagePaint> {
+        match &self.paint.kind {
+            PaintKind::Image(image) => Some(image),
+            _ => None,
+        }
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // The model
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -331,6 +377,11 @@ pub struct ColorPickerModel {
     pub recent: Vec<EngineColor>,
     /// Whether the colour is outside the sRGB gamut.
     pub outside_srgb: bool,
+    /// The image paint the selection agrees on, when it edits one.
+    ///
+    /// `None` for every other paint, and for a selection that disagrees about
+    /// its image: there is no one image to edit then.
+    pub image: Option<ImageTarget>,
 }
 
 impl ColorPickerModel {
@@ -390,6 +441,7 @@ impl ColorPickerModel {
             .color_profile
             .conversion_to(ColorProfile::Srgb)
             .clips(working);
+        let image = image_target(doc, selection, &target);
         Self {
             target,
             ids: selection.to_vec(),
@@ -399,6 +451,7 @@ impl ColorPickerModel {
             page_colors,
             recent: recent.to_vec(),
             outside_srgb,
+            image,
         }
     }
 
@@ -438,6 +491,49 @@ fn solid_color(paints: &[Paint]) -> Option<EngineColor> {
         .iter()
         .filter(|paint| paint.visible)
         .find_map(|paint| paint.solid_color())
+}
+
+/// The image paint a selection agrees on, when the picker edits one.
+///
+/// The reading is per layer, and it is the first visible paint of the list:
+/// the paint the layer is actually painted with. Folding the readings means a
+/// selection that disagrees about its image (or one that has none) shows no
+/// image controls at all, rather than editing one layer's image on top of
+/// another's.
+fn image_target(doc: &Document, selection: &[NodeId], target: &ColorTarget) -> Option<ImageTarget> {
+    let slot = match target {
+        ColorTarget::Fill => PaintSlot::Fill,
+        ColorTarget::Stroke => PaintSlot::Stroke,
+        // A text's fills and a variable's colour are not a paint list that
+        // `fill.set` / `stroke.set` writes.
+        ColorTarget::TextColor | ColorTarget::Variable { .. } => return None,
+    };
+    let readings = selection.iter().filter_map(|id| doc.node(*id)).map(|node| {
+        slot.paints(node)
+            .iter()
+            .enumerate()
+            .find(|(_, paint)| paint.visible)
+            .and_then(|(index, paint)| match &paint.kind {
+                PaintKind::Image(_) => Some((index, paint.clone())),
+                _ => None,
+            })
+    });
+    let (index, paint) = readings.collect::<Fold<_>>().value()?;
+    let image = match &paint.kind {
+        PaintKind::Image(image) => image,
+        _ => return None,
+    };
+    Some(ImageTarget {
+        slot,
+        index,
+        profile: figcraft_render::images::profile_name(&image.image, doc.images.get(&image.image)),
+        presets: doc
+            .image_presets
+            .iter()
+            .map(|preset| (preset.name.clone(), preset.filters))
+            .collect(),
+        paint,
+    })
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1672,6 +1768,7 @@ fn apply<T: ColorHost>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use figcraft_doc::color::ImageScaleMode;
     use figcraft_doc::{NodeKind, TextData};
     use gpui::{point, size, Entity, IntoElement, TestAppContext, VisualTestContext, Window};
 
@@ -1710,6 +1807,40 @@ mod tests {
         doc.get_mut(second).expect("the layer").fills =
             vec![Paint::solid(EngineColor::from_rgb8_const(0x99, 0x66, 0x33))];
         (doc, first, second)
+    }
+
+    // ── The image paint ────────────────────────────────────────────────────
+
+    #[test]
+    fn an_image_paint_is_read_for_one_layer_and_a_disagreement_reads_as_none() {
+        let mut doc = Document::new("test");
+        let page = doc.add_page("Page 1");
+        let first = doc
+            .create(page, NodeKind::Rectangle, "First", 0.0, 0.0, 10.0, 10.0)
+            .expect("a rectangle");
+        let second = doc
+            .create(page, NodeKind::Rectangle, "Second", 0.0, 0.0, 10.0, 10.0)
+            .expect("a rectangle");
+        doc.get_mut(first).expect("the layer").fills =
+            vec![Paint::image("first", ImageScaleMode::Fill)];
+        doc.get_mut(second).expect("the layer").fills =
+            vec![Paint::image("second", ImageScaleMode::Fill)];
+
+        let model = ColorPickerModel::read(&doc, &[first], ColorTarget::Fill, None, &[]);
+        let image = model.image.expect("the layer's image is read");
+        assert_eq!(image.slot, PaintSlot::Fill, "the list it lives in");
+        assert_eq!(image.index, 0, "its index in the list");
+        assert_eq!(
+            image.image().map(|image| image.image.as_str()),
+            Some("first"),
+            "the image is the layer's"
+        );
+
+        let model = ColorPickerModel::read(&doc, &[first, second], ColorTarget::Fill, None, &[]);
+        assert_eq!(
+            model.image, None,
+            "two layers with different images agree on no image"
+        );
     }
 
     // ── The engine's own spellings ──────────────────────────────────────────
