@@ -2764,6 +2764,27 @@ impl Inspector {
         })
     }
 
+    /// Whether every selected layer's parent has a grid auto layout: where a cell
+    /// span and its alignment mean something.
+    fn grid_parent_of(&self, ids: &[model::EngineObjectId], cx: &mut Context<Self>) -> bool {
+        let Some(engine) = self.engine.as_ref() else {
+            return false;
+        };
+        engine.read(cx).with_session(|session| {
+            let Ok(doc) = session.doc() else {
+                return false;
+            };
+            !ids.is_empty()
+                && ids.iter().all(|id| {
+                    doc.node(*id)
+                        .and_then(|node| node.parent)
+                        .and_then(|parent| doc.node(parent))
+                        .and_then(|parent| parent.layout.as_ref())
+                        .is_some_and(|layout| layout.mode == figcraft_doc::LayoutMode::Grid)
+                })
+        })
+    }
+
     /// The selection's common clip setting, read from the engine's document.
     ///
     /// `None` when the selection disagrees: one frame clips its content and
@@ -4402,6 +4423,7 @@ impl Inspector {
     fn layout_section(&self, selected: &[model::DesignObject], cx: &mut Context<Self>) -> Div {
         let ids: Vec<model::EngineObjectId> = selected.iter().map(|object| object.id).collect();
         let in_layout = self.in_layout_of(&ids, cx);
+        let grid_parent = self.grid_parent_of(&ids, cx);
         let state = LayoutState::read(selected).with_clip(self.clip_of(&ids, cx));
         let frames = !selected.is_empty() && selected.iter().all(|object| object.frame_like);
         let availability = layout_availability(&state, frames);
@@ -4411,7 +4433,15 @@ impl Inspector {
             Fold::One(true) => "Auto layout",
             _ => "Layout",
         };
-        let body = self.layout_body(&state, availability, frames, in_layout, selected, cx);
+        let body = self.layout_body(
+            &state,
+            availability,
+            frames,
+            in_layout,
+            grid_parent,
+            selected,
+            cx,
+        );
         let action = self.layout_action(&state, frames, cx);
         self.inspector_section_with(title, SectionSlot::LAYOUT, action, body, cx)
     }
@@ -4477,6 +4507,7 @@ impl Inspector {
         availability: Availability,
         frames: bool,
         in_layout: bool,
+        grid_parent: bool,
         selected: &[model::DesignObject],
         cx: &mut Context<Self>,
     ) -> Div {
@@ -4496,7 +4527,7 @@ impl Inspector {
             _ => None,
         };
         if let Some(sizing) = sizing {
-            body = body.child(self.layout_sizing(state, sizing, selected, cx));
+            body = body.child(self.layout_sizing(state, sizing, grid_parent, selected, cx));
         }
         body = body.child(self.layout_alignment(state, availability, cx));
         body = body.child(self.layout_spacing(state, availability, cx));
@@ -4590,6 +4621,7 @@ impl Inspector {
         &self,
         state: &LayoutState,
         availability: Availability,
+        grid_parent: bool,
         selected: &[model::DesignObject],
         cx: &mut Context<Self>,
     ) -> Div {
@@ -4636,8 +4668,10 @@ impl Inspector {
                 self.panel_number_field(Property::MaxHeight, object, state.max_h, count, cx),
             ));
         }
-        // How many cells a grid item takes: a grid's own fact, so it shows only in one.
-        if state.is_grid() {
+        // How many cells a grid item takes: a fact of the grid it is IN. The
+        // reference shows them only for a child of a grid; the layer's own grid
+        // keeps them here until its span test is split (deviation stated).
+        if state.is_grid() || grid_parent {
             rows = rows.child(field_pair(
                 self.panel_number_field(
                     Property::GridColumnSpan,
@@ -8241,6 +8275,56 @@ mod tests {
         assert_eq!(
             node.layout, None,
             "a dimmed alignment cell wrote an auto layout into a frame that has none"
+        );
+    }
+
+    #[gpui::test]
+    fn a_layer_in_a_grid_gets_its_cell_controls(cx: &mut gpui::TestAppContext) {
+        // The cell controls are the grid's children's: a layer inside a grid
+        // frame has the span and alignment rows.
+        let (root, window, session, id) = open_panel_with_a_frame(cx);
+        window.update(|window, cx| {
+            window.resize(size(px(300.0), px(6000.0)));
+            window.bounds_changed(cx);
+        });
+        draw_tall(&root, window);
+        session
+            .borrow_mut()
+            .execute("layout.add", &serde_json::json!({}))
+            .expect("the frame gets a layout");
+        session
+            .borrow_mut()
+            .execute(
+                "node.set",
+                &serde_json::json!({ "ids": [id], "props": { "layout": "grid" } }),
+            )
+            .expect("the frame is a grid");
+        let child = session
+            .borrow_mut()
+            .execute(
+                "node.create",
+                &serde_json::json!({
+                    "type": "rectangle",
+                    "parent": id,
+                    "x": 10.0,
+                    "y": 10.0,
+                    "width": 40.0,
+                    "height": 30.0,
+                }),
+            )
+            .expect("a child")["id"]
+            .as_u64()
+            .expect("an id");
+        session
+            .borrow_mut()
+            .execute("select.set", &serde_json::json!({ "ids": [child] }))
+            .expect("the child is selected");
+        draw_tall(&root, window);
+        let selector: &'static str =
+            Box::leak(format!("inspector-{child}-grid-column-span").into_boxed_str());
+        assert!(
+            window.debug_bounds(selector).is_some(),
+            "the child of a grid shows its column span"
         );
     }
 
