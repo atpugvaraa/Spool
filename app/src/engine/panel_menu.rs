@@ -989,7 +989,9 @@ fn open_levels<'a>(
 ///
 /// `viewport` is the area the popup must stay inside, in the same coordinate space as the
 /// anchor (the Inspector's root, not the window). Every level the tree has open is drawn as
-/// its own panel, a flyout beside the level above it and at the row that opened it.
+/// its own panel, a flyout beside the level above it and at the row that opened it. The
+/// popup sits over a full-size layer that closes the menu on a press outside it, the way
+/// the reference's egui popups close on any outside click.
 pub fn menu_popup<T: MenuHost>(
     id: impl Into<SharedString>,
     menu: &Menu,
@@ -1012,11 +1014,15 @@ pub fn menu_popup<T: MenuHost>(
         open_levels(menu, state.tree(), rect, &id, viewport)
     };
     let mut popup = div()
+        .id(SharedString::from(format!("{id}-press")))
         .absolute()
         .left(px(rect.x))
         .top(px(rect.y))
         .w(px(rect.width))
-        .h(px(rect.height));
+        .h(px(rect.height))
+        // A press on the menu is not outside it: it must not reach the layer
+        // behind, which closes on any press it sees.
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation());
     for level in &levels {
         let rows = rows_id(&id, &level.path);
         popup = popup.child(level_panel(
@@ -1027,7 +1033,34 @@ pub fn menu_popup<T: MenuHost>(
             cx,
         ));
     }
-    Some(popup.into_any_element())
+    // The layer under the popup: a press outside the open menu closes it.
+    let press_state = Rc::clone(&state);
+    let layer_id = format!("{id}-layer");
+    let debug = layer_id.clone();
+    let layer = div()
+        .id(SharedString::from(layer_id))
+        .debug_selector(move || debug.clone())
+        .absolute()
+        .top(px(0.0))
+        .left(px(0.0))
+        .size_full()
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(move |_host, _event: &gpui::MouseDownEvent, _window, cx| {
+                press_state.borrow_mut().close();
+                cx.notify();
+            }),
+        );
+    Some(
+        div()
+            .absolute()
+            .top(px(0.0))
+            .left(px(0.0))
+            .size_full()
+            .child(layer)
+            .child(popup)
+            .into_any_element(),
+    )
 }
 
 /// One level's panel: its rows in a column, at `offset` in the popup. The menu's own level
@@ -1060,11 +1093,13 @@ fn level_panel<T: MenuHost>(
         .shadow_lg()
         .text_size(px(LABEL_PX))
         .text_color(rgb(theme::TEXT))
+        // A press on any level is on the menu, not outside it: the layer behind
+        // closes on what it sees, and a flyout lies beside the root's rect.
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .id(panel_id);
-    if !level.path.is_empty() {
-        // A test looks a flyout up by its row. A no-op in a release build.
-        panel = panel.debug_selector(move || debug.to_string());
-    }
+    // A test looks a level up by its id (the root's popup, or the row that opened
+    // a flyout). A no-op in a release build.
+    panel = panel.debug_selector(move || debug.to_string());
     // The panel is positioned, so its absolute child records its own window bounds.
     panel = panel.child(panel_bounds(state.clone(), level.path.clone()));
     for (index, entry) in level.entries.iter().enumerate() {
@@ -1770,6 +1805,56 @@ mod tests {
         assert!(
             window.debug_bounds("test-menu-0-0-submenu").is_some(),
             "and the one under it"
+        );
+    }
+
+    #[gpui::test]
+    fn an_outside_press_closes_the_menu_but_a_press_on_a_row_does_not(cx: &mut TestAppContext) {
+        let state = Rc::new(RefCell::new(MenuState::new()));
+        state
+            .borrow_mut()
+            .open("test-menu", Rect::new(10.0, 10.0, 100.0, 20.0));
+        let menu = Menu::new()
+            .item("Rename", MenuCommand::bare("edit.rename"))
+            .item("Duplicate", MenuCommand::bare("edit.duplicate"));
+        let host_state = state.clone();
+        let (view, window) = cx.add_window_view(|_, _| MenuHostView {
+            state: host_state,
+            menu,
+            ran: Vec::new(),
+        });
+        let origin = point(px(0.0), px(0.0));
+        let viewport = size(px(300.0), px(200.0));
+        window.draw(origin, viewport, |_, _| view.clone().into_any_element());
+        window.run_until_parked();
+
+        let row = window
+            .debug_bounds("test-menu-0")
+            .expect("the first row draws");
+        window.simulate_mouse_down(
+            row.center(),
+            gpui::MouseButton::Left,
+            gpui::Modifiers::none(),
+        );
+        window.run_until_parked();
+        assert!(
+            state.borrow().is_open("test-menu"),
+            "a press on a row does not close the menu"
+        );
+
+        let outside = point(px(280.0), px(180.0));
+        let popup = window
+            .debug_bounds("test-menu-popup")
+            .expect("the popup draws");
+        assert!(
+            !popup.contains(&outside),
+            "the second press is outside the popup: {popup:?}"
+        );
+        window.simulate_mouse_down(outside, gpui::MouseButton::Left, gpui::Modifiers::none());
+        window.run_until_parked();
+        assert!(
+            !state.borrow().is_open("test-menu"),
+            "a press outside closes the menu"
         );
     }
 
