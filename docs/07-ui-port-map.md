@@ -195,7 +195,7 @@ Reference: `present.rs` + `present/*`.
 | field math / field wheel | `widgets/field_math.rs`, `widgets/field_wheel.rs` | ✅ field wheel `e1bb7f3`/`a6eefcc`; field math `df80a59` wired into the Inspector's number-field commit from the existing port `widget_field_math.rs` (13 tests; a duplicate port made on the way was removed `03dac31`) |
 | font preview | `widgets/font_preview.rs` | ✅ `widget_font_preview.rs` (8 tests), mounted in the font picker's family rows `ef3f09a` (the engine-rendered preview image replaces setting the row's text in the family's font)
 | plugin tile | `widgets/plugin_tile.rs` | ⛔ plugin sandbox deferred |
-| video fill | `widgets/video_fill.rs` | 🟡 `widget_video_fill.rs`: model `cdb03c4`, controls `508ee14` (play/pause, segmented scrub, readout) with 2 window tests; not mounted: the picker has no image-fill editor yet (its image controls are not ported), which is the host the reference mounts the controls in |
+| video fill | `widgets/video_fill.rs` | 🟡 `widget_video_fill.rs`: model `cdb03c4`, controls `508ee14` (play/pause, segmented scrub, readout) with 2 window tests; not mounted: the picker has no image-fill editor yet - its image model, actions and state are ported `afad286`/`b28c86d`/`a657719`, the controls and layout remain - which is the host the reference mounts the controls in |
 | motion timeline + easing + inspector + style menu + sound | `motion/*` | ✅ easing `b99254f`/`9998336`, timeline `6ea7902`/`d5244de`, drawing `19e96a6`/`afa6e53`, style menu `d4052da`/`e438853`, inspector `52d3e29`/`8b84554`, sound `99cf2e6`/`9c4edd0` |
 
 ## I. Live, agents, chat
