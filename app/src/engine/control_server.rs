@@ -16,7 +16,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -148,6 +148,8 @@ pub struct ControlServer {
     incoming: Receiver<Incoming>,
     port: u16,
     token: String,
+    /// Set to stop the accept loop; the next connection wakes it.
+    stop: Arc<AtomicBool>,
 }
 
 /// A launch token: 32 hex characters from the operating system's entropy, or -
@@ -272,6 +274,8 @@ impl ControlServer {
         let port = listener.local_addr()?.port();
         let token = token();
         let served = token.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = Arc::clone(&stop);
         let (tx, incoming) = channel();
         let served_tx = tx.clone();
         std::thread::Builder::new()
@@ -280,6 +284,10 @@ impl ControlServer {
                 let serving = Arc::new(AtomicUsize::new(0));
                 let budget = Arc::new(AtomicUsize::new(0));
                 for stream in listener.incoming() {
+                    // A wake-up connection after `stop` ends the loop instead.
+                    if thread_stop.load(Ordering::SeqCst) {
+                        break;
+                    }
                     let stream = match stream {
                         Ok(stream) => stream,
                         // Accepting can keep failing: back off instead of spinning.
@@ -314,7 +322,17 @@ impl ControlServer {
             incoming,
             port,
             token,
+            stop,
         })
+    }
+
+    /// Stop serving: the accept loop ends when the next connection wakes it, and
+    /// a client that connects after is never served. Lines the UI has not taken
+    /// stay in the queue, which its owner drops.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+        // The accept is blocking: a connection of our own wakes it.
+        let _ = TcpStream::connect(("127.0.0.1", self.port));
     }
 
     /// The launch token a client has to show.
@@ -649,6 +667,28 @@ mod tests {
             BufReader::new(client).read_line(&mut line).expect("read");
             assert_eq!(line.trim(), "ok");
         }
+    }
+
+    #[test]
+    fn a_stopped_server_serves_nothing() {
+        let server = ControlServer::start(0).expect("a port");
+        let port = server.port();
+        server.stop();
+        // The listener may already be gone, which serves nothing either.
+        let Ok(mut client) = TcpStream::connect(("127.0.0.1", port)) else {
+            return;
+        };
+        let _ = writeln!(client, "{{}}");
+        client
+            .set_read_timeout(Some(Duration::from_millis(300)))
+            .ok();
+        let mut line = String::new();
+        let read = BufReader::new(client).read_line(&mut line);
+        assert!(
+            read.is_err() || line.is_empty(),
+            "nothing is answered: {line:?}"
+        );
+        assert!(server.try_recv().is_none(), "and nothing reaches the UI");
     }
 
     #[test]
