@@ -1270,6 +1270,12 @@ struct LayoutState {
     grid_row: Fold<f32>,
     strokes_included: Fold<bool>,
     reverse_z: Fold<bool>,
+    /// The frames' clip setting, when the selection agrees on one.
+    ///
+    /// Clip belongs to the frame rather than to its auto layout, so
+    /// [`Self::read`] cannot see it and leaves it empty: the section fills it
+    /// in from the document. `None` is a disagreement, or no reading at all.
+    clip: Option<bool>,
     width: Fold<f32>,
     height: Fold<f32>,
 }
@@ -1384,9 +1390,20 @@ impl LayoutState {
                     .iter()
                     .map(|object| object.auto_layout.map(|layout| layout.reverse_z)),
             ),
+            clip: None,
             width: Fold::from_iter(selected.iter().map(|object| Some(object.size.width))),
             height: Fold::from_iter(selected.iter().map(|object| Some(object.size.height))),
         }
+    }
+
+    /// Fill in the frames' clip setting, which a layout reading cannot see.
+    ///
+    /// Clip is a property of the frame, not of its auto layout, so it is read
+    /// from the document by the section that shows it rather than folded from
+    /// [`model::DesignObject`], which does not carry it.
+    fn with_clip(mut self, clip: Option<bool>) -> Self {
+        self.clip = clip;
+        self
     }
 
     /// Whether the flow wraps.
@@ -2664,6 +2681,24 @@ impl Inspector {
         engine.read(cx).with_session(|session| {
             let doc = session.doc().ok()?;
             doc.node(id).map(|node| node.name.clone())
+        })
+    }
+
+    /// The selection's common clip setting, read from the engine's document.
+    ///
+    /// `None` when the selection disagrees: one frame clips its content and
+    /// another does not. A layer the document no longer holds is skipped, the
+    /// way [`Inspector::selected_objects`] skips it.
+    fn clip_of(&self, ids: &[model::EngineObjectId], cx: &mut Context<Self>) -> Option<bool> {
+        let engine = self.engine.as_ref()?;
+        engine.read(cx).with_session(|session| {
+            let doc = session.doc().ok()?;
+            Fold::from_values(
+                ids.iter()
+                    .filter_map(|id| doc.node(*id))
+                    .map(|node| node.clip),
+            )
+            .value()
         })
     }
 
@@ -4285,7 +4320,8 @@ impl Inspector {
     /// uses. Every row is one of the engine's layout properties, and every one
     /// of them says which of the three states it is in.
     fn layout_section(&self, selected: &[model::DesignObject], cx: &mut Context<Self>) -> Div {
-        let state = LayoutState::read(selected);
+        let ids: Vec<model::EngineObjectId> = selected.iter().map(|object| object.id).collect();
+        let state = LayoutState::read(selected).with_clip(self.clip_of(&ids, cx));
         let frames = !selected.is_empty() && selected.iter().all(|object| object.frame_like);
         let availability = layout_availability(&state, frames);
         // The engine's own name for the section: "Auto layout" once there is
@@ -4294,7 +4330,7 @@ impl Inspector {
             Fold::One(true) => "Auto layout",
             _ => "Layout",
         };
-        let body = self.layout_body(&state, availability, selected, cx);
+        let body = self.layout_body(&state, availability, frames, selected, cx);
         let action = self.layout_action(&state, frames, cx);
         self.inspector_section_with(title, SectionSlot::LAYOUT, action, body, cx)
     }
@@ -4353,11 +4389,12 @@ impl Inspector {
         )
     }
 
-    /// The layout rows: the direction, the alignment, and the spacing.
+    /// The layout rows: the direction, the alignment, the spacing, and clip.
     fn layout_body(
         &self,
         state: &LayoutState,
         availability: Availability,
+        frames: bool,
         selected: &[model::DesignObject],
         cx: &mut Context<Self>,
     ) -> Div {
@@ -4375,6 +4412,11 @@ impl Inspector {
         }
         body = body.child(self.layout_alignment(state, availability, cx));
         body = body.child(self.layout_spacing(state, availability, cx));
+        // Clip is a frame fact, not a layout one: the reference offers it to
+        // every frame, with or without an auto layout.
+        if frames {
+            body = body.child(self.layout_clip(state, selected, cx));
+        }
         body
     }
 
@@ -5207,6 +5249,57 @@ impl Inspector {
             row = row.opacity(0.55);
         }
         row
+    }
+
+    /// The clip setting: whether a frame cuts its children to its bounds.
+    ///
+    /// A frame fact rather than an auto layout one, so it is offered for every
+    /// frame selection, with or without a layout, and it does not go through
+    /// the layout commands: a click is one `node.set` of the flipped value,
+    /// the same command the engine's own panel runs. A selection that
+    /// disagrees shows the mixed mark and a click turns every frame on, which
+    /// is what the reference's unchecked box does.
+    fn layout_clip(
+        &self,
+        state: &LayoutState,
+        selected: &[model::DesignObject],
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        // The reference's three marks: on, off, and the selection disagrees.
+        let mark = match state.clip {
+            Some(true) => "☑",
+            Some(false) => "☐",
+            None => "◩",
+        };
+        let next = !matches!(state.clip, Some(true));
+        let ids: Vec<u64> = selected.iter().map(|object| object.id.0).collect();
+        div()
+            .id("inspector-layout-clip")
+            .debug_selector(|| "inspector-layout-clip".to_owned())
+            .flex()
+            .items_center()
+            .gap_2()
+            .cursor_pointer()
+            .child(
+                div()
+                    .w(px(14.0))
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .child(mark),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .child("Clip content"),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.run(
+                    "node.set",
+                    serde_json::json!({ "ids": ids, "props": { "clip": next } }),
+                    cx,
+                );
+            }))
     }
 
     /// The alignment picker: the main axis across, the cross axis down.
@@ -7970,6 +8063,22 @@ mod tests {
             node.layout, None,
             "a dimmed alignment cell wrote an auto layout into a frame that has none"
         );
+    }
+
+    #[gpui::test]
+    fn a_clip_click_reaches_the_engines_document(cx: &mut gpui::TestAppContext) {
+        // The clip row is a frame fact and its click is one `node.set`: the
+        // document's own clip flips.
+        let (root, window, session, id) = open_panel_with_a_frame(cx);
+        draw_tall(&root, window);
+        let clip = || {
+            let session = session.borrow();
+            let doc = session.doc().expect("a document");
+            doc.node(model::EngineObjectId(id)).expect("the layer").clip
+        };
+        let before = clip();
+        click(window, "inspector-layout-clip");
+        assert_eq!(clip(), !before, "the clip row reached the engine");
     }
 
     #[gpui::test]

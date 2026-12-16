@@ -33,6 +33,21 @@ fn redraw(shell: &Entity<AppShell>, window: &mut VisualTestContext) {
     window.run_until_parked();
 }
 
+/// Render the shell in a window tall enough that a field pushed low by the
+/// sections above it can still be clicked: a click is clipped at the window's
+/// bounds, and the drawn space alone does not move them.
+fn redraw_tall(shell: &Entity<AppShell>, window: &mut VisualTestContext) {
+    let tall = gpui::size(px(1480.0), px(1400.0));
+    window.update(|window, cx| {
+        window.resize(tall);
+        window.bounds_changed(cx);
+    });
+    window.draw(point(px(0.0), px(0.0)), tall, |_, _| {
+        shell.clone().into_any_element()
+    });
+    window.run_until_parked();
+}
+
 /// A shell in a real window, with the engine's keymap installed.
 ///
 /// The application installs the engine's keymap in `lifecycle::install`, which
@@ -135,13 +150,13 @@ fn open_the_hex_field(shell: &Entity<AppShell>, window: &mut VisualTestContext) 
         .expect("the fill row offers a colour");
     window.simulate_click(trigger.center(), Modifiers::none());
     window.run_until_parked();
-    redraw(shell, window);
+    redraw_tall(shell, window);
     let field = window
         .debug_bounds("color-picker-field-hex")
         .expect("the picker shows its hex field");
     window.simulate_click(field.center(), Modifiers::none());
     window.run_until_parked();
-    redraw(shell, window);
+    redraw_tall(shell, window);
 }
 
 /// The characters in the colour picker's open field.
