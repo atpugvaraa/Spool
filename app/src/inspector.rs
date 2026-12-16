@@ -658,6 +658,14 @@ pub enum Property {
     PaddingHorizontal,
     /// The padding at the top and the bottom of an auto layout.
     PaddingVertical,
+    /// The padding at the top of an auto layout.
+    PaddingTop,
+    /// The padding on the right of an auto layout.
+    PaddingRight,
+    /// The padding at the bottom of an auto layout.
+    PaddingBottom,
+    /// The padding on the left of an auto layout.
+    PaddingLeft,
     /// The number of columns in a grid auto layout.
     GridColumns,
     /// The number of rows in a grid auto layout.
@@ -710,6 +718,10 @@ impl Property {
             // value the user cannot read.
             Self::PaddingHorizontal => "Pad H",
             Self::PaddingVertical => "Pad V",
+            Self::PaddingTop => "Pad T",
+            Self::PaddingRight => "Pad R",
+            Self::PaddingBottom => "Pad B",
+            Self::PaddingLeft => "Pad L",
             Self::GridColumns => "Columns",
             Self::GridRows => "Rows",
             Self::MinWidth => "Min W",
@@ -748,6 +760,10 @@ impl Property {
             Self::CrossGap => "cross-gap",
             Self::PaddingHorizontal => "padding-h",
             Self::PaddingVertical => "padding-v",
+            Self::PaddingTop => "padding-t",
+            Self::PaddingRight => "padding-r",
+            Self::PaddingBottom => "padding-b",
+            Self::PaddingLeft => "padding-l",
             Self::GridColumns => "grid-columns",
             Self::GridRows => "grid-rows",
         }
@@ -798,6 +814,10 @@ impl Property {
             | Self::CrossGap
             | Self::PaddingHorizontal
             | Self::PaddingVertical
+            | Self::PaddingTop
+            | Self::PaddingRight
+            | Self::PaddingBottom
+            | Self::PaddingLeft
             | Self::GridColumns
             | Self::GridRows
             | Self::MinWidth
@@ -861,6 +881,10 @@ impl Property {
             Self::PaddingVertical => object
                 .auto_layout
                 .and_then(|layout| agreeing(layout.padding[0], layout.padding[2])),
+            Self::PaddingTop => object.auto_layout.map(|layout| layout.padding[0]),
+            Self::PaddingRight => object.auto_layout.map(|layout| layout.padding[1]),
+            Self::PaddingBottom => object.auto_layout.map(|layout| layout.padding[2]),
+            Self::PaddingLeft => object.auto_layout.map(|layout| layout.padding[3]),
             Self::GridColumns => object.auto_layout.map(|layout| layout.grid_columns as f32),
             Self::GridRows => object.auto_layout.map(|layout| layout.grid_rows as f32),
             Self::MinWidth => object.min_w,
@@ -905,6 +929,10 @@ impl Property {
             | Self::CrossGap
             | Self::PaddingHorizontal
             | Self::PaddingVertical
+            | Self::PaddingTop
+            | Self::PaddingRight
+            | Self::PaddingBottom
+            | Self::PaddingLeft
             | Self::GridColumns
             | Self::GridRows
             | Self::MinWidth
@@ -943,6 +971,10 @@ impl Property {
             | Self::CrossGap
             | Self::PaddingHorizontal
             | Self::PaddingVertical
+            | Self::PaddingTop
+            | Self::PaddingRight
+            | Self::PaddingBottom
+            | Self::PaddingLeft
             | Self::GridColumns
             | Self::GridRows
             | Self::MinWidth
@@ -977,6 +1009,10 @@ impl Property {
             | Self::CrossGap
             | Self::PaddingHorizontal
             | Self::PaddingVertical
+            | Self::PaddingTop
+            | Self::PaddingRight
+            | Self::PaddingBottom
+            | Self::PaddingLeft
             | Self::GridColumns
             | Self::GridRows
             | Self::MinWidth
@@ -999,6 +1035,10 @@ impl Property {
             Self::CrossGap => model::LayoutEdit::CrossGap(value),
             Self::PaddingHorizontal => model::LayoutEdit::PaddingHorizontal(value),
             Self::PaddingVertical => model::LayoutEdit::PaddingVertical(value),
+            Self::PaddingTop => model::LayoutEdit::PaddingTop(value),
+            Self::PaddingRight => model::LayoutEdit::PaddingRight(value),
+            Self::PaddingBottom => model::LayoutEdit::PaddingBottom(value),
+            Self::PaddingLeft => model::LayoutEdit::PaddingLeft(value),
             Self::GridColumns => model::LayoutEdit::GridColumns(value),
             Self::GridRows => model::LayoutEdit::GridRows(value),
             Self::MinWidth => model::LayoutEdit::MinWidth(Some(value)),
@@ -1054,6 +1094,10 @@ impl Property {
             | Self::CrossGap
             | Self::PaddingHorizontal
             | Self::PaddingVertical
+            | Self::PaddingTop
+            | Self::PaddingRight
+            | Self::PaddingBottom
+            | Self::PaddingLeft
             | Self::MinWidth
             | Self::MaxWidth
             | Self::MinHeight

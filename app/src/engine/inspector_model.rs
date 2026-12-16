@@ -40,7 +40,7 @@
 use figcraft_doc::color::Color as EngineColor;
 use figcraft_doc::color::Paint as EnginePaint;
 use figcraft_doc::{CellAlign, Document, GridTrack, Node, NodeId, Sizing};
-use gpui::{Point, Size, point, size};
+use gpui::{point, size, Point, Size};
 use serde_json::{json, Value};
 
 /// The engine's identity for a layer.
@@ -529,6 +529,14 @@ pub enum LayoutEdit {
     PaddingHorizontal(f32),
     /// The padding at the top and the bottom.
     PaddingVertical(f32),
+    /// The padding at the top.
+    PaddingTop(f32),
+    /// The padding on the right.
+    PaddingRight(f32),
+    /// The padding at the bottom.
+    PaddingBottom(f32),
+    /// The padding on the left.
+    PaddingLeft(f32),
     /// The alignment along the main axis.
     MainAlign(MainAlign),
     /// The alignment across the main axis.
@@ -789,8 +797,9 @@ pub fn rename_command(id: EngineObjectId, name: &str) -> (String, Value) {
 /// flow this way" is one operation.
 ///
 /// The keys are the engine's own: `layout`, `gap`, `crossGap`,
-/// `paddingHorizontal`, `paddingVertical`, `mainAlign`, `crossAlign`,
-/// `contentAlign`, `wrap`, `gridColumns` and `gridRows`.
+/// `paddingHorizontal`, `paddingVertical`, `paddingTop`, `paddingRight`,
+/// `paddingBottom`, `paddingLeft`, `mainAlign`, `crossAlign`, `contentAlign`,
+/// `wrap`, `gridColumns` and `gridRows`.
 pub fn layout_command(edit: &LayoutEdit, ids: &[NodeId]) -> (String, Value) {
     let entries: Vec<(&str, Value)> = match edit {
         LayoutEdit::Mode(mode) => vec![("layout", Value::String(mode.prop_value().to_owned()))],
@@ -803,6 +812,10 @@ pub fn layout_command(edit: &LayoutEdit, ids: &[NodeId]) -> (String, Value) {
         ],
         LayoutEdit::PaddingHorizontal(padding) => vec![("paddingHorizontal", number(*padding))],
         LayoutEdit::PaddingVertical(padding) => vec![("paddingVertical", number(*padding))],
+        LayoutEdit::PaddingTop(padding) => vec![("paddingTop", number(*padding))],
+        LayoutEdit::PaddingRight(padding) => vec![("paddingRight", number(*padding))],
+        LayoutEdit::PaddingBottom(padding) => vec![("paddingBottom", number(*padding))],
+        LayoutEdit::PaddingLeft(padding) => vec![("paddingLeft", number(*padding))],
         LayoutEdit::MainAlign(align) => {
             vec![("mainAlign", Value::String(align.prop_value().to_owned()))]
         }
@@ -1164,6 +1177,20 @@ mod tests {
         let (_, params) = layout_command(&LayoutEdit::PaddingVertical(9.0), &[NodeId(3)]);
         assert_eq!(params["props"]["paddingVertical"], serde_json::json!(9.0));
 
+        for (edit, key, value) in [
+            (LayoutEdit::PaddingTop(1.0), "paddingTop", 1.0),
+            (LayoutEdit::PaddingRight(2.0), "paddingRight", 2.0),
+            (LayoutEdit::PaddingBottom(3.0), "paddingBottom", 3.0),
+            (LayoutEdit::PaddingLeft(4.0), "paddingLeft", 4.0),
+        ] {
+            let (_, params) = layout_command(&edit, &[NodeId(3)]);
+            assert_eq!(
+                params["props"][key],
+                serde_json::json!(value),
+                "a side writes its own engine key"
+            );
+        }
+
         let (_, params) =
             layout_command(&LayoutEdit::MainAlign(MainAlign::SpaceEvenly), &[NodeId(3)]);
         assert_eq!(
@@ -1283,6 +1310,29 @@ mod tests {
         assert_eq!(layout.padding[1], 6.0);
         assert_eq!(layout.padding[3], 6.0);
         assert_eq!(layout.main_align, figcraft_doc::MainAlign::SpaceAround);
+
+        for (edit, side, value) in [
+            (LayoutEdit::PaddingTop(1.0), 0, 1.0),
+            (LayoutEdit::PaddingRight(2.0), 1, 2.0),
+            (LayoutEdit::PaddingBottom(3.0), 2, 3.0),
+            (LayoutEdit::PaddingLeft(4.0), 3, 4.0),
+        ] {
+            let (command, params) = layout_command(&edit, &[id]);
+            session
+                .execute(&command, &params)
+                .expect("the engine accepts a per-side padding");
+            let doc = session.doc().expect("a document");
+            assert_eq!(
+                doc.node(id)
+                    .expect("the frame")
+                    .layout
+                    .as_ref()
+                    .expect("a layout")
+                    .padding[side],
+                value,
+                "the engine's document holds the side the panel wrote"
+            );
+        }
 
         let (command, params) = layout_command(&LayoutEdit::SizingH(Sizing::Hug), &[id]);
         session
