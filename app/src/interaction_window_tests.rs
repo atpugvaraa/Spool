@@ -1522,6 +1522,59 @@ fn the_menu_bar_opens_a_menu(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_notices_list_copies_and_clears(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    window.update(|_, cx| {
+        shell.update(cx, |shell, _| {
+            shell.test_push_notice("Saved", 1_700_000_000);
+        });
+    });
+    redraw(&shell, window);
+    let bell = window
+        .debug_bounds("alerts-button")
+        .expect("the bell is in the top bar");
+    window.simulate_click(bell.center(), Modifiers::none());
+    window.run_until_parked();
+    redraw(&shell, window);
+    assert!(
+        window.debug_bounds("alert-0").is_some(),
+        "the message is listed"
+    );
+    assert!(
+        window.debug_bounds("alert-unread-0").is_some(),
+        "and marked unread while the list is open"
+    );
+    let copy = window
+        .debug_bounds("alert-copy-0")
+        .expect("the row offers Copy");
+    window.simulate_click(copy.center(), Modifiers::none());
+    window.run_until_parked();
+    let text = window.update(|_, cx| {
+        cx.read_from_clipboard().and_then(|item| {
+            item.entries.into_iter().find_map(|entry| match entry {
+                gpui::ClipboardEntry::String(string) => Some(string.text),
+                _ => None,
+            })
+        })
+    });
+    assert_eq!(
+        text.as_deref(),
+        Some("Saved"),
+        "the message is on the clipboard"
+    );
+    let clear = window
+        .debug_bounds("alerts-clear")
+        .expect("the list offers Clear all");
+    window.simulate_click(clear.center(), Modifiers::none());
+    window.run_until_parked();
+    redraw(&shell, window);
+    assert!(
+        window.debug_bounds("alert-0").is_none(),
+        "Clear all empties the log"
+    );
+}
+
+#[gpui::test]
 fn a_ui_set_resets_the_frame_stats(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     crate::diagnostics::enable_for_tests();

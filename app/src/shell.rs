@@ -1660,6 +1660,12 @@ impl AppShell {
         &self.notices
     }
 
+    /// Keep a message in the log at a fixed time, for the window tests.
+    #[cfg(test)]
+    pub fn test_push_notice(&mut self, text: &str, at: u64) {
+        self.notices.push(text, at);
+    }
+
     #[cfg(test)]
     pub fn test_age_status(&mut self) {
         self.status_clock = ToastClock::Since(now_seconds() - TOAST_SECS - 1.0);
@@ -2793,6 +2799,75 @@ impl AppShell {
                 }),
         );
         if open {
+            let now = figcraft_engine::cmd::comment::now_secs();
+            let mut rows = div()
+                .id("alerts-rows")
+                .flex()
+                .flex_col()
+                .max_h(px(320.0))
+                .overflow_y_scroll();
+            let mut any = false;
+            for (index, notice) in self.notices.recent().enumerate() {
+                any = true;
+                let unread = !notice.read;
+                let time = crate::engine::canvas::comments::ago_long(notice.at, now);
+                // The selector carries the words, so a window test can assert what the
+                // row says rather than only that some row is there.
+                let shown = time.clone();
+                let text = notice.text.clone();
+                let copied = text.clone();
+                rows = rows.child(
+                    div()
+                        .id(SharedString::from(format!("alert-{index}")))
+                        .debug_selector(move || format!("alert-{index}"))
+                        .flex()
+                        .items_start()
+                        .gap_2()
+                        .px(px(14.0))
+                        .py(px(8.0))
+                        .text_xs()
+                        .text_color(rgb(if unread {
+                            theme::TEXT
+                        } else {
+                            theme::TEXT_SECONDARY
+                        }))
+                        .when(unread, |row| {
+                            row.child(
+                                div()
+                                    .debug_selector(move || format!("alert-unread-{index}"))
+                                    .mt(px(4.0))
+                                    .size(px(6.0))
+                                    .rounded_full()
+                                    .bg(rgb(theme::ACCENT)),
+                            )
+                        })
+                        .child(
+                            div().flex().flex_col().gap_1().child(text).child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .debug_selector(move || format!("alert-time-{index}-{shown}"))
+                                    .text_color(rgb(theme::TEXT_MUTED))
+                                    .child(time)
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("alert-copy-{index}")))
+                                            .debug_selector(move || format!("alert-copy-{index}"))
+                                            .text_color(rgb(theme::ACCENT))
+                                            .cursor_pointer()
+                                            .hover(|style| style.text_color(rgb(theme::TEXT)))
+                                            .child("Copy")
+                                            .on_click(cx.listener(move |_, _, _, cx| {
+                                                cx.write_to_clipboard(
+                                                    gpui::ClipboardItem::new_string(copied.clone()),
+                                                );
+                                            })),
+                                    ),
+                            ),
+                        ),
+                );
+            }
             let mut list = div()
                 .id("alerts-list")
                 .debug_selector(|| "alerts-list".to_owned())
@@ -2803,31 +2878,31 @@ impl AppShell {
                 .flex_col()
                 .w(px(320.0))
                 .max_h(px(360.0))
-                .overflow_y_scroll()
                 .rounded_lg()
                 .bg(rgb(theme::SURFACE_RAISED))
                 .border_1()
                 .border_color(rgb(theme::BORDER))
                 .shadow_lg();
-            let mut any = false;
-            for (index, notice) in self.notices.recent().enumerate() {
-                any = true;
-                list = list.child(
+            if any {
+                list = list.child(rows).child(
                     div()
-                        .id(SharedString::from(format!("alert-{index}")))
-                        .debug_selector(move || format!("alert-{index}"))
+                        .id("alerts-clear")
+                        .debug_selector(|| "alerts-clear".to_owned())
                         .px(px(14.0))
                         .py(px(8.0))
+                        .border_t_1()
+                        .border_color(rgb(theme::BORDER_SOFT))
                         .text_xs()
-                        .text_color(rgb(if notice.read {
-                            theme::TEXT_SECONDARY
-                        } else {
-                            theme::TEXT
-                        }))
-                        .child(notice.text.clone()),
+                        .text_color(rgb(theme::TEXT_SECONDARY))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                        .child("Clear all")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.notices.clear();
+                            cx.notify();
+                        })),
                 );
-            }
-            if !any {
+            } else {
                 list = list.child(
                     div()
                         .px(px(14.0))
