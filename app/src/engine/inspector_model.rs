@@ -800,6 +800,30 @@ pub fn rename_command(id: EngineObjectId, name: &str) -> (String, Value) {
 /// `paddingHorizontal`, `paddingVertical`, `paddingTop`, `paddingRight`,
 /// `paddingBottom`, `paddingLeft`, `mainAlign`, `crossAlign`, `contentAlign`,
 /// `wrap`, `gridColumns` and `gridRows`.
+/// The sizing options a layer is offered, in the reference's order and by its own
+/// rules: Fixed always; Hug when the layer has an auto layout or is text; Fill when
+/// its parent lays it out.
+pub fn sizing_options(has_layout: bool, text: bool, can_fill: bool) -> Vec<Sizing> {
+    let mut options = vec![Sizing::Fixed];
+    if has_layout || text {
+        options.push(Sizing::Hug);
+    }
+    if can_fill {
+        options.push(Sizing::Fill);
+    }
+    options
+}
+
+/// The option a click on the sizing chip takes: the next one after `current`,
+/// wrapping, or the first when the current is not offered.
+pub fn next_sizing(current: Option<Sizing>, options: &[Sizing]) -> Sizing {
+    let at = current.and_then(|current| options.iter().position(|option| *option == current));
+    match at {
+        Some(at) => options[(at + 1) % options.len()],
+        None => options[0],
+    }
+}
+
 pub fn layout_command(edit: &LayoutEdit, ids: &[NodeId]) -> (String, Value) {
     let entries: Vec<(&str, Value)> = match edit {
         LayoutEdit::Mode(mode) => vec![("layout", Value::String(mode.prop_value().to_owned()))],

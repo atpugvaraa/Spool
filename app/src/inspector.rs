@@ -4527,7 +4527,8 @@ impl Inspector {
             _ => None,
         };
         if let Some(sizing) = sizing {
-            body = body.child(self.layout_sizing(state, sizing, grid_parent, selected, cx));
+            body =
+                body.child(self.layout_sizing(state, sizing, grid_parent, in_layout, selected, cx));
         }
         body = body.child(self.layout_alignment(state, availability, cx));
         body = body.child(self.layout_spacing(state, availability, cx));
@@ -4622,10 +4623,17 @@ impl Inspector {
         state: &LayoutState,
         availability: Availability,
         grid_parent: bool,
+        in_layout: bool,
         selected: &[model::DesignObject],
         cx: &mut Context<Self>,
     ) -> Div {
         let enabled = availability.is_editable();
+        // The options the reference offers: Hug only where the layer can hug (it
+        // has a layout or is text), Fill only where a parent lays it out.
+        let text = selected
+            .first()
+            .is_some_and(|object| object.text_content.is_some());
+        let options = model::sizing_options(state.present == Fold::One(true), text, in_layout);
         // One row, as the reference has W, H and the proportion link on one: a row
         // per axis pushes the rest of the panel below the fold.
         let row = div()
@@ -4638,6 +4646,7 @@ impl Inspector {
                 "inspector-layout-sizing-w",
                 model::LayoutEdit::SizingH,
                 enabled,
+                &options,
                 cx,
             ))
             .child(self.sizing_axis(
@@ -4646,6 +4655,7 @@ impl Inspector {
                 "inspector-layout-sizing-h",
                 model::LayoutEdit::SizingV,
                 enabled,
+                &options,
                 cx,
             ))
             .child(self.layout_link(state, enabled, cx))
@@ -4972,6 +4982,7 @@ impl Inspector {
         selector: &'static str,
         edit: fn(figcraft_doc::Sizing) -> model::LayoutEdit,
         enabled: bool,
+        options: &[figcraft_doc::Sizing],
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let current = match sizing {
@@ -4986,11 +4997,7 @@ impl Inspector {
         };
         // The three modes are one control that cycles: the row is too narrow for
         // two segmented controls and the lock beside them.
-        let next = match current {
-            Some(figcraft_doc::Sizing::Fixed) => figcraft_doc::Sizing::Hug,
-            Some(figcraft_doc::Sizing::Hug) => figcraft_doc::Sizing::Fill,
-            _ => figcraft_doc::Sizing::Fixed,
-        };
+        let next = model::next_sizing(current, options);
         let mut chip = div()
             .id(SharedString::from(selector))
             .debug_selector(move || selector.to_owned())
@@ -8366,6 +8373,40 @@ mod tests {
         assert_eq!(
             node.layout, None,
             "a dimmed alignment cell wrote an auto layout into a frame that has none"
+        );
+    }
+
+    #[test]
+    fn the_sizing_options_are_gated_by_what_the_layer_can_do() {
+        use figcraft_doc::Sizing;
+        assert_eq!(
+            model::sizing_options(false, false, false),
+            vec![Sizing::Fixed],
+            "a plain layer with no layout parent can only be fixed"
+        );
+        assert_eq!(
+            model::sizing_options(true, false, true),
+            vec![Sizing::Fixed, Sizing::Hug, Sizing::Fill]
+        );
+        assert_eq!(
+            model::sizing_options(false, true, false),
+            vec![Sizing::Fixed, Sizing::Hug],
+            "text can hug"
+        );
+        // The cycle stays inside what is offered.
+        assert_eq!(
+            model::next_sizing(Some(Sizing::Fixed), &[Sizing::Fixed]),
+            Sizing::Fixed
+        );
+        assert_eq!(
+            model::next_sizing(Some(Sizing::Hug), &[Sizing::Fixed, Sizing::Hug]),
+            Sizing::Fixed,
+            "the last wraps to the first"
+        );
+        assert_eq!(
+            model::next_sizing(Some(Sizing::Fill), &[Sizing::Fixed, Sizing::Hug]),
+            Sizing::Fixed,
+            "an option not offered falls to the first"
         );
     }
 
