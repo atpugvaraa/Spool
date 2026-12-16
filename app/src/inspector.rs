@@ -518,6 +518,11 @@ pub enum EditEffect {
 }
 
 impl NumberEdit {
+    /// The text as typed.
+    pub fn text(&self) -> &str {
+        self.draft.text()
+    }
+
     /// Open a field for typing, with its current text selected.
     pub fn editing(focus: Focus, current: String) -> Self {
         Self {
@@ -692,6 +697,54 @@ pub enum Property {
     GridColumn,
     /// The grid row.
     GridRow,
+    /// The horizontal spacing between the selection's tracks.
+    SpacingH,
+    /// The vertical spacing between them.
+    SpacingV,
+}
+
+impl Property {
+    /// The property of one spacing axis.
+    pub fn spacing(axis: SpacingAxis) -> Self {
+        match axis {
+            SpacingAxis::Horizontal => Self::SpacingH,
+            SpacingAxis::Vertical => Self::SpacingV,
+        }
+    }
+
+    /// The spacing axis this property edits, if it is one.
+    pub fn spacing_axis(self) -> Option<SpacingAxis> {
+        match self {
+            Self::SpacingH => Some(SpacingAxis::Horizontal),
+            Self::SpacingV => Some(SpacingAxis::Vertical),
+            _ => None,
+        }
+    }
+}
+
+/// Which axis of the selection's spacing a field edits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpacingAxis {
+    Horizontal,
+    Vertical,
+}
+
+impl SpacingAxis {
+    /// The name the engine's `arrange.spacing` takes it by.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Horizontal => "horizontal",
+            Self::Vertical => "vertical",
+        }
+    }
+
+    /// The letter the field shows.
+    fn label(self) -> &'static str {
+        match self {
+            Self::Horizontal => "H",
+            Self::Vertical => "V",
+        }
+    }
 }
 
 impl Property {
@@ -702,6 +755,8 @@ impl Property {
     /// fit beside a value.
     pub fn label(self) -> &'static str {
         match self {
+            Self::SpacingH => "H",
+            Self::SpacingV => "V",
             Self::X => "X",
             Self::Y => "Y",
             Self::Width => "W",
@@ -739,6 +794,8 @@ impl Property {
     /// A short stable name, used for element ids and for nothing else.
     pub fn slug(self) -> &'static str {
         match self {
+            Self::SpacingH => "spacing-h",
+            Self::SpacingV => "spacing-v",
             Self::X => "x",
             Self::Y => "y",
             Self::Width => "width",
@@ -802,6 +859,7 @@ impl Property {
     /// rather than with a key of the box.
     pub fn box_property(self) -> Option<model::BoxProperty> {
         match self {
+            Self::SpacingH | Self::SpacingV => None,
             Self::X => Some(model::BoxProperty::X),
             Self::Y => Some(model::BoxProperty::Y),
             Self::Width => Some(model::BoxProperty::Width),
@@ -855,6 +913,7 @@ impl Property {
     /// font size" stays distinguishable from "the font size is zero".
     pub fn read(self, object: &model::DesignObject) -> Option<f32> {
         match self {
+            Self::SpacingH | Self::SpacingV => None,
             Self::X => Some(object.position.x),
             Self::Y => Some(object.position.y),
             Self::Width => Some(object.size.width),
@@ -912,6 +971,7 @@ impl Property {
     /// real value. Naming them makes the compiler the thing that notices.
     fn read_geometry(self, geometry: model::Geometry) -> f32 {
         match self {
+            Self::SpacingH | Self::SpacingV => 0.0,
             Self::X => geometry.position.x,
             Self::Y => geometry.position.y,
             Self::Width => geometry.size.width,
@@ -985,7 +1045,9 @@ impl Property {
             | Self::GridRowSpan
             | Self::Track { .. }
             | Self::GridColumn
-            | Self::GridRow => {}
+            | Self::GridRow
+            | Self::SpacingH
+            | Self::SpacingV => {}
         }
         next
     }
@@ -994,6 +1056,7 @@ impl Property {
     /// geometry.
     pub fn style_edit(self, value: f32) -> Option<model::StyleEdit> {
         Some(match self {
+            Self::SpacingH | Self::SpacingV => return None,
             Self::BorderRadius => model::StyleEdit::BorderRadius(value),
             Self::Opacity => model::StyleEdit::Opacity(value),
             Self::StrokeWidth => model::StyleEdit::StrokeWidth(value),
@@ -1031,6 +1094,7 @@ impl Property {
     /// layout rather than of the box or of the paint.
     pub fn layout_edit(self, value: f32) -> Option<model::LayoutEdit> {
         Some(match self {
+            Self::SpacingH | Self::SpacingV => return None,
             Self::Gap => model::LayoutEdit::Gap(value),
             Self::CrossGap => model::LayoutEdit::CrossGap(value),
             Self::PaddingHorizontal => model::LayoutEdit::PaddingHorizontal(value),
@@ -1081,6 +1145,7 @@ impl Property {
 
     pub fn spec(self) -> NumberSpec {
         match self {
+            Self::SpacingH | Self::SpacingV => NumberSpec::length(Some(0.0)),
             // A position has no floor: a box may sit off the left edge.
             Self::X | Self::Y => NumberSpec::length(None),
             Self::Width | Self::Height => NumberSpec::length(Some(1.0)),
@@ -3397,6 +3462,18 @@ impl Inspector {
             self.commit_box(property, value, object, cx);
         } else if let Some(edit) = focus.property.style_edit(stored) {
             self.commit_style(edit, cx);
+        } else if let Some(axis) = focus.property.spacing_axis() {
+            // The spacing is not a node property: the engine has the command
+            // that spaces the selection's tracks.
+            let ids: Vec<u64> = self.selection(cx).iter().map(|id| id.0).collect();
+            if ids.is_empty() {
+                return;
+            }
+            self.run(
+                "arrange.spacing",
+                serde_json::json!({ "ids": ids, axis.key(): stored, "fromGesture": true }),
+                cx,
+            );
         } else if let Some(edit) = focus.property.layout_edit(stored) {
             self.commit_layout(edit, cx);
         }
@@ -3547,6 +3624,105 @@ impl Inspector {
         self.focus = Some(focus);
         self.edit = Some(NumberEdit::editing(focus, text));
         cx.notify();
+    }
+
+    /// Open the field of one spacing axis at `value`.
+    fn open_spacing(&mut self, axis: SpacingAxis, value: f32, cx: &mut Context<Self>) {
+        self.cancel_in_flight(cx);
+        let focus = Focus {
+            object: None,
+            property: Property::spacing(axis),
+        };
+        let text = format_number(value, focus.property.spec());
+        self.focus = Some(focus);
+        self.edit = Some(NumberEdit::editing(focus, text));
+        cx.notify();
+    }
+
+    /// The selection's spacing, when it has tracks to space: the reference's row.
+    fn layout_selection_spacing(
+        &self,
+        selected: &[model::DesignObject],
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let Some(engine) = self.engine.as_ref() else {
+            return div();
+        };
+        let ids: Vec<model::EngineObjectId> = selected.iter().map(|object| object.id).collect();
+        let (horizontal, vertical) = engine.read(cx).with_session(|session| {
+            let Ok(doc) = session.doc() else {
+                return (None, None);
+            };
+            let layout = figcraft_engine::selection_spacing::selection_spacing(doc, &ids);
+            (
+                layout
+                    .horizontal
+                    .as_ref()
+                    .and_then(|axis| axis.value)
+                    .map(|value| value as f32),
+                layout
+                    .vertical
+                    .as_ref()
+                    .and_then(|axis| axis.value)
+                    .map(|value| value as f32),
+            )
+        });
+        if horizontal.is_none() && vertical.is_none() {
+            return div();
+        }
+        let mut fields = div().flex().items_center().gap_2();
+        for (axis, value) in [
+            (SpacingAxis::Horizontal, horizontal),
+            (SpacingAxis::Vertical, vertical),
+        ] {
+            let Some(value) = value else { continue };
+            let property = Property::spacing(axis);
+            let editing = self
+                .edit
+                .as_ref()
+                .is_some_and(|edit| edit.focus.property == property);
+            let shown = match (&self.edit, editing) {
+                (Some(edit), true) => format!("{}|", edit.text()),
+                _ => format!("{} {}", axis.label(), format_number(value, property.spec())),
+            };
+            let selector = format!("inspector-spacing-{}", axis.key());
+            let debug = selector.clone();
+            fields = fields.child(
+                div()
+                    .id(SharedString::from(selector))
+                    .debug_selector(move || debug.clone())
+                    .flex_1()
+                    .px(px(6.0))
+                    .py(px(4.0))
+                    .rounded_sm()
+                    .bg(rgb(theme::WINDOW))
+                    .border_1()
+                    .border_color(rgb(if editing {
+                        theme::ACCENT
+                    } else {
+                        theme::BORDER_SOFT
+                    }))
+                    .text_xs()
+                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .cursor_text()
+                    .child(shown)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_spacing(axis, value, cx);
+                    })),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .child("Spacing"),
+            )
+            .child(fields)
     }
 
     /// Drop interaction state the current selection has invalidated.
@@ -4564,6 +4740,9 @@ impl Inspector {
         }
         body = body.child(self.layout_alignment(state, availability, cx));
         body = body.child(self.layout_spacing(state, availability, cx));
+        // The spacing between the selection's tracks is the selection's, not a
+        // layout's: the reference offers it here too.
+        body = body.child(self.layout_selection_spacing(selected, cx));
         // Clip is a frame fact, not a layout one: the reference offers it to
         // every frame, with or without an auto layout.
         if frames {
@@ -8466,6 +8645,70 @@ mod tests {
             Sizing::Fixed,
             "an option not offered falls to the first"
         );
+    }
+
+    #[gpui::test]
+    fn the_selection_spacing_reaches_the_engine(cx: &mut gpui::TestAppContext) {
+        // The row is the selection's, not a layout's: two layers side by side
+        // get a spacing field, and typing in it runs the engine's command.
+        let (root, window, session, _id) = open_panel(cx);
+        let (left, right) = {
+            let mut session = session.borrow_mut();
+            let page = session.page().expect("a page");
+            let mut make = |session: &mut figcraft_engine::Session, x: f64| {
+                session
+                    .execute(
+                        "node.create",
+                        &serde_json::json!({
+                            "type": "rectangle",
+                            "parent": page,
+                            "x": x,
+                            "y": 0.0,
+                            "width": 40.0,
+                            "height": 40.0,
+                        }),
+                    )
+                    .expect("a rectangle")["id"]
+                    .as_u64()
+                    .expect("an id")
+            };
+            let left = make(&mut session, 0.0);
+            let right = make(&mut session, 100.0);
+            session
+                .execute("select.set", &serde_json::json!({ "ids": [left, right] }))
+                .expect("both are selected");
+            (left, right)
+        };
+        window.update(|window, cx| {
+            window.resize(size(px(300.0), px(6000.0)));
+            window.bounds_changed(cx);
+        });
+        draw_tall(&root, window);
+        let chip = window
+            .debug_bounds("inspector-spacing-horizontal")
+            .expect("the spacing row draws its horizontal field");
+        window.simulate_click(chip.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        for key in ["2", "4", "enter"] {
+            window.update(|_, cx| {
+                root.read_with(cx, |panel, _| panel.0.clone())
+                    .update(cx, |inspector, cx| {
+                        inspector.handle_key(key, gpui::Modifiers::none(), cx);
+                    });
+            });
+        }
+        window.run_until_parked();
+        let spacing = {
+            let session = session.borrow();
+            let doc = session.doc().expect("a document");
+            figcraft_engine::selection_spacing::selection_spacing(
+                doc,
+                &[model::EngineObjectId(left), model::EngineObjectId(right)],
+            )
+            .horizontal
+            .and_then(|axis| axis.value)
+        };
+        assert_eq!(spacing, Some(24.0), "the typed spacing reached the engine");
     }
 
     #[gpui::test]
