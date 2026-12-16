@@ -145,7 +145,7 @@ pub static LANGS: &[Lang] = &[
     Lang {
         code: "sv",
         name: SV_NAME,
-        draft: true,
+        draft: false,
         parent: 0,
         ui: SV_UI,
         commands: SV_COMMANDS,
@@ -208,7 +208,7 @@ pub static LANGS: &[Lang] = &[
     Lang {
         code: "tr",
         name: TR_NAME,
-        draft: true,
+        draft: false,
         parent: 0,
         ui: TR_UI,
         commands: TR_COMMANDS,
@@ -253,7 +253,7 @@ pub static LANGS: &[Lang] = &[
     Lang {
         code: "ru",
         name: RU_NAME,
-        draft: true,
+        draft: false,
         parent: 0,
         ui: RU_UI,
         commands: RU_COMMANDS,
@@ -262,7 +262,7 @@ pub static LANGS: &[Lang] = &[
     Lang {
         code: "pl",
         name: PL_NAME,
-        draft: true,
+        draft: false,
         parent: 0,
         ui: PL_UI,
         commands: PL_COMMANDS,
@@ -590,7 +590,7 @@ fn counted_by(lang: usize, key: &str, rule: impl Fn(&str) -> Plural) -> &str {
         .unwrap_or(key)
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Plural {
     One,
     Few,
@@ -889,6 +889,43 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// `draft` is the catalog's `[meta] status`: the reference marks a catalog with a status as a
+    /// draft (waiting for a native speaker's review, or for a maintainer's approval) and one
+    /// without as approved. Read from the TOML files themselves, so a flag can't drift from the
+    /// catalog it describes.
+    #[test]
+    fn draft_flags_match_each_catalogs_meta_status() {
+        for lang in LANGS {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("locales")
+                .join(format!("{}.toml", lang.code));
+            let source = std::fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            let mut in_meta = false;
+            let mut status = None;
+            for line in source.lines().map(str::trim) {
+                if line.starts_with('[') {
+                    in_meta = line == "[meta]";
+                } else if in_meta {
+                    if let Some((key, value)) = line.split_once('=') {
+                        if key.trim() == "status" {
+                            status = value
+                                .trim()
+                                .strip_prefix('"')
+                                .and_then(|rest| rest.split('"').next());
+                        }
+                    }
+                }
+            }
+            assert_eq!(
+                lang.draft,
+                status.is_some_and(|status| !status.is_empty()),
+                "{}: [meta] status = {status:?}",
+                lang.code
+            );
         }
     }
 
@@ -1348,6 +1385,63 @@ mod tests {
         }
         for n in [0, 5, 11, 12, 21, 22, 100, 1_000_000] {
             assert_eq!(plural("cs", n), Plural::Other, "{n}");
+        }
+        // 2-4 layers read the catalog's `few` form, not `other`.
+        let cs = at("cs");
+        let layers = |n: usize| fill(super::counted(cs, "{n} layers", n), &[("n", &n)]);
+        assert_eq!([2, 3, 4].map(layers), ["2 vrstvy", "3 vrstvy", "4 vrstvy"]);
+        assert_eq!(layers(5), "5 vrstev");
+    }
+
+    /// The plural categories a language's CLDR rule can pick: integer counts over a wide sample,
+    /// and the decimal shapes `trn_decimal` writes.
+    fn pickable(code: &str) -> BTreeSet<Plural> {
+        let mut out = BTreeSet::new();
+        for n in (0..=200u64).chain([1_000, 1_001, 1_000_000, 1_000_001]) {
+            out.insert(plural(code, n));
+        }
+        for (n, decimals) in [(0.5, 1), (1.1, 1), (1.5, 1), (2.3, 1), (1.12, 2)] {
+            out.insert(Decimal::new(n, decimals).plural(code));
+        }
+        out
+    }
+
+    /// A catalog carries a form only when its language's rule can pick it, and a catalog that
+    /// translates plurals carries every category its rule picks: a `few` no rule reads is dead
+    /// data, and a rule that reads `few` with no `few` anywhere means 2-4 read `other` (Czech's
+    /// did). `other` is the required fallback, and a count-neutral catalog (Arabic, Turkish,
+    /// Indonesian) deliberately has only it.
+    #[test]
+    fn every_language_carries_the_plural_forms_its_rule_picks() {
+        for lang in LANGS {
+            let picks = pickable(lang.code);
+            let mut carried = BTreeSet::new();
+            for (key, text) in lang.ui() {
+                let Text::Plural(Forms { one, few, many, .. }) = text else {
+                    continue;
+                };
+                for (form, category) in
+                    [(one, Plural::One), (few, Plural::Few), (many, Plural::Many)]
+                {
+                    if form.is_some() {
+                        assert!(
+                            picks.contains(&category),
+                            "{}: {key:?} carries a {category:?} form its rule never picks",
+                            lang.code
+                        );
+                        carried.insert(category);
+                    }
+                }
+            }
+            if !carried.is_empty() {
+                for category in picks.iter().filter(|c| **c != Plural::Other) {
+                    assert!(
+                        carried.contains(category),
+                        "{}: its rule picks {category:?} but no entry carries that form",
+                        lang.code
+                    );
+                }
+            }
         }
     }
 
