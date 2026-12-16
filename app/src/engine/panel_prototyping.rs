@@ -1499,6 +1499,36 @@ pub enum ProtoField {
 /// The menu of the controller buttons a key trigger can name.
 pub const GAMEPAD_BUTTONS: [&str; 17] = figcraft_doc::proto::GAMEPAD_BUTTONS;
 
+/// What each controller calls a button, in [`GAMEPAD_BUTTONS`]' order: Xbox,
+/// PlayStation, Switch.
+///
+/// The engine names a button by its place on a standard controller, which is
+/// Xbox's naming ("Gamepad A"), so a menu row shows that name and then what
+/// the other two consoles call the same place (figcraft's `GAMEPAD_NAMES` is
+/// the PlayStation and Switch half). The table is data rather than a `match`
+/// because it is a mapping, not a decision: a button missing its names is a
+/// compile error here, and the test beside it holds every column to the
+/// reference.
+const GAMEPAD_BUTTON_NAMES: [(&str, &str, &str); GAMEPAD_BUTTONS.len()] = [
+    ("A", "✕", "B"),
+    ("B", "○", "A"),
+    ("X", "□", "Y"),
+    ("Y", "△", "X"),
+    ("LB", "L1", "L"),
+    ("RB", "R1", "R"),
+    ("LT", "L2", "ZL"),
+    ("RT", "R2", "ZR"),
+    ("View", "Share", "−"),
+    ("Menu", "Options", "+"),
+    ("LS", "L3", "LS"),
+    ("RS", "R3", "RS"),
+    ("Up", "Up", "Up"),
+    ("Down", "Down", "Down"),
+    ("Left", "Left", "Left"),
+    ("Right", "Right", "Right"),
+    ("Home", "PS", "Home"),
+];
+
 /// The text being typed into one field.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProtoDraft {
@@ -2587,7 +2617,12 @@ fn interaction_editor<T: ProtoHost>(
             if open {
                 let ids = model.targets.clone();
                 let mut list = menu_box();
-                for button in GAMEPAD_BUTTONS {
+                for (button, (_, playstation, switch)) in
+                    GAMEPAD_BUTTONS.into_iter().zip(GAMEPAD_BUTTON_NAMES)
+                {
+                    // The same button as the other controllers call it (not a
+                    // shortcut: `+` is a name).
+                    let label = format!("{button}  {playstation} · {switch}");
                     // A release trigger stays a release when its button changes.
                     let next = if matches!(interaction.trigger, Trigger::KeyRelease { .. }) {
                         Trigger::KeyRelease {
@@ -2599,7 +2634,7 @@ fn interaction_editor<T: ProtoHost>(
                         }
                     };
                     list = list.child(menu_item(
-                        button,
+                        &label,
                         &format!("proto-interaction-controller-option-{index}-{button}"),
                         ProtoAction::PatchInteraction {
                             ids: ids.clone(),
@@ -6816,6 +6851,39 @@ mod tests {
             "ArrowLeft",
             "GPUI's name is normalized to the engine's"
         );
+    }
+
+    #[test]
+    fn the_controller_menu_names_every_button_as_the_reference_does() {
+        assert_eq!(
+            GAMEPAD_BUTTON_NAMES.len(),
+            GAMEPAD_BUTTONS.len(),
+            "every button the menu offers has a row of names"
+        );
+        let reference = figcraft_doc::proto::GAMEPAD_NAMES;
+        assert_eq!(
+            reference.len(),
+            GAMEPAD_BUTTONS.len(),
+            "the reference names every button too"
+        );
+        for (index, (button, (xbox, playstation, switch))) in GAMEPAD_BUTTONS
+            .into_iter()
+            .zip(GAMEPAD_BUTTON_NAMES)
+            .enumerate()
+        {
+            // The engine names a button by its place on a standard controller,
+            // which is Xbox's word for it ("Gamepad A").
+            assert_eq!(
+                button.strip_prefix("Gamepad "),
+                Some(xbox),
+                "{button} is Xbox's {xbox}"
+            );
+            assert_eq!(
+                (playstation, switch),
+                reference[index],
+                "{button} is the button the reference calls {playstation} · {switch}"
+            );
+        }
     }
 
     #[test]
