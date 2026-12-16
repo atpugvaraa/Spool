@@ -2684,6 +2684,26 @@ impl Inspector {
         })
     }
 
+    /// Whether every selected layer sits in a parent with an auto layout: the
+    /// reference sizes children by their parent's layout too.
+    fn in_layout_of(&self, ids: &[model::EngineObjectId], cx: &mut Context<Self>) -> bool {
+        let Some(engine) = self.engine.as_ref() else {
+            return false;
+        };
+        engine.read(cx).with_session(|session| {
+            let Ok(doc) = session.doc() else {
+                return false;
+            };
+            !ids.is_empty()
+                && ids.iter().all(|id| {
+                    doc.node(*id)
+                        .and_then(|node| node.parent)
+                        .and_then(|parent| doc.node(parent))
+                        .is_some_and(|parent| parent.layout.is_some())
+                })
+        })
+    }
+
     /// The selection's common clip setting, read from the engine's document.
     ///
     /// `None` when the selection disagrees: one frame clips its content and
@@ -4321,6 +4341,7 @@ impl Inspector {
     /// of them says which of the three states it is in.
     fn layout_section(&self, selected: &[model::DesignObject], cx: &mut Context<Self>) -> Div {
         let ids: Vec<model::EngineObjectId> = selected.iter().map(|object| object.id).collect();
+        let in_layout = self.in_layout_of(&ids, cx);
         let state = LayoutState::read(selected).with_clip(self.clip_of(&ids, cx));
         let frames = !selected.is_empty() && selected.iter().all(|object| object.frame_like);
         let availability = layout_availability(&state, frames);
@@ -4330,7 +4351,7 @@ impl Inspector {
             Fold::One(true) => "Auto layout",
             _ => "Layout",
         };
-        let body = self.layout_body(&state, availability, frames, selected, cx);
+        let body = self.layout_body(&state, availability, frames, in_layout, selected, cx);
         let action = self.layout_action(&state, frames, cx);
         self.inspector_section_with(title, SectionSlot::LAYOUT, action, body, cx)
     }
@@ -4395,6 +4416,7 @@ impl Inspector {
         state: &LayoutState,
         availability: Availability,
         frames: bool,
+        in_layout: bool,
         selected: &[model::DesignObject],
         cx: &mut Context<Self>,
     ) -> Div {
@@ -4406,9 +4428,15 @@ impl Inspector {
         }
         body = body.child(self.layout_direction(state, availability, cx));
         // The reference shows sizing for auto layout frames (and their children): a
-        // selection without a layout has no sizing row, so the panel keeps its height.
-        if state.present == Fold::One(true) {
-            body = body.child(self.layout_sizing(state, availability, selected, cx));
+        // layer in a layout frame is sized by its parent, so it has the row even
+        // without a layout of its own. A selection with neither has none.
+        let sizing = match state.present {
+            Fold::One(true) => Some(availability),
+            _ if in_layout => Some(Availability::Supported),
+            _ => None,
+        };
+        if let Some(sizing) = sizing {
+            body = body.child(self.layout_sizing(state, sizing, selected, cx));
         }
         body = body.child(self.layout_alignment(state, availability, cx));
         body = body.child(self.layout_spacing(state, availability, cx));
@@ -8063,6 +8091,50 @@ mod tests {
             node.layout, None,
             "a dimmed alignment cell wrote an auto layout into a frame that has none"
         );
+    }
+
+    #[gpui::test]
+    fn a_layer_in_a_layout_frame_gets_its_sizing_row(cx: &mut gpui::TestAppContext) {
+        // Sizing is the parent layout's business: a layer inside an auto layout
+        // frame has the row even without a layout of its own.
+        let (root, window, session, id) = open_panel_with_a_frame(cx);
+        // The panel is taller than a window: the click has to land in it.
+        window.update(|window, cx| {
+            window.resize(size(px(300.0), px(6000.0)));
+            window.bounds_changed(cx);
+        });
+        draw_tall(&root, window);
+        session
+            .borrow_mut()
+            .execute("layout.add", &serde_json::json!({}))
+            .expect("the frame gets a layout");
+        let child = {
+            let mut session = session.borrow_mut();
+            let out = session
+                .execute(
+                    "node.create",
+                    &serde_json::json!({
+                        "type": "rectangle",
+                        "parent": id,
+                        "x": 10.0,
+                        "y": 10.0,
+                        "width": 40.0,
+                        "height": 30.0,
+                    }),
+                )
+                .expect("a child");
+            out["id"].as_u64().expect("an id")
+        };
+        session
+            .borrow_mut()
+            .execute("select.set", &serde_json::json!({ "ids": [child] }))
+            .expect("the child is selected");
+        draw_tall(&root, window);
+        assert!(
+            window.debug_bounds("inspector-layout-sizing-w").is_some(),
+            "the child of a layout frame has the sizing row"
+        );
+        // The click's command path is the frame layout's own, tested elsewhere.
     }
 
     #[gpui::test]
