@@ -779,7 +779,7 @@ impl MenuTree {
         }
         let old = std::mem::replace(&mut level.open, key.map(str::to_owned));
         if let Some(old) = old {
-            let below = format!("{old}/");
+            let below = format!("{old}-");
             self.levels
                 .retain(|path, _| *path != old && !path.starts_with(&below));
         }
@@ -1287,6 +1287,7 @@ fn submenu_row<T: MenuHost>(
     if let Some(index) = hover_index {
         let hover_state = state.clone();
         let hover_path = path.to_owned();
+        let hover_key = id.to_string();
         row = row.on_hover(cx.listener(move |_host, hovered: &bool, window, cx| {
             if *hovered {
                 let pointer = point_of(window.mouse_position());
@@ -1295,6 +1296,7 @@ fn submenu_row<T: MenuHost>(
                     return;
                 }
                 state.hover(Some(index));
+                state.tree_mut().set_open(&hover_path, Some(&hover_key));
                 drop(state);
                 cx.notify();
             }
@@ -1770,6 +1772,35 @@ mod tests {
                 Menu::new().item("Leaf", MenuCommand::bare("select.all")),
             ),
         )
+    }
+
+    #[gpui::test]
+    fn hovering_a_root_submenu_opens_it(cx: &mut TestAppContext) {
+        let state = Rc::new(RefCell::new(MenuState::new()));
+        state
+            .borrow_mut()
+            .open("test-menu", Rect::new(10.0, 10.0, 100.0, 20.0));
+        let host_state = state.clone();
+        let (view, window) = cx.add_window_view(|_, _| MenuHostView {
+            state: host_state,
+            menu: nested_menu(),
+            ran: Vec::new(),
+        });
+        let origin = point(px(0.0), px(0.0));
+        let viewport = size(px(300.0), px(200.0));
+        window.draw(origin, viewport, |_, _| view.clone().into_any_element());
+        window.run_until_parked();
+        let row = window
+            .debug_bounds("test-menu-0")
+            .expect("the submenu row draws");
+        window.simulate_mouse_move(row.center(), None, gpui::Modifiers::none());
+        window.run_until_parked();
+        window.draw(origin, viewport, |_, _| view.clone().into_any_element());
+        window.run_until_parked();
+        assert!(
+            window.debug_bounds("test-menu-0-submenu").is_some(),
+            "the flyout opens on hover"
+        );
     }
 
     #[gpui::test]
