@@ -37,6 +37,10 @@ const MAX_TIMEOUT: Duration = Duration::from_secs(600);
 /// How many connections are served at once.
 const MAX_CONNECTIONS: usize = 8;
 
+/// How many requests may wait for the UI at once: the shell takes them once a
+/// frame, and a client that outruns it is told rather than queued forever.
+const MAX_QUEUED_REQUESTS: usize = 8;
+
 /// The longest request line: a longer one is refused and its connection closed.
 const MAX_LINE: usize = 32 * 1024 * 1024;
 
@@ -276,7 +280,7 @@ impl ControlServer {
         let served = token.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let thread_stop = Arc::clone(&stop);
-        let (tx, incoming) = channel();
+        let (tx, incoming) = std::sync::mpsc::sync_channel(MAX_QUEUED_REQUESTS);
         let served_tx = tx.clone();
         std::thread::Builder::new()
             .name("spool-control".to_owned())
@@ -427,13 +431,27 @@ fn read_line_by<'a>(
     }
 }
 
+/// Queue one request line for the UI, or say why it was not.
+fn enqueue(
+    tx: &std::sync::mpsc::SyncSender<Incoming>,
+    line: String,
+    gate: Gate,
+) -> Result<(), std::sync::mpsc::TrySendError<Incoming>> {
+    tx.try_send(Incoming { line, gate })
+}
+
 /// Serve one connection until it closes: a line in, the UI's reply out.
 ///
 /// The first line must carry the launch token; a connection that shows none within
 /// [`TOKEN_WAIT`] - or shows the wrong one - is closed without an answer. A line
 /// longer than [`MAX_LINE`] closes it too, and one that would put the connections
 /// past [`MAX_IN_FLIGHT`] bytes is refused with an error.
-fn serve(stream: TcpStream, tx: &Sender<Incoming>, token: &str, budget: &AtomicUsize) {
+fn serve(
+    stream: TcpStream,
+    tx: &std::sync::mpsc::SyncSender<Incoming>,
+    token: &str,
+    budget: &AtomicUsize,
+) {
     let Ok(mut writer) = stream.try_clone() else {
         return;
     };
@@ -494,14 +512,18 @@ fn serve(stream: TcpStream, tx: &Sender<Incoming>, token: &str, budget: &AtomicU
         let timeout = timeout_of(&line);
         let (reply, wait) = channel();
         let gate = Gate::new(reply);
-        if tx
-            .send(Incoming {
-                line,
-                gate: gate.clone(),
-            })
-            .is_err()
-        {
-            break;
+        match enqueue(tx, line, gate.clone()) {
+            Ok(()) => {}
+            // The UI is not keeping up: the client is told and the connection ends.
+            Err(std::sync::mpsc::TrySendError::Full(_)) => {
+                let _ = writeln!(
+                    writer,
+                    r#"{{"id":null,"ok":false,"error":"too many requests are waiting for the UI"}}"#
+                );
+                let _ = writer.flush();
+                break;
+            }
+            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => break,
         }
         let text = match wait.recv_timeout(timeout) {
             Ok(text) => text,
@@ -667,6 +689,28 @@ mod tests {
             BufReader::new(client).read_line(&mut line).expect("read");
             assert_eq!(line.trim(), "ok");
         }
+    }
+
+    #[test]
+    fn the_queue_is_bounded() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let gate = || Gate::new(channel().0);
+        assert!(enqueue(&tx, "one".to_owned(), gate()).is_ok());
+        assert!(
+            matches!(
+                enqueue(&tx, "two".to_owned(), gate()),
+                Err(std::sync::mpsc::TrySendError::Full(_))
+            ),
+            "a full queue refuses instead of waiting"
+        );
+        drop(rx);
+        assert!(
+            matches!(
+                enqueue(&tx, "three".to_owned(), gate()),
+                Err(std::sync::mpsc::TrySendError::Disconnected(_))
+            ),
+            "a gone UI is not a full queue"
+        );
     }
 
     #[test]
