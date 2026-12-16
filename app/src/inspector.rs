@@ -4670,7 +4670,9 @@ impl Inspector {
         }
         // How many cells a grid item takes: a fact of the grid it is IN. The
         // reference shows them only for a child of a grid; the layer's own grid
-        // keeps them here until its span test is split (deviation stated).
+        // keeps them here too, a stated deviation, because its span test still
+        // mixes frame-celled controls (tracks, the automatic reset) with the
+        // child's.
         if state.is_grid() || grid_parent {
             rows = rows.child(field_pair(
                 self.panel_number_field(
@@ -7787,7 +7789,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_grid_span_typed_in_the_layout_section_reaches_the_engine(cx: &mut gpui::TestAppContext) {
+    fn a_grids_settings_and_tracks_reach_the_engine(cx: &mut gpui::TestAppContext) {
         let (session, id) = session_with_a_selected_frame();
         session
             .borrow_mut()
@@ -7850,6 +7852,133 @@ mod tests {
         // Close the popover again: its layer would take the next press.
         click(window, "popover-close");
         draw(&root, window);
+        // A track's sizing chip cycles it and the engine takes the track edit.
+        let chip = window
+            .debug_bounds("inspector-track-columns-0")
+            .expect("the first column track");
+        window.simulate_click(chip.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        {
+            let session = session.borrow();
+            let doc = session.doc().expect("a document");
+            let tracks = &doc
+                .node(model::EngineObjectId(id))
+                .expect("the layer")
+                .layout
+                .as_ref()
+                .expect("the frame has a layout")
+                .column_tracks;
+            assert_eq!(
+                tracks.first().map(|track| track.sizing),
+                Some(figcraft_doc::Sizing::Fixed),
+                "the track sizing reached the engine"
+            );
+        }
+        // A cell anchor: 2 in the field is the engine's 0-based index 1.
+        let selector: &'static str =
+            Box::leak(format!("inspector-{id}-grid-column").into_boxed_str());
+        type_into(&root, window, selector, &["2", "enter"]);
+        {
+            let session = session.borrow();
+            let doc = session.doc().expect("a document");
+            assert_eq!(
+                doc.node(model::EngineObjectId(id))
+                    .expect("the layer")
+                    .child_layout
+                    .grid_column,
+                Some(1),
+                "the anchor reached the engine"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn a_grids_child_gets_its_cell_controls_and_writes_them(cx: &mut gpui::TestAppContext) {
+        let (session, id) = session_with_a_selected_frame();
+        session
+            .borrow_mut()
+            .execute(
+                "node.set",
+                &serde_json::json!({"ids": [id], "props": {"layout": "grid"}}),
+            )
+            .expect("the frame is a grid");
+        let (root, window, session, id) = open_panel_over(cx, session, id);
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(900.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        // The settings row writes the layout's own flags: a click turns one over.
+        let strokes_before = {
+            let session = session.borrow();
+            session
+                .doc()
+                .expect("a document")
+                .node(model::EngineObjectId(id))
+                .expect("the layer")
+                .layout
+                .as_ref()
+                .expect("a layout")
+                .strokes_included
+        };
+        // The settings live in a popover now: open it from its chip.
+        click(window, "inspector-layout-settings");
+        draw(&root, window);
+        // The strokes setting is a labelled row with a menu, not a chip: open
+        // the menu and pick the state that flips the current one.
+        click(window, "inspector-layout-strokes");
+        draw(&root, window);
+        click(
+            window,
+            if strokes_before {
+                "inspector-menu-1"
+            } else {
+                "inspector-menu-0"
+            },
+        );
+        {
+            let session = session.borrow();
+            let strokes_after = session
+                .doc()
+                .expect("a document")
+                .node(model::EngineObjectId(id))
+                .expect("the layer")
+                .layout
+                .as_ref()
+                .expect("a layout")
+                .strokes_included;
+            assert_eq!(
+                strokes_after, !strokes_before,
+                "the strokes setting reached the engine"
+            );
+        }
+        // Close the popover again: its layer would take the next press.
+        click(window, "popover-close");
+        draw(&root, window);
+        // The cell controls are the child's: the grid is its parent.
+        let child = session
+            .borrow_mut()
+            .execute(
+                "node.create",
+                &serde_json::json!({
+                    "type": "rectangle",
+                    "parent": id,
+                    "x": 10.0,
+                    "y": 10.0,
+                    "width": 40.0,
+                    "height": 30.0,
+                }),
+            )
+            .expect("a child")["id"]
+            .as_u64()
+            .expect("an id");
+        session
+            .borrow_mut()
+            .execute("select.set", &serde_json::json!({ "ids": [child] }))
+            .expect("the child is selected");
+        let id = child;
+        draw(&root, window);
         let selector: &'static str =
             Box::leak(format!("inspector-{id}-grid-column-span").into_boxed_str());
         let field = window
@@ -7907,44 +8036,6 @@ mod tests {
                     .grid_align_h,
                 Some(figcraft_doc::CellAlign::Min),
                 "the alignment reached the engine"
-            );
-        }
-        // A track's sizing chip cycles it and the engine takes the track edit.
-        let chip = window
-            .debug_bounds("inspector-track-columns-0")
-            .expect("the first column track");
-        window.simulate_click(chip.center(), gpui::Modifiers::none());
-        window.run_until_parked();
-        {
-            let session = session.borrow();
-            let doc = session.doc().expect("a document");
-            let tracks = &doc
-                .node(model::EngineObjectId(id))
-                .expect("the layer")
-                .layout
-                .as_ref()
-                .expect("the frame has a layout")
-                .column_tracks;
-            assert_eq!(
-                tracks.first().map(|track| track.sizing),
-                Some(figcraft_doc::Sizing::Fixed),
-                "the track sizing reached the engine"
-            );
-        }
-        // A cell anchor: 2 in the field is the engine's 0-based index 1.
-        let selector: &'static str =
-            Box::leak(format!("inspector-{id}-grid-column").into_boxed_str());
-        type_into(&root, window, selector, &["2", "enter"]);
-        {
-            let session = session.borrow();
-            let doc = session.doc().expect("a document");
-            assert_eq!(
-                doc.node(model::EngineObjectId(id))
-                    .expect("the layer")
-                    .child_layout
-                    .grid_column,
-                Some(1),
-                "the anchor reached the engine"
             );
         }
         // The reset returns both anchors to automatic placement.
