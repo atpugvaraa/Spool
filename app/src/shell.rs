@@ -120,6 +120,19 @@ fn project_request(
         .or_else(|| development_override.map(ProjectRequest::DevelopmentOverride))
 }
 
+/// The project to open: the one asked for, else the last one, if it is still there.
+///
+/// A vanished project is the defaults, never an error: the shell opens empty.
+fn resume_project(requested: Option<PathBuf>, preferences: &Preferences) -> Option<PathBuf> {
+    requested.or_else(|| {
+        preferences
+            .project
+            .as_ref()
+            .map(PathBuf::from)
+            .filter(|path| path.exists())
+    })
+}
+
 /// `SPOOL_PROJECT`, if it is set to something.
 ///
 /// A development and testing override. See [`ProjectRequest::DevelopmentOverride`].
@@ -447,7 +460,7 @@ const INSPECTOR_DEFAULT: f32 = 264.0;
 /// A preference is a convenience, never state: a missing, unreadable or
 /// malformed file is the defaults, and nothing in the editor depends on one
 /// having been kept.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Preferences {
     /// The left panel's width, in points.
     left_width: f32,
@@ -455,6 +468,8 @@ struct Preferences {
     inspector_width: f32,
     /// Which side panel a narrow window shows, if any.
     mobile_panel: Option<crate::engine::state::MobilePanel>,
+    /// The project this session had open: the one the next one reopens.
+    project: Option<String>,
 }
 
 impl Default for Preferences {
@@ -463,13 +478,14 @@ impl Default for Preferences {
             left_width: crate::engine::state::PANEL_DEFAULT,
             inspector_width: INSPECTOR_DEFAULT,
             mobile_panel: None,
+            project: None,
         }
     }
 }
 
 impl Preferences {
     /// The preferences as the file holds them: one JSON object.
-    fn to_json(self) -> serde_json::Value {
+    fn to_json(&self) -> serde_json::Value {
         use crate::engine::state::MobilePanel;
 
         serde_json::json!({
@@ -479,6 +495,7 @@ impl Preferences {
                 MobilePanel::Left => "left",
                 MobilePanel::Right => "right",
             }),
+            "project": self.project.as_deref(),
         })
     }
 
@@ -510,6 +527,10 @@ impl Preferences {
                 Some("right") => Some(MobilePanel::Right),
                 _ => None,
             },
+            project: value
+                .get("project")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
         }
     }
 }
@@ -840,13 +861,25 @@ impl AppShell {
     /// no argument — is the ordinary empty state, and is also what the tests and
     /// the `SPOOL_PROJECT` override rely on.
     pub fn new_with_project(requested: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
+        // The UI preferences kept by the last run, read before the project: they
+        // remember which one that was. A missing or broken file is the defaults,
+        // never an error: the editor opens either way.
+        let mut preferences =
+            preferences_path().map_or_else(Preferences::default, |path| read_preferences(&path));
+        let requested = resume_project(requested, &preferences);
         let request = project_request(requested, development_override());
         let (message, engine, root) = load_requested_project(request.as_ref());
         let status = message.map(|message| (message, true));
-        // The UI preferences kept by the last run. A missing or broken file is
-        // the defaults, never an error: the editor opens either way.
-        let preferences =
-            preferences_path().map_or_else(Preferences::default, |path| read_preferences(&path));
+        // The project this session has open is the one the next one reopens.
+        if let Some(root) = root.as_ref() {
+            let path = root.to_string_lossy().to_string();
+            if preferences.project.as_deref() != Some(path.as_str()) {
+                preferences.project = Some(path);
+                if let Some(file) = preferences_path() {
+                    let _ = write_preferences(&file, &preferences);
+                }
+            }
+        }
         let inspector = cx.new(|_| inspector::Inspector::new());
         inspector.update(cx, |inspector, _| {
             inspector.set_width(preferences.inspector_width)
@@ -1049,22 +1082,23 @@ impl AppShell {
         let next = if self.narrow {
             Preferences {
                 mobile_panel: self.mobile_panel,
-                ..self.preferences
+                ..self.preferences.clone()
             }
         } else {
             Preferences {
                 left_width: self.left_width,
                 inspector_width: self.inspector.read(cx).width(),
                 mobile_panel: self.mobile_panel,
+                project: self.preferences.project.clone(),
             }
         };
         if next == self.preferences {
             return;
         }
-        self.preferences = next;
         if let Some(path) = preferences_path() {
             let _ = write_preferences(&path, &next);
         }
+        self.preferences = next;
     }
 
     /// Open a presentation on the front document's first top-level frame.
@@ -4778,6 +4812,38 @@ mod tests {
         assert_eq!(waiting[0].0, "b", "the other command keeps its completion");
     }
 
+    #[test]
+    fn a_saved_project_is_resumed_only_while_it_is_there() {
+        let folder = std::env::temp_dir().join(format!("spool-resume-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let here = folder.to_string_lossy().to_string();
+        let preferences = Preferences {
+            project: Some(here.clone()),
+            ..Preferences::default()
+        };
+        assert_eq!(
+            resume_project(None, &preferences),
+            Some(PathBuf::from(&here)),
+            "the last project reopens"
+        );
+        let asked = PathBuf::from("/asked");
+        assert_eq!(
+            resume_project(Some(asked.clone()), &preferences),
+            Some(asked),
+            "what was asked for wins"
+        );
+        let gone = Preferences {
+            project: Some(folder.join("gone").to_string_lossy().to_string()),
+            ..Preferences::default()
+        };
+        assert_eq!(
+            resume_project(None, &gone),
+            None,
+            "a vanished project is the defaults, not an error"
+        );
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
     /// The preferences round-trip through their file, and anything unreadable
     /// is the defaults: a broken preference is never an error the editor has to
     /// stop for.
@@ -4794,6 +4860,7 @@ mod tests {
             left_width: 321.0,
             inspector_width: 432.0,
             mobile_panel: Some(crate::engine::state::MobilePanel::Right),
+            project: Some("/a/project".to_owned()),
         };
         write_preferences(&path, &kept).expect("the preferences are written");
         assert_eq!(read_preferences(&path), kept, "what was written comes back");
