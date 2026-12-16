@@ -84,7 +84,8 @@
 //! nothing answers is a button that lies.
 
 use figcraft_doc::color::{
-    ColorProfile, Hsb, Hsl, ImageFilters, ImagePaint, ImageScaleMode, Paint, PaintKind,
+    BlendMode, ColorProfile, Gradient, GradientKind, Hsb, Hsl, ImageFilters, ImagePaint,
+    ImageScaleMode, Paint, PaintKind,
 };
 use figcraft_doc::{Document, Node, NodeId, VariableValue};
 use gpui::{
@@ -96,6 +97,7 @@ use serde_json::Value as JsonValue;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use super::panel_menu::{blend_menu, MenuCommand, MenuEntry, MenuSelection};
 use super::panel_paints::PaintSlot;
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
@@ -314,23 +316,38 @@ impl ColorField {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// The image paint
+// The paint
 // ═══════════════════════════════════════════════════════════════════════════
 
-/// The image paint the picker edits, and where it lives.
+/// The paint the picker edits, and where it lives.
 ///
-/// An image is a paint, not a colour: it has no hex, and editing it means
-/// replacing the paint in its list. The picker keeps the whole paint (not just
-/// the image) so a change writes back everything the engine held around it:
-/// its opacity, its visibility and its blend mode.
+/// A paint is not a colour: it has a kind, an opacity, a visibility and a
+/// blend mode, and editing any of them means replacing it in its list. The
+/// picker keeps the whole paint so a change writes back everything the engine
+/// held around the one field it changed.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ImageTarget {
+pub struct PaintTarget {
     /// The paint list it lives in.
     pub slot: PaintSlot,
     /// Its index in that list.
     pub index: usize,
-    /// The paint, image and all.
+    /// The paint itself.
     pub paint: Paint,
+}
+
+impl PaintTarget {
+    /// The image, when the paint is one.
+    pub fn image(&self) -> Option<&ImagePaint> {
+        match &self.paint.kind {
+            PaintKind::Image(image) => Some(image),
+            _ => None,
+        }
+    }
+}
+
+/// The image paint's own settings, when the paint the picker edits is one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImageTarget {
     /// The name of the image's own colour profile: `None` when unknown (read
     /// as sRGB), `Some("")` when it has one but it is unnamed.
     pub profile: Option<String>,
@@ -338,11 +355,118 @@ pub struct ImageTarget {
     pub presets: Vec<(String, ImageFilters)>,
 }
 
-impl ImageTarget {
-    /// The image, when the paint is one.
-    pub fn image(&self) -> Option<&ImagePaint> {
-        match &self.paint.kind {
-            PaintKind::Image(image) => Some(image),
+/// One tab of the paint-kind row.
+///
+/// The reference's seven, in its order: a solid colour, the four gradients,
+/// an image and a pattern.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaintKindChoice {
+    /// A solid colour.
+    Solid,
+    /// A linear gradient.
+    Linear,
+    /// A radial gradient.
+    Radial,
+    /// An angular gradient.
+    Angular,
+    /// A diamond gradient.
+    Diamond,
+    /// An image.
+    Image,
+    /// A pattern.
+    Pattern,
+}
+
+impl PaintKindChoice {
+    /// Every tab, in the order the row shows them.
+    pub const ALL: [PaintKindChoice; 7] = [
+        Self::Solid,
+        Self::Linear,
+        Self::Radial,
+        Self::Angular,
+        Self::Diamond,
+        Self::Image,
+        Self::Pattern,
+    ];
+
+    /// The label the tab shows.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Solid => "Solid",
+            Self::Linear => "Linear",
+            Self::Radial => "Radial",
+            Self::Angular => "Angular",
+            Self::Diamond => "Diamond",
+            Self::Image => "Image",
+            Self::Pattern => "Pattern",
+        }
+    }
+
+    /// A short stable name, used for element ids and for nothing else.
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Solid => "solid",
+            Self::Linear => "linear",
+            Self::Radial => "radial",
+            Self::Angular => "angular",
+            Self::Diamond => "diamond",
+            Self::Image => "image",
+            Self::Pattern => "pattern",
+        }
+    }
+
+    /// The tab a paint's kind is shown under.
+    pub fn of(paint: &Paint) -> Self {
+        match &paint.kind {
+            PaintKind::Solid { .. } => Self::Solid,
+            PaintKind::Gradient(gradient) => match gradient.kind {
+                GradientKind::Linear => Self::Linear,
+                GradientKind::Radial => Self::Radial,
+                GradientKind::Angular => Self::Angular,
+                GradientKind::Diamond => Self::Diamond,
+            },
+            PaintKind::Image(_) => Self::Image,
+            PaintKind::Pattern(_) => Self::Pattern,
+        }
+    }
+
+    /// The kind this tab makes of `paint`, keeping what it can.
+    ///
+    /// A solid takes the paint's own colour, opaque. A gradient keeps the
+    /// stops of the gradient it replaces and takes the paint's colour for its
+    /// own when it was not one. Every kind keeps the paint's opacity, its
+    /// visibility and its blend mode, because only the kind changes.
+    ///
+    /// `None` when the tab needs something the picker has not got a row for:
+    /// an image needs a file, and a pattern needs a layer to tile.
+    pub fn switched(self, paint: &Paint) -> Option<PaintKind> {
+        let base = paint.preview_color();
+        Some(match self {
+            Self::Solid => PaintKind::Solid {
+                color: base.with_alpha(1.0),
+            },
+            Self::Linear | Self::Radial | Self::Angular | Self::Diamond => {
+                let kind = match self {
+                    Self::Radial => GradientKind::Radial,
+                    Self::Angular => GradientKind::Angular,
+                    Self::Diamond => GradientKind::Diamond,
+                    _ => GradientKind::Linear,
+                };
+                let mut gradient = Gradient::default_for(kind, base);
+                if let PaintKind::Gradient(current) = &paint.kind {
+                    gradient.stops = current.stops.clone();
+                }
+                PaintKind::Gradient(gradient)
+            }
+            Self::Image | Self::Pattern => return None,
+        })
+    }
+
+    /// Why the tab cannot be chosen, when it cannot.
+    pub fn unavailable(self) -> Option<&'static str> {
+        match self {
+            Self::Image => Some("needs a file"),
+            Self::Pattern => Some("needs a source"),
             _ => None,
         }
     }
@@ -498,10 +622,12 @@ pub struct ColorPickerModel {
     pub recent: Vec<EngineColor>,
     /// Whether the colour is outside the sRGB gamut.
     pub outside_srgb: bool,
-    /// The image paint the selection agrees on, when it edits one.
+    /// The paint the selection agrees on, when the picker edits one.
     ///
-    /// `None` for every other paint, and for a selection that disagrees about
-    /// its image: there is no one image to edit then.
+    /// `None` when there is no layer to read, or the layers disagree about
+    /// their topmost paint: there is no one paint to edit then.
+    pub paint: Option<PaintTarget>,
+    /// The image paint's own settings, when that paint is an image.
     pub image: Option<ImageTarget>,
 }
 
@@ -562,7 +688,7 @@ impl ColorPickerModel {
             .color_profile
             .conversion_to(ColorProfile::Srgb)
             .clips(working);
-        let image = image_target(doc, selection, &target);
+        let (paint, image) = paint_target(doc, selection, &target);
         Self {
             target,
             ids: selection.to_vec(),
@@ -572,6 +698,7 @@ impl ColorPickerModel {
             page_colors,
             recent: recent.to_vec(),
             outside_srgb,
+            paint,
             image,
         }
     }
@@ -587,74 +714,79 @@ impl ColorPickerModel {
 
 /// The colour a node's paint is painted with.
 ///
-/// The first *visible* solid paint, the way the Inspector's own rows read a
-/// fill: a hidden paint is not the colour the layer looks like.
+/// The topmost *visible* paint, the way the layer looks: a hidden paint is
+/// not drawn, and a paint above a solid one covers it. A paint that is not a
+/// solid colour has no colour, so the picker shows nothing rather than a
+/// colour from under it.
 fn color_of(node: &Node, target: &ColorTarget) -> Option<EngineColor> {
     match target {
-        ColorTarget::Fill => solid_color(&node.fills),
-        ColorTarget::Stroke => solid_color(&node.strokes),
+        ColorTarget::Fill => top_color(&node.fills),
+        ColorTarget::Stroke => top_color(&node.strokes),
         // A text run may carry its own fills; when it does not, the text is
         // painted with the layer's own fill.
         ColorTarget::TextColor => node
             .kind
             .text()
             .and_then(|text| text.style.fills.as_ref())
-            .and_then(|paints| solid_color(paints))
-            .or_else(|| solid_color(&node.fills)),
+            .and_then(|paints| top_color(paints))
+            .or_else(|| top_color(&node.fills)),
         // A variable is no layer's paint: its colour is read from the document's variables.
         ColorTarget::Variable { .. } => None,
     }
 }
 
-/// The first visible solid paint's colour.
-fn solid_color(paints: &[Paint]) -> Option<EngineColor> {
-    paints
-        .iter()
-        .filter(|paint| paint.visible)
-        .find_map(|paint| paint.solid_color())
+/// The colour of a list's topmost visible paint, when it is a solid one.
+fn top_color(paints: &[Paint]) -> Option<EngineColor> {
+    top_paint(paints).and_then(|(_, paint)| paint.solid_color())
 }
 
-/// The image paint a selection agrees on, when the picker edits one.
+/// A list's topmost visible paint and its index.
 ///
-/// The reading is per layer, and it is the first visible paint of the list:
+/// The last paint is on top: later paints stack over the earlier ones.
+fn top_paint(paints: &[Paint]) -> Option<(usize, &Paint)> {
+    paints
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, paint)| paint.visible)
+}
+
+/// The paint a selection agrees on, and the image's settings when it is one.
+///
+/// The reading is per layer, and it is the topmost visible paint of the list:
 /// the paint the layer is actually painted with. Folding the readings means a
-/// selection that disagrees about its image (or one that has none) shows no
-/// image controls at all, rather than editing one layer's image on top of
+/// selection that disagrees about its paint (or one that has none) shows no
+/// paint controls at all, rather than editing one layer's paint on top of
 /// another's.
-fn image_target(doc: &Document, selection: &[NodeId], target: &ColorTarget) -> Option<ImageTarget> {
+fn paint_target(
+    doc: &Document,
+    selection: &[NodeId],
+    target: &ColorTarget,
+) -> (Option<PaintTarget>, Option<ImageTarget>) {
     let slot = match target {
         ColorTarget::Fill => PaintSlot::Fill,
         ColorTarget::Stroke => PaintSlot::Stroke,
         // A text's fills and a variable's colour are not a paint list that
         // `fill.set` / `stroke.set` writes.
-        ColorTarget::TextColor | ColorTarget::Variable { .. } => return None,
+        ColorTarget::TextColor | ColorTarget::Variable { .. } => return (None, None),
     };
-    let readings = selection.iter().filter_map(|id| doc.node(*id)).map(|node| {
-        slot.paints(node)
-            .iter()
-            .enumerate()
-            .find(|(_, paint)| paint.visible)
-            .and_then(|(index, paint)| match &paint.kind {
-                PaintKind::Image(_) => Some((index, paint.clone())),
-                _ => None,
-            })
-    });
-    let (index, paint) = readings.collect::<Fold<_>>().value()?;
-    let image = match &paint.kind {
-        PaintKind::Image(image) => image,
-        _ => return None,
+    let readings = selection
+        .iter()
+        .filter_map(|id| doc.node(*id))
+        .map(|node| top_paint(slot.paints(node)).map(|(index, paint)| (index, paint.clone())));
+    let Some((index, paint)) = readings.collect::<Fold<_>>().value() else {
+        return (None, None);
     };
-    Some(ImageTarget {
-        slot,
-        index,
+    let target = PaintTarget { slot, index, paint };
+    let image = target.image().map(|image| ImageTarget {
         profile: figcraft_render::images::profile_name(&image.image, doc.images.get(&image.image)),
         presets: doc
             .image_presets
             .iter()
             .map(|preset| (preset.name.clone(), preset.filters))
             .collect(),
-        paint,
-    })
+    });
+    (Some(target), image)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -849,6 +981,8 @@ pub struct ColorPickerState {
     pub draft: Option<ColorDraft>,
     /// Which menu of the image controls is open, if one is.
     pub image_menu: Option<ImageMenu>,
+    /// Whether the blend menu is open.
+    pub blend_menu: bool,
     /// The preset name being typed, if one is.
     pub preset: Option<PresetDraft>,
     /// The drag in progress, if one is.
@@ -889,6 +1023,7 @@ impl ColorPickerState {
             self.menu = false;
             self.draft = None;
             self.image_menu = None;
+            self.blend_menu = false;
             self.preset = None;
             self.drag = None;
         }
@@ -900,6 +1035,7 @@ impl ColorPickerState {
         self.menu = false;
         self.draft = None;
         self.image_menu = None;
+        self.blend_menu = false;
         self.preset = None;
         self.drag = None;
     }
@@ -1213,6 +1349,9 @@ pub fn panel<T: ColorHost>(
             }),
         );
     column = column.child(header(model, state.clone(), cx));
+    // The paint's kind and blend come before whatever edits it, as the
+    // reference orders them.
+    column = column.child(paint_rows(model, state.clone(), cx));
     // An image paint has no colour to pick: its own controls take the place
     // of the square, the sliders and the colour fields.
     if model.image.is_some() {
@@ -1982,6 +2121,200 @@ fn apply<T: ColorHost>(
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// The paint's rows
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// The paint's kind row and blend row, in the reference's order.
+///
+/// Drawn for whatever paint the picker edits; a picker with no paint (a
+/// variable's colour) draws neither.
+fn paint_rows<T: ColorHost>(
+    model: &ColorPickerModel,
+    state: Rc<RefCell<ColorPickerState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let Some(target) = model.paint.clone() else {
+        return div().into_any_element();
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(kind_row(model, &target, cx))
+        .child(blend_row(model, &target, state, cx))
+        .into_any_element()
+}
+
+/// The paint's kind: one tab per kind the reference offers.
+///
+/// A tab switches the paint's kind and keeps what it can: a gradient keeps the
+/// stops of the gradient it replaces, and every kind keeps the paint's
+/// opacity, its visibility and its blend mode. The image and pattern tabs need
+/// something this picker has no row for (a file, a layer to tile), so they are
+/// drawn disabled with the reason.
+fn kind_row<T: ColorHost>(
+    model: &ColorPickerModel,
+    target: &PaintTarget,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let current = PaintKindChoice::of(&target.paint);
+    let mut row = div().flex().flex_wrap().items_center().gap_1();
+    for choice in PaintKindChoice::ALL {
+        let active = choice == current;
+        let next = choice.switched(&target.paint);
+        let enabled = active || next.is_some();
+        let selector = format!("color-picker-kind-{}", choice.slug());
+        let target = target.clone();
+        let ids = model.ids.clone();
+        let mut tab = div()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
+            .flex()
+            .items_center()
+            .gap_1()
+            .px(px(6.0))
+            .py(px(4.0))
+            .rounded_sm()
+            .text_xs()
+            .bg(rgb(if active {
+                theme::SURFACE_HOVER
+            } else {
+                theme::WINDOW
+            }))
+            .border_1()
+            .border_color(rgb(if active {
+                theme::ACCENT
+            } else {
+                theme::BORDER_SOFT
+            }))
+            .text_color(rgb(if enabled {
+                theme::TEXT_SECONDARY
+            } else {
+                theme::TEXT_MUTED
+            }))
+            .when(enabled, |style| {
+                style
+                    .cursor_pointer()
+                    .hover(|hover| hover.bg(rgb(theme::SURFACE_HOVER)))
+            })
+            .child(choice.label());
+        if let Some(reason) = choice.unavailable().filter(|_| !enabled) {
+            tab = tab.child(
+                div()
+                    .text_color(rgb(theme::TEXT_MUTED))
+                    .child(format!("· {reason}")),
+            );
+        }
+        row = row.child(tab.on_click(cx.listener(move |host, _event, _window, cx| {
+            if active {
+                return;
+            }
+            let Some(kind) = choice.switched(&target.paint) else {
+                return;
+            };
+            let mut paint = target.paint.clone();
+            paint.kind = kind;
+            write_paint(host, &target, paint, &ids, cx);
+        })));
+    }
+    row
+}
+
+/// The paint's blend mode, with the reference's menu.
+///
+/// The menu's rows and groups are the ones [`blend_menu`] builds for the
+/// Inspector's own blend menus: pass-through is left out, because a paint is
+/// not a layer.
+fn blend_row<T: ColorHost>(
+    model: &ColorPickerModel,
+    target: &PaintTarget,
+    state: Rc<RefCell<ColorPickerState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let open = state.borrow().blend_menu;
+    let toggling = state.clone();
+    let trigger = div()
+        .id("color-picker-blend")
+        .debug_selector(|| "color-picker-blend".to_owned())
+        .min_w(px(96.0))
+        .px(px(6.0))
+        .py(px(5.0))
+        .rounded_sm()
+        .bg(rgb(theme::WINDOW))
+        .border_1()
+        .border_color(rgb(theme::BORDER_SOFT))
+        .text_xs()
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .child(target.paint.blend.label())
+        .on_click(cx.listener(move |_host, _event, _window, cx| {
+            let mut state = toggling.borrow_mut();
+            state.blend_menu = !state.blend_menu;
+            drop(state);
+            cx.notify();
+        }));
+    let mut column = div().flex().flex_col().gap_1().child(trigger);
+    if open {
+        let menu = blend_menu(
+            &MenuSelection {
+                count: 1,
+                pass_through: false,
+            },
+            |blend| MenuCommand::bare(blend.label()),
+        );
+        let mut rows = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p(px(5.0))
+            .rounded_md()
+            .bg(rgb(theme::WINDOW))
+            .border_1()
+            .border_color(rgb(theme::BORDER));
+        for entry in menu.entries() {
+            match entry {
+                MenuEntry::Item(item) => {
+                    // The blend menu's rows carry the mode they preview.
+                    let Some(blend) = item.preview else {
+                        continue;
+                    };
+                    let choosing = state.clone();
+                    let target = target.clone();
+                    let ids = model.ids.clone();
+                    let chosen = target.paint.blend == blend;
+                    rows = rows.child(image_menu_item::<T>(
+                        format!("color-picker-blend-{}", blend_slug(blend)),
+                        item.label.to_string(),
+                        chosen,
+                        move |host, cx| {
+                            choosing.borrow_mut().blend_menu = false;
+                            let mut paint = target.paint.clone();
+                            paint.blend = blend;
+                            write_paint(host, &target, paint, &ids, cx);
+                            cx.notify();
+                        },
+                        cx,
+                    ));
+                }
+                MenuEntry::Separator => {
+                    rows = rows.child(div().h(px(1.0)).bg(rgb(theme::BORDER_SOFT)));
+                }
+                // The blend menu has no submenus.
+                MenuEntry::Submenu { .. } => {}
+            }
+        }
+        column = column.child(rows);
+    }
+    column.into_any_element()
+}
+
+/// A short stable name for a blend mode, used for element ids.
+fn blend_slug(blend: BlendMode) -> String {
+    blend.label().to_lowercase().replace(' ', "-")
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // The image paint's controls
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -2002,10 +2335,13 @@ fn image_controls<T: ColorHost>(
     state: Rc<RefCell<ColorPickerState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let Some(target) = model.image.clone() else {
+    let Some(target) = model.paint.clone() else {
         return div().into_any_element();
     };
     let Some(image) = target.image().cloned() else {
+        return div().into_any_element();
+    };
+    let Some(settings) = model.image.clone() else {
         return div().into_any_element();
     };
     let mut column = div()
@@ -2013,8 +2349,15 @@ fn image_controls<T: ColorHost>(
         .flex_col()
         .gap_2()
         .child(scale_row(model, &target, &image, state.clone(), cx))
-        .child(profile_row(&target))
-        .child(presets_row(model, &target, &image, state.clone(), cx));
+        .child(profile_row(&settings))
+        .child(presets_row(
+            model,
+            &target,
+            &image,
+            &settings,
+            state.clone(),
+            cx,
+        ));
     for filter in ImageFilter::ALL {
         column = column.child(filter_row(model, &target, &image, filter, cx));
     }
@@ -2027,13 +2370,24 @@ fn image_controls<T: ColorHost>(
 /// paint at its index, so everything around it has to come along.
 fn write_image<T: ColorHost>(
     host: &mut T,
-    target: &ImageTarget,
+    target: &PaintTarget,
     image: ImagePaint,
     ids: &[NodeId],
     cx: &mut Context<T>,
 ) {
     let mut paint = target.paint.clone();
     paint.kind = PaintKind::Image(image);
+    write_paint(host, target, paint, ids, cx);
+}
+
+/// Write one paint back through the picker's write path.
+fn write_paint<T: ColorHost>(
+    host: &mut T,
+    target: &PaintTarget,
+    paint: Paint,
+    ids: &[NodeId],
+    cx: &mut Context<T>,
+) {
     host.run_color_action(
         ColorAction::SetPaint {
             slot: target.slot,
@@ -2096,7 +2450,7 @@ fn image_menu_item<T: ColorHost>(
 /// The image's scale mode, and the button that turns it by a quarter.
 fn scale_row<T: ColorHost>(
     model: &ColorPickerModel,
-    target: &ImageTarget,
+    target: &PaintTarget,
     image: &ImagePaint,
     state: Rc<RefCell<ColorPickerState>>,
     cx: &mut Context<T>,
@@ -2242,8 +2596,9 @@ fn preset_name(filters: &ImageFilters, saved: &[(String, ImageFilters)]) -> Stri
 /// is being saved.
 fn presets_row<T: ColorHost>(
     model: &ColorPickerModel,
-    target: &ImageTarget,
+    target: &PaintTarget,
     image: &ImagePaint,
+    settings: &ImageTarget,
     state: Rc<RefCell<ColorPickerState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
@@ -2263,7 +2618,7 @@ fn presets_row<T: ColorHost>(
         .text_color(rgb(theme::TEXT_SECONDARY))
         .cursor_pointer()
         .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
-        .child(preset_name(&image.filters, &target.presets))
+        .child(preset_name(&image.filters, &settings.presets))
         .on_click(cx.listener(move |_host, _event, _window, cx| {
             let mut state = toggling.borrow_mut();
             state.image_menu = if state.image_menu == Some(ImageMenu::Presets) {
@@ -2338,7 +2693,7 @@ fn presets_row<T: ColorHost>(
                 cx,
             ));
         }
-        for (name, filters) in target.presets.clone() {
+        for (name, filters) in settings.presets.clone() {
             let choosing = state.clone();
             let target = target.clone();
             let ids = model.ids.clone();
@@ -2389,7 +2744,7 @@ fn presets_row<T: ColorHost>(
         }
         let naming = state.clone();
         let filters = image.filters;
-        let saved = target.presets.len();
+        let saved = settings.presets.len();
         menu = menu.child(image_menu_item::<T>(
             "color-picker-image-preset-save".to_owned(),
             "Save as preset…".to_owned(),
@@ -2488,7 +2843,7 @@ fn preset_name_row<T: ColorHost>(
 /// One image adjustment: its label, a track a click sets, and its value.
 fn filter_row<T: ColorHost>(
     model: &ColorPickerModel,
-    target: &ImageTarget,
+    target: &PaintTarget,
     image: &ImagePaint,
     filter: ImageFilter,
     cx: &mut Context<T>,
@@ -2663,20 +3018,25 @@ mod tests {
             vec![Paint::image("second", ImageScaleMode::Fill)];
 
         let model = ColorPickerModel::read(&doc, &[first], ColorTarget::Fill, None, &[]);
-        let image = model.image.expect("the layer's image is read");
-        assert_eq!(image.slot, PaintSlot::Fill, "the list it lives in");
-        assert_eq!(image.index, 0, "its index in the list");
+        let target = model.paint.expect("the layer's paint is read");
+        assert_eq!(target.slot, PaintSlot::Fill, "the list it lives in");
+        assert_eq!(target.index, 0, "its index in the list");
         assert_eq!(
-            image.image().map(|image| image.image.as_str()),
+            target.image().map(|image| image.image.as_str()),
             Some("first"),
             "the image is the layer's"
+        );
+        assert!(
+            model.image.is_some(),
+            "the image's own settings are read beside it"
         );
 
         let model = ColorPickerModel::read(&doc, &[first, second], ColorTarget::Fill, None, &[]);
         assert_eq!(
-            model.image, None,
-            "two layers with different images agree on no image"
+            model.paint, None,
+            "two layers with different images agree on no paint"
         );
+        assert_eq!(model.image, None, "and there is no one image to edit");
     }
 
     #[test]
@@ -3352,6 +3712,24 @@ mod tests {
         assert!(
             (exposure - 0.5).abs() < 0.1,
             "three quarters along is 0.5, not {exposure}"
+        );
+    }
+
+    #[gpui::test]
+    fn the_blend_menu_writes_the_mode_back(cx: &mut TestAppContext) {
+        let (doc, id) = document_with_a_filled_rectangle();
+        let model = ColorPickerModel::read(&doc, &[id], ColorTarget::Fill, None, &[]);
+        let (host, window) = draw_picker(cx, model);
+        click(window, "color-picker-blend");
+        draw(&host, window);
+        click(window, "color-picker-blend-multiply");
+        let commands = window.update(|_, cx| host.read_with(cx, |host, _| host.commands.clone()));
+        let (command, params) = commands.last().expect("a command");
+        assert_eq!(command, "fill.set");
+        assert_eq!(
+            params["paint"]["blend"],
+            serde_json::json!("multiply"),
+            "the menu writes the mode it chose"
         );
     }
 
