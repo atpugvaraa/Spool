@@ -1265,6 +1265,9 @@ const NOTHING: i32 = -1;
 const SPREAD: i32 = 9;
 
 /// Why a layout row cannot be used on a layer that cannot hold a layout.
+/// Why a layout control is disabled: the layer is in an instance.
+const IN_INSTANCE: &str = "In an instance, this comes from the main component";
+
 const NO_FRAME: &str = "Auto layout needs a frame";
 
 /// Why a layout row cannot be used on a frame that has no auto layout.
@@ -2761,6 +2764,23 @@ impl Inspector {
                         .and_then(|parent| doc.node(parent))
                         .is_some_and(|parent| parent.layout.is_some())
                 })
+        })
+    }
+
+    /// Whether every selected layer sits inside an instance: its layout comes from
+    /// the main component, so the controls are disabled.
+    fn in_instance_of(&self, ids: &[model::EngineObjectId], cx: &mut Context<Self>) -> bool {
+        let Some(engine) = self.engine.as_ref() else {
+            return false;
+        };
+        engine.read(cx).with_session(|session| {
+            let Ok(doc) = session.doc() else {
+                return false;
+            };
+            !ids.is_empty()
+                && ids
+                    .iter()
+                    .all(|id| figcraft_engine::components::inside_instance(doc, *id))
         })
     }
 
@@ -4426,7 +4446,12 @@ impl Inspector {
         let grid_parent = self.grid_parent_of(&ids, cx);
         let state = LayoutState::read(selected).with_clip(self.clip_of(&ids, cx));
         let frames = !selected.is_empty() && selected.iter().all(|object| object.frame_like);
-        let availability = layout_availability(&state, frames);
+        // An instance's layers take their layout from the main component.
+        let availability = if self.in_instance_of(&ids, cx) {
+            Availability::Disabled(IN_INSTANCE)
+        } else {
+            layout_availability(&state, frames)
+        };
         // The engine's own name for the section: "Auto layout" once there is
         // one, "Layout" before that.
         let title = match state.present {
