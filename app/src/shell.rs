@@ -659,6 +659,9 @@ pub struct AppShell {
     present_actions: Rc<RefCell<Vec<HostAction>>>,
     /// The focus the presentation takes, so keys reach the prototype.
     present_focus: FocusHandle,
+    /// The shell root's focus: the home screen has no canvas to hold the
+    /// keyboard, and the New Project prompt needs it.
+    root_focus: FocusHandle,
     /// The open New Project prompt, when one is.
     new_project: Option<NewProjectPrompt>,
     /// A message shown over the canvas, and whether it reports a failure.
@@ -1052,6 +1055,7 @@ impl AppShell {
             present: None,
             present_actions: Rc::new(RefCell::new(Vec::new())),
             present_focus: cx.focus_handle(),
+            root_focus: cx.focus_handle(),
             save_status: status,
             left_width: preferences.left_width,
             narrow: false,
@@ -4201,6 +4205,11 @@ impl Render for AppShell {
         // The home screen is the whole surface: the editor's chrome belongs to a
         // document, not to it.
         let home = self.shows_home();
+        // The prompt owns the keyboard, and on the home screen nothing else
+        // holds it: the root takes the focus while it is open.
+        if home && self.new_project.is_some() && !self.root_focus.is_focused(window) {
+            window.focus(&self.root_focus, cx);
+        }
         let element = div()
             .id("spool-shell")
             .relative()
@@ -4452,6 +4461,9 @@ impl Render for AppShell {
                     .absolute()
                     .top(px(40.0))
                     .left(px(16.0))
+                    // The keys go to the root's handler from here: nothing else
+                    // on this screen holds the keyboard.
+                    .track_focus(&self.root_focus)
                     .child(self.new_project_prompt())
                     .into_any_element()
             } else {
