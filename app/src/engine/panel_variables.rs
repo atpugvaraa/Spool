@@ -1980,6 +1980,37 @@ impl Scrub {
     }
 }
 
+/// The direction Alt+Up/Down steps a variable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// Alt+Up: one place earlier among its group's rows.
+    Up,
+    /// Alt+Down: one place later among its group's rows.
+    Down,
+}
+
+impl Step {
+    /// The step `key` with `modifiers` asks for.
+    ///
+    /// Alt alone, as the reference's `consume_key` reads it: an arrow with the
+    /// command, control or shift modifier is the editor's, not the table's.
+    fn of(key: &str, modifiers: gpui::Modifiers) -> Option<Self> {
+        if !modifiers.alt || modifiers.shift || modifiers.platform || modifiers.control {
+            return None;
+        }
+        match key {
+            "up" => Some(Self::Up),
+            "down" => Some(Self::Down),
+            _ => None,
+        }
+    }
+
+    /// Whether the step is down, as `step_move` reads it.
+    fn down(self) -> bool {
+        self == Self::Down
+    }
+}
+
 /// The panel's own state.
 ///
 /// Presentation only: never in the document.
@@ -2005,6 +2036,12 @@ pub struct VariablesPanelState {
     pub selected: Vec<String>,
     /// The row a Shift click extends from.
     pub anchor: Option<String>,
+    /// The variable rows the table showed, in order: Alt+Up/Down steps the
+    /// selected one through them.
+    pub shown: Vec<String>,
+    /// The collection those rows are of, as the table read it: a step reads each
+    /// row's group and the stored order after it, as the row menu's move does.
+    pub shown_collection: Option<VariableCollection>,
     /// The variables the bulk details editor is open on.
     pub bulk_edit: Option<Vec<String>>,
     /// The bulk details' tab: 0 the details, 1 the scopes.
@@ -2168,11 +2205,18 @@ impl VariablesPanelState {
     /// Handle one keystroke.
     ///
     /// Returns the change the key asks for, if the key was the section's own.
-    /// The buffer and the selection are [`TextDraft`]'s grammar; Enter and
-    /// Escape keep the section's own meaning. Escape is not claimed: it belongs
-    /// to the editor's ladder, which walks down from the topmost thing, and
-    /// this draft is one of the rungs the ladder knows about.
-    pub fn handle_key(&mut self, key: &str) -> Option<VariablesAction> {
+    /// With no field open, Alt+Up/Down moves the one selected variable one place
+    /// in its group, as the row menu's Move up and Move down do. The buffer and
+    /// the selection are [`TextDraft`]'s grammar; Enter and Escape keep the
+    /// section's own meaning. Escape is not claimed: it belongs to the editor's
+    /// ladder, which walks down from the topmost thing, and this draft is one of
+    /// the rungs the ladder knows about.
+    pub fn handle_key(&mut self, key: &str, modifiers: gpui::Modifiers) -> Option<VariablesAction> {
+        if self.draft.is_none() {
+            if let Some(step) = Step::of(key, modifiers) {
+                return self.step_selected(step);
+            }
+        }
         let draft = self.draft.as_mut()?;
         let outcome = TextDraft::edit(&mut draft.text, &mut draft.select_all, key);
         match outcome {
@@ -2186,6 +2230,23 @@ impl VariablesPanelState {
             // asks the engine for nothing.
             KeyOutcome::Cancel | KeyOutcome::Consumed | KeyOutcome::Ignored => None,
         }
+    }
+
+    /// The move Alt+Up/Down asks for: the one selected variable, one place up or
+    /// down among the rows of its group as the table showed them.
+    ///
+    /// Nothing when several rows are selected, none is, or it is at an end of
+    /// its group - the same refusal the row menu's items have.
+    fn step_selected(&self, step: Step) -> Option<VariablesAction> {
+        let [variable] = self.selected.as_slice() else {
+            return None;
+        };
+        let collection = self.shown_collection.as_ref()?;
+        let params = step_move(&self.shown, collection, variable, step.down())?;
+        Some(VariablesAction::MoveVariable {
+            variable: variable.clone(),
+            before: params["before"].as_str().map(str::to_owned),
+        })
     }
 
     /// Commit a typed value: what it means, if it means anything.
@@ -3377,6 +3438,13 @@ fn table<T: VariablesHost>(
         .iter()
         .map(|variable| variable.id.clone())
         .collect();
+    // The state keeps what the table shows: Alt+Up/Down steps the selected
+    // variable through these rows, of this collection.
+    {
+        let mut state = state.borrow_mut();
+        state.shown = order.clone();
+        state.shown_collection = Some(collection.clone());
+    }
     // The row drag: the pointer the rows' listeners kept, and the line a drop would show.
     let drop_line = {
         let mut state = state.borrow_mut();
@@ -6474,7 +6542,9 @@ fn draft_field<T: VariablesHost>(
                     None if key == "space" => " ",
                     None => key,
                 };
-                let action = shared.borrow_mut().handle_key(key);
+                let action = shared
+                    .borrow_mut()
+                    .handle_key(key, event.keystroke.modifiers);
                 if let Some(action) = action {
                     host.run_variables_action(action, cx);
                 }
@@ -7798,11 +7868,11 @@ mod tests {
             ..VariableDraft::default()
         });
         assert!(state.is_busy(), "a field is open");
-        state.handle_key("b");
-        state.handle_key("r");
+        state.handle_key("b", gpui::Modifiers::none());
+        state.handle_key("r", gpui::Modifiers::none());
         assert_eq!(state.filter(), "br", "the table follows the query");
         assert!(
-            state.handle_key("enter").is_none(),
+            state.handle_key("enter", gpui::Modifiers::none()).is_none(),
             "the search is not an edit of the document"
         );
         assert_eq!(state.query, "br", "and it is committed");
@@ -7819,7 +7889,7 @@ mod tests {
             ..VariableDraft::default()
         });
         let action = state
-            .handle_key("enter")
+            .handle_key("enter", gpui::Modifiers::none())
             .expect("the typed name is a change");
         assert_eq!(
             action,
@@ -7836,7 +7906,7 @@ mod tests {
             variable: Some("v1".to_owned()),
             ..VariableDraft::default()
         });
-        assert!(state.handle_key("enter").is_none());
+        assert!(state.handle_key("enter", gpui::Modifiers::none()).is_none());
         assert!(
             !state.is_busy(),
             "the field closes even when it commits nothing"
@@ -7856,7 +7926,7 @@ mod tests {
             ..VariableDraft::default()
         });
         assert_eq!(
-            state.handle_key("enter"),
+            state.handle_key("enter", gpui::Modifiers::none()),
             Some(VariablesAction::RenameVariable {
                 variable: "v1".to_owned(),
                 name: "color/brand/blue".to_owned()
@@ -8176,6 +8246,24 @@ mod tests {
     }
 
     #[test]
+    fn a_step_is_alt_alone_on_an_arrow() {
+        use gpui::Modifiers;
+        let alt = Modifiers {
+            alt: true,
+            ..Modifiers::none()
+        };
+        assert_eq!(Step::of("up", alt), Some(Step::Up));
+        assert_eq!(Step::of("down", alt), Some(Step::Down));
+        assert_eq!(Step::of("up", Modifiers::none()), None, "no alt, no step");
+        assert_eq!(
+            Step::of("up", Modifiers { shift: true, ..alt }),
+            None,
+            "a chord with shift is the editor's"
+        );
+        assert_eq!(Step::of("left", alt), None, "only up and down step");
+    }
+
+    #[test]
     fn a_picker_marks_the_current_value() {
         assert_eq!(picker_label(Some("v2"), "v2", "brand"), "✓ brand");
         assert_eq!(picker_label(Some("v2"), "v3", "accent"), "accent");
@@ -8377,7 +8465,7 @@ mod tests {
             ..VariableDraft::default()
         });
         let action = state
-            .handle_key("enter")
+            .handle_key("enter", gpui::Modifiers::none())
             .expect("the typed colour is a change");
         match action {
             VariablesAction::SetValue {
@@ -8407,7 +8495,7 @@ mod tests {
             ..VariableDraft::default()
         });
         assert!(
-            state.handle_key("enter").is_none(),
+            state.handle_key("enter", gpui::Modifiers::none()).is_none(),
             "a colour that is not a colour commits nothing"
         );
     }
@@ -8421,9 +8509,9 @@ mod tests {
             variable: Some("v1".to_owned()),
             ..VariableDraft::default()
         });
-        state.handle_key("x");
+        state.handle_key("x", gpui::Modifiers::none());
         let action = state
-            .handle_key("enter")
+            .handle_key("enter", gpui::Modifiers::none())
             .expect("the description is a change");
         assert_eq!(
             action,

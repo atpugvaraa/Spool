@@ -2297,6 +2297,16 @@ impl Inspector {
         if key == "escape" {
             return false;
         }
+        // ALT+UP/DOWN STEPS THE SELECTED VARIABLE, which is why the chord gate below
+        // does not see it: the table reads it first.
+        if modifiers.alt && matches!(key, "up" | "down") {
+            let action = self.variables_state.borrow_mut().handle_key(key, modifiers);
+            if let Some(action) = action {
+                self.run_variables_action(action, cx);
+                cx.notify();
+                return true;
+            }
+        }
         // A HIGHLIGHTED ROW TAKES COPY AND PASTE.
         //
         // The chord is not a character, but it is the row's: the shell asks the
@@ -2470,7 +2480,7 @@ impl Inspector {
         // text buffers like any other, and the key the user types has to reach
         // them rather than the editor's shortcuts.
         if self.variables_state.borrow().is_busy() {
-            let action = self.variables_state.borrow_mut().handle_key(key);
+            let action = self.variables_state.borrow_mut().handle_key(key, modifiers);
             if let Some(action) = action {
                 self.run_variables_action(action, cx);
             }

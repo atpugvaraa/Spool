@@ -343,7 +343,9 @@ pub fn variables_dialog<T: VariablesDialogHost>(
                     }
                 }
                 DialogKey::Typed(key) => {
-                    let action = key_panel.borrow_mut().handle_key(key);
+                    let action = key_panel
+                        .borrow_mut()
+                        .handle_key(key, event.keystroke.modifiers);
                     if let Some(action) = action {
                         if let Some(host) = key_host.upgrade() {
                             host.update(cx, |host, cx| host.run_variables_action(action, cx));
