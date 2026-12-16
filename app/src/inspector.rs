@@ -5471,12 +5471,41 @@ impl Inspector {
     }
 
     /// The gap between the items, and whether the flow makes it up.
+    ///
+    /// A grid has two gaps, between its columns and between its rows, so it
+    /// gets two fields, each writing its own value. A flow has one gap, plus
+    /// the mode that decides whether the free space makes it up.
     fn gap_column(
         &self,
         state: &LayoutState,
         availability: Availability,
         cx: &mut Context<Self>,
     ) -> Div {
+        if state.is_grid() {
+            let words = NumberWords::layout();
+            let column_gap =
+                self.number_field(Property::Gap, None, state.gap, availability, words, cx);
+            let row_gap = self.number_field(
+                Property::CrossGap,
+                None,
+                state.cross_gap,
+                availability,
+                words,
+                cx,
+            );
+            // Stacked rather than side by side: the column beside the picker
+            // is too narrow for two fields with readable values in them.
+            return column()
+                .flex_1()
+                .gap_2()
+                .child(
+                    column()
+                        .gap_1()
+                        .child(sublabel("Column gap"))
+                        .child(column_gap),
+                )
+                .child(column().gap_1().child(sublabel("Row gap")).child(row_gap));
+        }
         let words = NumberWords {
             automatic: state.auto_gap().then_some(AUTO),
             ..NumberWords::layout()
@@ -7859,6 +7888,68 @@ mod tests {
             );
             assert_eq!(node.child_layout.grid_row, None, "and the row");
         }
+    }
+
+    #[gpui::test]
+    fn a_grid_gap_typed_in_the_layout_section_reaches_the_engine(cx: &mut gpui::TestAppContext) {
+        // A grid has two gaps and two fields: the column gap writes the
+        // layout's gap, the row gap its cross gap, and neither writes the
+        // other's value.
+        let (session, id) = session_with_a_selected_frame();
+        session
+            .borrow_mut()
+            .execute(
+                "node.set",
+                &serde_json::json!({"ids": [id], "props": {"layout": "grid"}}),
+            )
+            .expect("the frame is a grid");
+        let (root, window, session, id) = open_panel_over(cx, session, id);
+        // The panel is taller than a window in grid mode, and a click outside
+        // the viewport is clipped: resize the window to the drawn height first.
+        let tall = size(px(300.0), px(4000.0));
+        window.simulate_resize(tall);
+        window.draw(point(px(0.0), px(0.0)), tall, |_, _| {
+            root.clone().into_any_element()
+        });
+        window.run_until_parked();
+        assert!(
+            window.debug_bounds("inspector-selection-gap").is_some(),
+            "the grid shows the column gap field"
+        );
+        assert!(
+            window
+                .debug_bounds("inspector-selection-cross-gap")
+                .is_some(),
+            "and the row gap field"
+        );
+        let before = {
+            let session = session.borrow();
+            let doc = session.doc().expect("a document");
+            doc.node(model::EngineObjectId(id))
+                .expect("the layer")
+                .layout
+                .clone()
+                .expect("a layout")
+        };
+        type_into(
+            &root,
+            window,
+            "inspector-selection-cross-gap",
+            &["2", "4", "enter"],
+        );
+        let session = session.borrow();
+        let doc = session.doc().expect("a document");
+        let layout = doc
+            .node(model::EngineObjectId(id))
+            .expect("the layer")
+            .layout
+            .clone()
+            .expect("a layout");
+        assert_eq!(
+            layout.cross_gap, 24.0,
+            "the row gap field wrote the row gap"
+        );
+        assert_eq!(layout.gap, before.gap, "and left the column gap alone");
     }
 
     #[gpui::test]
