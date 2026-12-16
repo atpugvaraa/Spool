@@ -432,6 +432,8 @@ pub struct OverlayView {
     pub pen_handles: Vec<[f64; 4]>,
     pub rubber_handle: Option<[f64; 2]>,
     pub drop_target: Option<NodeId>,
+    /// The object a stamp would stick to, outlined as a hovered layer is.
+    pub stamp_target: Option<NodeId>,
     pub insert_line: Option<[f64; 4]>,
     pub swap_target: Option<NodeId>,
     pub drop_cell: Option<[f64; 4]>,
@@ -468,6 +470,7 @@ impl OverlayView {
             pen_handles: o.pen_handles.clone(),
             rubber_handle: o.rubber_handle,
             drop_target: o.drop_target,
+            stamp_target: o.stamp_target,
             insert_line: o.insert_line,
             swap_target: o.swap_target,
             drop_cell: o.drop_cell,
@@ -537,6 +540,7 @@ impl OverlayView {
             pen_handles: json_rects(o.get("pen_handles")),
             rubber_handle: json_point(o.get("rubber_handle")),
             drop_target: json_id(o.get("drop_target")),
+            stamp_target: json_id(o.get("stamp_target")),
             insert_line: json_rect(o.get("insert_line")),
             swap_target: json_id(o.get("swap_target")),
             drop_cell: json_rect(o.get("drop_cell")),
@@ -3348,6 +3352,12 @@ impl EngineCanvas {
                 let col = self.outline_colour(h);
                 self.paint_node_outline(ov, doc, h, LINE_PX + 0.5, col);
             }
+        }
+
+        // Boards: the object a stamp would stick to.
+        if let Some(target) = s.overlay.stamp_target {
+            let col = self.outline_colour(target);
+            self.paint_node_outline(ov, doc, target, LINE_PX + 0.5, col);
         }
 
         // The attach points of what a connector would attach to.
