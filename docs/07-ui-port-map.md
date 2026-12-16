@@ -189,7 +189,7 @@ Reference: `present.rs` + `present/*`.
 
 | unit | reference | state |
 |---|---|---|
-| colour picker | `widgets/colorpicker.rs` | ✅ `panel_colorpicker.rs` |
+| colour picker | `widgets/colorpicker.rs` | ✅ `panel_colorpicker.rs` (the paint kind and blend rows are `8b2b363`) |
 | style picker | `widgets/style_picker.rs` | ✅ `panel_styles.rs` (audit) |
 | board picker | `widgets/board_picker.rs` | `widget_board_picker.rs` | ✅ `35b7ad6` (6 tests), mounted in the toolbar `f41b30b` (a column under the pill; a card runs `board.template`/`board.table` through the shell's toolbar host) |
 | field math / field wheel | `widgets/field_math.rs`, `widgets/field_wheel.rs` | ✅ field wheel `e1bb7f3`/`a6eefcc`; field math `df80a59` wired into the Inspector's number-field commit from the existing port `widget_field_math.rs` (13 tests; a duplicate port made on the way was removed `03dac31`) |
