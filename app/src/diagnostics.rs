@@ -4,10 +4,27 @@
 //! percentiles use the most recent 4,096 samples, with nearest-rank selection.
 //! Geometry visibility is independent of diagnostics and remains active in release.
 
+use std::collections::BTreeMap;
 use std::time::Instant;
 
 #[cfg(debug_assertions)]
-pub use debug::{count, enabled, record, report, start};
+pub use debug::{count, enabled, record, report, reset, snapshot, start};
+
+/// One kind's numbers, as `ui.inspect` reads them: its count, its timed frames,
+/// and their mean and longest in milliseconds.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StatsSnapshot {
+    pub counter: Option<u64>,
+    pub samples: u64,
+    pub mean_ms: f64,
+    pub max_ms: f64,
+}
+
+/// The diagnostics of this thread by kind, empty in a release build.
+#[cfg(not(debug_assertions))]
+pub fn snapshot() -> BTreeMap<&'static str, StatsSnapshot> {
+    BTreeMap::new()
+}
 
 /// Turn the diagnostics on for the calling thread, in a test.
 ///
@@ -191,6 +208,35 @@ mod debug {
         if enabled() {
             STATS.with(|stats| stats.borrow_mut().clear());
         }
+    }
+
+    /// The numbers so far, by kind: what `ui.inspect` shows.
+    pub fn snapshot() -> super::BTreeMap<&'static str, super::StatsSnapshot> {
+        if !enabled() {
+            return super::BTreeMap::new();
+        }
+        STATS.with(|stats| {
+            stats
+                .borrow()
+                .iter()
+                .map(|(kind, stat)| {
+                    let max_us = stat.samples.iter().copied().fold(0.0_f64, f64::max);
+                    (
+                        *kind,
+                        super::StatsSnapshot {
+                            counter: stat.counter,
+                            samples: stat.timer_samples,
+                            mean_ms: if stat.timer_samples == 0 {
+                                0.0
+                            } else {
+                                stat.total_us / stat.timer_samples as f64 / 1000.0
+                            },
+                            max_ms: max_us / 1000.0,
+                        },
+                    )
+                })
+                .collect()
+        })
     }
 
     /// Emits sorted, stable key/value lines to stderr for the calling thread.

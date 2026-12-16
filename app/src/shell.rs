@@ -1731,11 +1731,40 @@ impl AppShell {
                             .status_shown
                             .as_ref()
                             .map(|(message, _)| message.as_str()),
+                        frame_stats: {
+                            let stats = crate::diagnostics::snapshot();
+                            let render = stats.get("shell_render");
+                            let mut causes: Vec<(&'static str, u64)> = stats
+                                .iter()
+                                .filter_map(|(kind, stat)| Some((*kind, stat.counter?)))
+                                .collect();
+                            causes.sort_by(|a, b| b.1.cmp(&a.1));
+                            causes.truncate(12);
+                            crate::engine::control::FrameStatsInspect {
+                                frames: render.and_then(|stat| stat.counter).unwrap_or(0),
+                                causes,
+                                timed: render.map(|stat| stat.samples).unwrap_or(0),
+                                mean_ms: render.map(|stat| stat.mean_ms).unwrap_or(0.0),
+                                max_ms: render.map(|stat| stat.max_ms).unwrap_or(0.0),
+                            }
+                        },
                         ..Inspect::default()
                     }
                     .json()
                 };
                 Some(Reply::ok(request.id.clone(), answer).to_json())
+            }
+            // The one write the inspection has: clearing the frame statistics.
+            "ui.set" => {
+                if request
+                    .params
+                    .get("resetFrameStats")
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(true)
+                {
+                    crate::diagnostics::reset();
+                }
+                Some(Reply::ok(request.id.clone(), serde_json::json!({})).to_json())
             }
             "ui.input" => {
                 let batch = match InputBatch::parse(&request.params) {

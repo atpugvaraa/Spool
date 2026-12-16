@@ -49,6 +49,22 @@ use super::present::{Host, LinkNotice, LinkTarget, Options, Presenter};
 use super::present_chrome::NavMenu;
 use super::present_layout::PresentScale;
 
+/// The frame statistics: how many frames drew, what asked for them and how long
+/// they took - the reference's `framesDrawn`, `repaintCauses` and `frameTimes`.
+/// The causes are Spool's diagnostic kinds rather than the reference's call
+/// sites, since GPUI reports none.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FrameStatsInspect {
+    /// Frames drawn since the start (or the last `ui.set` reset).
+    pub frames: u64,
+    /// Every kind that asked for a frame, with how often, most frequent first.
+    pub causes: Vec<(&'static str, u64)>,
+    /// Timed frames, their mean milliseconds and the longest.
+    pub timed: u64,
+    pub mean_ms: f64,
+    pub max_ms: f64,
+}
+
 /// The left and right panels' widths, and whether the left one is closed.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PanelsInspect {
@@ -80,6 +96,7 @@ pub struct Inspect<'a> {
     pub last_error: Option<&'a str>,
     pub import_report: Option<&'a Report>,
     pub canvas: CanvasInspect,
+    pub frame_stats: FrameStatsInspect,
 }
 
 impl Inspect<'_> {
@@ -105,6 +122,18 @@ impl Inspect<'_> {
             "canvas": {
                 "rect": self.canvas.rect,
                 "uncovered": self.canvas.uncovered,
+            },
+            "framesDrawn": self.frame_stats.frames,
+            "repaintCauses": self
+                .frame_stats
+                .causes
+                .iter()
+                .map(|(at, count)| json!({ "at": at, "count": count }))
+                .collect::<Vec<_>>(),
+            "frameTimes": {
+                "frames": self.frame_stats.timed,
+                "meanMs": self.frame_stats.mean_ms,
+                "maxMs": self.frame_stats.max_ms,
             },
         })
     }

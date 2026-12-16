@@ -1429,6 +1429,43 @@ fn the_control_socket_answers_a_request(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_ui_set_resets_the_frame_stats(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    crate::diagnostics::enable_for_tests();
+    crate::diagnostics::count("frames_drawn", 3);
+    assert!(!crate::diagnostics::snapshot().is_empty());
+    // The inspection carries the reference's three keys.
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            let inspect = shell
+                .test_control(r#"{"id":2,"method":"ui.inspect","params":{}}"#, cx)
+                .expect("answered");
+            let answer = &inspect["result"];
+            for key in ["framesDrawn", "repaintCauses", "frameTimes"] {
+                assert!(answer.get(key).is_some(), "{key} is in the inspection");
+            }
+            assert_eq!(
+                answer["repaintCauses"][0]["at"],
+                serde_json::json!("frames_drawn")
+            );
+        });
+    });
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            let answer = shell.test_control(
+                r#"{"id":1,"method":"ui.set","params":{"resetFrameStats":true}}"#,
+                cx,
+            );
+            assert!(answer.is_some(), "the request is answered");
+        });
+    });
+    assert!(
+        crate::diagnostics::snapshot().is_empty(),
+        "the frame statistics are cleared"
+    );
+}
+
+#[gpui::test]
 fn a_queued_scroll_is_played(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     let at = window
