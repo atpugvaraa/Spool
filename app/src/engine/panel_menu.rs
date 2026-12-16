@@ -502,6 +502,32 @@ pub fn select_layer_menu(doc: &Document, page: NodeId, selection: &[NodeId]) -> 
 }
 
 // ---------------------------------------------------------------------------
+// The clipboard
+// ---------------------------------------------------------------------------
+
+/// The text of a selection made only of text layers, one layer per line (None for any
+/// other selection, or when there is no text).
+///
+/// Ported from figcraft's `menus/clipboard.rs`, where the menu's copy mirrors text layers
+/// to the system clipboard as plain text so another app pastes what they say. Spool's menu
+/// runs `edit.copy`/`edit.paste` as engine commands and the shell mirrors the engine
+/// clipboard (`mirror_clipboard`), so no menu path calls this yet.
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) fn text_layers_text(doc: &Document, ids: &[NodeId]) -> Option<String> {
+    let texts: Option<Vec<&str>> = ids
+        .iter()
+        .map(|id| {
+            doc.node(*id)
+                .and_then(|node| node.kind.text())
+                .map(|text| text.characters.as_str())
+        })
+        .collect();
+    texts
+        .map(|texts| texts.join("\n"))
+        .filter(|text| !text.is_empty())
+}
+
+// ---------------------------------------------------------------------------
 // The state
 // ---------------------------------------------------------------------------
 
@@ -1870,6 +1896,72 @@ mod tests {
             ran,
             [MenuCommand::new("select.set", json!({"ids": [group]}))],
             "clicking a layer row selects it"
+        );
+    }
+
+    /// A text layer saying `characters` under `parent`.
+    fn text_layer(doc: &mut Document, parent: NodeId, characters: &str) -> NodeId {
+        doc.create(
+            parent,
+            NodeKind::Text(figcraft_doc::TextData::new(characters).into()),
+            "Text",
+            0.0,
+            0.0,
+            10.0,
+            10.0,
+        )
+        .expect("a text layer")
+    }
+
+    #[test]
+    fn text_layers_text_joins_text_layers_in_selection_order() {
+        let mut doc = Document::new("T");
+        let page = doc.pages[0];
+        let hello = text_layer(&mut doc, page, "Hello");
+        let world = text_layer(&mut doc, page, "World");
+        assert_eq!(
+            text_layers_text(&doc, &[hello, world]).as_deref(),
+            Some("Hello\nWorld"),
+            "one layer per line"
+        );
+        assert_eq!(
+            text_layers_text(&doc, &[world, hello]).as_deref(),
+            Some("World\nHello"),
+            "in the selection's order, not the document's"
+        );
+        assert_eq!(
+            text_layers_text(&doc, &[hello]).as_deref(),
+            Some("Hello"),
+            "a single text layer needs no line break"
+        );
+    }
+
+    #[test]
+    fn text_layers_text_is_none_unless_every_selected_layer_is_text() {
+        let (mut doc, _page, group, _inner) = doc_with_layers();
+        let page = doc.pages[0];
+        let text = text_layer(&mut doc, page, "Hi");
+        let empty = text_layer(&mut doc, page, "");
+        assert_eq!(text_layers_text(&doc, &[]), None, "nothing selected");
+        assert_eq!(
+            text_layers_text(&doc, &[text, group]),
+            None,
+            "a selected layer that is not text"
+        );
+        assert_eq!(
+            text_layers_text(&doc, &[text, NodeId(9999)]),
+            None,
+            "an id the document does not have"
+        );
+        assert_eq!(
+            text_layers_text(&doc, &[empty]),
+            None,
+            "a text layer with no text"
+        );
+        assert_eq!(
+            text_layers_text(&doc, &[text, empty]).as_deref(),
+            Some("Hi\n"),
+            "an empty layer beside a text one is still a line"
         );
     }
 }
