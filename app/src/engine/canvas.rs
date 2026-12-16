@@ -434,6 +434,8 @@ pub struct OverlayView {
     pub drop_target: Option<NodeId>,
     /// The object a stamp would stick to, outlined as a hovered layer is.
     pub stamp_target: Option<NodeId>,
+    /// Vector edit: where a click would add a point, and whether it is the one.
+    pub vector_add: Option<figcraft_engine::tools::VectorAdd>,
     pub insert_line: Option<[f64; 4]>,
     pub swap_target: Option<NodeId>,
     pub drop_cell: Option<[f64; 4]>,
@@ -471,6 +473,7 @@ impl OverlayView {
             rubber_handle: o.rubber_handle,
             drop_target: o.drop_target,
             stamp_target: o.stamp_target,
+            vector_add: o.vector_add,
             insert_line: o.insert_line,
             swap_target: o.swap_target,
             drop_cell: o.drop_cell,
@@ -541,6 +544,13 @@ impl OverlayView {
             rubber_handle: json_point(o.get("rubber_handle")),
             drop_target: json_id(o.get("drop_target")),
             stamp_target: json_id(o.get("stamp_target")),
+            vector_add: o.get("vector_add").and_then(|add| {
+                Some(figcraft_engine::tools::VectorAdd {
+                    at: json_point(add.get("at"))?,
+                    midpoint: add.get("midpoint")?.as_bool()?,
+                    on: add.get("on")?.as_bool()?,
+                })
+            }),
             insert_line: json_rect(o.get("insert_line")),
             swap_target: json_id(o.get("swap_target")),
             drop_cell: json_rect(o.get("drop_cell")),
@@ -3485,6 +3495,36 @@ impl EngineCanvas {
             return;
         };
         self.paint_vector_overlay(ov, &o, points, s.overlay.vector_hover, true, s);
+        // Where a click would add a point: a dot on a segment's middle, a square
+        // at the pointer on the path.
+        if let Some(add) = s.overlay.vector_add {
+            let at = ov.at2(add.at);
+            let accent = self.palette.accent;
+            if add.midpoint {
+                let (radius, fill) = if add.on {
+                    (5.5, accent)
+                } else {
+                    (3.5, Palette::fade(self.palette.white, 0.75))
+                };
+                ov.dot(
+                    at,
+                    radius,
+                    fill,
+                    Some(if add.on {
+                        self.palette.white
+                    } else {
+                        Palette::fade(accent, 0.7)
+                    }),
+                );
+            } else {
+                let rect = Bounds::new(
+                    gpui::point(px(at.x - 3.5), px(at.y - 3.5)),
+                    size(px(7.0), px(7.0)),
+                );
+                ov.fill_radii(rect, 5.0, Palette::fade(self.palette.white, 0.63));
+                ov.stroke_box(rect, 1.0, Palette::fade(accent, 0.8));
+            }
+        }
         if width_tool {
             overlays::width_overlay(ov, doc, ve, s.overlay.width_hover, s.view.zoom);
         } else if let Some(c) = s.edit_box {
