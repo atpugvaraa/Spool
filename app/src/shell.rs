@@ -1,6 +1,6 @@
 use gpui::{
-    div, prelude::*, px, rgb, App, Context, Entity, FocusHandle, Modifiers, Render, SharedString,
-    Subscription, Window,
+    div, prelude::*, px, rgb, App, Context, Entity, FocusHandle, Modifiers, Render, Role,
+    SharedString, Subscription, Window,
 };
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -2768,6 +2768,16 @@ impl AppShell {
             div()
                 .id("alerts-button")
                 .debug_selector(|| "alerts-button".to_owned())
+                // The bell is the list's menu button: a button carrying the
+                // list's expanded state, so assistive technology announces
+                // whether the notices are open.
+                .role(Role::Button)
+                .aria_label(if unread == 0 {
+                    "Alerts".to_owned()
+                } else {
+                    format!("Alerts, {unread} unread")
+                })
+                .aria_expanded(open)
                 .flex()
                 .items_center()
                 .gap_2()
@@ -2871,6 +2881,9 @@ impl AppShell {
             let mut list = div()
                 .id("alerts-list")
                 .debug_selector(|| "alerts-list".to_owned())
+                // The popup is a menu, the role its trigger's expanded state
+                // describes.
+                .role(Role::Menu)
                 .absolute()
                 .top(px(40.0))
                 .right(px(0.0))
