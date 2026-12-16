@@ -24,11 +24,14 @@
 //!
 //! # What is not here
 //!
-//! The reference's Online files, Templates, join-with-a-code and drag-and-drop
-//! are separate slices; the search therefore covers the recent files and the
-//! project library only. The Getting started card is drawn on the Recents page,
-//! and putting it away lasts for the session: the reference also saves that to
-//! preferences, which waits for the preferences store.
+//! The reference's Online files, join-with-a-code and drag-and-drop are
+//! separate slices; the search therefore covers the recent files and the
+//! project library only. The template gallery is here without its rendered
+//! thumbnails: a card draws a plain placeholder for now, and a later slice
+//! renders the picture from the template itself. The Getting started card is
+//! drawn on the Recents page, and putting it away lasts for the session: the
+//! reference also saves that to preferences, which waits for the preferences
+//! store.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -53,6 +56,8 @@ pub enum Section {
     /// The home page: the recent files ([`crate::engine::home_recents`]).
     #[default]
     Recents,
+    /// The starter templates ([`TEMPLATES`]).
+    Templates,
     /// The project library's every file ([`crate::engine::home_projects`]).
     Projects,
     /// Every folder.
@@ -64,8 +69,9 @@ pub enum Section {
 
 impl Section {
     /// The sidebar, top to bottom.
-    pub const ALL: [(Section, &'static str); 4] = [
+    pub const ALL: [(Section, &'static str); 5] = [
         (Section::Recents, "Recents"),
+        (Section::Templates, "Templates"),
         (Section::Projects, "All projects"),
         (Section::Folders, "All folders"),
         (Section::Favorites, "Favorites"),
@@ -75,6 +81,7 @@ impl Section {
     pub fn id(self) -> &'static str {
         match self {
             Section::Recents => "recents",
+            Section::Templates => "templates",
             Section::Projects => "projects",
             Section::Folders => "folders",
             Section::Favorites => "favorites",
@@ -102,7 +109,7 @@ impl Section {
     /// needs the folder's id.
     pub fn page(self, folder: Option<&str>) -> Option<Page> {
         match self {
-            Section::Recents => None,
+            Section::Recents | Section::Templates => None,
             Section::Projects => Some(Page::All),
             Section::Folders => Some(Page::Folders),
             Section::Favorites => Some(Page::Favorites),
@@ -126,6 +133,11 @@ const SIDEBAR: f32 = 240.0;
 const FIELD_H: f32 = 28.0;
 /// The gap between the main area's blocks.
 const GAP: f32 = 20.0;
+/// A template card's width and its placeholder picture's height.
+const CARD_W: f32 = 248.0;
+const THUMB_H: f32 = 148.0;
+/// Templates offered on a first run.
+const FIRST_RUN: usize = 4;
 
 /// The home screen's view state, made once and kept.
 #[derive(Default)]
@@ -559,6 +571,14 @@ where
                     model.now,
                     cx,
                 ));
+                if model.recents.files.is_empty() {
+                    // A first run: nothing to reopen yet, so offer something
+                    // to start from.
+                    out = out.child(first_run_templates(cx));
+                }
+            }
+            Section::Templates => {
+                out = out.child(templates_page());
             }
             _ => {
                 out = out.child(home_projects::section(
@@ -785,6 +805,248 @@ where
         .child(tips)
 }
 
+/// What a template is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TemplateKind {
+    App,
+    Website,
+    Kit,
+    Media,
+}
+
+impl TemplateKind {
+    /// The card's word for this kind.
+    pub fn label(self) -> &'static str {
+        match self {
+            TemplateKind::App => "Apps",
+            TemplateKind::Website => "Websites",
+            TemplateKind::Kit => "Kits",
+            TemplateKind::Media => "Social and slides",
+        }
+    }
+}
+
+/// A starter template: a document to begin from.
+pub struct Template {
+    pub id: &'static str,
+    pub name: &'static str,
+    /// One line about what is in it.
+    pub description: &'static str,
+    pub kind: TemplateKind,
+    /// The size of its frames, as a tag ("390 × 844").
+    pub size: &'static str,
+}
+
+/// The starter templates, ported from figcraft's
+/// `crates/engine/src/content/templates.rs`: all nine of them.
+///
+/// The reference can build each one into a document; that, and the card
+/// thumbnails rendered from it, wait for the engine command to be wired.
+pub static TEMPLATES: &[Template] = &[
+    Template {
+        id: "mobile-app",
+        name: "Mobile app",
+        description: "Four screens of a trail app with components and a prototype flow",
+        kind: TemplateKind::App,
+        size: "390 × 844",
+    },
+    Template {
+        id: "landing-page",
+        name: "Landing page",
+        description: "A responsive product page: hero, features, figures, a quote and a footer",
+        kind: TemplateKind::Website,
+        size: "1440 wide",
+    },
+    Template {
+        id: "dashboard",
+        name: "Dashboard",
+        description: "An analytics screen on a grid: figures, charts drawn from vectors and a table",
+        kind: TemplateKind::App,
+        size: "1440 × 960",
+    },
+    Template {
+        id: "design-system",
+        name: "Design system starter",
+        description: "Colour and text styles, Light and Dark variables, buttons, inputs and cards",
+        kind: TemplateKind::Kit,
+        size: "2 pages",
+    },
+    Template {
+        id: "wireframe-kit",
+        name: "Wireframe kit",
+        description: "Greyscale components and two example screens to sketch a flow with",
+        kind: TemplateKind::Kit,
+        size: "390 and 1280 wide",
+    },
+    Template {
+        id: "social-posts",
+        name: "Social post sizes",
+        description: "One announcement in five common sizes: square, portrait, story, link and banner",
+        kind: TemplateKind::Media,
+        size: "5 sizes",
+    },
+    Template {
+        id: "slides",
+        name: "Presentation slides",
+        description: "A title, an agenda, a big figure, a chart and a closing slide",
+        kind: TemplateKind::Media,
+        size: "1920 × 1080",
+    },
+    Template {
+        id: "icon-set",
+        name: "Icon set starter",
+        description: "Icon components on a 24 px grid with keylines and a size preview",
+        kind: TemplateKind::Kit,
+        size: "24 × 24",
+    },
+    Template {
+        id: "watch-face",
+        name: "Watch face",
+        description: "A 466 x 466 round smartwatch face: fumé dial, applied indices, hands at the 10:08:36 preview time, complications row, plus a dim AOD twin",
+        kind: TemplateKind::App,
+        size: "466 × 466",
+    },
+];
+
+/// The first-run offer on the Recents page: a heading, the first few
+/// templates, and a button to the Templates section.
+fn first_run_templates<T>(cx: &mut Context<T>) -> Stateful<Div>
+where
+    T: HomeHost,
+{
+    div()
+        .id("home-templates-first-run")
+        .debug_selector(|| "home-templates-first-run".to_owned())
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .pt(px(8.0))
+        .child(
+            div()
+                .id("home-templates-heading")
+                .debug_selector(|| "home-templates-heading".to_owned())
+                .text_size(px(12.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child("Start from a template"),
+        )
+        .child(template_grid(TEMPLATES.iter().take(FIRST_RUN)))
+        .child(see_all_templates(cx))
+}
+
+/// The Templates section: every template's card in a wrapping grid.
+fn templates_page() -> Stateful<Div> {
+    div()
+        .id("home-templates")
+        .debug_selector(|| "home-templates".to_owned())
+        .flex()
+        .flex_col()
+        .gap(px(GAP))
+        .child(heading("Templates"))
+        .child(template_grid(TEMPLATES.iter()))
+}
+
+/// Template cards in as many columns as fit.
+fn template_grid<'a>(list: impl IntoIterator<Item = &'a Template>) -> Div {
+    let mut out = div().flex().flex_wrap().gap(px(GAP));
+    for template in list {
+        out = out.child(template_card(template));
+    }
+    out
+}
+
+/// One template's card: a placeholder picture, its name, what it makes and
+/// its size.
+///
+/// The card is inert: the engine has `file.newFromTemplate`, but the home
+/// screen's host has no command surface to run it through, so a click has
+/// nothing to ask for yet.
+fn template_card(template: &Template) -> Stateful<Div> {
+    let debug = format!("home-template-card-{}", template.id);
+    div()
+        .id(SharedString::from(debug.clone()))
+        .debug_selector(move || debug.clone())
+        .w(px(CARD_W))
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .rounded_lg()
+        .overflow_hidden()
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+        .bg(rgb(theme::SURFACE))
+        .child(
+            // The thumbnail is a later slice: a plain placeholder for now.
+            div()
+                .h(px(THUMB_H))
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgb(theme::SURFACE_RAISED))
+                .child(icons::icon(
+                    Icon::Frame,
+                    20.0,
+                    rgb(theme::TEXT_MUTED).into(),
+                )),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .p(px(14.0))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(theme::TEXT))
+                        .child(template.name),
+                )
+                .child(
+                    div()
+                        .line_clamp(2)
+                        .text_size(px(11.0))
+                        .text_color(rgb(theme::TEXT_SECONDARY))
+                        .child(template.description),
+                )
+                .child(
+                    div()
+                        .pt(px(2.0))
+                        .text_size(px(10.0))
+                        .text_color(rgb(theme::TEXT_MUTED))
+                        .child(format!("{} · {}", template.kind.label(), template.size)),
+                ),
+        )
+}
+
+/// The button that shows the Templates section.
+fn see_all_templates<T>(cx: &mut Context<T>) -> Stateful<Div>
+where
+    T: HomeHost,
+{
+    div()
+        .id("home-templates-see-all")
+        .debug_selector(|| "home-templates-see-all".to_owned())
+        .h(px(28.0))
+        .w(px(140.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .bg(rgb(theme::SURFACE_RAISED))
+        .text_size(px(12.0))
+        .text_color(rgb(theme::TEXT))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .on_click(cx.listener(|host, _, _, cx| {
+            Action::ShowSection(Section::Templates).apply(host, cx);
+            cx.notify();
+        }))
+        .child("See all templates")
+}
+
 /// A command's shortcut as this platform writes it, as the keymap has it now.
 fn shortcut(command: &str) -> Option<String> {
     keymap::display_shortcut(command, figcraft_engine::keymap::Platform::current())
@@ -980,6 +1242,61 @@ mod tests {
             window.update(|_, cx| host.read(cx).model.state.borrow().getting_started_dismissed),
             "the close button sets the session's dismissal"
         );
+    }
+
+    #[gpui::test]
+    fn a_first_run_offers_templates_and_see_all_shows_them(cx: &mut gpui::TestAppContext) {
+        let (host, window) = cx.add_window_view(|_, _| {
+            let host = TestHost::default();
+            // The Getting started card is another test's: put it away so the
+            // template offer fits the window.
+            host.model.state.borrow_mut().getting_started_dismissed = true;
+            host
+        });
+        draw_home(&host, window);
+        assert!(
+            window.debug_bounds("home-templates-first-run").is_some(),
+            "a Recents page with no recent files offers templates"
+        );
+        assert!(
+            window.debug_bounds("home-templates-heading").is_some(),
+            "the offer has its heading"
+        );
+        assert!(
+            window
+                .debug_bounds("home-template-card-mobile-app")
+                .is_some(),
+            "and the first template's card"
+        );
+        let at = window
+            .debug_bounds("home-templates-see-all")
+            .expect("the offer draws its See all button")
+            .center();
+        window.simulate_click(at, Modifiers::none());
+        window.run_until_parked();
+        let calls = window.update(|_, cx| host.read(cx).calls.clone());
+        assert_eq!(
+            calls,
+            vec!["section:templates".to_owned()],
+            "See all asks the host for the Templates section"
+        );
+        window.update(|_, cx| {
+            host.update(cx, |host, cx| {
+                host.model.section = Section::Templates;
+                cx.notify();
+            });
+        });
+        draw_home(&host, window);
+        for template in TEMPLATES {
+            // `debug_bounds` takes a static selector.
+            let debug: &'static str =
+                Box::leak(format!("home-template-card-{}", template.id).into_boxed_str());
+            assert!(
+                window.debug_bounds(debug).is_some(),
+                "the Templates section draws every template: {}",
+                template.id
+            );
+        }
     }
 
     #[test]
