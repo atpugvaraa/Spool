@@ -2594,6 +2594,9 @@ fn collections_block<T: VariablesHost>(
     column = column.on_mouse_up(
         gpui::MouseButton::Left,
         cx.listener(move |host, event: &gpui::MouseUpEvent, _window, cx| {
+            // A scrub whose release the cell never saw (outside it) ends here,
+            // without committing - the cell's own release came before this one.
+            up_state.borrow_mut().scrub = None;
             let moved = {
                 let mut state = up_state.borrow_mut();
                 let rows = state.collection_drag_rows.clone();
@@ -4856,6 +4859,8 @@ fn value_cell<T: VariablesHost>(
             let shared = Rc::clone(state);
             let down_state = Rc::clone(state);
             let move_state = Rc::clone(state);
+            let move_variable = variable.id.clone();
+            let move_mode = mode.id.clone();
             let up_state = Rc::clone(state);
             let down_variable = variable.id.clone();
             let down_mode = mode.id.clone();
@@ -4900,6 +4905,11 @@ fn value_cell<T: VariablesHost>(
                             let Some(scrub) = state.scrub.as_mut() else {
                                 return;
                             };
+                            // Only this cell's scrub moves this cell: a drag that began
+                            // elsewhere must not write here.
+                            if scrub.variable != move_variable || scrub.mode != move_mode {
+                                return;
+                            }
                             let x = f32::from(event.position.x);
                             // Shift pulls ten times as far, Alt a tenth (the reference's rates).
                             let rate = if event.modifiers.shift {
@@ -8226,6 +8236,50 @@ mod tests {
                 value: VariableValue::Number(60.0)
             }),
             "Shift is ten times the rate: ten points are fifty steps from 10"
+        );
+    }
+
+    #[gpui::test]
+    fn a_scrub_from_another_cell_does_not_move_this_one(cx: &mut gpui::TestAppContext) {
+        let (mut doc, id) = document_with();
+        doc.variables = Variables {
+            collections: vec![collection("c1", "Theme", &["Light"])],
+            variables: vec![variable(
+                "v1",
+                "size/gap",
+                "c1",
+                VariableType::Number,
+                &[("c1/mode1", VariableValue::Number(10.0))],
+            )],
+        };
+        let model = VariablesModel::read(&doc, &[id]);
+        let (root, window) = open_section(cx, model);
+        // A scrub that began on another cell, left set as a release outside would.
+        window.update(|_, cx| {
+            root.update(cx, |host, _| {
+                host.state.borrow_mut().scrub = Some(Scrub {
+                    variable: "other".to_owned(),
+                    mode: "c1/mode1".to_owned(),
+                    last_x: 0.0,
+                    start_y: 0.0,
+                    from: 10.0,
+                    steps: 0.0,
+                });
+            });
+        });
+        draw(&root, window);
+        let cell = bounds(window, "variables-value-v1-c1/mode1");
+        window.simulate_mouse_move(
+            cell.center() + gpui::point(px(10.0), px(0.0)),
+            None,
+            gpui::Modifiers::none(),
+        );
+        window.run_until_parked();
+        let asked =
+            window.update(|_, cx| root.read_with(cx, |host, _| host.asked.borrow().clone()));
+        assert!(
+            asked.is_empty(),
+            "another cell's scrub wrote nothing: {asked:?}"
         );
     }
 
