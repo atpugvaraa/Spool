@@ -1482,6 +1482,27 @@ fn the_window_title_follows_the_document(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_toolbar_actions_button_opens_the_palette(cx: &mut TestAppContext) {
+    // The toolbar is its own entity with a plain host object, so the button and
+    // the shell's palette share two cells.
+    let (shell, window) = open_shell(cx);
+    assert!(
+        window.debug_bounds("palette-query").is_none(),
+        "the palette starts closed"
+    );
+    let button = window
+        .debug_bounds("toolbar-actions")
+        .expect("the toolbar offers Actions");
+    window.simulate_click(button.center(), Modifiers::none());
+    window.run_until_parked();
+    redraw(&shell, window);
+    assert!(
+        window.debug_bounds("palette-query").is_some(),
+        "the button opened the palette"
+    );
+}
+
+#[gpui::test]
 fn the_menu_bar_opens_a_menu(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     let title = window

@@ -676,6 +676,10 @@ pub struct AppShell {
     menu_state: Rc<RefCell<crate::engine::panel_menu::MenuState>>,
     /// The menu the popup shows, if one is open.
     menu: Option<crate::engine::panel_menu::Menu>,
+    /// Whether the palette is open, as the toolbar's Actions button reads it.
+    palette_shown: Rc<Cell<bool>>,
+    /// The toolbar's Actions button was pressed: the palette toggles on the next frame.
+    palette_toggle: Rc<Cell<bool>>,
     /// How long the last status message has shown.
     status_clock: ToastClock,
     /// The message the clock is counting, so a new one starts over.
@@ -893,11 +897,19 @@ impl AppShell {
         // observation below is what carries that change to the canvas, because
         // a host object has no GPUI context of its own.
         let toolbar_session = engine_canvas.update(cx, |canvas, _| canvas.session_handle());
-        let toolbar = cx.new(move |_| {
-            Toolbar::new(Box::new(ShellToolbarHost {
-                session: toolbar_session,
-                mode: Mode::Design,
-            }))
+        let palette_shown = Rc::new(Cell::new(false));
+        let palette_toggle = Rc::new(Cell::new(false));
+        let toolbar = cx.new({
+            let palette_shown = Rc::clone(&palette_shown);
+            let palette_toggle = Rc::clone(&palette_toggle);
+            move |_| {
+                Toolbar::new(Box::new(ShellToolbarHost {
+                    session: toolbar_session,
+                    mode: Mode::Design,
+                    palette_shown,
+                    palette_toggle,
+                }))
+            }
         });
 
         // The Inspector is built before the engine canvas exists, so it is
@@ -1019,6 +1031,8 @@ impl AppShell {
             notices: crate::engine::notices::Notices::new(),
             menu_state: Rc::new(RefCell::new(crate::engine::panel_menu::MenuState::default())),
             menu: None,
+            palette_shown,
+            palette_toggle,
             status_clock: ToastClock::Raised,
             status_shown: None,
         }
@@ -3899,6 +3913,10 @@ impl ProjectsHost for AppShell {
 struct ShellToolbarHost {
     session: Rc<RefCell<figcraft_engine::Session>>,
     mode: Mode,
+    /// Whether the palette is open: the shell writes it every frame.
+    palette_shown: Rc<Cell<bool>>,
+    /// A press of the Actions button, for the shell to take.
+    palette_toggle: Rc<Cell<bool>>,
 }
 
 impl ToolbarHost for ShellToolbarHost {
@@ -3927,6 +3945,14 @@ impl ToolbarHost for ShellToolbarHost {
 
     fn mode(&self) -> Mode {
         self.mode
+    }
+
+    fn actions_open(&self) -> bool {
+        self.palette_shown.get()
+    }
+
+    fn toggle_actions(&mut self) {
+        self.palette_toggle.set(true);
     }
 
     fn set_mode(&mut self, mode: Mode) {
@@ -3966,6 +3992,15 @@ impl Render for AppShell {
                 Err(_) => "Spool".to_owned(),
             };
             window.set_window_title(&title);
+        }
+        // The toolbar's Actions button shares the palette through two cells: it
+        // reads whether it is open, and a press is taken here.
+        self.palette_shown.set(self.palette_open);
+        if self.palette_toggle.take() {
+            self.palette_open = !self.palette_open;
+            if self.palette_open {
+                self.palette_query.clear();
+            }
         }
         // The presentation's host cannot act itself (it gets no context), so
         // whatever it queued is carried out before this frame is built.

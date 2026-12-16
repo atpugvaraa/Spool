@@ -977,6 +977,8 @@ impl Toolbar {
     fn actions_button(&self, open: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let mut button = div()
             .id("toolbar-actions")
+            // GPUI's hook for locating an element from a test; a no-op in release builds.
+            .debug_selector(|| "toolbar-actions".to_owned())
             .flex()
             .items_center()
             .justify_center()
