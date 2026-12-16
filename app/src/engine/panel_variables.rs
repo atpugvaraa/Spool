@@ -6366,10 +6366,18 @@ fn label_field<T: VariablesHost>(
     let shown = draft.unwrap_or(value);
     let shared = Rc::clone(state);
     let seed = shown.clone();
-    let field_name = field_name(field);
+    // A field with a platform (the code syntax) is one per platform: the id
+    // says which, or they would all be the same element.
+    let field_name = match &platform {
+        Some(platform) => format!("{}-{platform}", field_name(field)),
+        None => field_name(field).to_owned(),
+    };
     div()
         .id(SharedString::from(format!("variables-field-{field_name}")))
-        .debug_selector(move || format!("variables-field-{field_name}"))
+        .debug_selector({
+            let field_name = field_name.clone();
+            move || format!("variables-field-{field_name}")
+        })
         .flex()
         .items_center()
         .justify_between()
@@ -8067,6 +8075,31 @@ mod tests {
                     && steps.iter().any(|(_, params)| params["name"] == json!("color/New group/accent"))),
             "{asked:?}"
         );
+    }
+
+    #[gpui::test]
+    fn the_code_syntax_fields_are_one_per_platform(cx: &mut gpui::TestAppContext) {
+        // Each platform's field is its own element: they used to share one id.
+        let (doc, id) = document_with_variables();
+        let model = VariablesModel::read(&doc, &[id]);
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        let menu = bounds(window, "variables-row-v1-menu");
+        window.simulate_click(menu.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        draw(&root, window);
+        let details = bounds(window, "variables-row-v1-details");
+        window.simulate_click(details.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        draw(&root, window);
+        for platform in figcraft_doc::CODE_PLATFORMS {
+            let selector: &'static str =
+                Box::leak(format!("variables-field-code-syntax-{platform}").into_boxed_str());
+            assert!(
+                window.debug_bounds(selector).is_some(),
+                "the {platform} field is its own element"
+            );
+        }
     }
 
     #[gpui::test]
