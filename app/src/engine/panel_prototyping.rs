@@ -1515,6 +1515,12 @@ pub struct ProtoDraft {
     pub ids: Vec<NodeId>,
     /// The interaction the edit applies to, when it is one.
     pub index: Option<usize>,
+    /// The action's whole path in the interaction, when it is nested.
+    ///
+    /// Empty means the field's own action: a top-level action is addressed by
+    /// its index, and an action inside a conditional block by the whole way in
+    /// (`[outer, block, inner]`).
+    pub path: Vec<usize>,
     /// The interaction's trigger, when the edit is about the trigger.
     ///
     /// The engine's own type, so the panel never spells a trigger itself: a
@@ -1523,6 +1529,16 @@ pub struct ProtoDraft {
     pub trigger: Option<Trigger>,
     /// The variable a value field edits, when the field is one.
     pub variable: Option<String>,
+}
+
+/// The path an action edit addresses: the draft's own when it names one, and
+/// the field's action at the top level otherwise.
+fn action_path(path: &[usize], action: usize) -> Vec<usize> {
+    if path.is_empty() {
+        vec![action]
+    } else {
+        path.to_vec()
+    }
 }
 
 /// The panel's own state.
@@ -1677,7 +1693,7 @@ impl ProtoPanelState {
             } => Some(ProtoAction::SetAction {
                 ids: draft.ids,
                 index,
-                path: vec![action],
+                path: action_path(&draft.path, action),
                 action: Action::OpenUrl {
                     url: draft.text.trim().to_owned(),
                     new_tab,
@@ -1773,7 +1789,7 @@ impl ProtoPanelState {
                 Some(ProtoAction::SetAction {
                     ids: draft.ids,
                     index,
-                    path: vec![action],
+                    path: action_path(&draft.path, action),
                     action: Action::OpenOverlay {
                         dest,
                         position,
@@ -1834,7 +1850,7 @@ impl ProtoPanelState {
                 Some(ProtoAction::SetActionJson {
                     ids: draft.ids,
                     index,
-                    path: vec![action],
+                    path: action_path(&draft.path, action),
                     action: json!({
                         "type": "setVariable",
                         "variable": variable,
@@ -1852,7 +1868,7 @@ impl ProtoPanelState {
                 Some(ProtoAction::SetAction {
                     ids: draft.ids,
                     index,
-                    path: vec![action],
+                    path: action_path(&draft.path, action),
                     action: Action::SetVariable {
                         variable,
                         value: crate::engine::panel_variables::value_json(&value),
@@ -1872,7 +1888,7 @@ impl ProtoPanelState {
                 Some(ProtoAction::SetCondition {
                     ids: draft.ids,
                     index,
-                    path: vec![action],
+                    path: action_path(&draft.path, action),
                     block,
                     expression,
                 })
@@ -1908,7 +1924,7 @@ impl ProtoPanelState {
                 Some(ProtoAction::SetAction {
                     ids: draft.ids,
                     index,
-                    path: vec![action],
+                    path: action_path(&draft.path, action),
                     action: Action::OpenOverlay {
                         dest,
                         position,
@@ -1938,7 +1954,7 @@ impl ProtoPanelState {
                 Some(ProtoAction::SetAction {
                     ids: draft.ids,
                     index,
-                    path: vec![action],
+                    path: action_path(&draft.path, action),
                     action: Action::ScrollTo { dest, offset },
                 })
             }
@@ -2071,6 +2087,7 @@ fn flow_row<T: ProtoHost>(
         ids: model.ids.clone(),
         index: None,
         trigger: None,
+        path: Vec::new(),
     };
     let shared = Rc::clone(state);
     let field = div()
@@ -2177,6 +2194,7 @@ fn flow_section<T: ProtoHost>(
             ids: model.ids.clone(),
             index: None,
             trigger: None,
+            path: Vec::new(),
         };
         let shared = Rc::clone(state);
         section = section.child(
@@ -2453,6 +2471,7 @@ fn interaction_editor<T: ProtoHost>(
                 model.targets.clone(),
                 index,
                 Some(interaction.trigger.clone()),
+                Vec::new(),
                 state,
                 cx,
             ));
@@ -2467,6 +2486,7 @@ fn interaction_editor<T: ProtoHost>(
                 model.targets.clone(),
                 index,
                 Some(interaction.trigger.clone()),
+                Vec::new(),
                 state,
                 cx,
             ));
@@ -2481,6 +2501,7 @@ fn interaction_editor<T: ProtoHost>(
                 ids: model.targets.clone(),
                 index: Some(index),
                 trigger: Some(interaction.trigger.clone()),
+                path: Vec::new(),
             };
             let shown = match state.borrow().draft.as_ref() {
                 Some(current) if current.field == ProtoField::Key(index) => {
@@ -2498,6 +2519,7 @@ fn interaction_editor<T: ProtoHost>(
                 shown,
                 format!("proto-interaction-key-{index}"),
                 editing,
+                Vec::new(),
                 draft,
                 state,
                 cx,
@@ -2558,6 +2580,7 @@ fn interaction_editor<T: ProtoHost>(
                 model.targets.clone(),
                 index,
                 Some(interaction.trigger.clone()),
+                Vec::new(),
                 state,
                 cx,
             ));
@@ -2838,6 +2861,7 @@ fn interaction_editor<T: ProtoHost>(
                         model.targets.clone(),
                         index,
                         None,
+                        Vec::new(),
                         state,
                         cx,
                     ));
@@ -2869,6 +2893,7 @@ fn interaction_editor<T: ProtoHost>(
                     model.targets.clone(),
                     index,
                     None,
+                    Vec::new(),
                     state,
                     cx,
                 ));
@@ -3320,6 +3345,7 @@ fn action_fields<T: ProtoHost>(
                     model.targets.clone(),
                     index,
                     None,
+                    Vec::new(),
                     state,
                     cx,
                 )));
@@ -3376,6 +3402,7 @@ fn action_fields<T: ProtoHost>(
                         model.targets.clone(),
                         index,
                         None,
+                        Vec::new(),
                         state,
                         cx,
                     )));
@@ -3441,6 +3468,7 @@ fn action_fields<T: ProtoHost>(
                     model.targets.clone(),
                     index,
                     None,
+                    Vec::new(),
                     state,
                     cx,
                 )));
@@ -3461,6 +3489,7 @@ fn action_fields<T: ProtoHost>(
                 model.targets.clone(),
                 index,
                 None,
+                Vec::new(),
                 state,
                 cx,
             ));
@@ -3588,6 +3617,7 @@ fn action_fields<T: ProtoHost>(
                         model.targets.clone(),
                         index,
                         None,
+                        Vec::new(),
                         state,
                         cx,
                     ));
@@ -3733,6 +3763,7 @@ fn action_fields<T: ProtoHost>(
                         text.clone(),
                         format!("proto-set-variable-value-{index}-{action_index}"),
                         is_editing(state, field),
+                        Vec::new(),
                         ProtoDraft {
                             field,
                             text,
@@ -3741,6 +3772,7 @@ fn action_fields<T: ProtoHost>(
                             index: Some(index),
                             trigger: None,
                             variable: Some(choice.id.clone()),
+                            path: Vec::new(),
                         },
                         state,
                         cx,
@@ -3761,6 +3793,7 @@ fn action_fields<T: ProtoHost>(
                             text.clone(),
                             format!("proto-set-variable-expression-{index}-{action_index}"),
                             is_editing(state, field),
+                            Vec::new(),
                             ProtoDraft {
                                 variable: Some(variable.clone()),
                                 field,
@@ -3769,6 +3802,7 @@ fn action_fields<T: ProtoHost>(
                                 ids: model.targets.clone(),
                                 index: Some(index),
                                 trigger: None,
+                                path: Vec::new(),
                             },
                             state,
                             cx,
@@ -4255,6 +4289,7 @@ fn settings_section<T: ProtoHost>(
                         model.ids.clone(),
                         0,
                         None,
+                        Vec::new(),
                         state,
                         cx,
                     )))
@@ -4267,6 +4302,7 @@ fn settings_section<T: ProtoHost>(
                         model.ids.clone(),
                         0,
                         None,
+                        Vec::new(),
                         state,
                         cx,
                     )))
@@ -4316,6 +4352,7 @@ fn settings_section<T: ProtoHost>(
         ids: model.ids.clone(),
         index: None,
         trigger: None,
+        path: Vec::new(),
     };
     let shared = Rc::clone(state);
     section = section.child(
@@ -4723,10 +4760,12 @@ fn typed_field<T: ProtoHost>(
     value: String,
     selector: String,
     editing: bool,
+    path: Vec<usize>,
     draft: ProtoDraft,
     state: &Rc<RefCell<ProtoPanelState>>,
     cx: &mut Context<T>,
 ) -> Stateful<Div> {
+    let draft = ProtoDraft { path, ..draft };
     let shown = match state.borrow().draft.as_ref() {
         // A key trigger's field captures the next key: there is no buffer to
         // show and no caret, only the prompt.
@@ -4781,6 +4820,7 @@ fn field_row<T: ProtoHost>(
     ids: Vec<NodeId>,
     index: usize,
     trigger: Option<Trigger>,
+    path: Vec<usize>,
     state: &Rc<RefCell<ProtoPanelState>>,
     cx: &mut Context<T>,
 ) -> Div {
@@ -4793,10 +4833,11 @@ fn field_row<T: ProtoHost>(
         ids,
         index: Some(index),
         trigger,
+        path: path.clone(),
     };
     labeled_row(
         label,
-        typed_field(value.to_owned(), selector, editing, draft, state, cx),
+        typed_field(value.to_owned(), selector, editing, path, draft, state, cx),
     )
 }
 
@@ -5620,6 +5661,7 @@ mod tests {
                 ids: Vec::new(),
                 index: None,
                 trigger: None,
+                path: Vec::new(),
             });
             let (command, params) = state
                 .handle_key("enter", gpui::Modifiers::none())
@@ -5652,6 +5694,7 @@ mod tests {
             ids: vec![NodeId(7)],
             index: Some(0),
             trigger: None,
+            path: Vec::new(),
         });
         let (command, params) = state
             .handle_key("enter", gpui::Modifiers::none())
@@ -5699,6 +5742,7 @@ mod tests {
             ids: vec![fixture.button],
             index: Some(0),
             trigger: None,
+            path: Vec::new(),
         });
         let (command, params) = state
             .handle_key("enter", gpui::Modifiers::none())
@@ -5740,6 +5784,35 @@ mod tests {
                 url: "https://spool.example".to_owned(),
                 new_tab: false,
             }
+        );
+    }
+
+    #[test]
+    fn a_nested_action_is_committed_by_its_whole_path() {
+        let mut state = ProtoPanelState::new();
+        state.draft = Some(ProtoDraft {
+            variable: None,
+            field: ProtoField::Url {
+                index: 0,
+                action: 0,
+                new_tab: false,
+            },
+            text: "https://spool.example".to_owned(),
+            select_all: true,
+            ids: vec![NodeId(7)],
+            index: Some(0),
+            trigger: None,
+            path: vec![1, 0, 2],
+        });
+        let (command, params) = state
+            .handle_key("enter", gpui::Modifiers::none())
+            .expect("Enter commits the link")
+            .command();
+        assert_eq!(command, "proto.action.set");
+        assert_eq!(
+            params["path"],
+            json!([1, 0, 2]),
+            "an action in a block is addressed by the whole way in, not by its index in the block"
         );
     }
 
@@ -5787,6 +5860,7 @@ mod tests {
             ids,
             index: Some(0),
             trigger: None,
+            path: Vec::new(),
         });
         let (command, params) = state
             .handle_key("enter", gpui::Modifiers::none())
@@ -5817,6 +5891,7 @@ mod tests {
             ids: vec![NodeId(7)],
             index: Some(0),
             trigger: None,
+            path: Vec::new(),
         };
         let mut state = ProtoPanelState::new();
         let mut read = |state: &mut ProtoPanelState, draft| {
@@ -5862,6 +5937,7 @@ mod tests {
             ids: vec![NodeId(7)],
             index: Some(0),
             trigger: None,
+            path: Vec::new(),
         });
         let (command, params) = state
             .handle_key("enter", gpui::Modifiers::none())
@@ -6650,6 +6726,7 @@ mod tests {
             ids: vec![NodeId(7)],
             index: Some(0),
             trigger: None,
+            path: Vec::new(),
         });
         let (command, params) = state
             .handle_key("enter", gpui::Modifiers::none())
@@ -6739,6 +6816,7 @@ mod tests {
             ids: vec![NodeId(7)],
             index: Some(0),
             trigger: Some(trigger),
+            path: Vec::new(),
         };
         let mut state = ProtoPanelState::new();
         state.draft = Some(draft(Trigger::KeyPress { key: String::new() }));
@@ -6830,6 +6908,7 @@ mod tests {
             ids: vec![NodeId(4)],
             index: Some(0),
             trigger: None,
+            path: Vec::new(),
         });
         assert!(state.remove_open_interaction().is_none());
     }
@@ -6849,6 +6928,7 @@ mod tests {
             ids: vec![NodeId(7)],
             index: Some(0),
             trigger: None,
+            path: Vec::new(),
         });
         let (command, params) = state
             .handle_key("enter", gpui::Modifiers::none())
@@ -6877,6 +6957,7 @@ mod tests {
             ids: vec![NodeId(7)],
             index: Some(0),
             trigger: None,
+            path: Vec::new(),
         });
         let (command, params) = state
             .handle_key("enter", gpui::Modifiers::none())
@@ -6903,6 +6984,7 @@ mod tests {
             ids: vec![NodeId(7)],
             index: Some(0),
             trigger: None,
+            path: Vec::new(),
         });
         assert!(state.handle_key("enter", gpui::Modifiers::none()).is_none());
     }
