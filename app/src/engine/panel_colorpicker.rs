@@ -592,6 +592,29 @@ pub enum ColorAction {
         /// The layers it applies to.
         ids: Vec<NodeId>,
     },
+    /// Replace one paint of a layer's fill or stroke list.
+    SetPaint {
+        /// The list being edited.
+        slot: PaintSlot,
+        /// The layers it applies to.
+        ids: Vec<NodeId>,
+        /// The paint's index in the list.
+        index: usize,
+        /// The paint to write.
+        paint: Paint,
+    },
+    /// Save image adjustments as a preset in the file.
+    SaveImagePreset {
+        /// The preset's name.
+        name: String,
+        /// The adjustments it holds.
+        filters: ImageFilters,
+    },
+    /// Delete a saved image preset.
+    DeleteImagePreset {
+        /// The preset's name.
+        name: String,
+    },
 }
 
 impl ColorAction {
@@ -599,6 +622,30 @@ impl ColorAction {
     pub fn command(&self) -> (String, JsonValue) {
         match self {
             ColorAction::Set { target, color, ids } => color_command(target.clone(), *color, ids),
+            ColorAction::SetPaint {
+                slot,
+                ids,
+                index,
+                paint,
+            } => {
+                let command = match slot {
+                    PaintSlot::Fill => "fill.set",
+                    PaintSlot::Stroke => "stroke.set",
+                };
+                let ids: Vec<u64> = ids.iter().map(|id| id.0).collect();
+                (
+                    command.to_owned(),
+                    serde_json::json!({ "ids": ids, "index": index, "paint": paint }),
+                )
+            }
+            ColorAction::SaveImagePreset { name, filters } => (
+                "image.savePreset".to_owned(),
+                serde_json::json!({ "name": name, "filters": filters }),
+            ),
+            ColorAction::DeleteImagePreset { name } => (
+                "image.deletePreset".to_owned(),
+                serde_json::json!({ "name": name }),
+            ),
         }
     }
 }
@@ -1843,6 +1890,59 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_paint_command_is_the_engines_fill_or_stroke_set_with_the_paint() {
+        let paint = Paint::image("hash", ImageScaleMode::Fill);
+        let (command, params) = ColorAction::SetPaint {
+            slot: PaintSlot::Fill,
+            ids: vec![NodeId(3)],
+            index: 2,
+            paint: paint.clone(),
+        }
+        .command();
+        assert_eq!(command, "fill.set");
+        assert_eq!(params["ids"], serde_json::json!([3]));
+        assert_eq!(params["index"], serde_json::json!(2));
+        assert_eq!(params["paint"]["type"], serde_json::json!("image"));
+        assert_eq!(params["paint"]["image"], serde_json::json!("hash"));
+        assert_eq!(params["paint"]["scale_mode"], serde_json::json!("fill"));
+
+        let (command, _) = ColorAction::SetPaint {
+            slot: PaintSlot::Stroke,
+            ids: vec![NodeId(3)],
+            index: 0,
+            paint,
+        }
+        .command();
+        assert_eq!(command, "stroke.set", "a stroke paint is stroke.set");
+    }
+
+    #[test]
+    fn a_saved_preset_command_is_the_engines_image_save_preset() {
+        let filters = ImageFilters {
+            exposure: 0.25,
+            ..ImageFilters::NONE
+        };
+        let (command, params) = ColorAction::SaveImagePreset {
+            name: "Mine".to_owned(),
+            filters,
+        }
+        .command();
+        assert_eq!(command, "image.savePreset");
+        assert_eq!(params["name"], serde_json::json!("Mine"));
+        assert_eq!(params["filters"]["exposure"], serde_json::json!(0.25));
+    }
+
+    #[test]
+    fn a_deleted_preset_command_is_the_engines_image_delete_preset() {
+        let (command, params) = ColorAction::DeleteImagePreset {
+            name: "Mine".to_owned(),
+        }
+        .command();
+        assert_eq!(command, "image.deletePreset");
+        assert_eq!(params["name"], serde_json::json!("Mine"));
+    }
+
     // ── The engine's own spellings ──────────────────────────────────────────
 
     #[test]
@@ -2155,6 +2255,7 @@ mod tests {
                 assert_eq!(color.to_hex(), "00FF00");
                 assert_eq!(ids, vec![NodeId(1)]);
             }
+            other => panic!("Enter commits a colour, not {other:?}"),
         }
 
         let mut state = ColorPickerState::new();
