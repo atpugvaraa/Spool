@@ -1595,7 +1595,31 @@ impl ProtoPanelState {
     /// Escape keep the panel's own meaning. Escape is not claimed: it belongs
     /// to the editor's ladder, which walks down from the topmost thing, and
     /// this draft is one of the rungs the ladder knows about.
-    pub fn handle_key(&mut self, key: &str) -> Option<ProtoAction> {
+    ///
+    /// A key trigger's field is a capture, not a buffer: the next key press,
+    /// with the modifiers held, is the trigger's key, and Escape gives the
+    /// capture up.
+    pub fn handle_key(&mut self, key: &str, modifiers: gpui::Modifiers) -> Option<ProtoAction> {
+        if self
+            .draft
+            .as_ref()
+            .is_some_and(|draft| matches!(draft.field, ProtoField::Key(_)))
+        {
+            // Escape cancels the capture; the ladder also reaches it through
+            // [`Self::cancel`], and both leave the same empty state.
+            if key == "escape" {
+                self.draft = None;
+                return None;
+            }
+            // A modifier on its own is not a key: it only changes the spec of
+            // the key pressed next, so the capture stays open.
+            if crate::engine::keymap::figcraft_key(key).is_empty() {
+                return None;
+            }
+            let mut draft = self.draft.take()?;
+            draft.text = key_spec(key, modifiers);
+            return self.commit_draft(draft);
+        }
         let draft = self.draft.as_mut()?;
         let outcome = TextDraft::edit(&mut draft.text, &mut draft.select_all, key);
         match outcome {
@@ -2453,7 +2477,7 @@ fn interaction_editor<T: ProtoHost>(
             };
             let shown = match state.borrow().draft.as_ref() {
                 Some(current) if current.field == ProtoField::Key(index) => {
-                    format!("{}|", current.text)
+                    "Press a key…".to_owned()
                 }
                 _ => {
                     if key.is_empty() {
@@ -4697,6 +4721,13 @@ fn typed_field<T: ProtoHost>(
     cx: &mut Context<T>,
 ) -> Stateful<Div> {
     let shown = match state.borrow().draft.as_ref() {
+        // A key trigger's field captures the next key: there is no buffer to
+        // show and no caret, only the prompt.
+        Some(current)
+            if current.field == draft.field && matches!(current.field, ProtoField::Key(_)) =>
+        {
+            "Press a key…".to_owned()
+        }
         Some(current) if current.field == draft.field => format!("{}|", current.text),
         _ => value,
     };
@@ -5584,7 +5615,7 @@ mod tests {
                 trigger: None,
             });
             let (command, params) = state
-                .handle_key("enter")
+                .handle_key("enter", gpui::Modifiers::none())
                 .expect("Enter commits the side")
                 .command();
             assert_eq!(command, "proto.settings");
@@ -5616,7 +5647,7 @@ mod tests {
             trigger: None,
         });
         let (command, params) = state
-            .handle_key("enter")
+            .handle_key("enter", gpui::Modifiers::none())
             .expect("Enter commits the offset")
             .command();
         assert_eq!(command, "proto.action.set");
@@ -5663,7 +5694,7 @@ mod tests {
             trigger: None,
         });
         let (command, params) = state
-            .handle_key("enter")
+            .handle_key("enter", gpui::Modifiers::none())
             .expect("Enter commits the link")
             .command();
         assert_eq!(command, "proto.action.set");
@@ -5751,7 +5782,7 @@ mod tests {
             trigger: None,
         });
         let (command, params) = state
-            .handle_key("enter")
+            .handle_key("enter", gpui::Modifiers::none())
             .expect("Enter commits the condition")
             .command();
         assert_eq!(command, "proto.conditional.setCondition");
@@ -5784,7 +5815,7 @@ mod tests {
         let mut read = |state: &mut ProtoPanelState, draft| {
             state.draft = Some(draft);
             let (command, params) = state
-                .handle_key("enter")
+                .handle_key("enter", gpui::Modifiers::none())
                 .expect("Enter commits the background")
                 .command();
             assert_eq!(command, "proto.action.set");
@@ -5826,7 +5857,7 @@ mod tests {
             trigger: None,
         });
         let (command, params) = state
-            .handle_key("enter")
+            .handle_key("enter", gpui::Modifiers::none())
             .expect("Enter commits the offset")
             .command();
         assert_eq!(command, "proto.action.set");
@@ -6614,7 +6645,7 @@ mod tests {
             trigger: None,
         });
         let (command, params) = state
-            .handle_key("enter")
+            .handle_key("enter", gpui::Modifiers::none())
             .expect("Enter commits the number")
             .command();
         assert_eq!(command, "proto.interaction.set");
@@ -6692,6 +6723,60 @@ mod tests {
     }
 
     #[test]
+    fn a_key_capture_takes_the_next_key_with_its_modifiers() {
+        let draft = |trigger: Trigger| ProtoDraft {
+            variable: None,
+            field: ProtoField::Key(0),
+            text: String::new(),
+            select_all: true,
+            ids: vec![NodeId(7)],
+            index: Some(0),
+            trigger: Some(trigger),
+        };
+        let mut state = ProtoPanelState::new();
+        state.draft = Some(draft(Trigger::KeyPress { key: String::new() }));
+        let action = state
+            .handle_key(
+                "a",
+                gpui::Modifiers {
+                    shift: true,
+                    ..gpui::Modifiers::none()
+                },
+            )
+            .expect("the captured key is a change");
+        let patch = match action {
+            ProtoAction::PatchInteraction { patch, .. } => patch,
+            other => panic!("a key capture patches the trigger: {other:?}"),
+        };
+        assert_eq!(
+            patch["trigger"],
+            json!({ "type": "keyPress", "key": "Shift+A" })
+        );
+        assert!(state.draft.is_none(), "the capture closes on commit");
+
+        // A release trigger stays a release.
+        state.draft = Some(draft(Trigger::KeyRelease { key: String::new() }));
+        let action = state
+            .handle_key("enter", gpui::Modifiers::none())
+            .expect("the named key is a change");
+        let patch = match action {
+            ProtoAction::PatchInteraction { patch, .. } => patch,
+            other => panic!("a key capture patches the trigger: {other:?}"),
+        };
+        assert_eq!(
+            patch["trigger"],
+            json!({ "type": "keyRelease", "key": "Enter" })
+        );
+
+        // Escape gives the capture up without a change.
+        state.draft = Some(draft(Trigger::KeyPress {
+            key: "a".to_owned(),
+        }));
+        assert_eq!(state.handle_key("escape", gpui::Modifiers::none()), None);
+        assert!(state.draft.is_none(), "Escape cancels the capture");
+    }
+
+    #[test]
     fn delete_removes_the_open_interaction() {
         let mut state = ProtoPanelState::new();
         state.editing = Some((NodeId(4), 2));
@@ -6737,7 +6822,7 @@ mod tests {
             trigger: None,
         });
         let (command, params) = state
-            .handle_key("enter")
+            .handle_key("enter", gpui::Modifiers::none())
             .expect("Enter commits the expression")
             .command();
         assert_eq!(command, "proto.action.set");
@@ -6765,7 +6850,7 @@ mod tests {
             trigger: None,
         });
         let (command, params) = state
-            .handle_key("enter")
+            .handle_key("enter", gpui::Modifiers::none())
             .expect("Enter commits the value")
             .command();
         assert_eq!(command, "proto.action.set");
@@ -6790,7 +6875,7 @@ mod tests {
             index: Some(0),
             trigger: None,
         });
-        assert!(state.handle_key("enter").is_none());
+        assert!(state.handle_key("enter", gpui::Modifiers::none()).is_none());
     }
 
     #[gpui::test]

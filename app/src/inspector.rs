@@ -2475,7 +2475,10 @@ impl Inspector {
             return true;
         }
         if self.prototyping_state.borrow().is_busy() {
-            let action = self.prototyping_state.borrow_mut().handle_key(key);
+            let action = self
+                .prototyping_state
+                .borrow_mut()
+                .handle_key(key, modifiers);
             if let Some(action) = action {
                 self.run_proto_action(action, cx);
             }
