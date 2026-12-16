@@ -3327,6 +3327,18 @@ impl EngineCanvas {
             }
         }
 
+        // Inside a boolean group (an operand selected or in vector edit): every
+        // operand's outline, so the shapes making the live result stay visible
+        // while one of them changes. The reference reads a cached document with a
+        // drag undone; this reads the document as it is, so a drag's outlines
+        // follow the moved shapes.
+        let editing = s.vector_edit.as_ref().map(|ve| ve.id);
+        let operands = figcraft_engine::booleans::outlined_operands(doc, &s.selection, editing);
+        for id in operands.iter().filter(|id| !s.selection.contains(id)) {
+            let col = Palette::fade(self.outline_colour(*id), 0.6);
+            self.paint_node_outline(ov, doc, *id, 1.0, col);
+        }
+
         // Mask, frame and slice outlines, as the View menu shows them.
         if view.mask_outlines || view.frame_outlines || view.show_slices {
             for id in doc.subtree(s.page) {
