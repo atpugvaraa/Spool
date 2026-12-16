@@ -55,6 +55,16 @@ pub struct VariablesDialogState {
 /// The Variables window's handle.
 pub type VariablesDialogHandle = Rc<RefCell<VariablesDialogState>>;
 
+/// The text on the system clipboard, when it holds some.
+fn clipboard_text(cx: &gpui::App) -> Option<String> {
+    cx.read_from_clipboard().and_then(|item| {
+        item.entries.into_iter().find_map(|entry| match entry {
+            gpui::ClipboardEntry::String(string) => Some(string.text),
+            _ => None,
+        })
+    })
+}
+
 /// What a key is for the Variables window.
 #[derive(Debug, PartialEq)]
 enum DialogKey<'a> {
@@ -221,12 +231,7 @@ pub fn variables_dialog<T: VariablesDialogHost>(
     });
     let import_state = Rc::clone(state);
     let import = cx.listener(move |this, _, _, cx| {
-        let text = cx.read_from_clipboard().and_then(|item| {
-            item.entries.into_iter().find_map(|entry| match entry {
-                gpui::ClipboardEntry::String(string) => Some(string.text),
-                _ => None,
-            })
-        });
+        let text = clipboard_text(cx);
         let answer = text.and_then(|text| {
             this.run_variables_command(
                 "variable.import",
@@ -618,14 +623,7 @@ mod tests {
         window.simulate_click(json.center(), Modifiers::none());
         window.run_until_parked();
         let text = window
-            .update(|_, cx| {
-                cx.read_from_clipboard().and_then(|item| {
-                    item.entries.into_iter().find_map(|entry| match entry {
-                        gpui::ClipboardEntry::String(string) => Some(string.text),
-                        _ => None,
-                    })
-                })
-            })
+            .update(|_, cx| clipboard_text(cx))
             .expect("the exported JSON is on the clipboard");
         assert!(text.contains("Theme"), "the collection is in it: {text}");
 
@@ -736,14 +734,7 @@ mod tests {
         window.simulate_click(css.center(), Modifiers::none());
         window.run_until_parked();
         let text = window
-            .update(|_, cx| {
-                cx.read_from_clipboard().and_then(|item| {
-                    item.entries.into_iter().find_map(|entry| match entry {
-                        gpui::ClipboardEntry::String(string) => Some(string.text),
-                        _ => None,
-                    })
-                })
-            })
+            .update(|_, cx| clipboard_text(cx))
             .expect("the exported CSS is on the clipboard");
         assert!(
             text.contains("--"),
