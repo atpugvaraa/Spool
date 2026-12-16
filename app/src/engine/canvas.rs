@@ -3963,10 +3963,20 @@ impl EngineCanvas {
             }
         }
         let caret = composition.map(|c| c.cursor).unwrap_or(te.caret);
+        // The caret takes the text's own colour; a text without a solid fill gets
+        // the one that shows on what is under it (not the interface's, which
+        // vanishes on the default light page).
+        let caret_color = match doc
+            .node(te.id)
+            .and_then(|node| overlays::caret_fill(node, caret))
+        {
+            Some(color) => engine_color(color),
+            None => overlays::caret_fallback(doc, te.id),
+        };
         let [top, bottom] = text.caret(&s.view, ov.viewport, caret, s.view.zoom);
         let phase = self.born.elapsed().as_millis() / CARET_BLINK_MS;
         if phase % 2 == 0 || a != b {
-            ov.line(top, bottom, LINE_PX, pal.ink);
+            ov.line(top, bottom, LINE_PX, caret_color);
             return true;
         }
         false
