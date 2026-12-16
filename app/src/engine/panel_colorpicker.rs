@@ -85,9 +85,9 @@
 
 use figcraft_doc::color::{
     BlendMode, ColorProfile, ColorStop, Gradient, GradientKind, Hsb, Hsl, ImageFilters, ImagePaint,
-    ImageScaleMode, Paint, PaintKind,
+    ImageScaleMode, Paint, PaintKind, PatternAlign, PatternPaint, PatternTile,
 };
-use figcraft_doc::{Document, Node, NodeId, VariableValue};
+use figcraft_doc::{Document, Node, NodeId, NodeKind, VariableValue};
 use gpui::{
     canvas, checkerboard, div, linear_color_stop, linear_gradient, point, prelude::*, px, rgb,
     rgba, size, AnyElement, Bounds, Context, Corners, Edges, Hsla, MouseButton, PaintQuad, Pixels,
@@ -355,6 +355,17 @@ pub struct ImageTarget {
     pub presets: Vec<(String, ImageFilters)>,
 }
 
+/// The pattern paint's own settings, when the paint the picker edits is one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PatternTarget {
+    /// The layers a pattern can tile.
+    ///
+    /// The page's top-level layers and the file's components, but not the
+    /// painted layer, what it contains or what contains it: a pattern of
+    /// itself would never finish.
+    pub sources: Vec<(NodeId, String)>,
+}
+
 /// One tab of the paint-kind row.
 ///
 /// The reference's seven, in its order: a solid colour, the four gradients,
@@ -563,16 +574,22 @@ impl ImageFilter {
     }
 }
 
-/// Which menu of the image controls is open.
+/// Which menu of the paint's controls is open.
 ///
 /// One at a time, like the model menu: two open menus would be two lists over
 /// the same picker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageMenu {
-    /// The scale mode menu.
+    /// The image's scale mode menu.
     Scale,
-    /// The adjustment presets menu.
+    /// The image's adjustment presets menu.
     Presets,
+    /// The pattern's source menu.
+    Source,
+    /// The pattern's tile type menu.
+    Tile,
+    /// The pattern's alignment menu.
+    Align,
 }
 
 /// A preset name being typed.
@@ -629,6 +646,8 @@ pub struct ColorPickerModel {
     pub paint: Option<PaintTarget>,
     /// The image paint's own settings, when that paint is an image.
     pub image: Option<ImageTarget>,
+    /// The pattern paint's own settings, when the picker has a paint to tile.
+    pub pattern: Option<PatternTarget>,
 }
 
 impl ColorPickerModel {
@@ -689,6 +708,11 @@ impl ColorPickerModel {
             .conversion_to(ColorProfile::Srgb)
             .clips(working);
         let (paint, image) = paint_target(doc, selection, &target);
+        // A pattern needs layers to tile; they are read whether the paint is
+        // one already or not, so its tab can switch to it.
+        let pattern = paint.as_ref().map(|_| PatternTarget {
+            sources: pattern_sources(doc, selection, page),
+        });
         Self {
             target,
             ids: selection.to_vec(),
@@ -700,6 +724,7 @@ impl ColorPickerModel {
             outside_srgb,
             paint,
             image,
+            pattern,
         }
     }
 
@@ -787,6 +812,42 @@ fn paint_target(
             .collect(),
     });
     (Some(target), image)
+}
+
+/// The most layers a pattern's source menu lists.
+const MAX_PATTERN_SOURCES: usize = 64;
+
+/// Layers a pattern can tile: the file's components and the current page's
+/// top-level layers, but not the painted layers, what they contain or what
+/// contains them.
+fn pattern_sources(
+    doc: &Document,
+    painted: &[NodeId],
+    page: Option<NodeId>,
+) -> Vec<(NodeId, String)> {
+    let top = page
+        .and_then(|page| doc.node(page))
+        .map(|page| page.children.clone())
+        .unwrap_or_default();
+    let components = doc
+        .nodes()
+        .filter(|node| matches!(&node.kind, NodeKind::Component { .. }))
+        .map(|node| node.id);
+    let mut sources: Vec<(NodeId, String)> = Vec::new();
+    for id in components.chain(top) {
+        let related = painted
+            .iter()
+            .any(|painted| doc.is_ancestor(*painted, id) || doc.is_ancestor(id, *painted));
+        if !related && !sources.iter().any(|(source, _)| *source == id) {
+            if let Some(node) = doc.node(id) {
+                sources.push((id, node.name.clone()));
+            }
+        }
+        if sources.len() >= MAX_PATTERN_SOURCES {
+            break;
+        }
+    }
+    sources
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1394,6 +1455,10 @@ pub fn panel<T: ColorHost>(
             state.clone(),
             cx,
         ));
+    } else if let Some(PaintKind::Pattern(pattern)) =
+        model.paint.as_ref().map(|target| &target.paint.kind)
+    {
+        column = column.child(pattern_controls(model, pattern, state.clone(), cx));
     } else {
         column = column.child(square(model, &areas, state.clone(), cx));
         column = column.child(hue_slider(model, &areas, state.clone(), cx));
@@ -2218,7 +2283,16 @@ fn kind_row<T: ColorHost>(
     let mut row = div().flex().flex_wrap().items_center().gap_1();
     for choice in PaintKindChoice::ALL {
         let active = choice == current;
-        let next = choice.switched(&target.paint);
+        let next = match choice {
+            // A pattern needs a layer to tile: the first source the document
+            // offers is the one the tab takes.
+            PaintKindChoice::Pattern => model
+                .pattern
+                .as_ref()
+                .and_then(|pattern| pattern.sources.first())
+                .map(|(id, _)| PaintKind::Pattern(PatternPaint::new(id.0))),
+            _ => choice.switched(&target.paint),
+        };
         let enabled = active || next.is_some();
         let selector = format!("color-picker-kind-{}", choice.slug());
         let target = target.clone();
@@ -2981,18 +3055,22 @@ fn filter_row<T: ColorHost>(
         )
 }
 
-/// Paint one filter's track: the rail, and the part from the middle to the
-/// value, so a neutral adjustment shows nothing.
-fn paint_filter_track(window: &mut Window, bounds: Bounds<Pixels>, at: f32) {
-    let quad = |bounds: Bounds<Pixels>, color: Hsla| PaintQuad {
+/// One painted band of a control's track.
+fn track_quad(bounds: Bounds<Pixels>, color: Hsla) -> PaintQuad {
+    PaintQuad {
         bounds,
         corner_radii: Corners::all(px(2.0)),
         background: color.into(),
         border_widths: Default::default(),
         border_color: gpui::transparent_black(),
         border_style: Default::default(),
-    };
-    window.paint_quad(quad(bounds, Hsla::from(rgb(theme::BORDER_SOFT))));
+    }
+}
+
+/// Paint one filter's track: the rail, and the part from the middle to the
+/// value, so a neutral adjustment shows nothing.
+fn paint_filter_track(window: &mut Window, bounds: Bounds<Pixels>, at: f32) {
+    window.paint_quad(track_quad(bounds, Hsla::from(rgb(theme::BORDER_SOFT))));
     let (low, high) = if at >= 0.5 { (0.5, at) } else { (at, 0.5) };
     let width = f32::from(bounds.size.width) * (high - low);
     if width <= 0.0 {
@@ -3002,9 +3080,25 @@ fn paint_filter_track(window: &mut Window, bounds: Bounds<Pixels>, at: f32) {
         bounds.origin.x + px(f32::from(bounds.size.width) * low),
         bounds.origin.y,
     );
-    window.paint_quad(quad(
+    window.paint_quad(track_quad(
         Bounds {
             origin,
+            size: size(px(width), bounds.size.height),
+        },
+        Hsla::from(rgb(theme::ACCENT)),
+    ));
+}
+
+/// Paint one level's track: the rail, and the part from the left to the value.
+fn paint_level_track(window: &mut Window, bounds: Bounds<Pixels>, at: f32) {
+    window.paint_quad(track_quad(bounds, Hsla::from(rgb(theme::BORDER_SOFT))));
+    let width = f32::from(bounds.size.width) * at.clamp(0.0, 1.0);
+    if width <= 0.0 {
+        return;
+    }
+    window.paint_quad(track_quad(
+        Bounds {
+            origin: bounds.origin,
             size: size(px(width), bounds.size.height),
         },
         Hsla::from(rgb(theme::ACCENT)),
@@ -3334,6 +3428,388 @@ fn gradient_readout(gradient: &Gradient, selected: usize) -> impl IntoElement {
         )
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// The pattern's controls
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// The pattern paint's controls, in the reference's order: its source, its
+/// tile type and alignment, its scale and its spacing.
+///
+/// The reference's number fields are tracks here: GPUI has no number field,
+/// and a click on a track sets one value, the way the image adjustments do.
+fn pattern_controls<T: ColorHost>(
+    model: &ColorPickerModel,
+    pattern: &PatternPaint,
+    state: Rc<RefCell<ColorPickerState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let Some(target) = model.paint.clone() else {
+        return div().into_any_element();
+    };
+    let Some(settings) = model.pattern.clone() else {
+        return div().into_any_element();
+    };
+    let (low, high) = PatternPaint::SCALE_RANGE;
+    let scale_at = {
+        let scale = pattern.scale.clamp(low, high);
+        ((scale.ln() - low.ln()) / (high.ln() - low.ln())) as f32
+    };
+    let max = PatternPaint::MAX_SPACING;
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(pattern_source_row(
+            model,
+            &target,
+            pattern,
+            &settings,
+            state.clone(),
+            cx,
+        ))
+        .child(pattern_tile_row(model, &target, pattern, state.clone(), cx))
+        .child(pattern_field(
+            &target,
+            &model.ids,
+            "Scale",
+            "scale",
+            scale_at,
+            format!("{}%", (pattern.scale * 100.0).round()),
+            move |pattern, at| {
+                pattern.scale = (low * (high / low).powf(f64::from(at))).clamp(low, high);
+            },
+            cx,
+        ))
+        .child(pattern_field(
+            &target,
+            &model.ids,
+            "Spacing X",
+            "spacing-x",
+            (pattern.spacing.0 / max).clamp(0.0, 1.0) as f32,
+            format!("{}", pattern.spacing.0.round()),
+            move |pattern, at| {
+                pattern.spacing.0 = (f64::from(at) * max).clamp(0.0, max);
+            },
+            cx,
+        ))
+        .child(pattern_field(
+            &target,
+            &model.ids,
+            "Spacing Y",
+            "spacing-y",
+            (pattern.spacing.1 / max).clamp(0.0, 1.0) as f32,
+            format!("{}", pattern.spacing.1.round()),
+            move |pattern, at| {
+                pattern.spacing.1 = (f64::from(at) * max).clamp(0.0, max);
+            },
+            cx,
+        ))
+        .into_any_element()
+}
+
+/// The pattern's source: the layer it tiles.
+fn pattern_source_row<T: ColorHost>(
+    model: &ColorPickerModel,
+    target: &PaintTarget,
+    pattern: &PatternPaint,
+    settings: &PatternTarget,
+    state: Rc<RefCell<ColorPickerState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let current = settings
+        .sources
+        .iter()
+        .find(|(id, _)| id.0 == pattern.source)
+        .map(|(_, name)| name.clone())
+        .unwrap_or_else(|| "Missing layer".to_owned());
+    let open = state.borrow().image_menu == Some(ImageMenu::Source);
+    let mut column = div().flex().flex_col().gap_1().child(dropdown_trigger(
+        "color-picker-pattern-source",
+        current,
+        120.0,
+        ImageMenu::Source,
+        state.clone(),
+        cx,
+    ));
+    if open {
+        let mut menu = menu_box();
+        if settings.sources.is_empty() {
+            menu = menu.child(small_note("No layer to tile"));
+        }
+        for (id, name) in settings.sources.clone() {
+            let choosing = state.clone();
+            let target = target.clone();
+            let ids = model.ids.clone();
+            let pattern = pattern.clone();
+            let chosen = id.0 == pattern.source;
+            menu = menu.child(image_menu_item::<T>(
+                format!("color-picker-pattern-source-{}", id.0),
+                name,
+                chosen,
+                move |host, cx| {
+                    choosing.borrow_mut().image_menu = None;
+                    let mut next = pattern.clone();
+                    next.source = id.0;
+                    let mut paint = target.paint.clone();
+                    paint.kind = PaintKind::Pattern(next);
+                    write_paint(host, &target, paint, &ids, cx);
+                    cx.notify();
+                },
+                cx,
+            ));
+        }
+        column = column.child(menu);
+    }
+    column.into_any_element()
+}
+
+/// The pattern's tile type and alignment.
+fn pattern_tile_row<T: ColorHost>(
+    model: &ColorPickerModel,
+    target: &PaintTarget,
+    pattern: &PatternPaint,
+    state: Rc<RefCell<ColorPickerState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let open_tile = state.borrow().image_menu == Some(ImageMenu::Tile);
+    let open_align = state.borrow().image_menu == Some(ImageMenu::Align);
+    let mut tile_column = div().flex().flex_col().gap_1().child(dropdown_trigger(
+        "color-picker-pattern-tile",
+        tile_label(pattern.tile).to_owned(),
+        110.0,
+        ImageMenu::Tile,
+        state.clone(),
+        cx,
+    ));
+    if open_tile {
+        let mut menu = menu_box();
+        for (label, value) in [
+            ("Grid", PatternTile::Grid),
+            ("Horizontal hex", PatternTile::HorizontalHex),
+            ("Vertical hex", PatternTile::VerticalHex),
+        ] {
+            let choosing = state.clone();
+            let target = target.clone();
+            let ids = model.ids.clone();
+            let pattern = pattern.clone();
+            let slug = label.to_lowercase().replace(' ', "-");
+            menu = menu.child(image_menu_item::<T>(
+                format!("color-picker-pattern-tile-{slug}"),
+                label.to_owned(),
+                pattern.tile == value,
+                move |host, cx| {
+                    choosing.borrow_mut().image_menu = None;
+                    let mut next = pattern.clone();
+                    next.tile = value;
+                    let mut paint = target.paint.clone();
+                    paint.kind = PaintKind::Pattern(next);
+                    write_paint(host, &target, paint, &ids, cx);
+                    cx.notify();
+                },
+                cx,
+            ));
+        }
+        tile_column = tile_column.child(menu);
+    }
+    let mut align_column = div().flex().flex_col().gap_1().child(dropdown_trigger(
+        "color-picker-pattern-align",
+        align_label(pattern.align).to_owned(),
+        80.0,
+        ImageMenu::Align,
+        state.clone(),
+        cx,
+    ));
+    if open_align {
+        let mut menu = menu_box();
+        for (label, value) in [
+            ("Start", PatternAlign::Start),
+            ("Center", PatternAlign::Center),
+            ("End", PatternAlign::End),
+        ] {
+            let choosing = state.clone();
+            let target = target.clone();
+            let ids = model.ids.clone();
+            let pattern = pattern.clone();
+            let slug = label.to_lowercase();
+            menu = menu.child(image_menu_item::<T>(
+                format!("color-picker-pattern-align-{slug}"),
+                label.to_owned(),
+                pattern.align == value,
+                move |host, cx| {
+                    choosing.borrow_mut().image_menu = None;
+                    let mut next = pattern.clone();
+                    next.align = value;
+                    let mut paint = target.paint.clone();
+                    paint.kind = PaintKind::Pattern(next);
+                    write_paint(host, &target, paint, &ids, cx);
+                    cx.notify();
+                },
+                cx,
+            ));
+        }
+        align_column = align_column.child(menu);
+    }
+    div()
+        .flex()
+        .items_start()
+        .gap_2()
+        .child(tile_column)
+        .child(align_column)
+        .into_any_element()
+}
+
+/// One of the pattern's numbers: its label, a track a click sets, and its
+/// value.
+fn pattern_field<T: ColorHost>(
+    target: &PaintTarget,
+    ids: &[NodeId],
+    label: &'static str,
+    slug: &'static str,
+    at: f32,
+    shown: String,
+    apply: impl Fn(&mut PatternPaint, f32) + 'static,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    let recorded: Rc<RefCell<Option<Bounds<Pixels>>>> = Rc::new(RefCell::new(None));
+    let writer = recorded.clone();
+    let reader = recorded.clone();
+    let target = target.clone();
+    let ids = ids.to_vec();
+    let selector = format!("color-picker-pattern-{slug}");
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .w(px(72.0))
+                .text_xs()
+                .text_color(rgb(theme::TEXT_SECONDARY))
+                .child(label),
+        )
+        .child(
+            div()
+                .id(SharedString::from(selector.clone()))
+                .debug_selector(move || selector.clone())
+                .relative()
+                .flex_1()
+                .h(px(8.0))
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |host, event: &gpui::MouseDownEvent, _window, cx| {
+                        let Some(bounds) = *reader.borrow() else {
+                            return;
+                        };
+                        let at = ((event.position.x - bounds.origin.x) / bounds.size.width)
+                            .clamp(0.0, 1.0);
+                        let mut paint = target.paint.clone();
+                        let PaintKind::Pattern(mut pattern) = paint.kind.clone() else {
+                            return;
+                        };
+                        apply(&mut pattern, at);
+                        paint.kind = PaintKind::Pattern(pattern);
+                        write_paint(host, &target, paint, &ids, cx);
+                    }),
+                )
+                .child(
+                    canvas(
+                        |_bounds, _window, _cx| {},
+                        move |bounds, _prepaint, window, _cx| {
+                            *writer.borrow_mut() = Some(bounds);
+                            paint_level_track(window, bounds, at);
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
+                ),
+        )
+        .child(
+            div()
+                .w(px(44.0))
+                .text_xs()
+                .text_color(rgb(theme::TEXT_MUTED))
+                .child(shown),
+        )
+}
+
+/// The label a tile type shows.
+fn tile_label(tile: PatternTile) -> &'static str {
+    match tile {
+        PatternTile::Grid => "Grid",
+        PatternTile::HorizontalHex => "Horizontal hex",
+        PatternTile::VerticalHex => "Vertical hex",
+    }
+}
+
+/// The label an alignment shows.
+fn align_label(align: PatternAlign) -> &'static str {
+    match align {
+        PatternAlign::Start => "Start",
+        PatternAlign::Center => "Center",
+        PatternAlign::End => "End",
+    }
+}
+
+/// A dropdown's trigger: the current value, and a press that opens `menu`.
+fn dropdown_trigger<T: ColorHost>(
+    id: &'static str,
+    label: String,
+    width: f32,
+    menu: ImageMenu,
+    state: Rc<RefCell<ColorPickerState>>,
+    cx: &mut Context<T>,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .min_w(px(width))
+        .px(px(6.0))
+        .py(px(5.0))
+        .rounded_sm()
+        .bg(rgb(theme::WINDOW))
+        .border_1()
+        .border_color(rgb(theme::BORDER_SOFT))
+        .text_xs()
+        .text_color(rgb(theme::TEXT_SECONDARY))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .child(label)
+        .on_click(cx.listener(move |_host, _event, _window, cx| {
+            let mut state = state.borrow_mut();
+            state.image_menu = if state.image_menu == Some(menu) {
+                None
+            } else {
+                Some(menu)
+            };
+            drop(state);
+            cx.notify();
+        }))
+}
+
+/// The box a dropdown's list sits in.
+fn menu_box() -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .p(px(5.0))
+        .rounded_md()
+        .bg(rgb(theme::WINDOW))
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+}
+
+/// A muted line in a menu.
+fn small_note(text: &'static str) -> impl IntoElement {
+    div()
+        .px(px(6.0))
+        .py(px(4.0))
+        .text_xs()
+        .text_color(rgb(theme::TEXT_MUTED))
+        .child(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3422,6 +3898,20 @@ mod tests {
             },
         ];
         doc.get_mut(id).expect("the layer").fills = vec![Paint::gradient(gradient)];
+        (doc, id)
+    }
+
+    /// A document with one rectangle painted with a pattern of another.
+    fn document_with_a_pattern() -> (Document, NodeId) {
+        let mut doc = Document::new("test");
+        let page = doc.add_page("Page 1");
+        let source = doc
+            .create(page, NodeKind::Rectangle, "Tile", 0.0, 0.0, 10.0, 10.0)
+            .expect("a rectangle");
+        let id = doc
+            .create(page, NodeKind::Rectangle, "Pattern", 0.0, 0.0, 100.0, 100.0)
+            .expect("a rectangle");
+        doc.get_mut(id).expect("the layer").fills = vec![Paint::pattern(source.0)];
         (doc, id)
     }
 
@@ -4202,6 +4692,25 @@ mod tests {
         assert!(
             (position - 0.5).abs() < 0.05,
             "the stop moved to the pointer: {position}"
+        );
+    }
+
+    #[gpui::test]
+    fn the_tile_menu_writes_the_pattern_tile_back(cx: &mut TestAppContext) {
+        let (doc, id) = document_with_a_pattern();
+        let model = ColorPickerModel::read(&doc, &[id], ColorTarget::Fill, None, &[]);
+        let (host, window) = draw_picker(cx, model);
+        click(window, "color-picker-pattern-tile");
+        draw(&host, window);
+        click(window, "color-picker-pattern-tile-horizontal-hex");
+        let commands = window.update(|_, cx| host.read_with(cx, |host, _| host.commands.clone()));
+        let (command, params) = commands.last().expect("a command");
+        assert_eq!(command, "fill.set");
+        assert_eq!(params["paint"]["type"], serde_json::json!("pattern"));
+        assert_eq!(
+            params["paint"]["tile"],
+            serde_json::json!("horizontalHex"),
+            "the menu writes the tile it chose"
         );
     }
 
