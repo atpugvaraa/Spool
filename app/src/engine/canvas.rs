@@ -1889,26 +1889,28 @@ impl EngineCanvas {
     /// reporting every one of those as a failure would be noise. It IS worth
     /// reporting, because a command that fails for an unexpected reason is a
     /// bug, and the user should be able to see it.
+    /// Run one engine command, and give back what it returned (`None` when it
+    /// failed, which is also logged).
     pub fn run_engine_command(
         &mut self,
         id: &str,
         params: serde_json::Value,
         cx: &mut gpui::Context<Self>,
-    ) -> bool {
+    ) -> Option<serde_json::Value> {
         let result = self.session.borrow_mut().execute(id, &params);
         cx.notify();
         match result {
-            Ok(_) => {
+            Ok(value) => {
                 // What the engine copied is mirrored on the system clipboard, so it
                 // can be pasted into another app (as the reference's app does).
                 if matches!(id, "edit.copy" | "edit.cut") {
                     self.mirror_clipboard(cx);
                 }
-                true
+                Some(value)
             }
             Err(error) => {
                 eprintln!("spool_engine_command_failed id={id} error={error}");
-                false
+                None
             }
         }
     }

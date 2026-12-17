@@ -2900,7 +2900,9 @@ impl Inspector {
         let Some(engine) = self.engine.clone() else {
             return false;
         };
-        engine.update(cx, |canvas, cx| canvas.run_engine_command(id, params, cx))
+        engine
+            .update(cx, |canvas, cx| canvas.run_engine_command(id, params, cx))
+            .is_some()
     }
 
     /// The effects section: the selected layer's effects, in the engine's

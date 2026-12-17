@@ -1301,7 +1301,7 @@ impl AppShell {
                 cx,
             )
         });
-        if moved {
+        if moved.is_some() {
             return true;
         }
         // Nothing selected: the same keys move the view instead. A bigger jump,

@@ -1198,6 +1198,7 @@ impl EffectsPanel {
     fn run(&mut self, id: &str, params: JsonValue, cx: &mut Context<Self>) -> bool {
         self.canvas
             .update(cx, |canvas, cx| canvas.run_engine_command(id, params, cx))
+            .is_some()
     }
 
     /// Make one change to the selection's effects.
