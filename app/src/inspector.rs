@@ -4889,12 +4889,9 @@ impl Inspector {
                 self.panel_number_field(Property::MaxHeight, object, state.max_h, count, cx),
             ));
         }
-        // How many cells a grid item takes: a fact of the grid it is IN. The
-        // reference shows them only for a child of a grid; the layer's own grid
-        // keeps them here too, a stated deviation, because its span test still
-        // mixes frame-celled controls (tracks, the automatic reset) with the
-        // child's.
-        if state.is_grid() || grid_parent {
+        // How many cells a grid item takes: a fact of the grid it is IN, so it
+        // shows when the parent is a grid, not when the layer itself is one.
+        if grid_parent {
             rows = rows.child(field_pair(
                 self.panel_number_field(
                     Property::GridColumnSpan,
@@ -4953,6 +4950,11 @@ impl Inspector {
                     )))
                     .child(self.grid_auto(anchored, enabled, cx)),
             );
+            let ids: Vec<model::EngineObjectId> = selected.iter().map(|object| object.id).collect();
+        }
+        // The tracks are the grid's own: they show while the layer is one, not
+        // while its parent is.
+        if state.is_grid() {
             let ids: Vec<model::EngineObjectId> = selected.iter().map(|object| object.id).collect();
             // Each track's size and sizing: the columns, then the rows. As many
             // rows as the layout has tracks (a track with no spec yet is the
@@ -8152,22 +8154,6 @@ mod tests {
                 "the track sizing reached the engine"
             );
         }
-        // A cell anchor: 2 in the field is the engine's 0-based index 1.
-        let selector: &'static str =
-            Box::leak(format!("inspector-{id}-grid-column").into_boxed_str());
-        type_into(&root, window, selector, &["2", "enter"]);
-        {
-            let session = session.borrow();
-            let doc = session.doc().expect("a document");
-            assert_eq!(
-                doc.node(model::EngineObjectId(id))
-                    .expect("the layer")
-                    .child_layout
-                    .grid_column,
-                Some(1),
-                "the anchor reached the engine"
-            );
-        }
     }
 
     #[gpui::test]
@@ -8334,6 +8320,22 @@ mod tests {
                 "auto clears the column"
             );
             assert_eq!(node.child_layout.grid_row, None, "and the row");
+        }
+        // A cell anchor: 2 in the field is the engine's 0-based index 1.
+        let selector: &'static str =
+            Box::leak(format!("inspector-{id}-grid-column").into_boxed_str());
+        type_into(&root, window, selector, &["2", "enter"]);
+        {
+            let session = session.borrow();
+            let doc = session.doc().expect("a document");
+            assert_eq!(
+                doc.node(model::EngineObjectId(id))
+                    .expect("the layer")
+                    .child_layout
+                    .grid_column,
+                Some(1),
+                "the anchor reached the engine"
+            );
         }
     }
 
