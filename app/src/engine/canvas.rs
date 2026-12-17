@@ -3468,6 +3468,59 @@ impl EngineCanvas {
             self.paint_node_outline(ov, doc, target, LINE_PX + 0.5, col);
         }
 
+        // A crop in progress: what is outside it dims, and its sides show handles.
+        if let Some(crop) = self.crop.as_ref() {
+            let rect = crop.model.rect;
+            let a = page_to_screen(&s.view, ov.viewport, rect.x, rect.y);
+            let b = page_to_screen(&s.view, ov.viewport, rect.right(), rect.bottom());
+            let area = corners(a, b);
+            let view = ov.viewport.bounds();
+            let (vx0, vy0) = (f32::from(view.origin.x), f32::from(view.origin.y));
+            let (vx1, vy1) = (
+                vx0 + f32::from(view.size.width),
+                vy0 + f32::from(view.size.height),
+            );
+            let (ax0, ay0) = (f32::from(area.origin.x), f32::from(area.origin.y));
+            let (ax1, ay1) = (
+                ax0 + f32::from(area.size.width),
+                ay0 + f32::from(area.size.height),
+            );
+            let band = |x0: f32, y0: f32, x1: f32, y1: f32| {
+                corners(gpui::point(x0, y0), gpui::point(x1, y1))
+            };
+            for outside in [
+                band(vx0, vy0, vx1, ay0),
+                band(vx0, ay1, vx1, vy1),
+                band(vx0, ay0, ax0, ay1),
+                band(ax1, ay0, vx1, ay1),
+            ] {
+                if outside.size.width > px(0.0) && outside.size.height > px(0.0) {
+                    ov.fill_radii(outside, 0.0, Hsla::from(rgba(0x00000066)));
+                }
+            }
+            ov.stroke_box(area, 1.0, self.palette.accent);
+            // The eight handles: the corners and the middle of each side.
+            let (x0, y0, x1, y1) = (ax0, ay0, ax1, ay1);
+            let (mx, my) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+            for at in [
+                (x0, y0),
+                (mx, y0),
+                (x1, y0),
+                (x0, my),
+                (x1, my),
+                (x0, y1),
+                (mx, y1),
+                (x1, y1),
+            ] {
+                let handle = gpui::Bounds::new(
+                    gpui::point(px(at.0 - 3.5), px(at.1 - 3.5)),
+                    size(px(7.0), px(7.0)),
+                );
+                ov.fill_radii(handle, 1.0, self.palette.white);
+                ov.stroke_box(handle, 1.0, self.palette.accent);
+            }
+        }
+
         // The attach points of what a connector would attach to.
         if !s.overlay.attach.is_empty() {
             overlays::attach_points(ov, &s.overlay.attach);
