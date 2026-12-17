@@ -4314,16 +4314,19 @@ impl Render for AppShell {
                         });
                         return;
                     }
-                    // CLOSING THE FILE IS CLOSING THE WINDOW, for now.
-                    //
-                    // The engine's table binds `file.close` to Cmd+W, and
-                    // lifecycle.rs binds the same chord to CloseWindow. Two
-                    // owners of one chord is the defect. A Spool window holds
-                    // one project, so the two mean the same thing, and the
-                    // shell answers the engine's command by removing the
-                    // window: the chord does one thing whichever binding wins.
+                    // CLOSING A FILE IS THE ENGINE'S, and the window goes only
+                    // with the last one: the engine closes the tab, remembers it
+                    // for `file.reopenClosed`, and keeps the session. Cmd+W binds
+                    // both this and CloseWindow; while a file is left, the file's
+                    // meaning wins.
                     if id == "file.close" {
-                        window.remove_window();
+                        let last = shell.update(cx, |shell, cx| {
+                            shell.run_engine_command("file.close", params, cx);
+                            shell.session.borrow().docs.is_empty()
+                        });
+                        if last {
+                            window.remove_window();
+                        }
                         return;
                     }
                     if id == "view.devMode" {

@@ -1503,6 +1503,56 @@ fn the_toolbar_actions_button_opens_the_palette(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn closing_a_file_is_the_engines(cx: &mut TestAppContext) {
+    // Closing a file is the engine's: the tab goes, the document is remembered
+    // by its path, and file.reopenClosed brings it back while the window stays.
+    use crate::engine::keymap::RunCommand;
+    cx.update(|app| {
+        app.bind_keys(crate::engine::keymap::bindings(
+            figcraft_engine::keymap::Platform::current(),
+        ));
+    });
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/cascade");
+    let (shell, window) = cx.add_window_view(|_, cx| AppShell::new_with_project(Some(root), cx));
+    redraw(&shell, window);
+    // A second, pathless file, so closing the project's tab leaves the window.
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.test_run_engine_command(
+                "file.newBoard",
+                serde_json::json!({ "name": "Board" }),
+                cx,
+            );
+        });
+    });
+    let docs = |shell: &Entity<AppShell>, window: &mut VisualTestContext| {
+        window.update(|_, cx| {
+            shell.read_with(cx, |shell, cx| {
+                shell
+                    .engine_canvas()
+                    .read(cx)
+                    .with_session(|session| session.docs.len())
+            })
+        })
+    };
+    let before = docs(&shell, window);
+    assert!(before >= 2, "two files are open: {before}");
+    let at = window
+        .debug_bounds("engine-canvas")
+        .expect("the canvas is laid out")
+        .center();
+    window.simulate_click(at, Modifiers::none());
+    window.run_until_parked();
+    window.dispatch_action(RunCommand::new(
+        "file.close",
+        serde_json::json!({ "index": 0, "force": true }),
+    ));
+    window.run_until_parked();
+    redraw(&shell, window);
+    assert_eq!(docs(&shell, window), before - 1, "one file closed");
+}
+
+#[gpui::test]
 fn the_menu_bar_opens_a_menu(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     let title = window
