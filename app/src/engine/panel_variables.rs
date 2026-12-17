@@ -2390,7 +2390,13 @@ fn parse_value(
             Some(VariableValue::Number(number))
         }
         VariableType::String => Some(VariableValue::String(text.to_owned())),
-        VariableType::Boolean => Some(VariableValue::Boolean(text.trim() == "true")),
+        // Only the two words are a boolean: a typo commits nothing rather than
+        // silently writing false.
+        VariableType::Boolean => match text.trim() {
+            "true" => Some(VariableValue::Boolean(true)),
+            "false" => Some(VariableValue::Boolean(false)),
+            _ => None,
+        },
         // An easing is picked from the engine's list, not typed: the value
         // cell shows it rather than opening a draft.
         VariableType::Easing => None,
@@ -8050,6 +8056,15 @@ mod tests {
                     && steps.iter().any(|(_, params)| params["name"] == json!("color/New group/accent"))),
             "{asked:?}"
         );
+    }
+
+    #[test]
+    fn a_boolean_text_is_true_false_or_nothing() {
+        use figcraft_doc::{VariableType, VariableValue};
+        let parse = |text: &str| parse_value(VariableType::Boolean, text, None);
+        assert_eq!(parse("true"), Some(VariableValue::Boolean(true)));
+        assert_eq!(parse(" false "), Some(VariableValue::Boolean(false)));
+        assert_eq!(parse("nope"), None, "a typo is not false");
     }
 
     #[gpui::test]
