@@ -4330,6 +4330,21 @@ impl Render for AppShell {
                     // command: the engine queues a request for the surface
                     // and the UI is what answers it, the same way Dev Mode's
                     // request is answered by switching the Inspector's tab.
+                    // THE PALETTE'S SHORTCUT IS AN ACTION: GPUI dispatches
+                    // bindings before `on_key_down`, so the keymap's app.actions
+                    // lands here, not in `handle_key`. Answering it opens the
+                    // ported palette instead of running the engine's command,
+                    // which only queues an unanswered UI request.
+                    if id == "app.actions" {
+                        shell.update(cx, |shell, cx| {
+                            shell.palette_open = !shell.palette_open;
+                            if shell.palette_open {
+                                shell.palette_query.clear();
+                            }
+                            cx.notify();
+                        });
+                        return;
+                    }
                     if id == "app.preferences" {
                         shell.update(cx, |shell, cx| shell.preferences(cx));
                         return;

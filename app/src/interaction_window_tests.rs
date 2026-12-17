@@ -1553,6 +1553,31 @@ fn closing_a_file_is_the_engines(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_palettes_shortcut_opens_it(cx: &mut TestAppContext) {
+    // Cmd+K is bound to the engine's app.actions, and GPUI runs bindings before
+    // key handlers: the shell answers the action by opening the palette.
+    use crate::engine::keymap::RunCommand;
+    let (shell, window) = open_shell(cx);
+    let at = window
+        .debug_bounds("engine-canvas")
+        .expect("the canvas is laid out")
+        .center();
+    window.simulate_click(at, Modifiers::none());
+    window.run_until_parked();
+    assert!(
+        window.debug_bounds("palette-query").is_none(),
+        "the palette starts closed"
+    );
+    window.dispatch_action(RunCommand::new("app.actions", serde_json::json!({})));
+    window.run_until_parked();
+    redraw(&shell, window);
+    assert!(
+        window.debug_bounds("palette-query").is_some(),
+        "the shortcut opened the palette"
+    );
+}
+
+#[gpui::test]
 fn the_menu_bar_opens_a_menu(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     let title = window
