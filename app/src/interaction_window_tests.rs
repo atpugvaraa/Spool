@@ -1608,6 +1608,38 @@ fn the_open_palette_takes_the_letters(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_new_project_prompt_takes_the_letters(cx: &mut TestAppContext) {
+    // `r` is bound to the rectangle tool, but the prompt is a text field.
+    let (shell, window) = open_shell(cx);
+    let button = window
+        .debug_bounds("new-project-button")
+        .expect("the button draws");
+    window.simulate_click(button.center(), Modifiers::none());
+    window.run_until_parked();
+    redraw(&shell, window);
+    // The keys go to whatever has the keyboard: the canvas takes it, as after
+    // any click on it.
+    let at = window
+        .debug_bounds("engine-canvas")
+        .expect("the canvas is laid out")
+        .center();
+    window.simulate_click(at, Modifiers::none());
+    window.run_until_parked();
+    window.simulate_keystrokes("r");
+    window.run_until_parked();
+    let (tool, text) = window.update(|_, cx| {
+        shell.read_with(cx, |shell, cx| {
+            (
+                shell.engine_canvas().read(cx).active_tool(),
+                shell.test_new_project_text().map(str::to_owned),
+            )
+        })
+    });
+    assert_eq!(tool, "move", "the letter did not reach the tool");
+    assert_eq!(text.as_deref(), Some("r"), "it went to the prompt");
+}
+
+#[gpui::test]
 fn the_menu_bar_opens_a_menu(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     let title = window

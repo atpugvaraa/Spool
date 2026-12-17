@@ -1646,6 +1646,14 @@ impl AppShell {
     }
 
     /// Ages the status toast past its seconds, for the window tests.
+    /// The New Project prompt's text, for the window tests.
+    #[cfg(test)]
+    pub fn test_new_project_text(&self) -> Option<&str> {
+        self.new_project
+            .as_ref()
+            .map(|prompt| prompt.buffer.as_str())
+    }
+
     /// The palette's query, for the window tests.
     #[cfg(test)]
     pub fn test_palette_query(&self) -> &str {
@@ -2413,6 +2421,8 @@ impl AppShell {
     fn new_project_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let button = div()
             .id("new-project-button")
+            // GPUI's hook for locating an element from a test; a no-op in release builds.
+            .debug_selector(|| "new-project-button".to_owned())
             .flex()
             .items_center()
             .gap_1()
@@ -4324,6 +4334,14 @@ impl Render for AppShell {
                     // reach the field. Skipping the shortcut lets the key
                     // travel on to the field that wants it.
                     if inspector.read(cx).has_text_field(window, cx)
+                        && !crate::engine::keymap::live_while_editing_text(&id)
+                    {
+                        cx.propagate();
+                        return;
+                    }
+                    // The New Project prompt is a text field too: its letters
+                    // are not shortcuts while it is open.
+                    if shell.read(cx).new_project.is_some()
                         && !crate::engine::keymap::live_while_editing_text(&id)
                     {
                         cx.propagate();
