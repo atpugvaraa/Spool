@@ -1795,6 +1795,14 @@ impl AppShell {
                             .status_shown
                             .as_ref()
                             .map(|(message, _)| message.as_str()),
+                        canvas: {
+                            let canvas = self.engine_canvas.read(cx);
+                            let rect = canvas.inspect_rect();
+                            crate::engine::control::CanvasInspect {
+                                rect: (rect[2] > rect[0] && rect[3] > rect[1]).then_some(rect),
+                                uncovered: Some(canvas.uncovered_share()),
+                            }
+                        },
                         frame_stats: {
                             let stats = crate::diagnostics::snapshot();
                             let render = stats.get("shell_render");
@@ -4142,6 +4150,13 @@ impl Render for AppShell {
                 Err(_) => "Spool".to_owned(),
             };
             window.set_window_title(&title);
+        }
+        // While the control port is open the UI may be asked from another
+        // thread, and GPUI has no way to wake an idle window from one: keep a
+        // frame coming so a queued request is drained and answered. Only with
+        // SPOOL_CONTROL_PORT set.
+        if self.control_server.is_some() {
+            window.request_animation_frame();
         }
         // The toolbar's Actions button shares the palette through two cells: it
         // reads whether it is open, and a press is taken here.

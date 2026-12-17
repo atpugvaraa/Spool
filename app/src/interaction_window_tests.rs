@@ -1625,6 +1625,29 @@ fn the_notices_list_copies_and_clears(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_inspection_reports_the_canvas_rect(cx: &mut TestAppContext) {
+    // The canvas area and its uncovered share are part of ui.inspect, not
+    // always-null fields.
+    let (shell, window) = open_shell(cx);
+    let answer = window
+        .update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.test_control(r#"{"id":1,"method":"ui.inspect","params":{}}"#, cx)
+            })
+        })
+        .expect("answered");
+    let canvas = &answer["result"]["canvas"];
+    assert!(
+        canvas["rect"].is_array(),
+        "the canvas rect is reported: {canvas}"
+    );
+    assert!(
+        canvas["uncovered"].is_number(),
+        "and its uncovered share: {canvas}"
+    );
+}
+
+#[gpui::test]
 fn a_ui_set_resets_the_frame_stats(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     crate::diagnostics::enable_for_tests();

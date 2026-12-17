@@ -2142,6 +2142,24 @@ impl EngineCanvas {
     }
 
     /// The camera: what's at the centre of the viewport and how big it is.
+    /// The canvas's rectangle in window points (`[x0, y0, x1, y1]`): what
+    /// `ui.inspect` reports.
+    pub fn inspect_rect(&self) -> [f32; 4] {
+        let bounds = self.viewport.bounds();
+        [
+            f32::from(bounds.origin.x),
+            f32::from(bounds.origin.y),
+            f32::from(bounds.origin.x + bounds.size.width),
+            f32::from(bounds.origin.y + bounds.size.height),
+        ]
+    }
+
+    /// The share of the canvas the render did not cover (the page colour shows
+    /// there).
+    pub fn uncovered_share(&self) -> f32 {
+        self.state.uncovered
+    }
+
     pub fn view(&self) -> ViewState {
         self.session
             .borrow()
