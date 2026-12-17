@@ -181,7 +181,7 @@ fn rect4(r: Rect) -> [f64; 4] {
 
 /// The ghost's colour: the canvas's selection accent.
 fn accent() -> Hsla {
-    Hsla::from(rgb(theme::ACCENT))
+    Hsla::from(rgb(theme::tokens_now().accent))
 }
 
 /// The ink of the label: white, read on the accent's own pill.

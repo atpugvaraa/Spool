@@ -78,8 +78,8 @@
 use figcraft_doc::{Document, HandleMirroring, NodeId, NodeKind, StrokeCap, StrokeJoin};
 use figcraft_engine::vectoredit::{self, VTool, VectorEdit};
 use figcraft_geom::Point;
-use gpui::{AnyElement, Div, SharedString, div, prelude::*, px, rgb};
-use serde_json::{Map, Value, json};
+use gpui::{div, prelude::*, px, rgb, AnyElement, Div, SharedString};
+use serde_json::{json, Map, Value};
 
 use crate::theme;
 
@@ -749,18 +749,18 @@ fn field(label: &str, value: &str, selector: &str, dimmed: bool) -> AnyElement {
         .px(px(8.0))
         .py(px(8.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
         .child(
             div()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(label.to_owned()),
         )
         .child(
             div()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(value.to_owned()),
         );
     let field = if dimmed { field.opacity(0.55) } else { field };
@@ -782,7 +782,7 @@ fn sublabel(text: &str, selector: &str) -> AnyElement {
         .id(SharedString::from(selector.clone()))
         .debug_selector(move || selector.clone())
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
         .into_any_element()
 }
@@ -794,7 +794,7 @@ fn note(text: &str, selector: &str) -> AnyElement {
         .id(SharedString::from(selector.clone()))
         .debug_selector(move || selector.clone())
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
         .into_any_element()
 }
@@ -805,7 +805,7 @@ mod tests {
 
     use figcraft_doc::{NodeKind, Segment, VectorNetwork, Vertex, WidthProfile};
     use figcraft_engine::Session;
-    use gpui::{Entity, VisualTestContext, point, size};
+    use gpui::{point, size, Entity, VisualTestContext};
 
     // ── The engine's own model ───────────────────────────────────────────────
 

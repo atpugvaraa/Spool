@@ -293,7 +293,7 @@ pub fn video_fill_controls<T: 'static>(
                 .h(px(6.0))
                 .rounded_full()
                 .bg(rgb(if i <= filled {
-                    theme::ACCENT
+                    theme::tokens_now().accent
                 } else {
                     theme::BORDER_SOFT
                 }))
@@ -321,7 +321,7 @@ pub fn video_fill_controls<T: 'static>(
                 .debug_selector(|| "video-fill-play".to_owned())
                 .cursor_pointer()
                 .text_xs()
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(if playing { "⏸" } else { "▶" })
                 .on_click(cx.listener(play)),
         )
@@ -331,7 +331,7 @@ pub fn video_fill_controls<T: 'static>(
                 .id("video-fill-readout")
                 .debug_selector(|| "video-fill-readout".to_owned())
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(readout),
         )
         .into_any_element()

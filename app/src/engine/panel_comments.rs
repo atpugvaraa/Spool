@@ -734,7 +734,7 @@ fn header<T: CommentsHost>(
             .debug_selector(|| "comments-title".to_owned())
             .text_xs()
             .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(rgb(theme::TEXT))
+            .text_color(rgb(theme::tokens_now().text))
             .child("Comments"),
     );
     row = row.child(
@@ -748,8 +748,8 @@ fn header<T: CommentsHost>(
             .h(px(20.0))
             .rounded_sm()
             .text_xs()
-            .text_color(rgb(theme::TEXT_MUTED))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .child(if open { "▾" } else { "⋯" })
             .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -785,8 +785,8 @@ fn header_menu<T: CommentsHost>(
                 .py(px(5.0))
                 .rounded_sm()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .text_color(rgb(theme::tokens_now().text_secondary))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .cursor_pointer()
                 .child(if selected {
                     format!("✓ {}", filter.label())
@@ -816,8 +816,8 @@ fn header_menu<T: CommentsHost>(
                 .py(px(5.0))
                 .rounded_sm()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .text_color(rgb(theme::tokens_now().text_secondary))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .cursor_pointer()
                 .child(if selected {
                     format!("✓ {}", sort.label())
@@ -869,14 +869,14 @@ fn search_field<T: CommentsHost>(
         .px(px(8.0))
         .py(px(7.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
         .text_color(if empty {
-            rgb(theme::TEXT_MUTED)
+            rgb(theme::tokens_now().text_tertiary)
         } else {
-            rgb(theme::TEXT_SECONDARY)
+            rgb(theme::tokens_now().text_secondary)
         })
         .cursor_text()
         .child(shown);
@@ -945,13 +945,13 @@ fn filter_notice<T: CommentsHost>(
         .items_center()
         .gap_2()
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .child(filter.label().to_owned())
         .child(
             div()
                 .id(SharedString::from("comments-notice-open"))
                 .debug_selector(|| "comments-notice-open".to_owned())
-                .text_color(rgb(theme::ACCENT))
+                .text_color(rgb(theme::tokens_now().accent))
                 .cursor_pointer()
                 .child(SHOW_OPEN)
                 .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -987,7 +987,12 @@ fn thread_row<T: CommentsHost>(
     // The line the author is on: the unread dot, the avatar, the name, the time.
     let mut head = div().flex().items_center().gap_2();
     if thread.unread {
-        head = head.child(div().size(px(7.0)).rounded_full().bg(rgb(theme::ACCENT)));
+        head = head.child(
+            div()
+                .size(px(7.0))
+                .rounded_full()
+                .bg(rgb(theme::tokens_now().accent)),
+        );
     }
     head = head.child(avatar(thread.author()));
     head = head.child(
@@ -1000,14 +1005,14 @@ fn thread_row<T: CommentsHost>(
             } else {
                 gpui::FontWeight::NORMAL
             })
-            .text_color(rgb(theme::TEXT))
+            .text_color(rgb(theme::tokens_now().text))
             .child(thread.author().to_owned()),
     );
     head = head.child(
         div()
             .ml_auto()
             .text_xs()
-            .text_color(rgb(theme::TEXT_MUTED))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
             .child(ago(thread.last_activity())),
     );
     row = row.child(head);
@@ -1017,7 +1022,7 @@ fn thread_row<T: CommentsHost>(
             .id(SharedString::from(format!("comments-thread-{id}-text")))
             .debug_selector(move || format!("comments-thread-{id}-text"))
             .text_xs()
-            .text_color(rgb(theme::TEXT))
+            .text_color(rgb(theme::tokens_now().text))
             .line_clamp(3)
             .child(thread.text().to_owned()),
     );
@@ -1043,7 +1048,7 @@ fn thread_row<T: CommentsHost>(
                 .id(SharedString::from(format!("comments-thread-{id}-meta")))
                 .debug_selector(move || format!("comments-thread-{id}-meta"))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(meta.join(" · ")),
         );
     }
@@ -1054,8 +1059,8 @@ fn thread_row<T: CommentsHost>(
             .id(SharedString::from(format!("comments-thread-{id}-menu")))
             .debug_selector(move || format!("comments-thread-{id}-menu"))
             .text_xs()
-            .text_color(rgb(theme::TEXT_MUTED))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .child("⋯")
             .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -1129,7 +1134,7 @@ fn empty_state<T: CommentsHost>(model: &CommentsModel, _cx: &mut Context<T>) -> 
             .debug_selector(|| "comments-empty".to_owned())
             .text_xs()
             .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .child(title.to_owned()),
     );
     column = column.child(
@@ -1137,7 +1142,7 @@ fn empty_state<T: CommentsHost>(model: &CommentsModel, _cx: &mut Context<T>) -> 
             .id(SharedString::from("comments-empty-sub"))
             .debug_selector(|| "comments-empty-sub".to_owned())
             .text_xs()
-            .text_color(rgb(theme::TEXT_MUTED))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
             .child(sub.to_owned()),
     );
     column.into_any_element()
@@ -1166,14 +1171,14 @@ fn selection_block<T: CommentsHost>(model: &CommentsModel, _cx: &mut Context<T>)
                 .text_xs()
                 .child(
                     div()
-                        .text_color(rgb(theme::TEXT_SECONDARY))
+                        .text_color(rgb(theme::tokens_now().text_secondary))
                         .child(property.label().to_owned()),
                 )
                 .child(
                     div()
                         .id(SharedString::from(value_label.clone()))
                         .debug_selector(move || value_label.clone())
-                        .text_color(rgb(theme::TEXT))
+                        .text_color(rgb(theme::tokens_now().text))
                         .child(value),
                 ),
         );
@@ -1189,9 +1194,9 @@ fn avatar(author: &str) -> Div {
         .justify_center()
         .size(px(24.0))
         .rounded_full()
-        .bg(rgb(theme::SURFACE_RAISED))
+        .bg(rgb(theme::tokens_now().field))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .child(figcraft_engine::live::initials(author))
 }
 
@@ -1203,14 +1208,14 @@ fn menu_box() -> Div {
         .gap_1()
         .p(px(6.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
 }
 
 /// A line between the parts of a menu.
 fn separator() -> Div {
-    div().h(px(1.0)).bg(rgb(theme::BORDER))
+    div().h(px(1.0)).bg(rgb(theme::tokens_now().border))
 }
 
 /// One choice in a menu.
@@ -1227,8 +1232,8 @@ fn menu_item<T: CommentsHost>(
         .py(px(5.0))
         .rounded_sm()
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .text_color(rgb(theme::tokens_now().text_secondary))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .cursor_pointer()
         .child(label.to_owned())
         .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -1241,7 +1246,7 @@ fn menu_item<T: CommentsHost>(
 fn note(text: &str) -> Div {
     div()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
 }
 

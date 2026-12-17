@@ -163,19 +163,19 @@ fn button<T: BranchHost>(
         .items_center()
         .text_xs()
         .text_color(rgb(if enabled {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         }))
         .bg(rgb(match tone {
-            Tone::Quiet => theme::SURFACE_RAISED,
-            Tone::Primary => theme::ACCENT_WASH,
+            Tone::Quiet => theme::tokens_now().field,
+            Tone::Primary => theme::tokens_now().selected_row,
         }))
         .child(label.to_owned());
     if let Some(on_click) = on_click {
         out = out
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .on_click(cx.listener(move |host, _, window, cx| on_click(host, window, cx)));
     }
     out
@@ -198,7 +198,7 @@ fn radio<T: BranchHost>(
         .gap_1()
         .px(px(28.0))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_pointer()
         .child(
             div()
@@ -207,11 +207,15 @@ fn radio<T: BranchHost>(
                 .rounded_full()
                 .border_1()
                 .border_color(rgb(if on {
-                    theme::ACCENT
+                    theme::tokens_now().accent
                 } else {
                     theme::BORDER_SOFT
                 }))
-                .bg(rgb(if on { theme::ACCENT } else { theme::WINDOW })),
+                .bg(rgb(if on {
+                    theme::tokens_now().accent
+                } else {
+                    theme::tokens_now().bg
+                })),
         )
         .child(label.to_owned())
         .on_click(cx.listener(move |host, _, window, cx| on_click(host, window, cx)))
@@ -223,7 +227,7 @@ fn note(text: &str) -> AnyElement {
         .px(px(16.0))
         .py_1()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
         .into_any_element()
 }
@@ -243,7 +247,7 @@ fn pane(shot: &Shot, label: &str, side: &'static str, hovered: Option<NodeId>) -
         None => div()
             .absolute()
             .size_full()
-            .bg(rgb(theme::WINDOW))
+            .bg(rgb(theme::tokens_now().bg))
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .into_any_element(),
@@ -281,7 +285,7 @@ fn pane(shot: &Shot, label: &str, side: &'static str, hovered: Option<NodeId>) -
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(label.to_owned()),
         )
         .child(stack)
@@ -300,21 +304,21 @@ fn missing_image(label: &str, side: &'static str) -> AnyElement {
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(label.to_owned()),
         )
         .child(
             div()
                 .w(px(240.0))
                 .h(px(180.0))
-                .bg(rgb(theme::WINDOW))
+                .bg(rgb(theme::tokens_now().bg))
                 .border_1()
                 .border_color(rgb(theme::BORDER_SOFT))
                 .flex()
                 .items_center()
                 .justify_center()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child("No image"),
         )
         .into_any_element()
@@ -329,7 +333,7 @@ fn title(text: &str, n: usize) -> AnyElement {
         .px(px(16.0))
         .text_xs()
         .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         .child(format!("{text} · {n}"))
         .into_any_element()
 }
@@ -357,7 +361,7 @@ fn shot_image(shot: &Shot, side: &'static str, w: f32, h: f32) -> AnyElement {
         None => div()
             .w(px(w))
             .h(px(h))
-            .bg(rgb(theme::WINDOW))
+            .bg(rgb(theme::tokens_now().bg))
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .into_any_element(),
@@ -387,14 +391,14 @@ fn mode_row<T: BranchHost>(state: &BranchHandle, cx: &mut Context<T>) -> AnyElem
                 .text_xs()
                 .cursor_pointer()
                 .text_color(rgb(if chosen {
-                    theme::TEXT
+                    theme::tokens_now().text
                 } else {
-                    theme::TEXT_SECONDARY
+                    theme::tokens_now().text_secondary
                 }))
                 .bg(rgb(if chosen {
-                    theme::ACCENT_WASH
+                    theme::tokens_now().selected_row
                 } else {
-                    theme::SURFACE_RAISED
+                    theme::tokens_now().field
                 }))
                 .child(m.label())
                 .on_click(cx.listener(move |_host, _, _, cx| {
@@ -443,7 +447,7 @@ fn overlay_panes<T: BranchHost>(
                 .top(px(0.0))
                 .w(px(1.0))
                 .h(px(h))
-                .bg(rgb(theme::ACCENT)),
+                .bg(rgb(theme::tokens_now().accent)),
         );
     let drag_state = Rc::clone(state);
     let drag_entity = cx.entity();
@@ -473,7 +477,7 @@ fn overlay_panes<T: BranchHost>(
                 .h(px(6.0))
                 .rounded_full()
                 .bg(rgb(if chosen {
-                    theme::ACCENT
+                    theme::tokens_now().accent
                 } else {
                     theme::BORDER_SOFT
                 }))
@@ -546,9 +550,9 @@ pub fn branch_review_dialog<T: BranchHost>(
                 .py_1()
                 .text_xs()
                 .text_color(rgb(if is_selected {
-                    theme::TEXT
+                    theme::tokens_now().text
                 } else {
-                    theme::TEXT_SECONDARY
+                    theme::tokens_now().text_secondary
                 }))
                 .child(label);
             if let Some(id) = conflict.id {
@@ -618,8 +622,10 @@ pub fn branch_review_dialog<T: BranchHost>(
                     .px(px(16.0))
                     .text_xs()
                     .cursor_pointer()
-                    .text_color(rgb(theme::TEXT))
-                    .when(is_selected, |row| row.bg(rgb(theme::ACCENT_WASH)))
+                    .text_color(rgb(theme::tokens_now().text))
+                    .when(is_selected, |row| {
+                        row.bg(rgb(theme::tokens_now().selected_row))
+                    })
                     .on_hover(cx.listener(move |_host, hovered: &bool, _window, cx| {
                         let mut view = hover_state.borrow_mut();
                         if *hovered {
@@ -644,7 +650,7 @@ pub fn branch_review_dialog<T: BranchHost>(
                     div()
                         .pl(px(28.0))
                         .text_xs()
-                        .text_color(rgb(theme::TEXT_MUTED))
+                        .text_color(rgb(theme::tokens_now().text_tertiary))
                         .child(line.text.clone()),
                 );
             }
@@ -654,7 +660,7 @@ pub fn branch_review_dialog<T: BranchHost>(
                 div()
                     .px(px(16.0))
                     .text_xs()
-                    .text_color(rgb(theme::TEXT))
+                    .text_color(rgb(theme::tokens_now().text))
                     .child(change.what.clone()),
             );
         }
@@ -704,7 +710,7 @@ pub fn branch_review_dialog<T: BranchHost>(
         .gap(px(8.0))
         .p(px(14.0))
         .rounded_lg()
-        .bg(rgb(theme::SURFACE))
+        .bg(rgb(theme::tokens_now().panel))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .child(
@@ -716,13 +722,13 @@ pub fn branch_review_dialog<T: BranchHost>(
                     div()
                         .text_sm()
                         .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(rgb(theme::TEXT))
+                        .text_color(rgb(theme::tokens_now().text))
                         .child("Review and merge"),
                 )
                 .child(
                     div()
                         .text_xs()
-                        .text_color(rgb(theme::TEXT_MUTED))
+                        .text_color(rgb(theme::tokens_now().text_tertiary))
                         .child(review.name.clone()),
                 ),
         )
@@ -763,9 +769,9 @@ pub fn branch_review_dialog<T: BranchHost>(
                     div()
                         .text_xs()
                         .text_color(rgb(if left > 0 {
-                            theme::DANGER
+                            theme::tokens_now().danger
                         } else {
-                            theme::TEXT_SECONDARY
+                            theme::tokens_now().text_secondary
                         }))
                         .child(status(review, &picks)),
                 )
@@ -849,19 +855,19 @@ pub fn branch_banner<T: BranchHost>(banner: &Banner, cx: &mut Context<T>) -> Any
         .gap_2()
         .h(px(24.0))
         .px(px(10.0))
-        .bg(rgb(theme::SURFACE_RAISED))
+        .bg(rgb(theme::tokens_now().field))
         .border_b_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
         .child(
             div()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(format!("\u{201c}{}\u{201d}", banner.name)),
         )
         .child(
             div()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(banner.text()),
         )
         .child(button(

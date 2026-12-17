@@ -417,9 +417,9 @@ pub fn tabs_strip<T: TabsHost>(
         .h(px(TAB_HEIGHT))
         .w_full()
         .overflow_x_scroll()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_b_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .on_mouse_up(
             MouseButton::Left,
             cx.listener(move |_host, _event, _window, cx| {
@@ -464,11 +464,11 @@ fn tab_element<T: TabsHost>(
     let label = renaming.unwrap_or_else(|| tab.title.clone());
     let hovered = state.borrow().hovered == Some(id);
     let background = if tab.active {
-        theme::ACCENT_WASH
+        theme::tokens_now().selected_row
     } else if hovered {
-        theme::SURFACE_HOVER
+        theme::tokens_now().hover
     } else {
-        theme::WINDOW
+        theme::tokens_now().bg
     };
     let down_state = Rc::clone(state);
     let move_state = Rc::clone(state);
@@ -494,7 +494,7 @@ fn tab_element<T: TabsHost>(
         .cursor_pointer()
         .bg(rgb(background))
         .border_r_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |_host, _event, _window, cx| {
@@ -538,7 +538,7 @@ fn tab_element<T: TabsHost>(
                 .debug_selector(move || format!("tab-mark-{id}"))
                 .flex_none()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(mark),
         )
         .child(
@@ -553,9 +553,9 @@ fn tab_element<T: TabsHost>(
                     FontWeight::NORMAL
                 })
                 .text_color(rgb(if tab.active {
-                    theme::TEXT
+                    theme::tokens_now().text
                 } else {
-                    theme::TEXT_SECONDARY
+                    theme::tokens_now().text_secondary
                 }))
                 .child(label),
         )
@@ -564,7 +564,7 @@ fn tab_element<T: TabsHost>(
                 .debug_selector(move || format!("tab-dirty-{id}"))
                 .flex_none()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(dirty_mark),
         )
         .child(
@@ -578,9 +578,9 @@ fn tab_element<T: TabsHost>(
                 .size(px(CLOSE_ICON))
                 .rounded_sm()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|_host, _event, _window, cx| {
@@ -616,9 +616,9 @@ fn new_tab_button<T: TabsHost>(cx: &mut Context<T>) -> impl IntoElement {
         .size(px(BAR_BUTTON))
         .rounded_md()
         .text_sm()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(|host, _event, _window, cx| {
             host.run_tab_command(TabAction::New.command(), cx);
         }))
@@ -642,15 +642,15 @@ fn overflow_button<T: TabsHost>(
         .size(px(BAR_BUTTON))
         .rounded_md()
         .text_sm()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(move |_host, _event, _window, cx| {
             toggle_state.borrow_mut().toggle_overflow();
             cx.notify();
         }));
     if open {
-        button = button.bg(rgb(theme::SURFACE_HOVER));
+        button = button.bg(rgb(theme::tokens_now().hover));
     }
     button.child("▾")
 }
@@ -669,9 +669,9 @@ fn overflow_list<T: TabsHost>(
         .w_full()
         .max_h(px(400.0))
         .overflow_y_scroll()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_b_1()
-        .border_color(rgb(theme::BORDER));
+        .border_color(rgb(theme::tokens_now().border));
     for (index, tab) in model.tabs.iter().enumerate() {
         let selector = format!("tab-overflow-{}", tab.id);
         let row_state = Rc::clone(state);
@@ -691,9 +691,9 @@ fn overflow_list<T: TabsHost>(
                 .px(px(12.0))
                 .py(px(5.0))
                 .text_xs()
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .on_click(cx.listener(move |host, _event, _window, cx| {
                     row_state.borrow_mut().overflow_open = false;
                     host.run_tab_command(TabAction::Switch(index).command(), cx);

@@ -417,8 +417,14 @@ impl FileMark {
 /// A row's file-type mark: a 16-point rounded square with the glyph on it.
 fn file_mark(mark: FileMark) -> impl IntoElement {
     let (bg, fg, glyph) = match mark {
-        FileMark::Design | FileMark::Board => (theme::ACCENT, theme::WINDOW, 10.0),
-        _ => (theme::SURFACE_HOVER, theme::TEXT_SECONDARY, 12.0),
+        FileMark::Design | FileMark::Board => {
+            (theme::tokens_now().accent, theme::tokens_now().bg, 10.0)
+        }
+        _ => (
+            theme::tokens_now().hover,
+            theme::tokens_now().text_secondary,
+            12.0,
+        ),
     };
     div()
         .w(px(16.0))
@@ -521,7 +527,7 @@ pub fn section<T: RecentsHost>(
                 .h(px(28.0))
                 .text_size(px(11.0))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child("Recent files"),
         );
     if files.is_empty() {
@@ -529,7 +535,7 @@ pub fn section<T: RecentsHost>(
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
                     .child("No recent files"),
             )
             .into_any_element();
@@ -652,14 +658,14 @@ fn header<T: RecentsHost>(sort: Sort, with_created: bool, cx: &mut Context<T>) -
             .cursor_pointer()
             .text_size(px(11.0))
             .text_color(rgb(if on {
-                theme::TEXT
+                theme::tokens_now().text
             } else {
-                theme::TEXT_SECONDARY
+                theme::tokens_now().text_secondary
             }))
             .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
             .when(i == 0, |d| d.flex_1())
             .when(i > 0, |d| d.w(px(DATE_W)))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .on_click(cx.listener(move |host, _event, _window, cx| {
                 host.set_recents_sort(sort.clicked(key), cx);
             }))
@@ -669,7 +675,7 @@ fn header<T: RecentsHost>(sort: Sort, with_created: bool, cx: &mut Context<T>) -
                 div()
                     .ml(px(4.0))
                     .text_size(px(9.0))
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .child(if sort.descending { "▾" } else { "▴" }),
             );
         }
@@ -702,8 +708,8 @@ fn row<T: RecentsHost>(
         .h(px(44.0))
         .w_full()
         .cursor_pointer()
-        .when(selected, |d| d.bg(rgb(theme::ACCENT_WASH)))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .when(selected, |d| d.bg(rgb(theme::tokens_now().selected_row)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(move |host, event: &ClickEvent, window, cx| {
             click_state.borrow_mut().selected = Some(click_path.clone());
             click_focus.focus(window, cx);
@@ -731,7 +737,7 @@ fn row<T: RecentsHost>(
                 .min_w_0()
                 .truncate()
                 .text_size(px(12.0))
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(file.name.clone()),
         )
         .child(date_view(file, SortKey::Modified, now));
@@ -763,7 +769,7 @@ fn date_view(file: &Shown, key: SortKey, now: u64) -> impl IntoElement {
         .px(px(12.0))
         .truncate()
         .text_size(px(11.5))
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .child(date_cell(file, key, now))
 }
 

@@ -206,7 +206,7 @@ fn sketch_pad<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> AnyElem
         .mx(px(PAD))
         .h(px(SKETCH_H))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .cursor_crosshair()
@@ -257,17 +257,17 @@ fn sketch_controls<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
             .items_center()
             .text_xs()
             .text_color(rgb(if sketching {
-                theme::TEXT
+                theme::tokens_now().text
             } else {
-                theme::TEXT_MUTED
+                theme::tokens_now().text_tertiary
             }))
             .bg(rgb(if sketching {
-                theme::ACCENT_WASH
+                theme::tokens_now().selected_row
             } else {
-                theme::SURFACE_RAISED
+                theme::tokens_now().field
             }))
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .child("Find by drawing")
             .on_click(cx.listener(move |_host, _, _, cx| {
                 let mut panel_state = state.borrow_mut();
@@ -287,10 +287,10 @@ fn sketch_controls<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
             .flex()
             .items_center()
             .text_xs()
-            .text_color(rgb(theme::TEXT_MUTED))
-            .bg(rgb(theme::SURFACE_RAISED))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
+            .bg(rgb(theme::tokens_now().field))
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .child("Clear drawing")
             .on_click(cx.listener(move |_host, _, _, cx| {
                 let mut panel_state = state.borrow_mut();
@@ -330,7 +330,7 @@ fn sketch_controls<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
             div()
                 .px(px(PAD))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(why)
         }))
         .into_any_element()
@@ -480,14 +480,14 @@ fn text_field<T: IconsHost>(
         .px(px(8.0))
         .mx(px(PAD))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
         .text_color(rgb(if empty {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         } else {
-            theme::TEXT
+            theme::tokens_now().text
         }))
         .cursor_text()
         .track_focus(focus)
@@ -540,17 +540,17 @@ fn library_picker<T: IconsHost>(
                 .items_center()
                 .text_xs()
                 .text_color(rgb(if chosen == id {
-                    theme::TEXT
+                    theme::tokens_now().text
                 } else {
-                    theme::TEXT_MUTED
+                    theme::tokens_now().text_tertiary
                 }))
                 .bg(rgb(if chosen == id {
-                    theme::ACCENT_WASH
+                    theme::tokens_now().selected_row
                 } else {
-                    theme::SURFACE_RAISED
+                    theme::tokens_now().field
                 }))
                 .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .child(name)
                 .on_click(cx.listener(move |_: &mut T, _, _, cx| {
                     click_state.borrow_mut().choice.library = id;
@@ -590,17 +590,17 @@ fn variant_picker<T: IconsHost>(
                 .items_center()
                 .text_xs()
                 .text_color(rgb(if chosen == variant {
-                    theme::TEXT
+                    theme::tokens_now().text
                 } else {
-                    theme::TEXT_MUTED
+                    theme::tokens_now().text_tertiary
                 }))
                 .bg(rgb(if chosen == variant {
-                    theme::ACCENT_WASH
+                    theme::tokens_now().selected_row
                 } else {
-                    theme::SURFACE_RAISED
+                    theme::tokens_now().field
                 }))
                 .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .child(variant_label(variant))
                 .on_click(cx.listener(move |_: &mut T, _, _, cx| {
                     click_state.borrow_mut().choice.variant = variant.to_owned();
@@ -701,7 +701,7 @@ pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
                 let percent = (done * 100).checked_div(*total).unwrap_or(0);
                 div()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .child(format!("Downloading\u{2026} {percent}%"))
                     .into_any_element()
             }
@@ -716,10 +716,10 @@ pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
                     .flex()
                     .items_center()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT))
-                    .bg(rgb(theme::SURFACE_RAISED))
+                    .text_color(rgb(theme::tokens_now().text))
+                    .bg(rgb(theme::tokens_now().field))
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                     .child(if again { "Try again" } else { "Download" })
                     .on_click(
                         cx.listener(move |host: &mut T, _, _, cx| {
@@ -734,22 +734,32 @@ pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(div().text_xs().text_color(rgb(theme::TEXT)).child(label))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(theme::tokens_now().text))
+                        .child(label),
+                )
                 .child(action),
         );
         if let Some(figcraft_engine::fonts::Download::Failed(error)) = &download {
             downloads = downloads.child(
                 div()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
                     .child(error.clone()),
             );
         }
     }
     if missing > 0 {
-        downloads = downloads.child(div().text_xs().text_color(rgb(theme::TEXT_MUTED)).child(
-            "Each library downloads once from the npm registry and stays on this computer.",
-        ));
+        downloads = downloads.child(
+            div()
+                .text_xs()
+                .text_color(rgb(theme::tokens_now().text_tertiary))
+                .child(
+                    "Each library downloads once from the npm registry and stays on this computer.",
+                ),
+        );
     }
     let Some(lib) = installed
         .iter()
@@ -770,7 +780,7 @@ pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
                 div()
                     .p(px(PAD))
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
                     .child(
                         "Download an icon library to search its icons and place them in your design.",
                     ),
@@ -832,7 +842,7 @@ pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .child(gpui::svg().data(svg.as_bytes()).w(px(GLYPH)).h(px(GLYPH)))
                 .on_click(cx.listener(move |host: &mut T, _, _, cx| {
                     let color = insert_state.borrow().choice.color.to_css_hex();

@@ -58,7 +58,7 @@ use figcraft_doc::{
     TextAlignH, TextAlignV, TextAutoResize, TextCase, TextData, TextDecoration, TextStyle,
 };
 use gpui::{
-    AnyElement, Context, Div, FontWeight, IntoElement, SharedString, div, prelude::*, px, rgb,
+    div, prelude::*, px, rgb, AnyElement, Context, Div, FontWeight, IntoElement, SharedString,
 };
 use serde_json::{Map, Value as JsonValue};
 
@@ -1322,9 +1322,9 @@ fn style_menu<T: TypographyHost>(
         .gap_1()
         .p(px(7.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER));
+        .border_color(rgb(theme::tokens_now().border));
     // A style belongs to a family: with no family, there is no list to show.
     let Fold::One(family) = &model.font_family else {
         column = column.child(note("Pick one font family first"));
@@ -1355,13 +1355,13 @@ fn style_menu<T: TypographyHost>(
                 .px(px(6.0))
                 .py(px(4.0))
                 .rounded_sm()
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .cursor_pointer()
                 .text_xs()
                 .text_color(rgb(if marked {
-                    theme::ACCENT
+                    theme::tokens_now().accent
                 } else {
-                    theme::TEXT_SECONDARY
+                    theme::tokens_now().text_secondary
                 }))
                 .child(if marked { "✓ " } else { "  " })
                 .child(style.clone())
@@ -1407,13 +1407,13 @@ fn size_row<T: TypographyHost>(model: &TypographyModel, cx: &mut Context<T>) -> 
             div()
                 .flex_1()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(property.label()),
         )
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(value),
         );
     for preset in ["12", "16", "24", "32"] {
@@ -1431,15 +1431,15 @@ fn size_row<T: TypographyHost>(model: &TypographyModel, cx: &mut Context<T>) -> 
             .px(px(7.0))
             .py(px(5.0))
             .rounded_sm()
-            .bg(rgb(theme::WINDOW))
+            .bg(rgb(theme::tokens_now().bg))
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .child(preset.to_string());
         let chip = if enabled {
             chip.cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         } else {
             chip.cursor_default().opacity(0.55)
         };
@@ -1647,15 +1647,15 @@ fn alignment_row<T: TypographyHost>(
             .py(px(5.0))
             .rounded_sm()
             .bg(rgb(if open {
-                theme::ACCENT_WASH
+                theme::tokens_now().selected_row
             } else {
-                theme::WINDOW
+                theme::tokens_now().bg
             }))
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .text_color(rgb(theme::tokens_now().text_secondary))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .child("⋯")
             .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -1686,9 +1686,9 @@ fn settings_block<T: TypographyHost>(
         .gap_2()
         .p(px(7.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER));
+        .border_color(rgb(theme::tokens_now().border));
     // The Variable tab is only there for a variable font.
     let tabs: [(&str, TypographyTab); 3] = [
         ("Basics", TypographyTab::Basics),
@@ -1717,11 +1717,11 @@ fn settings_block<T: TypographyHost>(
                     FontWeight::NORMAL
                 })
                 .text_color(rgb(if on {
-                    theme::TEXT
+                    theme::tokens_now().text
                 } else {
-                    theme::TEXT_SECONDARY
+                    theme::tokens_now().text_secondary
                 }))
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .cursor_pointer()
                 .child(label)
                 .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -2152,7 +2152,7 @@ fn details_block<T: TypographyHost>(model: &TypographyModel, cx: &mut Context<T>
     column = column.child(
         div()
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .child(face_name),
     );
     let face = match (&model.font_family, &model.font_style) {
@@ -2220,7 +2220,7 @@ fn variable_block<T: TypographyHost>(
     column = column.child(
         div()
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .child(face.family.clone()),
     );
     let target = model.target();
@@ -2253,9 +2253,9 @@ fn variable_block<T: TypographyHost>(
                 .gap_1()
                 .p(px(7.0))
                 .rounded_md()
-                .bg(rgb(theme::WINDOW))
+                .bg(rgb(theme::tokens_now().bg))
                 .border_1()
-                .border_color(rgb(theme::BORDER));
+                .border_color(rgb(theme::tokens_now().border));
             for instance in &face.instances {
                 let name = instance.name.clone();
                 let target = target.clone();
@@ -2267,10 +2267,10 @@ fn variable_block<T: TypographyHost>(
                         .px(px(6.0))
                         .py(px(4.0))
                         .rounded_sm()
-                        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                         .cursor_pointer()
                         .text_xs()
-                        .text_color(rgb(theme::TEXT_SECONDARY))
+                        .text_color(rgb(theme::tokens_now().text_secondary))
                         .child(name.clone())
                         .on_click(cx.listener(move |host, _event, _window, cx| {
                             // A named instance brings its own axis values with
@@ -2310,19 +2310,19 @@ fn variable_block<T: TypographyHost>(
                     div()
                         .flex_1()
                         .text_xs()
-                        .text_color(rgb(theme::TEXT_SECONDARY))
+                        .text_color(rgb(theme::tokens_now().text_secondary))
                         .child(axis.name.clone()),
                 )
                 .child(
                     div()
                         .text_xs()
-                        .text_color(rgb(theme::TEXT_MUTED))
+                        .text_color(rgb(theme::tokens_now().text_tertiary))
                         .child(label),
                 )
                 .child(
                     div()
                         .text_xs()
-                        .text_color(rgb(theme::TEXT_MUTED))
+                        .text_color(rgb(theme::tokens_now().text_tertiary))
                         .child(format!(
                             "{}–{}",
                             figcraft_doc::trim_num(axis.min),
@@ -2391,12 +2391,12 @@ fn path_row<T: TypographyHost>(
             .px(px(10.0))
             .py(px(9.0))
             .rounded_md()
-            .bg(rgb(theme::WINDOW))
+            .bg(rgb(theme::tokens_now().bg))
             .border_1()
-            .border_color(rgb(theme::BORDER))
+            .border_color(rgb(theme::tokens_now().border))
             .text_xs()
-            .text_color(rgb(theme::TEXT_MUTED))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .child("Put text on path")
             .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -2456,8 +2456,8 @@ fn path_row<T: TypographyHost>(
             .py(px(5.0))
             .rounded_sm()
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .text_color(rgb(theme::tokens_now().text_secondary))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .child("Remove from path")
             .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -2492,21 +2492,25 @@ fn field_chrome(label: &str, value: &str, dimmed: bool) -> Div {
         .px(px(8.0))
         .py(px(8.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
         .child(
             div()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(label.to_owned()),
         )
         .child(
             div()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(value.to_owned()),
         );
-    if dimmed { field.opacity(0.55) } else { field }
+    if dimmed {
+        field.opacity(0.55)
+    } else {
+        field
+    }
 }
 
 /// A field that opens a menu.
@@ -2524,12 +2528,12 @@ fn dropdown_trigger<T: TypographyHost>(
         .id(SharedString::from(selector.clone()))
         .debug_selector(move || selector.clone())
         .border_color(rgb(if open {
-            theme::ACCENT
+            theme::tokens_now().accent
         } else {
             theme::BORDER_SOFT
         }))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(move |_host, _event, _window, cx| {
             let mut state = shared.borrow_mut();
             let menu = match id {
@@ -2625,7 +2629,7 @@ fn segmented<T: TypographyHost>(
         row = row.child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(state),
         );
     }
@@ -2645,23 +2649,23 @@ fn segmented<T: TypographyHost>(
             .px(px(8.0))
             .rounded_sm()
             .bg(rgb(if pressed {
-                theme::ACCENT_WASH
+                theme::tokens_now().selected_row
             } else {
-                theme::WINDOW
+                theme::tokens_now().bg
             }))
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .text_xs()
             .text_color(rgb(if pressed {
-                theme::ACCENT
+                theme::tokens_now().accent
             } else {
-                theme::TEXT_SECONDARY
+                theme::tokens_now().text_secondary
             }))
             .child(*label);
         let option = if enabled {
             option
                 .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         } else {
             option.cursor_default().opacity(0.55)
         };
@@ -2691,12 +2695,12 @@ fn checkbox<T: TypographyHost>(
         .size(px(12.0))
         .rounded_sm()
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .flex()
         .items_center()
         .justify_center()
         .text_xs()
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         .child(if mixed {
             "–"
         } else if marked {
@@ -2714,12 +2718,12 @@ fn checkbox<T: TypographyHost>(
         .gap_2()
         .py(px(4.0))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(box_style)
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(label),
         )
         .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -2742,12 +2746,12 @@ fn feature_row<T: TypographyHost>(
         .size(px(12.0))
         .rounded_sm()
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .flex()
         .items_center()
         .justify_center()
         .text_xs()
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         .child(if mixed {
             "–"
         } else if marked {
@@ -2765,23 +2769,23 @@ fn feature_row<T: TypographyHost>(
         .gap_2()
         .py(px(3.0))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(box_style)
         .child(
             div()
                 .flex_1()
                 .text_xs()
                 .text_color(rgb(if supported {
-                    theme::TEXT_SECONDARY
+                    theme::tokens_now().text_secondary
                 } else {
-                    theme::TEXT_MUTED
+                    theme::tokens_now().text_tertiary
                 }))
                 .child(label),
         )
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(tag),
         )
         .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -2793,7 +2797,7 @@ fn feature_row<T: TypographyHost>(
 fn caption(text: &'static str) -> Div {
     div()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
 }
 
@@ -2801,7 +2805,7 @@ fn caption(text: &'static str) -> Div {
 fn disabled_note(reason: &'static str) -> Div {
     div()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(reason.to_owned())
 }
 
@@ -2809,7 +2813,7 @@ fn disabled_note(reason: &'static str) -> Div {
 fn note(text: &'static str) -> Div {
     div()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
 }
 
@@ -2863,7 +2867,7 @@ mod tests {
     use figcraft_doc::{NodeKind, TextData};
     use figcraft_engine::Session;
     use gpui::{
-        AppContext, Entity, Render, TestAppContext, VisualTestContext, Window, point, size,
+        point, size, AppContext, Entity, Render, TestAppContext, VisualTestContext, Window,
     };
 
     /// A document with one text layer on it.

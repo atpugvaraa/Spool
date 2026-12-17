@@ -469,10 +469,10 @@ fn button<T: MissingFontsHost>(
         .flex()
         .items_center()
         .text_xs()
-        .text_color(rgb(theme::TEXT))
-        .bg(rgb(theme::SURFACE_RAISED))
+        .text_color(rgb(theme::tokens_now().text))
+        .bg(rgb(theme::tokens_now().field))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(label.to_owned())
         .on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)))
 }
@@ -494,14 +494,14 @@ fn search_field<T: MissingFontsHost>(
         .h(px(24.0))
         .px(px(8.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
         .text_color(rgb(if empty {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         } else {
-            theme::TEXT
+            theme::tokens_now().text
         }))
         .cursor_text()
         .child(if empty {
@@ -686,9 +686,9 @@ pub fn missing_fonts_dialog<T: MissingFontsHost>(
         .gap_2()
         .p(px(10.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER));
+        .border_color(rgb(theme::tokens_now().border));
     card = card.child(
         div()
             .flex()
@@ -698,7 +698,7 @@ pub fn missing_fonts_dialog<T: MissingFontsHost>(
                 div()
                     .text_xs()
                     .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(theme::TEXT))
+                    .text_color(rgb(theme::tokens_now().text))
                     .child("Missing fonts"),
             )
             .child(
@@ -706,15 +706,18 @@ pub fn missing_fonts_dialog<T: MissingFontsHost>(
                     .id("missing-fonts-close")
                     .debug_selector(|| "missing-fonts-close".to_owned())
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
                     .cursor_pointer()
-                    .hover(|style| style.text_color(rgb(theme::TEXT)))
+                    .hover(|style| style.text_color(rgb(theme::tokens_now().text)))
                     .child("×")
                     .on_click(cx.listener(|host, _, _, cx| host.close_missing_fonts(cx))),
             ),
     );
     if indexing {
-        card = card.child(line("Looking for installed fonts…", theme::TEXT_SECONDARY));
+        card = card.child(line(
+            "Looking for installed fonts…",
+            theme::tokens_now().text_secondary,
+        ));
     }
     if let Some(family) = consent {
         let allow = family.clone();
@@ -730,11 +733,14 @@ pub fn missing_fonts_dialog<T: MissingFontsHost>(
                 .gap_1()
                 .p(px(6.0))
                 .rounded_md()
-                .bg(rgb(theme::SURFACE_RAISED))
-                .child(line(format!("Download {family}?"), theme::TEXT))
+                .bg(rgb(theme::tokens_now().field))
+                .child(line(
+                    format!("Download {family}?"),
+                    theme::tokens_now().text,
+                ))
                 .child(line(
                     "Downloading fonts is off. Allow Spool to download fonts from the font store?",
-                    theme::TEXT_SECONDARY,
+                    theme::tokens_now().text_secondary,
                 ))
                 .child(
                     div()
@@ -787,33 +793,45 @@ pub fn missing_fonts_dialog<T: MissingFontsHost>(
             .gap(px(2.0))
             .p(px(6.0))
             .rounded_md()
-            .bg(rgb(theme::SURFACE_RAISED))
+            .bg(rgb(theme::tokens_now().field))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(line(family.clone(), theme::TEXT))
-                    .child(line(layers_label(missing.layers), theme::TEXT_MUTED)),
+                    .child(line(family.clone(), theme::tokens_now().text))
+                    .child(line(
+                        layers_label(missing.layers),
+                        theme::tokens_now().text_tertiary,
+                    )),
             );
         if !missing.shown_in.is_empty() {
             row = row.child(line(
                 shown_in_label(&missing.shown_in),
-                theme::TEXT_SECONDARY,
+                theme::tokens_now().text_secondary,
             ));
         }
         if let Some(source) = &missing.source {
-            row = row.child(line(format!("Available from {source}"), theme::TEXT_MUTED));
+            row = row.child(line(
+                format!("Available from {source}"),
+                theme::tokens_now().text_tertiary,
+            ));
         }
         match download_of(&family) {
             Some(Download::Running { done, total }) => {
-                row = row.child(line(download_progress(done, total), theme::TEXT_SECONDARY));
+                row = row.child(line(
+                    download_progress(done, total),
+                    theme::tokens_now().text_secondary,
+                ));
             }
             Some(Download::Installed) => {
-                row = row.child(line("Installed", theme::TEXT_SECONDARY));
+                row = row.child(line("Installed", theme::tokens_now().text_secondary));
             }
             Some(Download::Failed(why)) => {
-                row = row.child(line(format!("Download failed: {why}"), theme::TEXT));
+                row = row.child(line(
+                    format!("Download failed: {why}"),
+                    theme::tokens_now().text,
+                ));
                 let state = Rc::clone(state);
                 let session = Rc::clone(session);
                 let family = family.clone();
@@ -910,7 +928,7 @@ pub fn missing_fonts_dialog<T: MissingFontsHost>(
                 .overflow_y_scroll()
                 .p(px(4.0))
                 .rounded_md()
-                .bg(rgb(theme::WINDOW))
+                .bg(rgb(theme::tokens_now().bg))
                 .border_1()
                 .border_color(rgb(theme::BORDER_SOFT));
             for (j, candidate) in candidates.iter().enumerate() {
@@ -935,13 +953,13 @@ pub fn missing_fonts_dialog<T: MissingFontsHost>(
                         .rounded_sm()
                         .text_xs()
                         .text_color(rgb(if chosen {
-                            theme::TEXT
+                            theme::tokens_now().text
                         } else {
-                            theme::TEXT_SECONDARY
+                            theme::tokens_now().text_secondary
                         }))
-                        .when(chosen, |row| row.bg(rgb(theme::ACCENT_WASH)))
+                        .when(chosen, |row| row.bg(rgb(theme::tokens_now().selected_row)))
                         .cursor_pointer()
-                        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                         .child(label)
                         .on_click(cx.listener(move |_host, _, _, cx| {
                             pick_state.borrow_mut().picked = Some(pick_family.clone());
@@ -982,7 +1000,7 @@ pub fn missing_fonts_dialog<T: MissingFontsHost>(
     if !other_versions.is_empty() {
         card = card.child(line(
             "Installed, but another version than the file recorded",
-            theme::TEXT_SECONDARY,
+            theme::tokens_now().text_secondary,
         ));
         for (k, used) in other_versions.iter().enumerate() {
             card = card.child(
@@ -994,12 +1012,15 @@ pub fn missing_fonts_dialog<T: MissingFontsHost>(
                     .gap(px(1.0))
                     .p(px(4.0))
                     .rounded_sm()
-                    .bg(rgb(theme::SURFACE_RAISED))
+                    .bg(rgb(theme::tokens_now().field))
                     .child(line(
                         format!("{} {}", used.recorded.family, used.recorded.style),
-                        theme::TEXT,
+                        theme::tokens_now().text,
                     ))
-                    .child(line(other_version_line(used), theme::TEXT_SECONDARY)),
+                    .child(line(
+                        other_version_line(used),
+                        theme::tokens_now().text_secondary,
+                    )),
             );
         }
     }
@@ -1010,7 +1031,7 @@ pub fn missing_fonts_dialog<T: MissingFontsHost>(
                 .debug_selector(|| "missing-fonts-empty".to_owned())
                 .py(px(8.0))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child("No missing fonts."),
         );
     }

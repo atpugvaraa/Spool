@@ -195,7 +195,7 @@ impl PopoverCard {
                 div()
                     .text_sm()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(rgb(theme::TEXT))
+                    .text_color(rgb(theme::tokens_now().text))
                     .child(SharedString::from(self.title)),
             )
             .child(
@@ -209,8 +209,8 @@ impl PopoverCard {
                     .h(px(24.0))
                     .rounded_sm()
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .child("×")
                     .on_click(cx.listener(move |host, _, window, cx| x(host, window, cx))),
             );
@@ -231,9 +231,9 @@ impl PopoverCard {
                     .flex()
                     .flex_col()
                     .rounded(px(RADIUS))
-                    .bg(rgb(theme::SURFACE_RAISED))
+                    .bg(rgb(theme::tokens_now().field))
                     .border_1()
-                    .border_color(rgb(theme::BORDER))
+                    .border_color(rgb(theme::tokens_now().border))
                     .shadow_lg()
                     // A press on the card is not outside it: it must not reach the
                     // layer behind, which closes on any press it sees.

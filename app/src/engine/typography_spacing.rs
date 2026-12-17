@@ -294,7 +294,7 @@ fn spacing_column<T: TypographyHost>(
 fn spacing_label(id: SpacingId) -> Div {
     div()
         .text_size(px(10.0))
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .child(SharedString::from(id.label()))
 }
 
@@ -331,14 +331,18 @@ fn spacing_box<T: TypographyHost>(
         .px(px(6.0))
         .rounded_md()
         .border_1()
-        .border_color(rgb(if active { theme::ACCENT } else { theme::BORDER }))
-        .bg(rgb(if active {
-            theme::ACCENT_WASH
+        .border_color(rgb(if active {
+            theme::tokens_now().accent
         } else {
-            theme::SURFACE
+            theme::tokens_now().border
+        }))
+        .bg(rgb(if active {
+            theme::tokens_now().selected_row
+        } else {
+            theme::tokens_now().panel
         }))
         .text_size(px(11.0))
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         .child(
             div()
                 .flex()
@@ -349,7 +353,7 @@ fn spacing_box<T: TypographyHost>(
                 .child(SharedString::from(shown))
                 .child(
                     div()
-                        .text_color(rgb(theme::TEXT_MUTED))
+                        .text_color(rgb(theme::tokens_now().text_tertiary))
                         .child(SharedString::from(field.suffix())),
                 ),
         )
@@ -361,7 +365,7 @@ fn spacing_box<T: TypographyHost>(
     let state = state.clone();
     field_box
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(move |_this, _event, _window, cx| {
             if let Some(draft) = field.draft(&target) {
                 state.borrow_mut().draft = Some(draft);
@@ -391,12 +395,12 @@ fn stepper<T: TypographyHost>(
         .w(px(14.0))
         .h(px(14.0))
         .rounded_md()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .cursor_pointer()
         .hover(|style| {
             style
-                .bg(rgb(theme::SURFACE_HOVER))
-                .text_color(rgb(theme::TEXT))
+                .bg(rgb(theme::tokens_now().hover))
+                .text_color(rgb(theme::tokens_now().text))
         })
         .child(glyph)
         .on_click(cx.listener(move |this, _event, _window, cx| {

@@ -443,7 +443,7 @@ fn playback_rows(
 
 /// The prototype accent: the same colour the wires use.
 fn accent() -> Hsla {
-    Hsla::from(rgb(crate::theme::ACCENT))
+    Hsla::from(rgb(crate::theme::tokens_now().accent))
 }
 
 /// White: the check mark is read on the accent.

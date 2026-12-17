@@ -17,11 +17,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use figcraft_doc::{Document, NodeId, NodeKind};
-use figcraft_engine::Session;
 use figcraft_engine::tools::{Cursor, PointerEvent, PointerKind, ToolId};
+use figcraft_engine::Session;
 use figcraft_geom::Point;
 use figcraft_render::{Options, Retained, View, Work};
-use gpui::{Hsla, point, px};
+use gpui::{point, px, Hsla};
 use serde_json::json;
 
 use super::*;
@@ -658,11 +658,9 @@ fn releasing_the_drag_clears_the_marquee() {
     session.pointer(&mv).expect("a move is not an error");
     let up = at_page(&cam(&session), PointerKind::Up, 200.0, 200.0);
     session.pointer(&up).expect("a release is not an error");
-    assert!(
-        OverlayView::from_overlay(&session.tool.overlay)
-            .marquee
-            .is_none()
-    );
+    assert!(OverlayView::from_overlay(&session.tool.overlay)
+        .marquee
+        .is_none());
 }
 
 // ---------------------------------------------------------------------------
@@ -836,10 +834,10 @@ fn a_huge_polygon_hatches_a_bounded_number_of_lines() {
 #[test]
 fn the_palette_is_the_theme() {
     let pal = Palette::new();
-    assert_eq!(pal.accent, hsla(theme::ACCENT));
+    assert_eq!(pal.accent, hsla(theme::tokens_now().accent));
     assert_eq!(pal.guide, hsla(theme::SNAP_GUIDE));
-    assert_eq!(pal.canvas, hsla(theme::CANVAS));
-    assert_eq!(pal.ink, hsla(theme::TEXT));
+    assert_eq!(pal.canvas, hsla(theme::tokens_now().canvas));
+    assert_eq!(pal.ink, hsla(theme::tokens_now().text));
     assert_eq!(pal.none.a, 0.0);
     assert_eq!(pal.white.a, 1.0);
 }
@@ -1022,11 +1020,9 @@ fn an_unusable_view_renders_nothing() {
         width: 200,
         height: 150,
     };
-    assert!(
-        retained
-            .render(&doc, page, &view, &Options::default())
-            .is_none()
-    );
+    assert!(retained
+        .render(&doc, page, &view, &Options::default())
+        .is_none());
 }
 
 /// The same view twice costs one render and one upload: `Work::Reused` is the only answer that
@@ -1042,11 +1038,9 @@ fn an_unchanged_view_is_reported_as_reused() {
         width: 120,
         height: 90,
     };
-    assert!(
-        retained
-            .render(&doc, page, &view, &Options::default())
-            .is_some()
-    );
+    assert!(retained
+        .render(&doc, page, &view, &Options::default())
+        .is_some());
     let work = retained
         .render(&doc, page, &view, &Options::default())
         .map(|(_, _, work)| work);
@@ -1136,9 +1130,7 @@ fn the_renderer_publishes_a_frame_of_the_requested_size() {
 #[test]
 fn a_frame_that_arrived_while_painting_needs_another_frame() {
     assert!(
-        super::needs_repaint(
-            /* drawn */ 4, /* current */ 5, /* awaiting */ 5, false
-        ),
+        super::needs_repaint(/* drawn */ 4, /* current */ 5, /* awaiting */ 5, false),
         "a frame the canvas has not drawn must be drawn"
     );
 }
@@ -1147,9 +1139,7 @@ fn a_frame_that_arrived_while_painting_needs_another_frame() {
 #[test]
 fn a_request_in_flight_needs_another_frame() {
     assert!(
-        super::needs_repaint(
-            /* drawn */ 5, /* current */ 5, /* awaiting */ 6, false
-        ),
+        super::needs_repaint(/* drawn */ 5, /* current */ 5, /* awaiting */ 6, false),
         "the answer to a request in flight must be drawn"
     );
 }
@@ -1158,9 +1148,7 @@ fn a_request_in_flight_needs_another_frame() {
 #[test]
 fn nothing_new_needs_no_frame() {
     assert!(
-        !super::needs_repaint(
-            /* drawn */ 5, /* current */ 5, /* awaiting */ 5, false
-        ),
+        !super::needs_repaint(/* drawn */ 5, /* current */ 5, /* awaiting */ 5, false),
         "a canvas with the newest frame on the screen must not ask for another"
     );
 }
@@ -1169,9 +1157,7 @@ fn nothing_new_needs_no_frame() {
 #[test]
 fn a_faulted_renderer_needs_no_frame() {
     assert!(
-        !super::needs_repaint(
-            /* drawn */ 0, /* current */ 0, /* awaiting */ 9, true
-        ),
+        !super::needs_repaint(/* drawn */ 0, /* current */ 0, /* awaiting */ 9, true),
         "a faulted renderer must not keep the canvas asking for frames"
     );
 }

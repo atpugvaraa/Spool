@@ -260,7 +260,7 @@ pub fn section<T: FramePresetsHost>(
             .h(px(28.0))
             .text_size(px(11.0))
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(rgb(theme::TEXT))
+            .text_color(rgb(theme::tokens_now().text))
             .child("Frame"),
     );
     column = column.child(new_from_selection(model, cx));
@@ -290,20 +290,20 @@ fn new_from_selection<T: FramePresetsHost>(
         .px(px(10.0))
         .py(px(6.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_size(px(11.0))
         .text_color(rgb(if disabled.is_some() {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         } else {
-            theme::TEXT
+            theme::tokens_now().text
         }))
         .child("New from selection");
     if disabled.is_none() {
         button = button
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .on_click(cx.listener(|host, _event, _window, cx| {
                 host.run_frame_preset_action(FramePresetAction::FrameSelection, cx);
             }));
@@ -315,7 +315,7 @@ fn new_from_selection<T: FramePresetsHost>(
                 .id("frame-new-from-selection-reason")
                 .debug_selector(|| "frame-new-from-selection-reason".to_owned())
                 .text_size(px(10.0))
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(reason),
         );
     }
@@ -342,19 +342,19 @@ fn category_row<T: FramePresetsHost>(
         .px(px(8.0))
         .rounded_md()
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(
             div()
                 .w(px(10.0))
                 .text_size(px(10.0))
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(if open { "▾" } else { "▸" }),
         )
         .child(
             div()
                 .text_size(px(11.0))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(name),
         )
         .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -382,18 +382,18 @@ fn preset_row<T: FramePresetsHost>(preset: &Preset, cx: &mut Context<T>) -> impl
         .pr(px(8.0))
         .rounded_md()
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(
             div()
                 .flex_1()
                 .text_size(px(11.0))
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(name),
         )
         .child(
             div()
                 .text_size(px(11.0))
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(size),
         )
         .on_click(cx.listener(move |host, _event, _window, cx| {

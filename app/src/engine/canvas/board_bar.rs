@@ -762,27 +762,27 @@ fn clear() -> Hsla {
 }
 
 fn surface() -> Hsla {
-    Hsla::from(rgb(theme::SURFACE_RAISED))
+    Hsla::from(rgb(theme::tokens_now().field))
 }
 
 fn border_colour() -> Hsla {
-    Hsla::from(rgb(theme::BORDER))
+    Hsla::from(rgb(theme::tokens_now().border))
 }
 
 fn ink_colour() -> Hsla {
-    Hsla::from(rgb(theme::TEXT))
+    Hsla::from(rgb(theme::tokens_now().text))
 }
 
 fn secondary() -> Hsla {
-    Hsla::from(rgb(theme::TEXT_SECONDARY))
+    Hsla::from(rgb(theme::tokens_now().text_secondary))
 }
 
 fn hover_colour() -> Hsla {
-    Hsla::from(rgb(theme::SURFACE_HOVER))
+    Hsla::from(rgb(theme::tokens_now().hover))
 }
 
 fn accent() -> Hsla {
-    Hsla::from(rgb(theme::ACCENT))
+    Hsla::from(rgb(theme::tokens_now().accent))
 }
 
 fn shadow() -> Hsla {

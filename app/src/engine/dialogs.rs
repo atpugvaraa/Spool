@@ -305,7 +305,7 @@ pub fn dialog_title(
             div()
                 .text_sm()
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(title.to_owned()),
         )
         .child(
@@ -313,9 +313,9 @@ pub fn dialog_title(
                 .id(SharedString::from(format!("{id}-close")))
                 .debug_selector(move || format!("{id}-close"))
                 .text_sm()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .cursor_pointer()
-                .hover(|style| style.text_color(rgb(theme::TEXT)))
+                .hover(|style| style.text_color(rgb(theme::tokens_now().text)))
                 .child("×")
                 .on_click(on_close),
         )
@@ -357,9 +357,9 @@ pub fn dialog_card(
                 .flex_col()
                 .p(px(DIALOG_MARGIN))
                 .rounded_lg()
-                .bg(rgb(theme::WINDOW))
+                .bg(rgb(theme::tokens_now().bg))
                 .border_1()
-                .border_color(rgb(theme::BORDER))
+                .border_color(rgb(theme::tokens_now().border))
                 .child(dialog_title(id, title, on_close))
                 .child(
                     div()

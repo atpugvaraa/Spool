@@ -210,7 +210,7 @@ impl Emphasis {
     pub fn fill(self, pal: &Palette) -> Hsla {
         match self {
             Self::Selected => pal.accent,
-            _ => Hsla::from(rgb(theme::SURFACE_HOVER)),
+            _ => Hsla::from(rgb(theme::tokens_now().hover)),
         }
     }
 
@@ -541,7 +541,7 @@ impl LabelPainter<'_> {
                 self.centered(
                     "Contents hidden",
                     center,
-                    Hsla::from(rgb(theme::TEXT_MUTED)),
+                    Hsla::from(rgb(theme::tokens_now().text_tertiary)),
                 );
             }
         }

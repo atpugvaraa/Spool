@@ -647,7 +647,7 @@ pub fn section<T: ArrangeHost>(
                     .debug_selector(|| "arrange-empty".to_owned())
                     .text_sm()
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(theme::TEXT))
+                    .text_color(rgb(theme::tokens_now().text))
                     .child(NO_SELECTION),
             )
             .child(note("no-selection", NO_SELECTION_NOTE))
@@ -702,19 +702,23 @@ fn align_button<T: ArrangeHost>(
         .h(px(26.0))
         .px(px(6.0))
         .rounded_sm()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER))
-        .child(icon(alignment.icon(), 14.0, theme::TEXT_SECONDARY))
+        .border_color(rgb(theme::tokens_now().border))
+        .child(icon(
+            alignment.icon(),
+            14.0,
+            theme::tokens_now().text_secondary,
+        ))
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(alignment.short_label()),
         );
     if model.align.is_editable() {
         button = button
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .on_click(cx.listener(move |host, _event, _window, cx| {
                 host.run_arrange_action(action.clone(), cx);
@@ -748,24 +752,24 @@ fn distribute_row<T: ArrangeHost>(
         .h(px(26.0))
         .px(px(8.0))
         .rounded_sm()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .child(icon(
             ArrangeIcon::DistributeHorizontal,
             14.0,
-            theme::TEXT_SECONDARY,
+            theme::tokens_now().text_secondary,
         ))
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child("Distribute and tidy"),
         );
     if model.distribute.is_editable() {
         let shared = Rc::clone(state);
         button = button
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .on_click(cx.listener(move |_host, _event, _window, cx| {
                 {
@@ -798,8 +802,8 @@ fn distribute_menu<T: ArrangeHost>(model: &ArrangeModel, cx: &mut Context<T>) ->
         .flex_col()
         .rounded_sm()
         .border_1()
-        .border_color(rgb(theme::BORDER))
-        .bg(rgb(theme::SURFACE))
+        .border_color(rgb(theme::tokens_now().border))
+        .bg(rgb(theme::tokens_now().panel))
         .px(px(6.0))
         .py(px(4.0));
     for spacing in Spacing::ALL {
@@ -835,11 +839,11 @@ fn spacing_entry<T: ArrangeHost>(
         .py(px(4.0))
         .rounded_sm()
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .child(spacing.label().to_owned());
     if availability.is_editable() {
         entry = entry
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .on_click(cx.listener(move |host, _event, _window, cx| {
                 host.run_arrange_action(action.clone(), cx);
@@ -892,15 +896,15 @@ fn order_button<T: ArrangeHost>(
         .h(px(26.0))
         .px(px(8.0))
         .rounded_sm()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .child(order.label().to_owned());
     if model.order.is_editable() {
         button = button
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .on_click(cx.listener(move |host, _event, _window, cx| {
                 host.run_arrange_action(action.clone(), cx);
@@ -941,24 +945,24 @@ fn boolean_row<T: ArrangeHost>(
         .h(px(26.0))
         .px(px(8.0))
         .rounded_sm()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .child(icon(
             boolean_icon(model.boolean_value),
             14.0,
-            theme::TEXT_SECONDARY,
+            theme::tokens_now().text_secondary,
         ))
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child("Boolean groups"),
         );
     if model.boolean.is_editable() {
         let shared = Rc::clone(state);
         button = button
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .on_click(cx.listener(move |_host, _event, _window, cx| {
                 {
@@ -1008,8 +1012,8 @@ fn boolean_menu<T: ArrangeHost>(model: &ArrangeModel, cx: &mut Context<T>) -> im
         .flex_col()
         .rounded_sm()
         .border_1()
-        .border_color(rgb(theme::BORDER))
-        .bg(rgb(theme::SURFACE))
+        .border_color(rgb(theme::tokens_now().border))
+        .bg(rgb(theme::tokens_now().panel))
         .px(px(6.0))
         .py(px(4.0));
     for operation in [
@@ -1045,12 +1049,16 @@ fn boolean_entry<T: ArrangeHost>(
         .py(px(4.0))
         .rounded_sm()
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
-        .child(icon(operation_icon(operation), 12.0, theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
+        .child(icon(
+            operation_icon(operation),
+            12.0,
+            theme::tokens_now().text_secondary,
+        ))
         .child(operation.label().to_owned());
     if model.boolean.is_editable() {
         entry = entry
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .on_click(cx.listener(move |host, _event, _window, cx| {
                 host.run_arrange_action(action.clone(), cx);
@@ -1076,11 +1084,11 @@ fn flatten_entry<T: ArrangeHost>(model: &ArrangeModel, cx: &mut Context<T>) -> i
         .py(px(4.0))
         .rounded_sm()
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .child("Flatten");
     if model.boolean.is_editable() {
         entry = entry
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .on_click(cx.listener(move |host, _event, _window, cx| {
                 host.run_arrange_action(action.clone(), cx);
@@ -1105,7 +1113,7 @@ fn operation_icon(operation: BoolOp) -> ArrangeIcon {
 fn sublabel(text: &'static str) -> Div {
     div()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
 }
 
@@ -1118,7 +1126,7 @@ fn note(name: &str, text: &str) -> Stateful<Div> {
         .id(SharedString::from(format!("arrange-note-{name}")))
         .debug_selector(|| format!("arrange-note-{name}"))
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
 }
 
@@ -1137,13 +1145,13 @@ fn read_only(label: &'static str, value: &str) -> Stateful<Div> {
         .px(px(8.0))
         .py(px(6.0))
         .rounded_sm()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(label.to_owned()),
         )
         .child(
@@ -1151,7 +1159,7 @@ fn read_only(label: &'static str, value: &str) -> Stateful<Div> {
                 .id(SharedString::from(format!("arrange-value-{label}-{value}")))
                 .debug_selector(|| format!("arrange-value-{label}-{value}"))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(value.to_owned()),
         )
 }

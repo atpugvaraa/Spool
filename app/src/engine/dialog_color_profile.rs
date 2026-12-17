@@ -148,7 +148,7 @@ fn hint(id: &'static str, text: String) -> Stateful<Div> {
         .id(id)
         .debug_selector(move || id.to_owned())
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .child(text)
 }
 
@@ -169,14 +169,18 @@ fn radio<T: ColorProfileHost>(
         .h(px(20.0))
         .text_xs()
         .text_color(rgb(if on {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_SECONDARY
+            theme::tokens_now().text_secondary
         }))
         .cursor_pointer()
         .child(
             div()
-                .text_color(rgb(if on { theme::ACCENT } else { theme::TEXT_MUTED }))
+                .text_color(rgb(if on {
+                    theme::tokens_now().accent
+                } else {
+                    theme::tokens_now().text_tertiary
+                }))
                 .child(if on { "◉" } else { "○" }),
         )
         .child(label)
@@ -200,13 +204,13 @@ fn button<T: ColorProfileHost>(
         .flex()
         .items_center()
         .text_xs()
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         .bg(rgb(match tone {
-            Tone::Primary => theme::ACCENT_WASH,
-            Tone::Quiet => theme::SURFACE_RAISED,
+            Tone::Primary => theme::tokens_now().selected_row,
+            Tone::Quiet => theme::tokens_now().field,
         }))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(label)
         .on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)))
 }
@@ -242,9 +246,9 @@ pub fn color_profile_dialog<T: ColorProfileHost>(
         .gap_2()
         .p(px(10.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER));
+        .border_color(rgb(theme::tokens_now().border));
     card = card.child(
         div()
             .flex()
@@ -254,7 +258,7 @@ pub fn color_profile_dialog<T: ColorProfileHost>(
                 div()
                     .text_xs()
                     .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(theme::TEXT))
+                    .text_color(rgb(theme::tokens_now().text))
                     .child("Color profile"),
             )
             .child(
@@ -262,9 +266,9 @@ pub fn color_profile_dialog<T: ColorProfileHost>(
                     .id("color-profile-close")
                     .debug_selector(|| "color-profile-close".to_owned())
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
                     .cursor_pointer()
-                    .hover(|style| style.text_color(rgb(theme::TEXT)))
+                    .hover(|style| style.text_color(rgb(theme::tokens_now().text)))
                     .child("×")
                     .on_click(cx.listener(|host, _, _, cx| host.close_color_profile(cx))),
             ),

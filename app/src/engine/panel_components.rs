@@ -1415,7 +1415,7 @@ pub fn components_section<T: ComponentsHost>(
                             .debug_selector(|| "components-empty-title".to_owned())
                             .text_sm()
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(theme::TEXT))
+                            .text_color(rgb(theme::tokens_now().text))
                             .child(NO_SELECTION),
                     )
                     .child(note(NO_SELECTION_NOTE)),
@@ -1571,7 +1571,7 @@ fn instance_section<T: ComponentsHost>(
             div()
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(copy.name.clone()),
         );
         let mut rows = div().flex().flex_col().gap_1();
@@ -1660,7 +1660,7 @@ fn instance_section<T: ComponentsHost>(
                 .debug_selector(|| "components-instance-title".to_owned())
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(if instance.nested {
                     NESTED_INSTANCE
                 } else {
@@ -1727,7 +1727,7 @@ fn properties_section<T: ComponentsHost>(
             chips = chips.child(
                 div()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .child(option.clone()),
             );
         }
@@ -1770,7 +1770,7 @@ fn properties_section<T: ComponentsHost>(
                 .debug_selector(|| "components-properties-title".to_owned())
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(PROPERTIES),
         )
         .child(button(
@@ -1813,7 +1813,7 @@ fn description_section(component: &ComponentView) -> Div {
             .debug_selector(|| "components-description-title".to_owned())
             .text_xs()
             .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(theme::TEXT))
+            .text_color(rgb(theme::tokens_now().text))
             .child(DESCRIPTION),
     );
     div()
@@ -1892,7 +1892,7 @@ fn slot_section<T: ComponentsHost>(
             .debug_selector(|| "components-slot-title".to_owned())
             .text_xs()
             .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(theme::TEXT))
+            .text_color(rgb(theme::tokens_now().text))
             .child(SLOT),
     );
     let body = section_body().child(row(
@@ -1930,7 +1930,7 @@ fn overrides_section<T: ComponentsHost>(layer: &ComponentsLayer, cx: &mut Contex
                 .debug_selector(|| "components-overrides-title".to_owned())
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(OVERRIDES),
         )
         .child(button(
@@ -2030,7 +2030,7 @@ fn bind_section<T: ComponentsHost>(
             .debug_selector(|| "components-property-title".to_owned())
             .text_xs()
             .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(theme::TEXT))
+            .text_color(rgb(theme::tokens_now().text))
             .child(COMPONENT_PROPERTY),
     );
     div()
@@ -2062,7 +2062,7 @@ fn row(label: &str, value: impl IntoElement) -> Div {
                 .flex_1()
                 .min_w_0()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(label.to_owned()),
         )
         .child(value)
@@ -2074,7 +2074,7 @@ fn note(text: &str) -> Stateful<Div> {
         .id(SharedString::from(format!("components-note-{text}")))
         .debug_selector(|| format!("components-note-{text}"))
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
 }
 
@@ -2082,7 +2082,7 @@ fn note(text: &str) -> Stateful<Div> {
 fn read_only_value(text: &str) -> Div {
     div()
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .opacity(0.7)
         .child(text.to_owned())
 }
@@ -2102,14 +2102,14 @@ fn button<T: ComponentsHost>(
         .px(px(8.0))
         .py(px(5.0))
         .rounded_sm()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY));
+        .text_color(rgb(theme::tokens_now().text_secondary));
     if support.is_expressible() {
         button = button
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .on_click(cx.listener(move |host, _, _, cx| {
                 host.run_component_action(action.clone(), cx);
@@ -2135,21 +2135,21 @@ fn toggle<T: ComponentsHost>(
         .items_center()
         .gap_2()
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY));
+        .text_color(rgb(theme::tokens_now().text_secondary));
     let mark = div()
         .size(px(12.0))
         .rounded_sm()
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .bg(if on {
-            rgb(theme::ACCENT)
+            rgb(theme::tokens_now().accent)
         } else {
-            rgb(theme::WINDOW)
+            rgb(theme::tokens_now().bg)
         });
     toggle = toggle.child(mark).child(label.to_owned());
     if support.is_expressible() {
         toggle = toggle
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .on_click(cx.listener(move |host, _, _, cx| {
                 host.run_component_action(action.clone(), cx);
@@ -2196,18 +2196,18 @@ fn menu_trigger<T: ComponentsHost>(
         .px(px(8.0))
         .py(px(5.0))
         .rounded_sm()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .text_color(rgb(theme::tokens_now().text_secondary))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .cursor_pointer()
         .child(label.to_owned())
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(if open { "▲" } else { "▼" }),
         )
         .on_click(cx.listener(move |_host, _, _, cx| {
@@ -2253,9 +2253,9 @@ fn menu_block<T: ComponentsHost>(
         .gap_1()
         .p(px(6.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER));
+        .border_color(rgb(theme::tokens_now().border));
     for entry in entries {
         match entry {
             MenuEntry::Heading(text) => {
@@ -2263,7 +2263,7 @@ fn menu_block<T: ComponentsHost>(
                     div()
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(theme::TEXT_MUTED))
+                        .text_color(rgb(theme::tokens_now().text_tertiary))
                         .child(text),
                 );
             }
@@ -2282,13 +2282,13 @@ fn menu_block<T: ComponentsHost>(
                     .id(SharedString::from(format!("components-menu-item-{label}")))
                     .debug_selector(|| format!("components-menu-item-{label}"))
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .child(text);
                 if enabled {
                     if let Some(action) = action {
                         let st = Rc::clone(state);
                         item = item
-                            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                             .cursor_pointer()
                             .on_click(cx.listener(move |host, _, _, cx| {
                                 st.borrow_mut().menu = None;

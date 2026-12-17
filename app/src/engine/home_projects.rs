@@ -750,7 +750,7 @@ const FOLDER_GLYPH: &str = "<path d=\"M2 4.5h4.2l1.4 1.7H14v7.3H2Z\" fill=\"none
 fn star() -> Div {
     div()
         .text_size(px(10.0))
-        .text_color(rgb(theme::ACCENT))
+        .text_color(rgb(theme::tokens_now().accent))
         .child("★")
 }
 
@@ -758,8 +758,16 @@ fn star() -> Div {
 fn file_mark(file: &Shown, size: f32) -> Div {
     let mark = FileMark::of(file);
     let (bg, fg, glyph_size) = match mark {
-        FileMark::Design | FileMark::Board => (theme::ACCENT, theme::WINDOW, size * 0.625),
-        _ => (theme::SURFACE_HOVER, theme::TEXT_SECONDARY, size * 0.75),
+        FileMark::Design | FileMark::Board => (
+            theme::tokens_now().accent,
+            theme::tokens_now().bg,
+            size * 0.625,
+        ),
+        _ => (
+            theme::tokens_now().hover,
+            theme::tokens_now().text_secondary,
+            size * 0.75,
+        ),
     };
     div()
         .w(px(size))
@@ -777,7 +785,7 @@ fn file_mark(file: &Shown, size: f32) -> Div {
 fn label(text: impl Into<SharedString>) -> Div {
     div()
         .text_size(px(11.5))
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .child(text.into())
 }
 
@@ -789,7 +797,7 @@ fn menu_heading(text: &str) -> Div {
         .items_center()
         .px(px(8.0))
         .text_size(px(10.5))
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .child(text.to_owned())
 }
 
@@ -814,12 +822,12 @@ fn button<T: ProjectsHost>(
     on_click: impl Fn(&mut T, &mut Context<T>) + 'static,
 ) -> Stateful<Div> {
     let (ink, fill) = if !enabled {
-        (theme::TEXT_MUTED, theme::SURFACE_RAISED)
+        (theme::tokens_now().text_tertiary, theme::tokens_now().field)
     } else {
         match emphasis {
-            Emphasis::Quiet => (theme::TEXT, theme::SURFACE_RAISED),
-            Emphasis::Primary => (theme::WINDOW, theme::ACCENT),
-            Emphasis::Chosen => (theme::TEXT, theme::SURFACE_HOVER),
+            Emphasis::Quiet => (theme::tokens_now().text, theme::tokens_now().field),
+            Emphasis::Primary => (theme::tokens_now().bg, theme::tokens_now().accent),
+            Emphasis::Chosen => (theme::tokens_now().text, theme::tokens_now().hover),
         }
     };
     let mut out = div()
@@ -865,9 +873,9 @@ fn menu_item<T: ProjectsHost>(
         .px(px(8.0))
         .rounded_sm()
         .text_size(px(11.5))
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(div().w(px(12.0)).child(if checked { "✓" } else { "" }))
         .child(text)
         .on_click(cx.listener(move |host, _, _, cx| {
@@ -1055,16 +1063,16 @@ fn header<T: ProjectsHost>(
                         .id("home-projects-crumb-root")
                         .debug_selector(|| "home-projects-crumb-root".to_owned())
                         .text_size(px(12.0))
-                        .text_color(rgb(theme::TEXT_SECONDARY))
+                        .text_color(rgb(theme::tokens_now().text_secondary))
                         .cursor_pointer()
-                        .hover(|style| style.text_color(rgb(theme::TEXT)))
+                        .hover(|style| style.text_color(rgb(theme::tokens_now().text)))
                         .child("All folders")
                         .on_click(cx.listener(|host, _, _, cx| host.show_page(Page::Folders, cx))),
                 )
                 .child(
                     div()
                         .text_size(px(12.0))
-                        .text_color(rgb(theme::TEXT_MUTED))
+                        .text_color(rgb(theme::tokens_now().text_tertiary))
                         .child("›"),
                 ),
         );
@@ -1073,7 +1081,7 @@ fn header<T: ProjectsHost>(
         div()
             .text_size(px(18.0))
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(rgb(theme::TEXT))
+            .text_color(rgb(theme::tokens_now().text))
             .child(title),
     );
     if let Page::Folder(id) = &page {
@@ -1096,9 +1104,9 @@ fn header<T: ProjectsHost>(
                 .h(px(24.0))
                 .rounded_md()
                 .text_size(px(11.0))
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .child("▾")
                 .on_click(cx.listener(move |_host, _, _, cx| {
                     shared.borrow_mut().menu = Some(Menu::Folder(menu_id.clone()));
@@ -1158,7 +1166,7 @@ fn toolbar<T: ProjectsHost>(
         .child(
             div()
                 .text_size(px(12.0))
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(count),
         )
         .child(div().flex_1());
@@ -1238,14 +1246,14 @@ fn filter_field<T: ProjectsHost>(
         .w(px(180.0))
         .px(px(8.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_size(px(12.0))
         .text_color(rgb(if empty {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         } else {
-            theme::TEXT
+            theme::tokens_now().text
         }))
         .cursor_text()
         .track_focus(&focus)
@@ -1313,9 +1321,9 @@ fn menu_panel<T: ProjectsHost>(
         .gap(px(1.0))
         .p(px(4.0))
         .rounded_md()
-        .bg(rgb(theme::SURFACE_RAISED))
+        .bg(rgb(theme::tokens_now().field))
         .border_1()
-        .border_color(rgb(theme::BORDER));
+        .border_color(rgb(theme::tokens_now().border));
     match menu {
         Menu::Kind => {
             for kind in KindFilter::ALL {
@@ -1353,7 +1361,7 @@ fn menu_panel<T: ProjectsHost>(
                     cx,
                 ));
             }
-            panel = panel.child(div().h(px(1.0)).bg(rgb(theme::BORDER)));
+            panel = panel.child(div().h(px(1.0)).bg(rgb(theme::tokens_now().border)));
             panel = panel.child(menu_heading("Order"));
             let (first, second) = if sort.key == SortKey::Name {
                 ("A to Z", "Z to A")
@@ -1405,7 +1413,7 @@ fn menu_panel<T: ProjectsHost>(
                 state,
                 cx,
             ));
-            panel = panel.child(div().h(px(1.0)).bg(rgb(theme::BORDER)));
+            panel = panel.child(div().h(px(1.0)).bg(rgb(theme::tokens_now().border)));
             panel = panel.child(menu_item(
                 format!("home-projects-menu-delete-{id}"),
                 "Delete folder…".to_string(),
@@ -1469,7 +1477,7 @@ fn menu_panel<T: ProjectsHost>(
                     cx,
                 ));
             }
-            panel = panel.child(div().h(px(1.0)).bg(rgb(theme::BORDER)));
+            panel = panel.child(div().h(px(1.0)).bg(rgb(theme::tokens_now().border)));
             panel = panel.child(menu_item(
                 format!("home-projects-menu-file-forget-{path}"),
                 "Remove from projects…".to_string(),
@@ -1492,7 +1500,7 @@ fn menu_panel<T: ProjectsHost>(
                     cx,
                 ));
             }
-            panel = panel.child(div().h(px(1.0)).bg(rgb(theme::BORDER)));
+            panel = panel.child(div().h(px(1.0)).bg(rgb(theme::tokens_now().border)));
             panel = panel.child(menu_item(
                 format!("home-projects-menu-move-new-{path}"),
                 "New folder…".to_string(),
@@ -1610,10 +1618,10 @@ fn folder_card<T: ProjectsHost>(
         .rounded_lg()
         .overflow_hidden()
         .border_1()
-        .border_color(rgb(theme::BORDER))
-        .bg(rgb(theme::SURFACE))
+        .border_color(rgb(theme::tokens_now().border))
+        .bg(rgb(theme::tokens_now().panel))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(move |host, _, _, cx| {
             host.show_page(Page::Folder(open_id.clone()), cx);
         }))
@@ -1629,8 +1637,12 @@ fn folder_card<T: ProjectsHost>(
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(rgb(theme::CANVAS))
-                .child(glyph(FOLDER_GLYPH, theme::TEXT_SECONDARY, 40.0))
+                .bg(rgb(theme::tokens_now().canvas))
+                .child(glyph(
+                    FOLDER_GLYPH,
+                    theme::tokens_now().text_secondary,
+                    40.0,
+                ))
                 .when(favorite, |d| {
                     d.child(div().absolute().top(px(8.0)).right(px(8.0)).child(star()))
                 }),
@@ -1642,7 +1654,7 @@ fn folder_card<T: ProjectsHost>(
                 .items_center()
                 .gap_2()
                 .px(px(12.0))
-                .child(glyph(FOLDER_GLYPH, theme::TEXT, 16.0))
+                .child(glyph(FOLDER_GLYPH, theme::tokens_now().text, 16.0))
                 .child(
                     div()
                         .flex()
@@ -1653,14 +1665,14 @@ fn folder_card<T: ProjectsHost>(
                                 .truncate()
                                 .text_size(px(12.5))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(theme::TEXT))
+                                .text_color(rgb(theme::tokens_now().text))
                                 .child(folder.name.clone()),
                         )
                         .child(
                             div()
                                 .truncate()
                                 .text_size(px(11.5))
-                                .text_color(rgb(theme::TEXT_SECONDARY))
+                                .text_color(rgb(theme::tokens_now().text_secondary))
                                 .child(detail),
                         ),
                 ),
@@ -1698,7 +1710,7 @@ fn folder_row<T: ProjectsHost>(
         .border_b_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(move |host, _, _, cx| {
             host.show_page(Page::Folder(open_id.clone()), cx);
         }))
@@ -1708,7 +1720,7 @@ fn folder_row<T: ProjectsHost>(
         }))
         .child(div().w(px(32.0)).flex().justify_center().child(glyph(
             FOLDER_GLYPH,
-            theme::TEXT_SECONDARY,
+            theme::tokens_now().text_secondary,
             16.0,
         )))
         .child(
@@ -1717,7 +1729,7 @@ fn folder_row<T: ProjectsHost>(
                 .min_w(px(0.0))
                 .truncate()
                 .text_size(px(12.0))
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(folder.name.clone()),
         )
         .when(favorite, |d| d.child(div().mr_2().child(star())))
@@ -1725,7 +1737,7 @@ fn folder_row<T: ProjectsHost>(
             div()
                 .w(px(80.0))
                 .text_size(px(11.5))
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(detail),
         )
         .child(
@@ -1734,7 +1746,7 @@ fn folder_row<T: ProjectsHost>(
                 .flex()
                 .justify_end()
                 .text_size(px(11.5))
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(created),
         )
 }
@@ -1783,17 +1795,17 @@ fn file_card<T: ProjectsHost>(
         .overflow_hidden()
         .border_1()
         .border_color(rgb(if selected {
-            theme::ACCENT
+            theme::tokens_now().accent
         } else {
-            theme::BORDER
+            theme::tokens_now().border
         }))
         .bg(rgb(if selected {
-            theme::ACCENT_WASH
+            theme::tokens_now().selected_row
         } else {
-            theme::SURFACE
+            theme::tokens_now().panel
         }))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(move |host, event: &ClickEvent, _window, cx| {
             click_state.borrow_mut().selected = Some(format!("file:{click_path}"));
             if event.click_count() >= 2 {
@@ -1812,7 +1824,7 @@ fn file_card<T: ProjectsHost>(
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(rgb(theme::CANVAS))
+                .bg(rgb(theme::tokens_now().canvas))
                 .child(file_mark(&file.shown, 28.0)),
         )
         .child(
@@ -1833,14 +1845,14 @@ fn file_card<T: ProjectsHost>(
                                 .truncate()
                                 .text_size(px(12.5))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(theme::TEXT))
+                                .text_color(rgb(theme::tokens_now().text))
                                 .child(file.name().to_string()),
                         )
                         .child(
                             div()
                                 .truncate()
                                 .text_size(px(11.5))
-                                .text_color(rgb(theme::TEXT_SECONDARY))
+                                .text_color(rgb(theme::tokens_now().text_secondary))
                                 .child(detail),
                         ),
                 ),
@@ -1879,7 +1891,7 @@ fn file_header<T: ProjectsHost>(
         .h(px(HEADER_H))
         .w_full()
         .border_b_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .child(header_cell(SortKey::Name, "Name", None, state, cx))
         .child(plain_cell("Type", TYPE_W))
         .child(plain_cell("Folder", FOLDER_W))
@@ -1926,11 +1938,11 @@ fn header_cell<T: ProjectsHost>(
         .cursor_pointer()
         .text_size(px(11.0))
         .text_color(rgb(if on {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_SECONDARY
+            theme::tokens_now().text_secondary
         }))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(move |host, _, _, cx| {
             let next = shared.borrow().sort.clicked(key);
             shared.borrow_mut().sort = next;
@@ -1942,7 +1954,7 @@ fn header_cell<T: ProjectsHost>(
         cell = cell.child(
             div()
                 .text_size(px(9.0))
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(if sort.descending { "▾" } else { "▴" }),
         );
     }
@@ -1962,7 +1974,7 @@ fn plain_cell(text: &'static str, width: f32) -> Div {
         .items_center()
         .px(px(12.0))
         .text_size(px(11.0))
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .child(text)
 }
 
@@ -1999,8 +2011,8 @@ fn file_row<T: ProjectsHost>(
         .cursor_pointer()
         .border_b_1()
         .border_color(rgb(theme::BORDER_SOFT))
-        .when(selected, |d| d.bg(rgb(theme::ACCENT_WASH)))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .when(selected, |d| d.bg(rgb(theme::tokens_now().selected_row)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(move |host, event: &ClickEvent, _window, cx| {
             click_state.borrow_mut().selected = Some(format!("file:{click_path}"));
             if event.click_count() >= 2 {
@@ -2026,7 +2038,7 @@ fn file_row<T: ProjectsHost>(
                         .min_w(px(0.0))
                         .truncate()
                         .text_size(px(12.0))
-                        .text_color(rgb(theme::TEXT))
+                        .text_color(rgb(theme::tokens_now().text))
                         .child(file.name().to_string()),
                 )
                 .when(favorite, |d| d.child(star())),
@@ -2038,7 +2050,7 @@ fn file_row<T: ProjectsHost>(
                 .truncate()
                 .px(px(12.0))
                 .text_size(px(11.5))
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(type_label(&file.shown)),
         )
         .child(
@@ -2048,7 +2060,7 @@ fn file_row<T: ProjectsHost>(
                 .truncate()
                 .px(px(12.0))
                 .text_size(px(11.5))
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(folder),
         )
         .child(date_view(&file.shown, SortKey::Modified, now));
@@ -2066,7 +2078,7 @@ fn date_view(file: &Shown, key: SortKey, now: u64) -> Div {
         .px(px(12.0))
         .truncate()
         .text_size(px(11.5))
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .child(home_recents::date_cell(file, key, now))
 }
 
@@ -2103,7 +2115,7 @@ fn empty_state<T: ProjectsHost>(
             div()
                 .text_size(px(13.0))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(empty.title),
         )
         .child(label(empty.line));
@@ -2148,14 +2160,14 @@ fn dialog<T: ProjectsHost>(
         .gap(px(6.0))
         .p(px(12.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .child(
             div()
                 .text_size(px(12.0))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(open.title()),
         );
     let (primary, cancel) = match &open {
@@ -2267,11 +2279,11 @@ fn dialog_name_field<T: ProjectsHost>(
         .h(px(26.0))
         .px(px(8.0))
         .rounded_md()
-        .bg(rgb(theme::SURFACE))
+        .bg(rgb(theme::tokens_now().panel))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_size(px(12.0))
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         .cursor_text()
         .track_focus(focus)
         .on_key_down(cx.listener(move |host, event: &KeyDownEvent, _window, cx| {

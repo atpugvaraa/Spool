@@ -605,9 +605,9 @@ pub fn shortcuts_panel<T: 'static>(
         .flex_col()
         .w(px(PANEL_W))
         .rounded_lg()
-        .bg(rgb(theme::SURFACE_RAISED))
+        .bg(rgb(theme::tokens_now().field))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .shadow_lg();
     panel = panel.child(header(state, tab, focus.as_ref(), cx));
     panel = panel.child(body(&visible));
@@ -675,7 +675,7 @@ fn header<T: 'static>(
                         .debug_selector(|| "shortcuts-title".to_owned())
                         .text_sm()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(rgb(theme::TEXT))
+                        .text_color(rgb(theme::tokens_now().text))
                         .child(TITLE),
                 )
                 .child(search_field(state, focus, cx)),
@@ -703,24 +703,27 @@ fn tab_button<T: 'static>(
 ) -> Stateful<Div> {
     let shared = Rc::clone(state);
     div()
-        .id(SharedString::from(format!("shortcuts-tab-{}", group.label())))
+        .id(SharedString::from(format!(
+            "shortcuts-tab-{}",
+            group.label()
+        )))
         .debug_selector(move || format!("shortcuts-tab-{}", group.label()))
         .px(px(7.0))
         .py(px(4.0))
         .rounded_sm()
         .text_xs()
         .text_color(rgb(if selected {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_SECONDARY
+            theme::tokens_now().text_secondary
         }))
         .bg(rgb(if selected {
-            theme::SURFACE_HOVER
+            theme::tokens_now().hover
         } else {
-            theme::SURFACE_RAISED
+            theme::tokens_now().field
         }))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(move |_host, _event, _window, cx| {
             shared.borrow_mut().tab = group;
             cx.notify();
@@ -752,14 +755,14 @@ fn search_field<T: 'static>(
         .px(px(8.0))
         .py(px(6.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
         .text_color(rgb(if empty {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         } else {
-            theme::TEXT_SECONDARY
+            theme::tokens_now().text_secondary
         }))
         .cursor_text()
         .overflow_hidden()
@@ -776,23 +779,22 @@ fn search_field<T: 'static>(
                 let key = event.keystroke.key.as_str();
                 // A chord is not a character: `⌘Z` is undo, and a search that
                 // took it as text would search for "z".
-                let typed = if event.keystroke.modifiers.control
-                    || event.keystroke.modifiers.platform
-                {
-                    None
-                } else {
-                    // The character the key produced, when the platform says
-                    // which one it was. A key that is a single character and
-                    // carries none is that character: the named keys all have
-                    // longer names.
-                    event.keystroke.key_char.clone().or_else(|| {
-                        if key.chars().count() == 1 {
-                            Some(key.to_owned())
-                        } else {
-                            None
-                        }
-                    })
-                };
+                let typed =
+                    if event.keystroke.modifiers.control || event.keystroke.modifiers.platform {
+                        None
+                    } else {
+                        // The character the key produced, when the platform says
+                        // which one it was. A key that is a single character and
+                        // carries none is that character: the named keys all have
+                        // longer names.
+                        event.keystroke.key_char.clone().or_else(|| {
+                            if key.chars().count() == 1 {
+                                Some(key.to_owned())
+                            } else {
+                                None
+                            }
+                        })
+                    };
                 let mut state = shared.borrow_mut();
                 let handled = match key {
                     "backspace" => {
@@ -836,7 +838,7 @@ fn body(visible: &[&Row]) -> AnyElement {
             .px(px(14.0))
             .h(height)
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .child(NO_MATCHES)
             .into_any_element();
     }
@@ -870,7 +872,7 @@ fn row_element(row: &Row) -> Stateful<Div> {
             keys = keys.child(
                 div()
                     .text_size(px(9.0))
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
                     .child("or"),
             );
         }
@@ -890,7 +892,7 @@ fn row_element(row: &Row) -> Stateful<Div> {
                 .min_w_0()
                 .truncate()
                 .text_xs()
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(row.label.clone()),
         )
         .child(keys)
@@ -909,12 +911,12 @@ fn scope_chip(row: &Row) -> Div {
         .px(px(5.0))
         .py(px(1.0))
         .rounded_sm()
-        .bg(rgb(theme::SURFACE))
+        .bg(rgb(theme::tokens_now().panel))
         .text_size(px(9.0))
         .text_color(rgb(if row.wired == Wired::NotYet {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         } else {
-            theme::TEXT_SECONDARY
+            theme::tokens_now().text_secondary
         }))
         .child(word)
 }
@@ -926,11 +928,11 @@ fn keycap(text: &str) -> Div {
         .px(px(5.0))
         .py(px(2.0))
         .rounded_sm()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_size(px(10.0))
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .child(text.to_owned())
 }
 
@@ -950,7 +952,7 @@ fn legend() -> AnyElement {
         notes = notes.child(
             div()
                 .text_size(px(9.0))
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child((*note).to_owned()),
         );
     }
@@ -1190,7 +1192,10 @@ mod tests {
         // A search crosses every group, so a row under another tab is found.
         let toggles = model.visible(None, "toggle");
         let groups: HashSet<Group> = toggles.iter().map(|row| row.group).collect();
-        assert!(groups.len() > 1, "a search should cross the groups: {groups:?}");
+        assert!(
+            groups.len() > 1,
+            "a search should cross the groups: {groups:?}"
+        );
         // And a search that matches nothing finds nothing.
         assert!(model.visible(None, "no such shortcut").is_empty());
     }
@@ -1210,8 +1215,7 @@ mod tests {
                     KeyContext::Both => Scope::Both,
                 };
                 assert_eq!(
-                    model.rows[index].scope,
-                    expected,
+                    model.rows[index].scope, expected,
                     "{}: {platform:?}",
                     binding.id
                 );
@@ -1263,8 +1267,7 @@ mod tests {
     fn every_chord_the_sheet_calls_live_is_one_the_keymap_installed() {
         for platform in PLATFORMS {
             let bindings = keymap::bindings(platform);
-            let installed: HashSet<String> =
-                bindings.iter().map(keymap::normalized).collect();
+            let installed: HashSet<String> = bindings.iter().map(keymap::normalized).collect();
             let model = ShortcutsModel::read(platform);
             for row in &model.rows {
                 if row.wired != Wired::Keymap {
@@ -1298,11 +1301,7 @@ mod tests {
                     .all(|row| !row.id.is_empty()),
                 "the bindings come first"
             );
-            let gestures: Vec<&Row> = model
-                .rows
-                .iter()
-                .filter(|row| row.id.is_empty())
-                .collect();
+            let gestures: Vec<&Row> = model.rows.iter().filter(|row| row.id.is_empty()).collect();
             assert_eq!(gestures.len(), GESTURES.len());
             for (index, (group, label, mac, other)) in GESTURES.iter().enumerate() {
                 let row = &model.rows[KEYS.len() + index];
@@ -1310,7 +1309,11 @@ mod tests {
                 assert_eq!(row.label, *label);
                 assert_eq!(row.scope, Scope::Gesture);
                 assert_eq!(row.wired, Wired::Canvas);
-                let expected = if platform == Platform::Mac { mac } else { other };
+                let expected = if platform == Platform::Mac {
+                    mac
+                } else {
+                    other
+                };
                 assert_eq!(row.keys, vec![(*expected).to_string()]);
             }
             // And a search finds a gesture by its words.

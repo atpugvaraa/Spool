@@ -276,7 +276,7 @@ impl FeatureToggle {
 pub fn caption(text: &str) -> Div {
     div()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
 }
 
@@ -370,9 +370,9 @@ pub fn text_seg<T: 'static>(
     for (index, item) in segments.items.iter().enumerate() {
         let active = segments.active == Some(index);
         let color = if active {
-            theme::ACCENT
+            theme::tokens_now().accent
         } else {
-            theme::TEXT_SECONDARY
+            theme::tokens_now().text_secondary
         };
         let cell = div()
             .id(SharedString::from(format!("{salt}-{index}")))
@@ -384,16 +384,16 @@ pub fn text_seg<T: 'static>(
             .px(px(8.0))
             .rounded_sm()
             .bg(rgb(if active {
-                theme::ACCENT_WASH
+                theme::tokens_now().selected_row
             } else {
-                theme::WINDOW
+                theme::tokens_now().bg
             }))
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .text_xs()
             .text_color(rgb(color))
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .child(cell_sample(*item, color));
         let action = Rc::clone(&action);
         row = row.child(cell.on_click(cx.listener(
@@ -417,9 +417,9 @@ pub fn feature_row<T: 'static>(
     cx: &mut Context<T>,
 ) -> impl IntoElement {
     let color = if feature.support.is_supported() {
-        theme::TEXT_SECONDARY
+        theme::tokens_now().text_secondary
     } else {
-        theme::TEXT_MUTED
+        theme::tokens_now().text_tertiary
     };
     let action: Rc<dyn Fn(bool, &mut T, &mut Context<T>)> = Rc::new(action);
     let next = !feature.checked();
@@ -431,18 +431,18 @@ pub fn feature_row<T: 'static>(
         .gap_2()
         .py(px(3.0))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(
             div()
                 .size(px(14.0))
                 .rounded_sm()
                 .border_1()
-                .border_color(rgb(theme::BORDER))
+                .border_color(rgb(theme::tokens_now().border))
                 .flex()
                 .items_center()
                 .justify_center()
                 .text_xs()
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(feature.mark()),
         )
         .child(
@@ -455,7 +455,7 @@ pub fn feature_row<T: 'static>(
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(feature.tag),
         )
         .on_click(cx.listener(

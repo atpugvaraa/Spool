@@ -985,9 +985,9 @@ impl Presenter {
             .gap_1()
             .p(px(12.0))
             .overflow_y_scroll()
-            .bg(rgb(theme::SURFACE))
+            .bg(rgb(theme::tokens_now().panel))
             .border_l_1()
-            .border_color(rgb(theme::BORDER));
+            .border_color(rgb(theme::tokens_now().border));
         let doc = self.player.borrow().doc().cloned();
         match (self.inspected, doc) {
             (Some(id), Some(doc)) if doc.node(id).is_some() => {
@@ -1274,7 +1274,7 @@ fn present_title(text: &str) -> AnyElement {
     div()
         .text_xs()
         .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         .child(text.to_owned())
         .into_any_element()
 }
@@ -1283,7 +1283,7 @@ fn present_title(text: &str) -> AnyElement {
 fn present_hint(text: &str) -> AnyElement {
     div()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
         .into_any_element()
 }
@@ -1303,7 +1303,7 @@ fn present_prop(row: &figcraft_engine::devinspect::Prop) -> AnyElement {
     }
     line.child(
         div()
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .child(format!("{}: {}", row.label, row.value)),
     )
     .into_any_element()

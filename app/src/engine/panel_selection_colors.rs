@@ -548,7 +548,7 @@ fn swatch(paint: &Paint) -> Hsla {
                 (u32::from(r) << 24) | (u32::from(g) << 16) | (u32::from(b) << 8) | u32::from(a),
             ))
         }
-        None => Hsla::from(rgb(theme::SURFACE_HOVER)),
+        None => Hsla::from(rgb(theme::tokens_now().hover)),
     }
 }
 
@@ -563,11 +563,11 @@ fn button(id: &'static str, text: impl Into<SharedString>, live: bool) -> gpui::
         .items_center()
         .text_xs()
         .text_color(rgb(if live {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         } else {
-            theme::TEXT_SECONDARY
+            theme::tokens_now().text_secondary
         }))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(text.into())
 }
 
@@ -586,19 +586,19 @@ fn field(
         .flex()
         .items_center()
         .text_xs()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(if open {
-            theme::ACCENT
+            theme::tokens_now().accent
         } else {
             theme::BORDER_SOFT
         }))
         .text_color(rgb(if live {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         } else if open {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_SECONDARY
+            theme::tokens_now().text_secondary
         }))
         .child(text.into())
 }
@@ -801,7 +801,7 @@ pub fn section<T: SelectionColorsHost>(
                 .h(px(28.0))
                 .text_size(px(11.0))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child("Selection colors"),
         )
         .child(list);
@@ -816,8 +816,8 @@ pub fn section<T: SelectionColorsHost>(
                 .flex()
                 .items_center()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
-                .hover(|style| style.text_color(rgb(theme::TEXT)))
+                .text_color(rgb(theme::tokens_now().text_secondary))
+                .hover(|style| style.text_color(rgb(theme::tokens_now().text)))
                 .on_click(cx.listener(move |_host, _, _, cx| {
                     see_state.borrow_mut().open_all(&ids);
                     cx.notify();

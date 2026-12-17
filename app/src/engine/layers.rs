@@ -2451,7 +2451,7 @@ impl Render for LayersPanel {
             return div()
                 .flex_col()
                 .size_full()
-                .bg(rgb(theme::SURFACE))
+                .bg(rgb(theme::tokens_now().panel))
                 .into_any_element();
         };
         let selection = self.session.borrow().selection();
@@ -2554,8 +2554,8 @@ impl Render for LayersPanel {
             .debug_selector(|| "layers_panel".to_owned())
             .flex()
             .size_full()
-            .bg(rgb(theme::SURFACE))
-            .text_color(rgb(theme::TEXT))
+            .bg(rgb(theme::tokens_now().panel))
+            .text_color(rgb(theme::tokens_now().text))
             .track_focus(&self.focus)
             .on_action({
                 // THE PANEL'S OWN ANSWER TO THE ENGINE'S COMMANDS.
@@ -2644,7 +2644,7 @@ impl LayersPanel {
             .flex_shrink_0()
             .items_center();
         // Main menu (logo).
-        let logo = self.icon(LayerIcon::Logo, 18.0, theme::TEXT);
+        let logo = self.icon(LayerIcon::Logo, 18.0, theme::tokens_now().text);
         column = column.child(
             div()
                 .id("rail-logo")
@@ -2664,7 +2664,7 @@ impl LayersPanel {
                 .h(px(1.0))
                 .mt(px(12.0))
                 .mb(px(4.0))
-                .bg(rgb(theme::BORDER)),
+                .bg(rgb(theme::tokens_now().border)),
         );
         let items = [
             (LayerIcon::Page, "File", Some(LeftTab::File)),
@@ -2675,9 +2675,9 @@ impl LayersPanel {
         for (icon, label, tab) in items {
             let active = self.state.left_tab == tab;
             let color = if active {
-                theme::ACCENT
+                theme::tokens_now().accent
             } else {
-                theme::TEXT_SECONDARY
+                theme::tokens_now().text_secondary
             };
             let chip = div()
                 .flex()
@@ -2687,9 +2687,9 @@ impl LayersPanel {
                 .h(px(28.0))
                 .rounded(px(6.0))
                 .bg(rgb(if active {
-                    theme::ACCENT_WASH
+                    theme::tokens_now().selected_row
                 } else {
-                    theme::SURFACE
+                    theme::tokens_now().panel
                 }))
                 .child(self.icon(icon, 16.0, color));
             column = column.child(
@@ -2712,7 +2712,7 @@ impl LayersPanel {
                         div()
                             .mt(px(2.0))
                             .text_xs()
-                            .text_color(rgb(theme::TEXT_SECONDARY))
+                            .text_color(rgb(theme::tokens_now().text_secondary))
                             .child(label),
                     ),
             );
@@ -2741,12 +2741,12 @@ impl LayersPanel {
                         .unwrap_or_default()
                 })
         };
-        let icon = self.icon(LayerIcon::Panels, 14.0, theme::TEXT_SECONDARY);
+        let icon = self.icon(LayerIcon::Panels, 14.0, theme::tokens_now().text_secondary);
         div()
             .h(px(FILE_HEADER_H))
             .flex_shrink_0()
             .border_b_1()
-            .border_color(rgb(theme::BORDER))
+            .border_color(rgb(theme::tokens_now().border))
             .relative()
             .child(
                 div()
@@ -2786,7 +2786,7 @@ impl LayersPanel {
                     .left(px(16.0))
                     .top(px(42.0))
                     .text_sm()
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .child("Drafts"),
             )
             .child(
@@ -2829,7 +2829,7 @@ impl LayersPanel {
             _ => None,
         };
 
-        let plus = self.icon(LayerIcon::Plus, 14.0, theme::TEXT_SECONDARY);
+        let plus = self.icon(LayerIcon::Plus, 14.0, theme::tokens_now().text_secondary);
         let header = div()
             .h(px(HEADER_H))
             .flex_shrink_0()
@@ -2878,7 +2878,7 @@ impl LayersPanel {
                 .flex_col()
                 .flex_shrink_0()
                 .child(header)
-                .child(div().h(px(1.0)).bg(rgb(theme::BORDER)))
+                .child(div().h(px(1.0)).bg(rgb(theme::tokens_now().border)))
                 .into_any_element();
         }
 
@@ -2930,7 +2930,7 @@ impl LayersPanel {
             if is_drop_target {
                 inner = inner
                     .border_2()
-                    .border_color(rgb(theme::ACCENT))
+                    .border_color(rgb(theme::tokens_now().accent))
                     .rounded(px(5.0));
             }
             if dragging_this {
@@ -2949,7 +2949,10 @@ impl LayersPanel {
                 )
             } else if divider {
                 // A divider is a line between pages: it opens nothing and takes no layers.
-                div().h(px(1.0)).flex_1().bg(rgb(theme::BORDER))
+                div()
+                    .h(px(1.0))
+                    .flex_1()
+                    .bg(rgb(theme::tokens_now().border))
             } else {
                 div().text_xs().font_weight(weight).truncate().child(name)
             });
@@ -2999,14 +3002,14 @@ impl LayersPanel {
             .flex_shrink_0()
             .child(header)
             .child(list)
-            .child(div().h(px(1.0)).bg(rgb(theme::BORDER)))
+            .child(div().h(px(1.0)).bg(rgb(theme::tokens_now().border)))
             .into_any_element()
     }
 
     /// The Layers header, with the search toggle.
     fn render_layers_header(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let search_on = self.state.layer_search;
-        let icon = self.icon(LayerIcon::Search, 14.0, theme::TEXT_SECONDARY);
+        let icon = self.icon(LayerIcon::Search, 14.0, theme::tokens_now().text_secondary);
         div()
             .h(px(HEADER_H))
             .flex_shrink_0()
@@ -3032,9 +3035,9 @@ impl LayersPanel {
                     .justify_center()
                     .rounded(px(5.0))
                     .bg(rgb(if search_on {
-                        theme::SURFACE_HOVER
+                        theme::tokens_now().hover
                     } else {
-                        theme::SURFACE
+                        theme::tokens_now().panel
                     }))
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _e, _w, cx| {
@@ -3060,7 +3063,7 @@ impl LayersPanel {
             .map(|f| f.text.clone())
             .unwrap_or_default();
         let empty = text.is_empty();
-        let glyph = self.icon(LayerIcon::Search, 12.0, theme::TEXT_MUTED);
+        let glyph = self.icon(LayerIcon::Search, 12.0, theme::tokens_now().text_tertiary);
         div()
             .h(px(SEARCH_H))
             .flex_shrink_0()
@@ -3072,7 +3075,7 @@ impl LayersPanel {
                     .flex_1()
                     .h(px(24.0))
                     .rounded(px(5.0))
-                    .bg(rgb(theme::SURFACE_RAISED))
+                    .bg(rgb(theme::tokens_now().field))
                     .flex()
                     .items_center()
                     .gap(px(8.0))
@@ -3086,7 +3089,7 @@ impl LayersPanel {
                             .truncate()
                             .child(if empty {
                                 div()
-                                    .text_color(rgb(theme::TEXT_MUTED))
+                                    .text_color(rgb(theme::tokens_now().text_tertiary))
                                     .child("Find layers")
                             } else {
                                 div().child(text)
@@ -3163,7 +3166,7 @@ impl LayersPanel {
                         .left(px(16.0))
                         .top(px(8.0))
                         .text_xs()
-                        .text_color(rgb(theme::TEXT_MUTED))
+                        .text_color(rgb(theme::tokens_now().text_tertiary))
                         .child(hint),
                 )
                 .into_any_element();
@@ -3236,20 +3239,24 @@ impl LayersPanel {
             row_base = row_base.bg(rgb(if is_comp {
                 COMPONENT_ROW
             } else {
-                theme::ACCENT_WASH
+                theme::tokens_now().selected_row
             }));
         } else if in_selected {
-            row_base = row_base.bg(rgb(theme::ACCENT_WASH));
+            row_base = row_base.bg(rgb(theme::tokens_now().selected_row));
         }
         if drop_into {
             row_base = row_base
                 .border_2()
-                .border_color(rgb(theme::ACCENT))
+                .border_color(rgb(theme::tokens_now().accent))
                 .rounded(px(5.0));
         } else if !selected && !in_selected && hovered {
             row_base = row_base
                 .border_1()
-                .border_color(rgb(if is_comp { COMPONENT } else { theme::ACCENT }))
+                .border_color(rgb(if is_comp {
+                    COMPONENT
+                } else {
+                    theme::tokens_now().accent
+                }))
                 .rounded(px(5.0));
         }
         let mut row_div = row_base
@@ -3331,7 +3338,7 @@ impl LayersPanel {
                     LayerIcon::ChevronRight
                 },
                 14.0,
-                theme::TEXT_MUTED,
+                theme::tokens_now().text_tertiary,
             );
             row_div = row_div.child(
                 div()
@@ -3355,9 +3362,9 @@ impl LayersPanel {
         let icon_color = if is_comp || icon == LayerIcon::Slot {
             COMPONENT
         } else if shown {
-            theme::TEXT_SECONDARY
+            theme::tokens_now().text_secondary
         } else {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         };
         let glyph = self.icon(icon, 14.0, icon_color);
         row_div = row_div.child(glyph).child(div().w(px(6.0)).flex_shrink_0());
@@ -3375,7 +3382,7 @@ impl LayersPanel {
                     .min_w_0()
                     .h(px(ROW - 8.0))
                     .rounded(px(5.0))
-                    .bg(rgb(theme::SURFACE_RAISED))
+                    .bg(rgb(theme::tokens_now().field))
                     .px(px(6.0))
                     .flex()
                     .items_center()
@@ -3385,9 +3392,9 @@ impl LayersPanel {
             let color = if is_comp {
                 COMPONENT
             } else if shown {
-                theme::TEXT
+                theme::tokens_now().text
             } else {
-                theme::TEXT_MUTED
+                theme::tokens_now().text_tertiary
             };
             let parent_is_page = doc
                 .node(n.parent.unwrap_or(page))
@@ -3428,7 +3435,7 @@ impl LayersPanel {
                     LayerIcon::Eye
                 },
                 14.0,
-                theme::TEXT_MUTED,
+                theme::tokens_now().text_tertiary,
             );
             row_div = row_div.child(
                 div()
@@ -3467,7 +3474,7 @@ impl LayersPanel {
                 },
                 14.0,
                 if locked || !row.locked_above {
-                    theme::TEXT_MUTED
+                    theme::tokens_now().text_tertiary
                 } else {
                     theme::BORDER_SOFT
                 },

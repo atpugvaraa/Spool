@@ -615,13 +615,13 @@ fn add_row<T: ExportHost>(model: &ExportModel, cx: &mut Context<T>) -> impl Into
         .px(px(10.0))
         .py(px(9.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child("＋")
         .child(label)
         .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -722,7 +722,7 @@ fn size_field<T: ExportHost>(
         .id(SharedString::from(format!("export-size-menu-{index}")))
         .debug_selector(move || format!("export-size-menu-{index}"))
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .cursor_pointer()
         .child("▾")
         .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -809,7 +809,7 @@ fn format_field<T: ExportHost>(
     .id(SharedString::from(format!("export-format-{index}")))
     .debug_selector(move || format!("export-format-{index}"))
     .cursor_pointer()
-    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
     .on_click(cx.listener(move |_host, _event, _window, cx| {
         {
             let mut state = shared.borrow_mut();
@@ -841,13 +841,13 @@ fn options_button<T: ExportHost>(
         .w(px(24.0))
         .py(px(6.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child("⋯")
         .on_click(cx.listener(move |_host, _event, _window, cx| {
             {
@@ -883,13 +883,13 @@ fn remove_button<T: ExportHost>(
         .w(px(24.0))
         .py(px(6.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child("−")
         .on_click(cx.listener(move |host, _event, _window, cx| {
             host.run_export_action(action.clone(), cx);
@@ -1031,13 +1031,13 @@ fn print_row<T: ExportHost>(
             .px(px(8.0))
             .py(px(6.0))
             .rounded_md()
-            .bg(rgb(theme::WINDOW))
+            .bg(rgb(theme::tokens_now().bg))
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .child(div().flex_1().child(summary))
             .child("⋯")
             .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -1149,7 +1149,7 @@ fn bleed_field<T: ExportHost>(
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child("Bleed"),
         )
         .child(field)
@@ -1187,13 +1187,13 @@ fn checkbox_row<T: ExportHost>(
                 .id(SharedString::from(format!("export-text-{label}")))
                 .debug_selector(move || format!("export-text-{label}"))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(label),
         )
         .child(if value.is_mixed() {
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(MIXED)
         } else {
             div()
@@ -1206,24 +1206,24 @@ fn checkbox_row<T: ExportHost>(
 /// The box of a checkbox: on, off, or neither.
 fn checkbox_box(value: Fold<bool>) -> Div {
     let (fill, mark) = match value {
-        Fold::One(true) => (theme::ACCENT, "✓"),
-        Fold::One(false) => (theme::WINDOW, ""),
+        Fold::One(true) => (theme::tokens_now().accent, "✓"),
+        Fold::One(false) => (theme::tokens_now().bg, ""),
         // A disagreement is drawn as neither on nor off, so the eye reads the
         // word beside it as the answer.
-        Fold::Mixed => (theme::ACCENT_WASH, "–"),
-        Fold::Unset => (theme::WINDOW, ""),
+        Fold::Mixed => (theme::tokens_now().selected_row, "–"),
+        Fold::Unset => (theme::tokens_now().bg, ""),
     };
     div()
         .size(px(13.0))
         .rounded_sm()
         .bg(rgb(fill))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .flex()
         .items_center()
         .justify_center()
         .text_xs()
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         .child(mark)
 }
 
@@ -1295,8 +1295,8 @@ fn menu<T: ExportHost>(choices: Vec<Choice>, cx: &mut Context<T>) -> impl IntoEl
             .py(px(5.0))
             .rounded_sm()
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .text_color(rgb(theme::tokens_now().text_secondary))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .child(choice.label)
             .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -1315,9 +1315,9 @@ fn menu_box() -> Div {
         .gap_1()
         .p(px(6.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
 }
 
 /// The chrome every field of the section shares: a bordered box with the value
@@ -1329,7 +1329,7 @@ fn field_box(text: String, width: Option<f32>, editing: bool, value_selector: St
     let value = div()
         .id(SharedString::from(value_selector.clone()))
         .debug_selector(move || value_selector.clone())
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .child(text);
     let field = div()
         .flex()
@@ -1340,10 +1340,10 @@ fn field_box(text: String, width: Option<f32>, editing: bool, value_selector: St
         .px(px(8.0))
         .py(px(6.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(if editing {
-            theme::ACCENT
+            theme::tokens_now().accent
         } else {
             theme::BORDER_SOFT
         }))
@@ -1377,7 +1377,7 @@ fn is_editing(state: &Rc<RefCell<ExportPanelState>>, field: ExportField) -> bool
 fn note(text: &str) -> Div {
     div()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
 }
 

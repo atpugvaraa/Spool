@@ -643,7 +643,7 @@ fn paint(
 
 /// A round "+" handle in `rect`, filled with the accent when lit.
 fn paint_plus(window: &mut Window, rect: Bounds<Pixels>, lit: bool) {
-    let accent = Hsla::from(rgb(theme::ACCENT));
+    let accent = Hsla::from(rgb(theme::tokens_now().accent));
     let white = Hsla::from(rgb(0xffffff));
     window.paint_quad(PaintQuad {
         bounds: rect,
@@ -661,7 +661,7 @@ fn paint_plus(window: &mut Window, rect: Bounds<Pixels>, lit: bool) {
 
 /// A fold toggle in `rect`: the count of hidden nodes when folded, a minus when open.
 fn paint_fold(window: &mut Window, app: &mut App, rect: Bounds<Pixels>, fold: MindFold, lit: bool) {
-    let accent = Hsla::from(rgb(theme::ACCENT));
+    let accent = Hsla::from(rgb(theme::tokens_now().accent));
     let white = Hsla::from(rgb(0xffffff));
     window.paint_quad(PaintQuad {
         bounds: rect,
@@ -713,7 +713,7 @@ fn count_width(window: &mut Window, fold: MindFold) -> f32 {
     let run = TextRun {
         len: text.len(),
         font: window.text_style().font(),
-        color: Hsla::from(rgb(theme::ACCENT)).into(),
+        color: Hsla::from(rgb(theme::tokens_now().accent)).into(),
         background_color: None,
         underline: None,
         strikethrough: None,

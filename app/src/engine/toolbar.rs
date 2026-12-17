@@ -743,9 +743,9 @@ impl Toolbar {
     ) -> impl IntoElement {
         let enabled = tool_enabled(tool, context);
         let icon = if active {
-            theme::ACCENT
+            theme::tokens_now().accent
         } else {
-            theme::TEXT_SECONDARY
+            theme::tokens_now().text_secondary
         };
         let mut button = div()
             .id(SharedString::from(format!("toolbar-tool-{}", tool.id())))
@@ -756,7 +756,7 @@ impl Toolbar {
             .h(px(TOOL_CELL))
             .rounded_md()
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
                 this.state.hover_tool(hovered.then_some(tool));
                 cx.notify();
@@ -768,7 +768,7 @@ impl Toolbar {
             }))
             .child(Self::mark(ToolMark::of(tool), GLYPH, icon));
         if active {
-            button = button.bg(rgb(theme::ACCENT_WASH));
+            button = button.bg(rgb(theme::tokens_now().selected_row));
         }
         if !enabled {
             button = button.opacity(0.4);
@@ -811,19 +811,23 @@ impl Toolbar {
                     .h(px(body_h))
                     .rounded_sm()
                     .bg(rgb(if active {
-                        theme::ACCENT_WASH
+                        theme::tokens_now().selected_row
                     } else {
-                        theme::SURFACE_RAISED
+                        theme::tokens_now().field
                     }))
                     .border_1()
-                    .border_color(rgb(if active { theme::ACCENT } else { theme::BORDER }))
+                    .border_color(rgb(if active {
+                        theme::tokens_now().accent
+                    } else {
+                        theme::tokens_now().border
+                    }))
                     .child(Self::mark(
                         ToolMark::of(tool),
                         10.0,
                         if active {
-                            theme::ACCENT
+                            theme::tokens_now().accent
                         } else {
-                            theme::TEXT_SECONDARY
+                            theme::tokens_now().text_secondary
                         },
                     )),
             )
@@ -845,14 +849,18 @@ impl Toolbar {
             .h(px(TOOL_CELL))
             .rounded_sm()
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
                 this.state.toggle_group(group.key);
                 cx.notify();
             }))
-            .child(Self::mark(ToolMark::Chevron, CARET, theme::TEXT_MUTED));
+            .child(Self::mark(
+                ToolMark::Chevron,
+                CARET,
+                theme::tokens_now().text_tertiary,
+            ));
         if open {
-            caret = caret.bg(rgb(theme::SURFACE_HOVER));
+            caret = caret.bg(rgb(theme::tokens_now().hover));
         }
         caret
     }
@@ -884,7 +892,7 @@ impl Toolbar {
             .px(px(8.0))
             .rounded_sm()
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
                 this.state.remember(group, tool);
                 this.host.set_tool(tool);
@@ -898,20 +906,24 @@ impl Toolbar {
                     ToolMark::Blank
                 },
                 12.0,
-                theme::ACCENT,
+                theme::tokens_now().accent,
             ))
-            .child(Self::mark(ToolMark::of(tool), 16.0, theme::TEXT_SECONDARY))
+            .child(Self::mark(
+                ToolMark::of(tool),
+                16.0,
+                theme::tokens_now().text_secondary,
+            ))
             .child(
                 div()
                     .flex_1()
                     .text_size(px(12.0))
-                    .text_color(rgb(theme::TEXT))
+                    .text_color(rgb(theme::tokens_now().text))
                     .child(tool.label()),
             )
             .child(
                 div()
                     .text_size(px(11.0))
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
                     .child(hint),
             )
     }
@@ -927,9 +939,9 @@ impl Toolbar {
             .flex_col()
             .w(px(MENU_W))
             .p(px(8.0))
-            .bg(rgb(theme::SURFACE_RAISED))
+            .bg(rgb(theme::tokens_now().field))
             .border_1()
-            .border_color(rgb(theme::BORDER))
+            .border_color(rgb(theme::tokens_now().border))
             .rounded_lg();
         for &tool in group.tools {
             menu = menu.child(self.flyout_item(group, tool, tool == active, cx));
@@ -940,7 +952,7 @@ impl Toolbar {
                     .px(px(8.0))
                     .py(px(6.0))
                     .text_size(px(11.0))
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
                     .child("Board options are not ported yet"),
             );
         }
@@ -986,7 +998,7 @@ impl Toolbar {
             .h(px(TOOL_CELL))
             .rounded_md()
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .on_click(cx.listener(|this, _event: &ClickEvent, _window, cx| {
                 this.host.toggle_actions();
                 cx.notify();
@@ -995,13 +1007,13 @@ impl Toolbar {
                 ToolMark::Actions,
                 GLYPH,
                 if open {
-                    theme::ACCENT
+                    theme::tokens_now().accent
                 } else {
-                    theme::TEXT_SECONDARY
+                    theme::tokens_now().text_secondary
                 },
             ));
         if open {
-            button = button.bg(rgb(theme::ACCENT_WASH));
+            button = button.bg(rgb(theme::tokens_now().selected_row));
         }
         button
     }
@@ -1013,7 +1025,7 @@ impl Toolbar {
             .items_center()
             .h(px(TOOL_CELL))
             .rounded_md()
-            .bg(rgb(theme::WINDOW));
+            .bg(rgb(theme::tokens_now().bg));
         for mode in Mode::ALL {
             let on = mode == active;
             let mut segment = div()
@@ -1025,7 +1037,7 @@ impl Toolbar {
                 .h(px(TOOL_CELL))
                 .rounded_sm()
                 .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
                     this.host.set_mode(mode);
                     cx.notify();
@@ -1033,10 +1045,14 @@ impl Toolbar {
                 .child(Self::mark(
                     mode_mark(mode),
                     MODE_GLYPH,
-                    if on { theme::ACCENT } else { theme::TEXT_MUTED },
+                    if on {
+                        theme::tokens_now().accent
+                    } else {
+                        theme::tokens_now().text_tertiary
+                    },
                 ));
             if on {
-                segment = segment.bg(rgb(theme::SURFACE));
+                segment = segment.bg(rgb(theme::tokens_now().panel));
             }
             switcher = switcher.child(segment);
         }
@@ -1059,9 +1075,9 @@ impl Render for Toolbar {
             .gap(px(GAP))
             .px(px(PAD))
             .h(px(PILL_H))
-            .bg(rgb(theme::SURFACE))
+            .bg(rgb(theme::tokens_now().panel))
             .border_1()
-            .border_color(rgb(theme::BORDER))
+            .border_color(rgb(theme::tokens_now().border))
             .rounded_lg();
         for group in groups {
             pill = pill.child(self.group_cell(group, active, context, cx));

@@ -1196,7 +1196,7 @@ fn panel_header(title: &str) -> Div {
     div()
         .text_xs()
         .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         .child(title.to_owned())
 }
 
@@ -1209,7 +1209,7 @@ fn focus_section<T: DevHost>(focus: &DevFocus, cx: &mut Context<T>) -> impl Into
     section = section.child(
         div()
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .child(focus.name.clone()),
     );
     let mut actions: Vec<(&'static str, DevAction)> = Vec::new();
@@ -1433,13 +1433,13 @@ fn annotations_section<T: DevHost>(
         .debug_selector(|| "devmode-annotation-new".to_owned())
         .text_xs()
         .text_color(rgb(if editing {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         }))
         .border_1()
         .border_color(rgb(if editing {
-            theme::ACCENT
+            theme::tokens_now().accent
         } else {
             theme::BORDER_SOFT
         }))
@@ -1496,13 +1496,13 @@ fn annotation_row<T: DevHost>(
         .flex_1()
         .text_xs()
         .text_color(rgb(if editing {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_SECONDARY
+            theme::tokens_now().text_secondary
         }))
         .border_1()
         .border_color(rgb(if editing {
-            theme::ACCENT
+            theme::tokens_now().accent
         } else {
             theme::BORDER_SOFT
         }))
@@ -1531,7 +1531,7 @@ fn annotation_row<T: DevHost>(
             div()
                 .text_xs()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(format!("Note {}", index + 1)),
         )
         .child(field)
@@ -1560,20 +1560,20 @@ fn pinned_row(pinned: &DevPinned) -> Div {
                 .w(px(96.0))
                 .flex_shrink_0()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(pinned.label.to_owned()),
         )
         .child(
             div()
                 .flex_1()
                 .text_xs()
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(value),
         )
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(pinned.token.clone().unwrap_or_default()),
         )
 }
@@ -1608,15 +1608,18 @@ fn dev_resources_section<T: DevHost>(
                     .child(
                         div()
                             .text_xs()
-                            .text_color(rgb(theme::ACCENT))
+                            .text_color(rgb(theme::tokens_now().accent))
                             .child(resource.name.clone()),
                     )
-                    .child(div().text_xs().text_color(rgb(theme::TEXT_MUTED)).child(
-                        match resource.from {
-                            Some(from) => format!("From {from}"),
-                            None => resource.url.clone(),
-                        },
-                    )),
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(theme::tokens_now().text_tertiary))
+                            .child(match resource.from {
+                                Some(from) => format!("From {from}"),
+                                None => resource.url.clone(),
+                            }),
+                    ),
             );
         if let Some(index) = resource.index {
             row = row.child(action_button(
@@ -1648,13 +1651,13 @@ fn dev_resources_section<T: DevHost>(
         .debug_selector(|| "devmode-resource-new".to_owned())
         .text_xs()
         .text_color(rgb(if editing {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         }))
         .border_1()
         .border_color(rgb(if editing {
-            theme::ACCENT
+            theme::tokens_now().accent
         } else {
             theme::BORDER_SOFT
         }))
@@ -1685,7 +1688,7 @@ fn property_section(section: &DevSection) -> Div {
         div()
             .text_xs()
             .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(rgb(theme::TEXT))
+            .text_color(rgb(theme::tokens_now().text))
             .child(section.title.clone()),
     );
     for row in &section.rows {
@@ -1712,7 +1715,7 @@ fn property_row(row: &DevRow) -> Div {
                 .w(px(96.0))
                 .flex_shrink_0()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(row.label.clone()),
         );
     if let Some(color) = row
@@ -1726,14 +1729,14 @@ fn property_row(row: &DevRow) -> Div {
         div()
             .flex_1()
             .text_xs()
-            .text_color(rgb(theme::TEXT))
+            .text_color(rgb(theme::tokens_now().text))
             .child(value),
     );
     if let Some(token) = &row.token {
         line = line.child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(token.clone()),
         );
     }
@@ -1746,7 +1749,7 @@ fn assets_section(model: &DevModeModel) -> Div {
         div()
             .text_xs()
             .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(rgb(theme::TEXT))
+            .text_color(rgb(theme::tokens_now().text))
             .child("Assets"),
     );
     if model.assets.is_empty() {
@@ -1767,13 +1770,13 @@ fn assets_section(model: &DevModeModel) -> Div {
                     div()
                         .flex_1()
                         .text_xs()
-                        .text_color(rgb(theme::TEXT))
+                        .text_color(rgb(theme::tokens_now().text))
                         .child(asset.name.clone()),
                 )
                 .child(
                     div()
                         .text_xs()
-                        .text_color(rgb(theme::TEXT_SECONDARY))
+                        .text_color(rgb(theme::tokens_now().text_secondary))
                         .child(asset.exports.join(", ")),
                 ),
         );
@@ -1855,20 +1858,20 @@ fn ready_list<T: DevHost>(
                     if status == DevStatus::ReadyForDev {
                         theme::SAGE
                     } else {
-                        theme::TEXT_MUTED
+                        theme::tokens_now().text_tertiary
                     },
                 )))
                 .child(
                     div()
                         .flex_1()
                         .text_xs()
-                        .text_color(rgb(theme::TEXT))
+                        .text_color(rgb(theme::tokens_now().text))
                         .child(name),
                 )
                 .child(
                     div()
                         .text_xs()
-                        .text_color(rgb(theme::TEXT_MUTED))
+                        .text_color(rgb(theme::tokens_now().text_tertiary))
                         .child(page_name),
                 )
                 .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -1975,7 +1978,7 @@ fn categories_section<T: DevHost>(
                     div()
                         .flex_1()
                         .text_xs()
-                        .text_color(rgb(theme::TEXT))
+                        .text_color(rgb(theme::tokens_now().text))
                         .child(category.name.clone()),
                 )
                 .child(action_button(
@@ -2040,7 +2043,7 @@ fn section_header<T: DevHost>(
             .flex_1()
             .text_xs()
             .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(rgb(theme::TEXT))
+            .text_color(rgb(theme::tokens_now().text))
             .child(title.to_owned()),
     );
     for (label, action) in actions {
@@ -2055,7 +2058,7 @@ fn section_header<T: DevHost>(
         header = header.child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child("None"),
         );
     }
@@ -2074,9 +2077,9 @@ fn action_button<T: DevHost>(
         .id(SharedString::from(selector.clone()))
         .debug_selector(move || selector.clone())
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .rounded_sm()
         .px(px(6.0))
         .py(px(3.0))
@@ -2097,9 +2100,13 @@ fn dropdown(label: &str, selector: String, open: bool) -> Stateful<Div> {
         .justify_between()
         .gap_2()
         .text_xs()
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         .border_1()
-        .border_color(rgb(if open { theme::ACCENT } else { theme::BORDER }))
+        .border_color(rgb(if open {
+            theme::tokens_now().accent
+        } else {
+            theme::tokens_now().border
+        }))
         .rounded_sm()
         .px(px(6.0))
         .py(px(4.0))
@@ -2116,8 +2123,8 @@ fn menu_box() -> Div {
         .gap_1()
         .rounded_sm()
         .border_1()
-        .border_color(rgb(theme::BORDER))
-        .bg(rgb(theme::SURFACE_RAISED))
+        .border_color(rgb(theme::tokens_now().border))
+        .bg(rgb(theme::tokens_now().field))
         .px(px(6.0))
         .py(px(4.0))
 }
@@ -2145,7 +2152,7 @@ fn menu_item_state<T: DevHost>(
         .id(SharedString::from(selector.clone()))
         .debug_selector(move || selector.clone())
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .rounded_sm()
         .px(px(6.0))
         .py(px(3.0))
@@ -2171,7 +2178,7 @@ fn menu_item_state<T: DevHost>(
 fn sublabel(text: &str) -> Div {
     div()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
 }
 
@@ -2179,7 +2186,7 @@ fn sublabel(text: &str) -> Div {
 fn note(text: &str) -> Div {
     div()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
 }
 
@@ -2500,7 +2507,7 @@ fn paint_dev_callouts(
             if callout.selected {
                 palette.accent
             } else {
-                Hsla::from(rgb(theme::BORDER))
+                Hsla::from(rgb(theme::tokens_now().border))
             },
         );
         // The category's bar down the card's left edge.

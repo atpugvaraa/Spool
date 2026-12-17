@@ -320,27 +320,27 @@ pub fn import_report_dialog<T: ImportReportHost>(
             div()
                 .text_sm()
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(title),
         )
         .child(
             div()
                 .text_xs()
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(report.name.clone()),
         )
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(status.to_owned()),
         );
     if !counts.is_empty() {
         body = body.child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(counts.join(" · ")),
         );
     }
@@ -348,7 +348,7 @@ pub fn import_report_dialog<T: ImportReportHost>(
         body = body.child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(tr("No compatibility warnings reported").to_owned()),
         );
     } else {
@@ -369,7 +369,7 @@ pub fn import_report_dialog<T: ImportReportHost>(
             notes = notes.child(
                 div()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT))
+                    .text_color(rgb(theme::tokens_now().text))
                     .child(note.clone()),
             );
         }
@@ -378,13 +378,13 @@ pub fn import_report_dialog<T: ImportReportHost>(
                 div()
                     .text_xs()
                     .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(theme::TEXT))
+                    .text_color(rgb(theme::tokens_now().text))
                     .child(tr("Compatibility notes").to_owned()),
             )
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
                     .child(intro.to_owned()),
             )
             .child(notes);
@@ -395,7 +395,7 @@ pub fn import_report_dialog<T: ImportReportHost>(
                 .id("import-report-omitted")
                 .debug_selector(|| "import-report-omitted".to_owned())
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(trn("{n} more notes omitted from this report", omitted, &[])),
         );
     }
@@ -409,7 +409,7 @@ pub fn import_report_dialog<T: ImportReportHost>(
         .gap(px(8.0))
         .p(px(14.0))
         .rounded_lg()
-        .bg(rgb(theme::SURFACE))
+        .bg(rgb(theme::tokens_now().panel))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .child(body)
@@ -424,10 +424,10 @@ pub fn import_report_dialog<T: ImportReportHost>(
                     .flex()
                     .items_center()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT))
-                    .bg(rgb(theme::ACCENT_WASH))
+                    .text_color(rgb(theme::tokens_now().text))
+                    .bg(rgb(theme::tokens_now().selected_row))
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                     .child(tr("Close").to_owned())
                     .on_click(cx.listener(|host, _, _window, cx| host.close_import_report(cx))),
             ),

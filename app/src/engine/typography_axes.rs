@@ -432,7 +432,7 @@ pub fn axes<T: 'static>(
     column = column.child(
         div()
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .child(model.family.clone()),
     );
     for row in &model.axes {
@@ -445,9 +445,9 @@ pub fn axes<T: 'static>(
                 .id("ty-axis-reset")
                 .debug_selector(|| "ty-axis-reset".to_owned())
                 .text_xs()
-                .text_color(rgb(theme::ACCENT))
+                .text_color(rgb(theme::tokens_now().accent))
                 .cursor_pointer()
-                .hover(|style| style.text_color(rgb(theme::TEXT)))
+                .hover(|style| style.text_color(rgb(theme::tokens_now().text)))
                 .child("Reset to style")
                 .on_click(cx.listener(move |host, _: &gpui::ClickEvent, _window, cx| {
                     action(AxisChange::Reset, host, cx);
@@ -489,7 +489,7 @@ fn axis_row<T: 'static>(
             div()
                 .w(px(74.0))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(row.name.clone()),
         )
         .child(track(row, Rc::clone(&action), cx))
@@ -528,7 +528,7 @@ fn track<T: 'static>(
                 .w_full()
                 .h(px(TRACK_HEIGHT))
                 .rounded_full()
-                .bg(rgb(theme::BORDER))
+                .bg(rgb(theme::tokens_now().border))
                 .child(
                     // The tick at the font's default, under the fill so the
                     // value wins when they meet.
@@ -538,7 +538,7 @@ fn track<T: 'static>(
                         .bottom(px(-2.0))
                         .left(relative(default as f32))
                         .w(px(1.0))
-                        .bg(rgb(theme::TEXT_MUTED)),
+                        .bg(rgb(theme::tokens_now().text_tertiary)),
                 )
                 .child(
                     div()
@@ -548,7 +548,7 @@ fn track<T: 'static>(
                         .bottom_0()
                         .w(relative(fraction as f32))
                         .rounded_full()
-                        .bg(rgb(theme::ACCENT))
+                        .bg(rgb(theme::tokens_now().accent))
                         .child(
                             div()
                                 .absolute()
@@ -557,8 +557,8 @@ fn track<T: 'static>(
                                 .size(px(KNOB))
                                 .rounded_full()
                                 .border_1()
-                                .border_color(rgb(theme::WINDOW))
-                                .bg(rgb(theme::TEXT)),
+                                .border_color(rgb(theme::tokens_now().bg))
+                                .bg(rgb(theme::tokens_now().text)),
                         ),
                 ),
         )
@@ -609,16 +609,20 @@ fn value_box<T: 'static>(
         .h(px(20.0))
         .rounded_md()
         .border_1()
-        .border_color(rgb(if active { theme::ACCENT } else { theme::BORDER }))
-        .bg(rgb(if active {
-            theme::ACCENT_WASH
+        .border_color(rgb(if active {
+            theme::tokens_now().accent
         } else {
-            theme::SURFACE
+            theme::tokens_now().border
+        }))
+        .bg(rgb(if active {
+            theme::tokens_now().selected_row
+        } else {
+            theme::tokens_now().panel
         }))
         .text_size(px(11.0))
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(SharedString::from(shown.to_owned()))
         .on_click(
             cx.listener(move |_host, _: &gpui::ClickEvent, _window, cx| {

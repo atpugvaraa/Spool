@@ -520,16 +520,16 @@ struct Theme {
 impl Theme {
     fn new() -> Self {
         Self {
-            panel: theme::SURFACE,
-            canvas: theme::CANVAS,
-            border: theme::BORDER,
-            text: theme::TEXT,
-            text_secondary: theme::TEXT_SECONDARY,
-            text_muted: theme::TEXT_MUTED,
-            field: theme::SURFACE_RAISED,
-            hover: theme::SURFACE_HOVER,
-            selected: theme::ACCENT_WASH,
-            accent: theme::ACCENT,
+            panel: theme::tokens_now().panel,
+            canvas: theme::tokens_now().canvas,
+            border: theme::tokens_now().border,
+            text: theme::tokens_now().text,
+            text_secondary: theme::tokens_now().text_secondary,
+            text_muted: theme::tokens_now().text_tertiary,
+            field: theme::tokens_now().field,
+            hover: theme::tokens_now().hover,
+            selected: theme::tokens_now().selected_row,
+            accent: theme::tokens_now().accent,
             success: DEV_ADDED,
             danger: DEV_REMOVED,
         }
@@ -1395,7 +1395,7 @@ fn version_menu<T: CompareHost>(
         .rounded_sm()
         .border_1()
         .border_color(rgb(t.border))
-        .bg(rgb(theme::SURFACE_RAISED))
+        .bg(rgb(theme::tokens_now().field))
         .px(px(6.0))
         .py(px(4.0));
     if status == DevStatus::ReadyForDev {

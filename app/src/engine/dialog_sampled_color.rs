@@ -205,19 +205,19 @@ fn button<T: SampledColorHost>(
         .items_center()
         .text_xs()
         .text_color(rgb(if enabled {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         }))
         .bg(rgb(match tone {
-            Tone::Quiet => theme::SURFACE_RAISED,
-            Tone::Primary => theme::ACCENT_WASH,
+            Tone::Quiet => theme::tokens_now().field,
+            Tone::Primary => theme::tokens_now().selected_row,
         }))
         .child(label.to_owned());
     if let Some(on_click) = on_click {
         out = out
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .on_click(cx.listener(move |host, _, window, cx| on_click(host, window, cx)));
     }
     out
@@ -238,7 +238,7 @@ fn radio<T: SampledColorHost>(
         .items_center()
         .gap_1()
         .text_xs()
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         .cursor_pointer()
         .child(
             div()
@@ -247,11 +247,15 @@ fn radio<T: SampledColorHost>(
                 .rounded_full()
                 .border_1()
                 .border_color(rgb(if on {
-                    theme::ACCENT
+                    theme::tokens_now().accent
                 } else {
                     theme::BORDER_SOFT
                 }))
-                .bg(rgb(if on { theme::ACCENT } else { theme::WINDOW })),
+                .bg(rgb(if on {
+                    theme::tokens_now().accent
+                } else {
+                    theme::tokens_now().bg
+                })),
         )
         .child(label.to_owned())
         .on_click(cx.listener(move |host, _, window, cx| on_click(host, window, cx)))
@@ -275,14 +279,14 @@ fn text_field<T: SampledColorHost>(
         .h(px(24.0))
         .px(px(8.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
         .text_color(rgb(if empty {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         } else {
-            theme::TEXT
+            theme::tokens_now().text
         }))
         .cursor_text()
         .track_focus(focus)
@@ -390,11 +394,11 @@ fn collection_picker<T: SampledColorHost>(
                 .items_center()
                 .justify_between()
                 .rounded_md()
-                .bg(rgb(theme::WINDOW))
+                .bg(rgb(theme::tokens_now().bg))
                 .border_1()
                 .border_color(rgb(theme::BORDER_SOFT))
                 .text_xs()
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .cursor_pointer()
                 .child(shown)
                 .child("\u{25be}")
@@ -411,7 +415,7 @@ fn collection_picker<T: SampledColorHost>(
         .rounded_md()
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
-        .bg(rgb(theme::SURFACE_RAISED));
+        .bg(rgb(theme::tokens_now().field));
     for (i, (id, label)) in collections.iter().enumerate() {
         let state = Rc::clone(state);
         let chosen = id.clone();
@@ -422,9 +426,9 @@ fn collection_picker<T: SampledColorHost>(
                 .px_2()
                 .py_1()
                 .text_xs()
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .child(label.clone())
                 .on_click(cx.listener(move |_: &mut T, _, _, cx| {
                     let mut state = state.borrow_mut();
@@ -442,9 +446,9 @@ fn collection_picker<T: SampledColorHost>(
             .px_2()
             .py_1()
             .text_xs()
-            .text_color(rgb(theme::TEXT_MUTED))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .child("New collection")
             .on_click(cx.listener(move |_: &mut T, _, _, cx| {
                 let mut state = new_state.borrow_mut();
@@ -525,14 +529,14 @@ pub fn sampled_color_dialog<T: SampledColorHost>(
         .gap(px(8.0))
         .p(px(14.0))
         .rounded_lg()
-        .bg(rgb(theme::SURFACE))
+        .bg(rgb(theme::tokens_now().panel))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .child(
             div()
                 .text_sm()
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child("Create from color"),
         )
         .child(
@@ -541,7 +545,12 @@ pub fn sampled_color_dialog<T: SampledColorHost>(
                 .items_center()
                 .gap_2()
                 .child(div().w(px(24.0)).h(px(24.0)).rounded_sm().bg(rgb(swatch)))
-                .child(div().text_xs().text_color(rgb(theme::TEXT)).child(hex)),
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(theme::tokens_now().text))
+                        .child(hex),
+                ),
         )
         .child(
             div()

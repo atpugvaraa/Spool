@@ -1161,9 +1161,9 @@ fn item_row<T: MenuHost>(
         .rounded_md()
         .text_size(px(LABEL_PX))
         .text_color(rgb(if item.enabled {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         }))
         .id(id.clone())
         .relative();
@@ -1174,9 +1174,9 @@ fn item_row<T: MenuHost>(
     });
     row = row.child(row_bounds(state.clone(), id.to_string()));
     if lit && item.enabled {
-        row = row.bg(rgb(theme::SURFACE_HOVER));
+        row = row.bg(rgb(theme::tokens_now().hover));
     } else if hover_index.is_none() {
-        row = row.hover(|style| style.bg(rgb(theme::SURFACE_HOVER)));
+        row = row.hover(|style| style.bg(rgb(theme::tokens_now().hover)));
     }
     if item.check.column() {
         let mut column = div().w(px(CHECK_COL)).flex_none();
@@ -1188,11 +1188,11 @@ fn item_row<T: MenuHost>(
     row = row.child(div().flex_1().overflow_hidden().child(item.label.clone()));
     if let Some(shortcut) = &item.shortcut {
         let color = if !item.enabled {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         } else if lit {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_SECONDARY
+            theme::tokens_now().text_secondary
         };
         row = row.child(
             div()
@@ -1264,7 +1264,7 @@ fn submenu_row<T: MenuHost>(
         .px(px(MENU_PAD))
         .rounded_md()
         .text_size(px(LABEL_PX))
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         .id(id.clone())
         .relative();
     // A test looks a row up by its menu and index. A no-op in a release build.
@@ -1274,9 +1274,9 @@ fn submenu_row<T: MenuHost>(
     });
     row = row.child(row_bounds(state.clone(), id.to_string()));
     if lit {
-        row = row.bg(rgb(theme::SURFACE_HOVER));
+        row = row.bg(rgb(theme::tokens_now().hover));
     } else if hover_index.is_none() {
-        row = row.hover(|style| style.bg(rgb(theme::SURFACE_HOVER)));
+        row = row.hover(|style| style.bg(rgb(theme::tokens_now().hover)));
     }
     row = row
         .child(div().flex_1().overflow_hidden().child(label.clone()))
@@ -1285,7 +1285,7 @@ fn submenu_row<T: MenuHost>(
                 .flex_none()
                 .ml(px(MENU_GAP))
                 .text_size(px(SHORTCUT_PX))
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(CHEVRON),
         );
     if let Some(index) = hover_index {

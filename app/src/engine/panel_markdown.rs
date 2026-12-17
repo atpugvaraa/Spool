@@ -202,14 +202,14 @@ pub fn markdown_section<T: MarkdownHost>(
         .px(px(8.0))
         .py(px(6.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
         .text_color(if hint {
-            rgb(theme::TEXT_MUTED)
+            rgb(theme::tokens_now().text_tertiary)
         } else {
-            rgb(theme::TEXT_SECONDARY)
+            rgb(theme::tokens_now().text_secondary)
         })
         .cursor_text()
         .min_h(px(document.rows() as f32 * LINE_HEIGHT))
@@ -291,7 +291,7 @@ pub fn markdown_section<T: MarkdownHost>(
                     .debug_selector(|| "markdown-title".to_owned())
                     .text_xs()
                     .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(theme::TEXT))
+                    .text_color(rgb(theme::tokens_now().text))
                     .child("Markdown"),
             )
             .child(field)

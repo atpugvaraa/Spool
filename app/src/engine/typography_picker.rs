@@ -813,14 +813,14 @@ pub fn font_picker<T: FontPickerHost>(
         .h(px(24.0))
         .px(px(8.0))
         .rounded_md()
-        .bg(rgb(theme::SURFACE))
+        .bg(rgb(theme::tokens_now().panel))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
         .text_color(rgb(if empty {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         } else {
-            theme::TEXT
+            theme::tokens_now().text
         }))
         .cursor_text()
         .child(if empty {
@@ -906,17 +906,17 @@ pub fn font_picker<T: FontPickerHost>(
             .h(px(24.0))
             .px(px(8.0))
             .rounded_md()
-            .bg(rgb(theme::SURFACE))
+            .bg(rgb(theme::tokens_now().panel))
             .border_1()
             .border_color(rgb(if filter_open {
-                theme::ACCENT
+                theme::tokens_now().accent
             } else {
                 theme::BORDER_SOFT
             }))
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .child(filter.label())
             .child("▾")
             .on_click(cx.listener({
@@ -936,7 +936,7 @@ pub fn font_picker<T: FontPickerHost>(
             .rounded_md()
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
-            .bg(rgb(theme::SURFACE));
+            .bg(rgb(theme::tokens_now().panel));
         for (i, option) in FontFilter::OFFERED.iter().enumerate() {
             let current = *option == filter;
             let highlighted = filter_highlight == Some(i);
@@ -951,12 +951,14 @@ pub fn font_picker<T: FontPickerHost>(
                     .px(px(8.0))
                     .text_xs()
                     .text_color(rgb(if current {
-                        theme::ACCENT
+                        theme::tokens_now().accent
                     } else {
-                        theme::TEXT_SECONDARY
+                        theme::tokens_now().text_secondary
                     }))
-                    .when(highlighted, |row| row.bg(rgb(theme::ACCENT_WASH)))
-                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .when(highlighted, |row| {
+                        row.bg(rgb(theme::tokens_now().selected_row))
+                    })
+                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                     .cursor_pointer()
                     .child(if current { "✓" } else { "" })
                     .child(option.label())
@@ -995,7 +997,7 @@ pub fn font_picker<T: FontPickerHost>(
                 .h(px(ROW))
                 .px(px(8.0))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child("No fonts match"),
         );
     } else {
@@ -1034,7 +1036,7 @@ fn header_row(label: &'static str) -> Div {
         .px(px(8.0))
         .text_xs()
         .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .child(label)
 }
 
@@ -1064,14 +1066,14 @@ fn family_row<T: FontPickerHost>(
             &name,
             13.0,
             scale,
-            theme::TEXT,
+            theme::tokens_now().text,
             budget,
         )
     };
     let color = if highlighted {
-        theme::ACCENT
+        theme::tokens_now().accent
     } else {
-        theme::TEXT
+        theme::tokens_now().text
     };
     let text = match preview {
         // The family's name in its own face, as the engine drew it: GPUI's
@@ -1100,8 +1102,10 @@ fn family_row<T: FontPickerHost>(
         .h(px(ROW))
         .px(px(8.0))
         .rounded_sm()
-        .when(highlighted, |row| row.bg(rgb(theme::ACCENT_WASH)))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .when(highlighted, |row| {
+            row.bg(rgb(theme::tokens_now().selected_row))
+        })
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .cursor_pointer()
         .child(
             div()
@@ -1116,7 +1120,7 @@ fn family_row<T: FontPickerHost>(
             div()
                 .flex_none()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(source),
         )
         .on_click(cx.listener({
@@ -1155,16 +1159,16 @@ pub fn style_menu<T: FontPickerHost>(menu: &StyleMenu, cx: &mut Context<T>) -> A
         .gap_1()
         .p(px(7.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER));
+        .border_color(rgb(theme::tokens_now().border));
     if let Some(note) = menu.note() {
         return column
             .child(
                 div()
                     .debug_selector(|| "font-style-note".to_owned())
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
                     .child(note),
             )
             .into_any_element();
@@ -1188,11 +1192,11 @@ pub fn style_menu<T: FontPickerHost>(menu: &StyleMenu, cx: &mut Context<T>) -> A
                 .rounded_sm()
                 .text_xs()
                 .text_color(rgb(if current {
-                    theme::ACCENT
+                    theme::tokens_now().accent
                 } else {
-                    theme::TEXT_SECONDARY
+                    theme::tokens_now().text_secondary
                 }))
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .cursor_pointer()
                 .child(if current { "✓" } else { "" })
                 .child(row.style.clone())

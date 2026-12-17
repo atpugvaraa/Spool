@@ -486,7 +486,7 @@ fn empty_state() -> AnyElement {
         .id(SharedString::from("a11y-empty"))
         .debug_selector(|| "a11y-empty".to_owned())
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(NOTHING_SELECTED.to_owned())
         .into_any_element()
 }
@@ -512,7 +512,7 @@ fn name_row<T: A11yHost>(
             .id(SharedString::from("a11y-name"))
             .debug_selector(|| "a11y-name".to_owned())
             .text_sm()
-            .text_color(rgb(theme::ACCENT))
+            .text_color(rgb(theme::tokens_now().accent))
             .cursor_text()
             .child(format!("{}|", draft.text))
             .into_any_element(),
@@ -531,9 +531,9 @@ fn name_row<T: A11yHost>(
                 .debug_selector(|| "a11y-name".to_owned())
                 .text_sm()
                 .text_color(rgb(if item.name.is_empty() {
-                    theme::TEXT_MUTED
+                    theme::tokens_now().text_tertiary
                 } else {
-                    theme::TEXT
+                    theme::tokens_now().text
                 }))
                 .cursor_text()
                 .child(shown)
@@ -557,7 +557,7 @@ fn name_row<T: A11yHost>(
             .id(SharedString::from("a11y-name"))
             .debug_selector(|| "a11y-name".to_owned())
             .text_sm()
-            .text_color(rgb(theme::TEXT_MUTED))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
             .child(ONE_LAYER_AT_A_TIME.to_owned())
             .into_any_element(),
     };
@@ -579,9 +579,9 @@ fn value_row(label: &str, value: &Fold<String>, selector: &str) -> AnyElement {
             .debug_selector(move || selector.to_owned())
             .text_sm()
             .text_color(rgb(if muted {
-                theme::TEXT_MUTED
+                theme::tokens_now().text_tertiary
             } else {
-                theme::TEXT
+                theme::tokens_now().text
             }))
             .child(shown)
             .into_any_element(),
@@ -602,9 +602,9 @@ fn level_row(model: &A11yModel) -> AnyElement {
             .debug_selector(|| "a11y-level".to_owned())
             .text_sm()
             .text_color(rgb(if muted {
-                theme::TEXT_MUTED
+                theme::tokens_now().text_tertiary
             } else {
-                theme::TEXT
+                theme::tokens_now().text
             }))
             .child(shown)
             .into_any_element(),
@@ -627,7 +627,7 @@ fn row(label: &str, value: AnyElement) -> AnyElement {
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(label.to_owned()),
         )
         .child(value)
@@ -641,7 +641,7 @@ fn note(text: &str, selector: &str) -> AnyElement {
         .id(SharedString::from(selector.clone()))
         .debug_selector(move || selector.clone())
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
         .into_any_element()
 }

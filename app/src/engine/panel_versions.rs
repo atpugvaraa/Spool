@@ -673,12 +673,12 @@ fn header<T: VersionsHost>(
         .h(px(48.0))
         .px(px(16.0))
         .border_b_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .child(
             div()
                 .text_size(px(13.0))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child("Version history"),
         )
         .child(
@@ -726,12 +726,12 @@ fn icon_button<T: VersionsHost>(
         .size(px(24.0))
         .rounded_md()
         .text_sm()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(click(state, rows, action)));
     if active {
-        button = button.bg(rgb(theme::SURFACE_HOVER));
+        button = button.bg(rgb(theme::tokens_now().hover));
     }
     button.child(glyph)
 }
@@ -779,7 +779,7 @@ fn branch_section<T: VersionsHost>(
                 .px(px(16.0))
                 .py(px(6.0))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child("No branches. A branch is a copy of the file to try changes in, then review and merge."),
         );
     }
@@ -806,7 +806,7 @@ fn section_header<T: VersionsHost>(
             div()
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(title),
         )
         .child(
@@ -820,9 +820,9 @@ fn section_header<T: VersionsHost>(
                 .py(px(3.0))
                 .rounded_sm()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .child("＋")
                 .child(action_label)
                 .on_click(cx.listener(click(state, rows, action))),
@@ -852,7 +852,7 @@ fn branch_row<T: VersionsHost>(
             .py(px(6.0))
             .gap_2()
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .on_click(cx.listener(click(state, rows, VersionAction::OpenBranch(id.clone()))))
             .child(
                 column()
@@ -862,9 +862,9 @@ fn branch_row<T: VersionsHost>(
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(if branch.is_active() {
-                                theme::TEXT
+                                theme::tokens_now().text
                             } else {
-                                theme::TEXT_SECONDARY
+                                theme::tokens_now().text_secondary
                             }))
                             .truncate()
                             .child(branch.name.clone()),
@@ -872,7 +872,7 @@ fn branch_row<T: VersionsHost>(
                     .child(
                         div()
                             .text_xs()
-                            .text_color(rgb(theme::TEXT_SECONDARY))
+                            .text_color(rgb(theme::tokens_now().text_secondary))
                             .child(format!(
                                 "{} · {}",
                                 branch.state_label(),
@@ -946,7 +946,7 @@ fn timeline(top: bool, bottom: bool, current: bool, dot_y: f32) -> Div {
                 .top(px(0.0))
                 .h(px(dot_y))
                 .w(px(1.0))
-                .bg(rgb(theme::BORDER)),
+                .bg(rgb(theme::tokens_now().border)),
         );
     }
     if bottom {
@@ -957,7 +957,7 @@ fn timeline(top: bool, bottom: bool, current: bool, dot_y: f32) -> Div {
                 .top(px(dot_y))
                 .bottom(px(0.0))
                 .w(px(1.0))
-                .bg(rgb(theme::BORDER)),
+                .bg(rgb(theme::tokens_now().border)),
         );
     }
     let dot = if current {
@@ -967,7 +967,7 @@ fn timeline(top: bool, bottom: bool, current: bool, dot_y: f32) -> Div {
             .top(px(dot_y - 4.0))
             .size(px(8.0))
             .rounded_full()
-            .bg(rgb(theme::ACCENT))
+            .bg(rgb(theme::tokens_now().accent))
     } else {
         div()
             .absolute()
@@ -975,9 +975,9 @@ fn timeline(top: bool, bottom: bool, current: bool, dot_y: f32) -> Div {
             .top(px(dot_y - 3.5))
             .size(px(7.0))
             .rounded_full()
-            .bg(rgb(theme::WINDOW))
+            .bg(rgb(theme::tokens_now().bg))
             .border_1()
-            .border_color(rgb(theme::BORDER))
+            .border_color(rgb(theme::tokens_now().border))
     };
     gutter.child(dot)
 }
@@ -1000,7 +1000,7 @@ fn current_row<T: VersionsHost>(
         .h(px(36.0))
         .w_full()
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(timeline(false, more, true, 18.0))
         .child(
             div()
@@ -1010,11 +1010,11 @@ fn current_row<T: VersionsHost>(
                 .pr(px(16.0))
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child("Current version"),
         );
     if active {
-        row = row.bg(rgb(theme::ACCENT_WASH));
+        row = row.bg(rgb(theme::tokens_now().selected_row));
     } else {
         row = row.on_click(cx.listener(click(state, &model.rows, VersionAction::ExitPreview)));
     }
@@ -1131,7 +1131,7 @@ fn autosave_group<T: VersionsHost>(
         .h(px(32.0))
         .w_full()
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(click(state, rows, action)))
         .child(timeline(true, !last, false, 16.0))
         .child(
@@ -1142,7 +1142,7 @@ fn autosave_group<T: VersionsHost>(
                 .gap_2()
                 .pr(px(16.0))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(if open { "▾" } else { "▸" })
                 .child(autosave_label(n)),
         )
@@ -1172,7 +1172,7 @@ fn version_row<T: VersionsHost>(
         .min_h(px(ROW_H))
         .w_full()
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(click(
             state,
             rows,
@@ -1184,7 +1184,7 @@ fn version_row<T: VersionsHost>(
         )))
         .child(timeline(true, !last, false, NAME_Y));
     if previewing {
-        line = line.bg(rgb(theme::ACCENT_WASH));
+        line = line.bg(rgb(theme::tokens_now().selected_row));
     }
     let mut text = column()
         .flex_1()
@@ -1201,7 +1201,7 @@ fn version_row<T: VersionsHost>(
                         .flex_1()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(theme::TEXT))
+                        .text_color(rgb(theme::tokens_now().text))
                         .truncate()
                         .child(row.name.clone()),
                 )
@@ -1216,14 +1216,14 @@ fn version_row<T: VersionsHost>(
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(ago_long(now, row.time)),
         );
     if !row.description.is_empty() {
         text = text.child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .line_clamp(3)
                 .child(row.description.clone()),
         );
@@ -1321,9 +1321,9 @@ fn more_button<T: VersionsHost>(
         .size(px(24.0))
         .rounded_sm()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child("⋯")
         .on_click(cx.listener(move |host, _event, _window, cx| {
             // The button is inside the row, and the row opens the version: the
@@ -1364,7 +1364,7 @@ fn confirm_row<T: VersionsHost>(
             .id("version-confirm-text")
             .debug_selector(|| "version-confirm-text".to_owned())
             .text_xs()
-            .text_color(rgb(theme::TEXT))
+            .text_color(rgb(theme::tokens_now().text))
             .child(format!("Delete “{}”? This can't be undone.", row.name)),
     );
     confirm = confirm.child(
@@ -1502,18 +1502,18 @@ fn form_field<T: VersionsHost>(
         .px(px(8.0))
         .py(px(5.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(if focused {
-            theme::ACCENT
+            theme::tokens_now().accent
         } else {
-            theme::BORDER
+            theme::tokens_now().border
         }))
         .text_xs()
         .text_color(rgb(if empty {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         } else {
-            theme::TEXT
+            theme::tokens_now().text
         }))
         .cursor_text()
         .child(shown)
@@ -1542,22 +1542,22 @@ fn button<T: VersionsHost>(
         .rounded_md()
         .text_xs()
         .text_color(rgb(if primary {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_SECONDARY
+            theme::tokens_now().text_secondary
         }))
         .bg(rgb(if primary {
-            theme::ACCENT_WASH
+            theme::tokens_now().selected_row
         } else {
-            theme::WINDOW
+            theme::tokens_now().bg
         }))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .child(label);
     if enabled {
         button = button
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .on_click(cx.listener(click(state, rows, action)));
     } else {
         button = button.opacity(0.5);
@@ -1581,9 +1581,9 @@ fn menu_item<T: VersionsHost>(
         .py(px(5.0))
         .rounded_sm()
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(label)
         .on_click(cx.listener(click(state, rows, action)))
 }
@@ -1595,9 +1595,9 @@ fn menu_box() -> Div {
         .m(px(8.0))
         .p(px(6.0))
         .rounded_md()
-        .bg(rgb(theme::SURFACE))
+        .bg(rgb(theme::tokens_now().panel))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
 }
 
 /// The empty history's note.
@@ -1609,7 +1609,7 @@ fn empty_note() -> impl IntoElement {
         .pr(px(16.0))
         .py(px(8.0))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .child("No saved versions yet. Save a version to mark a point in your work you can come back to.")
 }
 
@@ -1666,21 +1666,21 @@ pub fn preview_banner<T: VersionsHost>(
         .px(px(12.0))
         .py(px(6.0))
         .rounded_md()
-        .bg(rgb(theme::SURFACE_RAISED))
+        .bg(rgb(theme::tokens_now().field))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .child("◷")
         .child(
             div()
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(format!("Viewing “{}”", row.name)),
         )
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(ago_long(now, row.time)),
         )
         .child(button(

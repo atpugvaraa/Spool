@@ -1385,12 +1385,12 @@ impl EffectsPanel {
             .px(px(8.0))
             .py(px(7.0))
             .rounded_md()
-            .bg(rgb(theme::SURFACE_RAISED))
+            .bg(rgb(theme::tokens_now().field))
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .text_color(rgb(theme::tokens_now().text_secondary))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .child("＋")
             .child("Add effect")
@@ -1413,7 +1413,9 @@ impl EffectsPanel {
             .flex()
             .items_center()
             .gap_2()
-            .when(highlighted, |header| header.bg(rgb(theme::ACCENT_WASH)))
+            .when(highlighted, |header| {
+                header.bg(rgb(theme::tokens_now().selected_row))
+            })
             .child(self.open_button(row, cx))
             .child(self.type_dropdown(row, cx))
             .child(self.visible_button(row, cx))
@@ -1443,8 +1445,8 @@ impl EffectsPanel {
             .h(px(20.0))
             .rounded_sm()
             .text_xs()
-            .text_color(rgb(theme::TEXT_MUTED))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .child(if open { "−" } else { "＋" })
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1478,7 +1480,7 @@ impl EffectsPanel {
             .px(px(8.0))
             .py(px(6.0))
             .rounded_md()
-            .bg(rgb(theme::WINDOW))
+            .bg(rgb(theme::tokens_now().bg))
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .text_xs()
@@ -1486,14 +1488,14 @@ impl EffectsPanel {
                 div()
                     .id(SharedString::from(label_selector.clone()))
                     .debug_selector(move || label_selector.clone())
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .child(label),
             )
-            .child(div().text_color(rgb(theme::TEXT_MUTED)).child(if open {
-                "▴"
-            } else {
-                "▾"
-            }));
+            .child(
+                div()
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
+                    .child(if open { "▴" } else { "▾" }),
+            );
         let trigger = trigger.on_click(cx.listener(move |this, _, _, cx| {
             this.state.menu = if this.state.menu == Some(Menu::Type(index)) {
                 None
@@ -1510,9 +1512,9 @@ impl EffectsPanel {
                 .gap_1()
                 .p(px(6.0))
                 .rounded_md()
-                .bg(rgb(theme::WINDOW))
+                .bg(rgb(theme::tokens_now().bg))
                 .border_1()
-                .border_color(rgb(theme::BORDER));
+                .border_color(rgb(theme::tokens_now().border));
             // The engine's own table of types: the order and the labels are
             // the engine's, not a copy of them.
             for (label, type_name) in figcraft_doc::Effect::TYPES {
@@ -1527,8 +1529,8 @@ impl EffectsPanel {
                     .py(px(5.0))
                     .rounded_sm()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_SECONDARY))
-                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
+                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                     .cursor_pointer()
                     .child(label)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1561,8 +1563,8 @@ impl EffectsPanel {
             .py(px(6.0))
             .rounded_md()
             .text_xs()
-            .text_color(rgb(theme::TEXT_MUTED))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .child(visible)
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1587,8 +1589,8 @@ impl EffectsPanel {
             .h(px(20.0))
             .rounded_sm()
             .text_xs()
-            .text_color(rgb(theme::TEXT_MUTED))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .child("×")
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1762,18 +1764,28 @@ impl EffectsPanel {
             .px(px(8.0))
             .py(px(7.0))
             .rounded_md()
-            .bg(rgb(theme::WINDOW))
+            .bg(rgb(theme::tokens_now().bg))
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .text_xs();
         let field = if label.is_empty() {
-            field
-                .justify_end()
-                .child(div().text_color(rgb(theme::TEXT_SECONDARY)).child(shown))
+            field.justify_end().child(
+                div()
+                    .text_color(rgb(theme::tokens_now().text_secondary))
+                    .child(shown),
+            )
         } else {
             field
-                .child(div().text_color(rgb(theme::TEXT_MUTED)).child(label))
-                .child(div().text_color(rgb(theme::TEXT_SECONDARY)).child(shown))
+                .child(
+                    div()
+                        .text_color(rgb(theme::tokens_now().text_tertiary))
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .text_color(rgb(theme::tokens_now().text_secondary))
+                        .child(shown),
+                )
         };
         field
             .cursor_text()
@@ -1806,11 +1818,15 @@ impl EffectsPanel {
             .rounded_sm()
             .border_1()
             .border_color(rgb(if on || mixed {
-                theme::ACCENT
+                theme::tokens_now().accent
             } else {
-                theme::BORDER
+                theme::tokens_now().border
             }))
-            .bg(rgb(if on { theme::ACCENT } else { theme::WINDOW }));
+            .bg(rgb(if on {
+                theme::tokens_now().accent
+            } else {
+                theme::tokens_now().bg
+            }));
         let mut row_element = div()
             .id(SharedString::from(selector.clone()))
             .debug_selector(move || selector.clone())
@@ -1821,13 +1837,17 @@ impl EffectsPanel {
             .py(px(4.0))
             .rounded_sm()
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .text_color(rgb(theme::tokens_now().text_secondary))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .child(mark)
             .child(property.label());
         if mixed {
-            row_element = row_element.child(div().text_color(rgb(theme::TEXT_MUTED)).child(MIXED));
+            row_element = row_element.child(
+                div()
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
+                    .child(MIXED),
+            );
         }
         row_element
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1879,15 +1899,19 @@ impl EffectsPanel {
                     .px(px(8.0))
                     .py(px(7.0))
                     .rounded_md()
-                    .bg(rgb(theme::WINDOW))
+                    .bg(rgb(theme::tokens_now().bg))
                     .border_1()
                     .border_color(rgb(theme::BORDER_SOFT))
                     .text_xs()
                     .cursor_text()
-                    .child(div().text_color(rgb(theme::TEXT_MUTED)).child("Hex"))
                     .child(
                         div()
-                            .text_color(rgb(theme::TEXT_SECONDARY))
+                            .text_color(rgb(theme::tokens_now().text_tertiary))
+                            .child("Hex"),
+                    )
+                    .child(
+                        div()
+                            .text_color(rgb(theme::tokens_now().text_secondary))
                             .child(self.field_text(index, EffectField::ColorHex(property), &hex)),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -1906,15 +1930,19 @@ impl EffectsPanel {
                     .px(px(8.0))
                     .py(px(7.0))
                     .rounded_md()
-                    .bg(rgb(theme::WINDOW))
+                    .bg(rgb(theme::tokens_now().bg))
                     .border_1()
                     .border_color(rgb(theme::BORDER_SOFT))
                     .text_xs()
                     .cursor_text()
-                    .child(div().text_color(rgb(theme::TEXT_MUTED)).child("Alpha"))
                     .child(
                         div()
-                            .text_color(rgb(theme::TEXT_SECONDARY))
+                            .text_color(rgb(theme::tokens_now().text_tertiary))
+                            .child("Alpha"),
+                    )
+                    .child(
+                        div()
+                            .text_color(rgb(theme::tokens_now().text_secondary))
                             .child(self.field_text(
                                 index,
                                 EffectField::ColorAlpha(property),
@@ -2012,16 +2040,20 @@ impl EffectsPanel {
             .px(px(8.0))
             .py(px(7.0))
             .rounded_md()
-            .bg(rgb(theme::WINDOW))
+            .bg(rgb(theme::tokens_now().bg))
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .text_xs()
-            .child(div().text_color(rgb(theme::TEXT_SECONDARY)).child(label))
-            .child(div().text_color(rgb(theme::TEXT_MUTED)).child(if open {
-                "▴"
-            } else {
-                "▾"
-            }));
+            .child(
+                div()
+                    .text_color(rgb(theme::tokens_now().text_secondary))
+                    .child(label),
+            )
+            .child(
+                div()
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
+                    .child(if open { "▴" } else { "▾" }),
+            );
         let trigger = trigger.on_click(cx.listener(move |this, _, _, cx| {
             this.state.menu = if this.state.menu == Some(menu) {
                 None
@@ -2038,9 +2070,9 @@ impl EffectsPanel {
                 .gap_1()
                 .p(px(6.0))
                 .rounded_md()
-                .bg(rgb(theme::WINDOW))
+                .bg(rgb(theme::tokens_now().bg))
                 .border_1()
-                .border_color(rgb(theme::BORDER));
+                .border_color(rgb(theme::tokens_now().border));
             for (position, choice) in choices.into_iter().enumerate() {
                 let item_selector = format!("effect-{index}-{}-{position}", property.slug());
                 let item = div()
@@ -2050,8 +2082,8 @@ impl EffectsPanel {
                     .py(px(5.0))
                     .rounded_sm()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_SECONDARY))
-                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
+                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                     .cursor_pointer()
                     .child(choice)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -2109,7 +2141,7 @@ fn field_pair(left: impl IntoElement, right: impl IntoElement) -> Div {
 fn muted(text: &str) -> Div {
     div()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
 }
 

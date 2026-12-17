@@ -31,11 +31,11 @@
 
 use std::rc::Rc;
 
-use figcraft_doc::NodeId;
 use figcraft_doc::proto::{Device, PrototypeSettings};
+use figcraft_doc::NodeId;
 use gpui::{
-    Div, Hsla, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, Stateful,
-    StatefulInteractiveElement, Styled, canvas, div, point, px, rgb,
+    canvas, div, point, px, rgb, Div, Hsla, InteractiveElement, IntoElement, ParentElement,
+    PathBuilder, Pixels, Stateful, StatefulInteractiveElement, Styled,
 };
 
 use super::present_layout::PresentScale;
@@ -681,9 +681,9 @@ fn top_bar(bar: &TopBar, sink: Rc<Sink>) -> Stateful<Div> {
         .flex()
         .items_center()
         .justify_between()
-        .bg(rgb(theme::SURFACE))
+        .bg(rgb(theme::tokens_now().panel))
         .border_b_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .child(left)
         .child(right)
 }
@@ -703,18 +703,18 @@ fn top_button(item: &TopItem, sink: Rc<Sink>) -> Stateful<Div> {
         .items_center()
         .text_size(px(CHROME_TEXT))
         .text_color(rgb(if availability.is_enabled() {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         }))
         .child(item.control.label());
     if item.lit {
-        button = button.bg(rgb(theme::SURFACE_HOVER));
+        button = button.bg(rgb(theme::tokens_now().hover));
     }
     if availability.is_enabled() {
         button = button
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .on_click(move |_, _, _| sink(ChromeAction::Bar(action)));
     }
     button
@@ -732,9 +732,9 @@ fn navigation_bar(nav: &NavigationBar, state: &BarState, sink: Rc<Sink>) -> Stat
         .px(px(8.0))
         .py(px(5.0))
         .rounded(px(PILL_RADIUS))
-        .bg(rgb(theme::SURFACE))
+        .bg(rgb(theme::tokens_now().panel))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .child(step_button(
             "present-back",
             Chevron::Left,
@@ -748,7 +748,7 @@ fn navigation_bar(nav: &NavigationBar, state: &BarState, sink: Rc<Sink>) -> Stat
                 .debug_selector(|| "present-counter".to_owned())
                 .px(px(4.0))
                 .text_size(px(CHROME_TEXT))
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(nav.position.label()),
         )
         .child(step_button(
@@ -810,15 +810,15 @@ fn step_button(
         .child(chevron_icon(
             chevron,
             if availability.is_enabled() {
-                theme::TEXT
+                theme::tokens_now().text
             } else {
-                theme::TEXT_MUTED
+                theme::tokens_now().text_tertiary
             },
         ));
     if availability.is_enabled() {
         button = button
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .on_click(move |_, _, _| sink(ChromeAction::Nav(action)));
     }
     button
@@ -836,11 +836,14 @@ fn menu_button(id: &'static str, label: &str, menu: NavMenu, sink: Rc<Sink>) -> 
         .items_center()
         .gap_1()
         .text_size(px(CHROME_TEXT))
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(label.to_owned())
-        .child(chevron_icon(Chevron::Down, theme::TEXT_SECONDARY))
+        .child(chevron_icon(
+            Chevron::Down,
+            theme::tokens_now().text_secondary,
+        ))
         .on_click(move |_, _, _| sink(ChromeAction::Nav(NavAction::Menu(menu))))
 }
 
@@ -858,9 +861,9 @@ fn menu_panel(nav: &NavigationBar, menu: NavMenu, sink: Rc<Sink>) -> Stateful<Di
         .overflow_y_scroll()
         .py(px(4.0))
         .rounded_md()
-        .bg(rgb(theme::SURFACE_RAISED))
+        .bg(rgb(theme::tokens_now().field))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .flex()
         .flex_col();
     match menu {
@@ -913,15 +916,15 @@ fn menu_row(row: MenuRow, sink: Rc<Sink>) -> Stateful<Div> {
         .flex()
         .items_center()
         .text_size(px(CHROME_TEXT))
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(row.label)
         .on_click(move |_, _, _| sink(action));
     if row.selected {
         element = element
-            .bg(rgb(theme::ACCENT_WASH))
-            .text_color(rgb(theme::ACCENT));
+            .bg(rgb(theme::tokens_now().selected_row))
+            .text_color(rgb(theme::tokens_now().accent));
     }
     element
 }
@@ -937,7 +940,10 @@ fn menu_separator() -> Div {
 
 /// A vertical rule inside the navigation pill.
 fn separator(height: Pixels) -> Div {
-    div().w(px(1.0)).h(height).bg(rgb(theme::BORDER))
+    div()
+        .w(px(1.0))
+        .h(height)
+        .bg(rgb(theme::tokens_now().border))
 }
 
 /// A chevron icon, drawn with the window's path builder.

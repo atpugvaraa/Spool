@@ -37,8 +37,8 @@ use std::sync::{Arc, Weak};
 use figcraft_doc::{Document, NodeId};
 use figcraft_engine::Session;
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Div, SharedString, Stateful, div, px, rgb};
-use serde_json::{Value, json};
+use gpui::{div, px, rgb, AnyElement, Context, Div, SharedString, Stateful};
+use serde_json::{json, Value};
 
 use crate::theme;
 
@@ -414,9 +414,9 @@ pub fn check_designs_dialog<T: CheckDesignsHost>(
         .gap_2()
         .p(px(10.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER));
+        .border_color(rgb(theme::tokens_now().border));
     card = card.child(
         div()
             .flex()
@@ -426,7 +426,7 @@ pub fn check_designs_dialog<T: CheckDesignsHost>(
                 div()
                     .text_xs()
                     .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(theme::TEXT))
+                    .text_color(rgb(theme::tokens_now().text))
                     .child("Check designs"),
             )
             .child({
@@ -435,9 +435,9 @@ pub fn check_designs_dialog<T: CheckDesignsHost>(
                     .id("check-designs-close-top")
                     .debug_selector(|| "check-designs-close-top".to_owned())
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
                     .cursor_pointer()
-                    .hover(|style| style.text_color(rgb(theme::TEXT)))
+                    .hover(|style| style.text_color(rgb(theme::tokens_now().text)))
                     .child("×")
                     .on_click(cx.listener(move |host, _, _, cx| {
                         state.borrow_mut().open = false;
@@ -452,7 +452,7 @@ pub fn check_designs_dialog<T: CheckDesignsHost>(
                 .id("check-designs-stale")
                 .debug_selector(|| "check-designs-stale".to_owned())
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child("Waiting for the edit to finish…"),
         );
     }
@@ -463,7 +463,7 @@ pub fn check_designs_dialog<T: CheckDesignsHost>(
                     .id("check-designs-empty")
                     .debug_selector(|| "check-designs-empty".to_owned())
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .child(
                         "Nothing found: no hard-coded value on this page matches a \
                          variable or style.",
@@ -476,7 +476,7 @@ pub fn check_designs_dialog<T: CheckDesignsHost>(
                 .id("check-designs-intro")
                 .debug_selector(|| "check-designs-intro".to_owned())
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(format!(
                     "Hard-coded values that match a variable or style: {n}"
                 )),
@@ -544,7 +544,7 @@ pub fn check_designs_dialog<T: CheckDesignsHost>(
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
                     .child(format!("{n} values · {layers} layers")),
             ),
     );
@@ -581,21 +581,21 @@ fn draw_row<T: CheckDesignsHost>(
         .h(px(16.0))
         .flex_none()
         .rounded_sm()
-        .bg(rgb(colour.unwrap_or(theme::SURFACE_RAISED)));
+        .bg(rgb(colour.unwrap_or(theme::tokens_now().field)));
 
     let name_el = div()
         .id(SharedString::from(format!("check-designs-layer-{k}")))
         .debug_selector(move || format!("check-designs-layer-{k}"))
         .truncate()
         .text_xs()
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         .cursor_pointer()
-        .hover(|style| style.text_color(rgb(theme::ACCENT)))
+        .hover(|style| style.text_color(rgb(theme::tokens_now().accent)))
         .child(name)
         .on_click(cx.listener(move |host, _, _, cx| host.reveal_layer(node, cx)));
     let detail = div()
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .truncate()
         .child(format!("{property} · {value}"));
     let names = div()
@@ -614,9 +614,9 @@ fn draw_row<T: CheckDesignsHost>(
         .flex_none()
         .truncate()
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(format!(
             "{}{picked} {}",
             if near { "≈ " } else { "" },
@@ -660,8 +660,8 @@ fn draw_row<T: CheckDesignsHost>(
         .px(px(4.0))
         .py(px(3.0))
         .rounded_sm()
-        .when(menu, |row| row.bg(rgb(theme::ACCENT_WASH)))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .when(menu, |row| row.bg(rgb(theme::tokens_now().selected_row)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(
             div()
                 .flex()
@@ -679,9 +679,9 @@ fn draw_row<T: CheckDesignsHost>(
             .gap(px(1.0))
             .p(px(4.0))
             .rounded_md()
-            .bg(rgb(theme::SURFACE_RAISED))
+            .bg(rgb(theme::tokens_now().field))
             .border_1()
-            .border_color(rgb(theme::BORDER));
+            .border_color(rgb(theme::tokens_now().border));
         for (i, label) in matches.iter().enumerate() {
             let selected = i == picked_index;
             list = list.child(
@@ -693,12 +693,12 @@ fn draw_row<T: CheckDesignsHost>(
                     .rounded_sm()
                     .text_xs()
                     .text_color(rgb(if selected {
-                        theme::TEXT
+                        theme::tokens_now().text
                     } else {
-                        theme::TEXT_SECONDARY
+                        theme::tokens_now().text_secondary
                     }))
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                     .child(if selected {
                         format!("✓ {label}")
                     } else {
@@ -725,7 +725,7 @@ fn draw_row<T: CheckDesignsHost>(
                 .id(SharedString::from(format!("check-designs-note-{k}")))
                 .debug_selector(move || format!("check-designs-note-{k}"))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(
                     "Apply to all binds this layer's variables and leaves this style, \
                      which would drop them.",
@@ -753,16 +753,16 @@ fn button<T: CheckDesignsHost>(
         .items_center()
         .text_xs()
         .text_color(rgb(if enabled {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         }))
-        .bg(rgb(theme::SURFACE_RAISED))
+        .bg(rgb(theme::tokens_now().field))
         .child(label.to_owned());
     if enabled {
         out = out
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)));
     }
     out
@@ -863,7 +863,7 @@ fn colour_of(value: &Value) -> Option<u32> {
 mod tests {
     use super::*;
 
-    use gpui::{Entity, Render, VisualTestContext, point, size};
+    use gpui::{point, size, Entity, Render, VisualTestContext};
 
     // ── The engine's own fixtures ────────────────────────────────────────────
 

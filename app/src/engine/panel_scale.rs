@@ -382,7 +382,7 @@ pub fn section<T: ScaleHost>(
             .h(px(28.0))
             .text_size(px(11.0))
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(rgb(theme::TEXT))
+            .text_color(rgb(theme::tokens_now().text))
             .child("Scale"),
     );
     let Some(bounds) = model.bounds.value() else {
@@ -392,7 +392,7 @@ pub fn section<T: ScaleHost>(
                     .id("scale-note")
                     .debug_selector(|| "scale-note".to_owned())
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
                     .child("Select a layer to scale"),
             )
             .into_any_element();
@@ -430,13 +430,13 @@ fn dimensions(bounds: kurbo::Rect) -> impl IntoElement {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
                     .child(label),
             )
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT))
+                    .text_color(rgb(theme::tokens_now().text))
                     .child(number(value)),
             )
     };
@@ -475,7 +475,7 @@ fn factor_row<T: ScaleHost>(
             div()
                 .w(px(52.0))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child("Scale"),
         )
         .child(field)
@@ -502,18 +502,18 @@ fn factor_field<T: ScaleHost>(
         .px(px(8.0))
         .py(px(6.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(if open {
-            theme::ACCENT
+            theme::tokens_now().accent
         } else {
             theme::BORDER_SOFT
         }))
         .text_size(px(11.0))
         .text_color(rgb(if open {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_SECONDARY
+            theme::tokens_now().text_secondary
         }))
         .cursor_text()
         .track_focus(&key_focus)
@@ -604,7 +604,7 @@ fn anchor_row<T: ScaleHost>(
             div()
                 .w(px(52.0))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child("Anchor"),
         )
         .child(anchor_grid(model, state, cx))
@@ -635,13 +635,17 @@ fn anchor_grid<T: ScaleHost>(
                     .h(px(16.0))
                     .rounded_sm()
                     .bg(rgb(if on {
-                        theme::ACCENT
+                        theme::tokens_now().accent
                     } else {
-                        theme::SURFACE_HOVER
+                        theme::tokens_now().hover
                     }))
                     .cursor_pointer()
                     .hover(move |style| {
-                        style.bg(rgb(if on { theme::ACCENT } else { theme::BORDER }))
+                        style.bg(rgb(if on {
+                            theme::tokens_now().accent
+                        } else {
+                            theme::tokens_now().border
+                        }))
                     })
                     .on_click(cx.listener(move |host, _event, _window, cx| {
                         shared.borrow_mut().picked = Some(anchor);
@@ -657,7 +661,7 @@ fn anchor_grid<T: ScaleHost>(
     div()
         .p(px(4.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .child(grid)

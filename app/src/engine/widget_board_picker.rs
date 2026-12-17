@@ -180,7 +180,7 @@ impl BoardMark {
 
     /// The colour the mark is drawn in.
     pub fn color(self) -> u32 {
-        theme::TEXT_MUTED
+        theme::tokens_now().text_tertiary
     }
 }
 
@@ -432,7 +432,7 @@ pub fn picker<T: BoardPickerHost>(
         root = root.child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child("No matching board"),
         );
     }
@@ -466,16 +466,16 @@ fn trigger<T: BoardPickerHost>(
         .py(px(5.0))
         .rounded_sm()
         .bg(rgb(if open {
-            theme::SURFACE_HOVER
+            theme::tokens_now().hover
         } else {
-            theme::WINDOW
+            theme::tokens_now().bg
         }))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(mark(BoardMark::Templates, 16.0))
         .child("Templates")
         .on_click(cx.listener(move |_host, _event, window, cx| {
@@ -510,9 +510,9 @@ fn popup<T: BoardPickerHost>(
         .w(px(POPUP_W))
         .p(px(PAD))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .child(
             div()
                 .flex()
@@ -521,7 +521,7 @@ fn popup<T: BoardPickerHost>(
                 .px(px(2.0))
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child("Templates"),
         )
         .child(filter_line(&filter))
@@ -531,7 +531,7 @@ fn popup<T: BoardPickerHost>(
             div()
                 .mt(px(GAP))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child("No matching board"),
         );
     }
@@ -541,9 +541,12 @@ fn popup<T: BoardPickerHost>(
 /// The filter line: what has been typed, or what can be.
 fn filter_line(filter: &str) -> AnyElement {
     let (text, color) = if filter.is_empty() {
-        ("Search templates".to_owned(), theme::TEXT_MUTED)
+        (
+            "Search templates".to_owned(),
+            theme::tokens_now().text_tertiary,
+        )
     } else {
-        (filter.to_owned(), theme::TEXT)
+        (filter.to_owned(), theme::tokens_now().text)
     };
     div()
         .h(px(SEARCH_H))
@@ -552,7 +555,7 @@ fn filter_line(filter: &str) -> AnyElement {
         .flex()
         .items_center()
         .rounded_sm()
-        .bg(rgb(theme::SURFACE))
+        .bg(rgb(theme::tokens_now().panel))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
@@ -578,7 +581,7 @@ fn card<T: BoardPickerHost>(
         .rounded_sm()
         .bg(board_page())
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .flex()
         .items_center()
         .justify_center()
@@ -592,7 +595,7 @@ fn card<T: BoardPickerHost>(
         .h(px(CARD_H))
         .rounded_md()
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(move |host, _event, _window, cx| {
             state.borrow_mut().close();
             host.pick_board_item(choice, cx);
@@ -603,14 +606,14 @@ fn card<T: BoardPickerHost>(
                 .px(px(6.0))
                 .mt(px(6.0))
                 .text_xs()
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(choice.label()),
         );
     if marked {
         card = card
-            .bg(rgb(theme::ACCENT_WASH))
+            .bg(rgb(theme::tokens_now().selected_row))
             .border_1()
-            .border_color(rgb(theme::ACCENT));
+            .border_color(rgb(theme::tokens_now().accent));
     }
     card.into_any_element()
 }

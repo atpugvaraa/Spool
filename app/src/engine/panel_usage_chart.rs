@@ -604,13 +604,13 @@ fn kind_row<T: 'static>(
         .px(px(8.0))
         .py(px(6.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(model.kind.label())
         .child("▾")
         .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -629,9 +629,9 @@ fn kind_row<T: 'static>(
             .gap_1()
             .p(px(6.0))
             .rounded_md()
-            .bg(rgb(theme::WINDOW))
+            .bg(rgb(theme::tokens_now().bg))
             .border_1()
-            .border_color(rgb(theme::BORDER));
+            .border_color(rgb(theme::tokens_now().border));
         for kind in UsageKind::ALL {
             let shared = Rc::clone(state);
             let key = kind.key();
@@ -645,11 +645,11 @@ fn kind_row<T: 'static>(
                     .rounded_sm()
                     .text_xs()
                     .text_color(rgb(if selected {
-                        theme::TEXT
+                        theme::tokens_now().text
                     } else {
-                        theme::TEXT_SECONDARY
+                        theme::tokens_now().text_secondary
                     }))
-                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                     .cursor_pointer()
                     .child(kind.label())
                     .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -685,7 +685,7 @@ fn row_block<T: 'static>(
                 .items_center()
                 .truncate()
                 .text_size(px(11.0))
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(SharedString::from(row.name.clone())),
         )
         .child(
@@ -695,7 +695,7 @@ fn row_block<T: 'static>(
                 .items_center()
                 .truncate()
                 .text_size(px(10.0))
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(SharedString::from(row.detail.clone())),
         );
     if !row.weeks.is_empty() {
@@ -727,7 +727,7 @@ fn chart<T: 'static>(
             .id(SharedString::from(format!("usage-chart-empty-{order}")))
             .debug_selector(move || format!("usage-chart-empty-{order}"))
             .text_size(px(10.0))
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .child("No insertions or detachments in this period");
     }
     let plot_height = HEIGHT - 16.0 - 4.0;
@@ -763,7 +763,7 @@ fn chart<T: 'static>(
                 .left(px(0.0))
                 .right(px(0.0))
                 .h(px(1.0))
-                .bg(rgb(theme::BORDER)),
+                .bg(rgb(theme::tokens_now().border)),
         );
     for (week, counts) in row.weeks.iter().enumerate() {
         let shared = Rc::clone(state);
@@ -781,7 +781,7 @@ fn chart<T: 'static>(
             }));
         let mut above = div().flex_1().flex().items_end().justify_center();
         if up > 0.0 {
-            above = above.child(bar(order, week, "inserted", up, theme::ACCENT));
+            above = above.child(bar(order, week, "inserted", up, theme::tokens_now().accent));
         }
         let mut below = div().flex_1().flex().items_start().justify_center();
         if down > 0.0 {
@@ -800,7 +800,7 @@ fn chart<T: 'static>(
         .child(key_item(
             "Inserted",
             "usage-key-inserted",
-            theme::ACCENT,
+            theme::tokens_now().accent,
             true,
         ))
         .child(key_item("Detached", "usage-key-detached", DETACHED, false));
@@ -812,7 +812,7 @@ fn chart<T: 'static>(
                     .min_w(px(0.0))
                     .truncate()
                     .text_size(px(10.0))
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .id(SharedString::from(format!(
                         "usage-week-label-{order}-{week}"
                     )))
@@ -861,7 +861,7 @@ fn key_item(
         .left(px(0.0))
         .right(px(0.0))
         .h(px(1.0))
-        .bg(rgb(theme::BORDER));
+        .bg(rgb(theme::tokens_now().border));
     let swatch = div()
         .absolute()
         .left(px(2.0))
@@ -890,7 +890,7 @@ fn key_item(
         .child(
             div()
                 .text_size(px(10.0))
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(label),
         )
 }
@@ -911,13 +911,13 @@ fn show_all<T: 'static>(
         .px(px(10.0))
         .py(px(6.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(if all { "Show fewer" } else { "Show all" })
         .on_click(cx.listener(move |_host, _event, _window, cx| {
             let mut state = shared.borrow_mut();
@@ -930,7 +930,7 @@ fn show_all<T: 'static>(
 fn hint(text: &str) -> Div {
     div()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(SharedString::from(text.to_owned()))
 }
 

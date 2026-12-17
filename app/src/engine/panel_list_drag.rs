@@ -430,7 +430,7 @@ pub fn insertion_line(line: InsertionLine) -> Div {
         .top(line.y - px(1.0))
         .w((line.x1 - line.x0).max(px(0.0)))
         .h(px(2.0))
-        .bg(rgb(theme::ACCENT))
+        .bg(rgb(theme::tokens_now().accent))
 }
 
 /// The drag ghost as an absolutely positioned element: the label in a small outlined box at the
@@ -443,11 +443,11 @@ pub fn drag_ghost(ghost: DragGhost) -> Div {
         .px(px(8.0))
         .py(px(4.0))
         .rounded(px(5.0))
-        .bg(rgb(theme::SURFACE))
+        .bg(rgb(theme::tokens_now().panel))
         .border_1()
-        .border_color(rgb(theme::ACCENT))
+        .border_color(rgb(theme::tokens_now().accent))
         .text_size(px(11.0))
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         .cursor(CursorStyle::ClosedHand)
         .child(ghost.label)
 }

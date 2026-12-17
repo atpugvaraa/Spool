@@ -532,7 +532,7 @@ impl MindOutlinePanel {
                     .rounded(px(3.0))
                     .cursor_pointer()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _e, _w, cx| {
@@ -554,7 +554,7 @@ impl MindOutlinePanel {
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .text_color(rgb(theme::TEXT_MUTED))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _e, _w, cx| {
@@ -607,7 +607,7 @@ impl MindOutlinePanel {
             .child(div().flex_1().min_w_0().truncate().text_sm().child(text))
             .child(grip);
         if selected {
-            el = el.bg(rgb(theme::ACCENT_WASH));
+            el = el.bg(rgb(theme::tokens_now().selected_row));
         }
         el.into_any_element()
     }
@@ -667,7 +667,7 @@ impl Render for MindOutlinePanel {
                     .justify_center()
                     .rounded(px(5.0))
                     .cursor_pointer()
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .on_click(cx.listener(move |this, _e, _w, cx| {
                         this.add(root, "child");
                         cx.notify();
@@ -710,8 +710,8 @@ impl Render for MindOutlinePanel {
             .flex()
             .flex_col()
             .w_full()
-            .bg(rgb(theme::SURFACE))
-            .text_color(rgb(theme::TEXT))
+            .bg(rgb(theme::tokens_now().panel))
+            .text_color(rgb(theme::tokens_now().text))
             .track_focus(&self.focus)
             .on_action({
                 // THE PANEL'S OWN ANSWER TO THE ENGINE'S COMMANDS, asked before the shell's.

@@ -2291,7 +2291,7 @@ fn flows_overview<T: ProtoHost>(
                 div()
                     .pl(px(26.0))
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
                     .child(description.to_owned()),
             );
         }
@@ -2331,13 +2331,13 @@ fn flow_row<T: ProtoHost>(
         .flex_1()
         .text_xs()
         .text_color(rgb(if editing {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_SECONDARY
+            theme::tokens_now().text_secondary
         }))
         .border_1()
         .border_color(rgb(if editing {
-            theme::ACCENT
+            theme::tokens_now().accent
         } else {
             theme::BORDER_SOFT
         }))
@@ -2442,9 +2442,9 @@ fn flow_section<T: ProtoHost>(
                 .debug_selector(move || format!("proto-flow-description-{start}"))
                 .text_xs()
                 .text_color(rgb(if editing {
-                    theme::TEXT
+                    theme::tokens_now().text
                 } else {
-                    theme::TEXT_MUTED
+                    theme::tokens_now().text_tertiary
                 }))
                 .cursor_pointer()
                 .child(shown)
@@ -2604,20 +2604,20 @@ fn interaction_row<T: ProtoHost>(
                 .size(px(10.0))
                 .rounded_full()
                 .border_1()
-                .border_color(rgb(theme::ACCENT))
-                .bg(rgb(theme::ACCENT_WASH)),
+                .border_color(rgb(theme::tokens_now().accent))
+                .bg(rgb(theme::tokens_now().selected_row)),
         )
         .child(
             div()
                 .text_xs()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(trigger),
         )
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(summary),
         );
     div()
@@ -2628,9 +2628,9 @@ fn interaction_row<T: ProtoHost>(
         .py(px(6.0))
         .rounded_md()
         .bg(rgb(if open {
-            theme::ACCENT_WASH
+            theme::tokens_now().selected_row
         } else {
-            theme::WINDOW
+            theme::tokens_now().bg
         }))
         .child(body)
         .child(action_button(
@@ -2671,7 +2671,7 @@ fn interaction_editor<T: ProtoHost>(
         .px(px(8.0))
         .py(px(8.0))
         .rounded_md()
-        .bg(rgb(theme::SURFACE_RAISED));
+        .bg(rgb(theme::tokens_now().field));
 
     // ── The trigger ──
     block = block.child(sublabel("Trigger"));
@@ -3000,13 +3000,13 @@ fn interaction_editor<T: ProtoHost>(
                         .flex_1()
                         .text_xs()
                         .text_color(rgb(if active {
-                            theme::ACCENT
+                            theme::tokens_now().accent
                         } else {
-                            theme::TEXT_SECONDARY
+                            theme::tokens_now().text_secondary
                         }))
                         .border_1()
                         .border_color(rgb(if active {
-                            theme::ACCENT
+                            theme::tokens_now().accent
                         } else {
                             theme::BORDER_SOFT
                         }))
@@ -3142,7 +3142,7 @@ fn interaction_editor<T: ProtoHost>(
                         .id(SharedString::from(selector.clone()))
                         .debug_selector(move || selector.clone())
                         .text_xs()
-                        .text_color(rgb(theme::TEXT_SECONDARY))
+                        .text_color(rgb(theme::tokens_now().text_secondary))
                         .child(duration_text(interaction.easing, interaction.duration_ms)),
                 ));
                 block = block.child(note(
@@ -3358,11 +3358,11 @@ fn easing_curve<T: ProtoHost>(
 
 /// Draw `easing`'s curve in `bounds` (x = time, y = progress, up), a dot at `phase`.
 fn paint_easing_curve(bounds: Bounds<Pixels>, easing: Easing, phase: f64, window: &mut Window) {
-    let accent = Hsla::from(rgb(theme::ACCENT));
+    let accent = Hsla::from(rgb(theme::tokens_now().accent));
     window.paint_quad(PaintQuad {
         bounds,
         corner_radii: Corners::all(px(5.0)),
-        background: Hsla::from(rgb(theme::WINDOW)).into(),
+        background: Hsla::from(rgb(theme::tokens_now().bg)).into(),
         border_widths: Edges::all(px(0.0)),
         border_color: Hsla::transparent_black(),
         border_style: Default::default(),
@@ -3779,13 +3779,13 @@ fn action_fields<T: ProtoHost>(
                     div()
                         .flex_1()
                         .text_xs()
-                        .text_color(rgb(theme::TEXT_SECONDARY))
+                        .text_color(rgb(theme::tokens_now().text_secondary))
                         .child(title),
                 );
                 row = row.child(
                     div()
                         .text_xs()
-                        .text_color(rgb(theme::TEXT_MUTED))
+                        .text_color(rgb(theme::tokens_now().text_tertiary))
                         .child(format!("{} actions", branch.actions.len())),
                 );
                 row = row.child(action_button(
@@ -4603,13 +4603,13 @@ fn settings_section<T: ProtoHost>(
                     .flex_1()
                     .text_xs()
                     .text_color(rgb(if editing {
-                        theme::TEXT
+                        theme::tokens_now().text
                     } else {
-                        theme::TEXT_SECONDARY
+                        theme::tokens_now().text_secondary
                     }))
                     .border_1()
                     .border_color(rgb(if editing {
-                        theme::ACCENT
+                        theme::tokens_now().accent
                     } else {
                         theme::BORDER_SOFT
                     }))
@@ -4664,9 +4664,9 @@ fn section_header_with(title: &str, right: Div, dim: bool) -> Div {
                     .text_sm()
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(rgb(if dim {
-                        theme::TEXT_SECONDARY
+                        theme::tokens_now().text_secondary
                     } else {
-                        theme::TEXT
+                        theme::tokens_now().text
                     }))
                     .child(title.to_owned()),
             )
@@ -4693,8 +4693,8 @@ fn add_action_button<T: ProtoHost>(
         .py(px(3.0))
         .rounded_sm()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .cursor_pointer()
         .child("+ Action")
         .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -4987,8 +4987,8 @@ fn action_button_look(label: &str, selector: &str) -> Stateful<Div> {
         .py(px(2.0))
         .rounded_sm()
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .text_color(rgb(theme::tokens_now().text_secondary))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .cursor_pointer()
         .child(label.to_owned())
 }
@@ -5006,21 +5006,21 @@ fn dropdown(label: &str, selector: String, open: bool) -> Stateful<Div> {
         .px(px(8.0))
         .py(px(6.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(if open {
-            theme::ACCENT
+            theme::tokens_now().accent
         } else {
             theme::BORDER_SOFT
         }))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_pointer()
         .child(label.to_owned())
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child("▾"),
         )
 }
@@ -5035,8 +5035,8 @@ fn menu_choice(label: &str, selector: &str) -> Stateful<Div> {
         .py(px(5.0))
         .rounded_sm()
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .text_color(rgb(theme::tokens_now().text_secondary))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .cursor_pointer()
         .child(label.to_owned())
 }
@@ -5087,9 +5087,9 @@ fn menu_box() -> Div {
         .gap_1()
         .p(px(6.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
 }
 
 /// A label above a row.
@@ -5097,7 +5097,7 @@ fn sublabel(text: &str) -> Div {
     div()
         .text_xs()
         .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
 }
 
@@ -5110,7 +5110,7 @@ fn labeled_row(label: &str, control: impl IntoElement) -> Div {
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(label.to_owned()),
         )
         .child(control)
@@ -5137,19 +5137,23 @@ fn checkbox_row<T: ProtoHost>(
                 .size(px(12.0))
                 .rounded_sm()
                 .border_1()
-                .border_color(rgb(theme::BORDER))
-                .bg(rgb(if value { theme::ACCENT } else { theme::WINDOW }))
+                .border_color(rgb(theme::tokens_now().border))
+                .bg(rgb(if value {
+                    theme::tokens_now().accent
+                } else {
+                    theme::tokens_now().bg
+                }))
                 .flex()
                 .items_center()
                 .justify_center()
                 .text_xs()
-                .text_color(rgb(theme::WINDOW))
+                .text_color(rgb(theme::tokens_now().bg))
                 .child(if value { "✓" } else { "" }),
         )
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(label.to_owned()),
         )
         .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -5165,7 +5169,7 @@ fn swatch(color: Color) -> Div {
         .size(px(16.0))
         .rounded_sm()
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .bg(rgba(packed))
 }
 
@@ -5198,13 +5202,13 @@ fn typed_field<T: ProtoHost>(
         .flex_1()
         .text_xs()
         .text_color(rgb(if editing {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_SECONDARY
+            theme::tokens_now().text_secondary
         }))
         .border_1()
         .border_color(rgb(if editing {
-            theme::ACCENT
+            theme::tokens_now().accent
         } else {
             theme::BORDER_SOFT
         }))
@@ -5268,7 +5272,7 @@ fn is_editing(state: &Rc<RefCell<ProtoPanelState>>, field: ProtoField) -> bool {
 fn note(text: &str) -> Div {
     div()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
 }
 

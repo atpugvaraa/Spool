@@ -767,7 +767,7 @@ fn caption(text: String) -> Div {
         .px(px(10.0))
         .py(px(2.0))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .child(text)
 }
 
@@ -776,13 +776,17 @@ fn note(text: &str) -> Div {
     div()
         .px(px(10.0))
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
 }
 
 /// A hairline between groups.
 fn divider() -> Div {
-    div().my(px(6.0)).h(px(1.0)).w_full().bg(rgb(theme::BORDER))
+    div()
+        .my(px(6.0))
+        .h(px(1.0))
+        .w_full()
+        .bg(rgb(theme::tokens_now().border))
 }
 
 /// One row of a list: its label, and its note when it has one.
@@ -807,25 +811,25 @@ fn choice_row<T: ExportHost>(
         .rounded_md()
         .text_xs()
         .text_color(rgb(if enabled {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         }))
         .child(label);
     if let Some(tip) = tip {
         row = row.child(
             div()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(tip.to_owned()),
         );
     }
     if selected {
-        row = row.bg(rgb(theme::ACCENT_WASH));
+        row = row.bg(rgb(theme::tokens_now().selected_row));
     }
     if enabled {
         row = row
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)));
     }
     row
@@ -850,18 +854,18 @@ fn wide_button<T: ExportHost>(
         .h(px(24.0))
         .rounded_md()
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .text_xs()
         .text_color(rgb(if enabled {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         }))
         .child(label);
     if enabled {
         button = button
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)));
     }
     button
@@ -891,17 +895,21 @@ fn draft_field<T: ExportHost>(
         .px(px(8.0))
         .py(px(4.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(if editing {
-            theme::ACCENT
+            theme::tokens_now().accent
         } else {
             theme::BORDER_SOFT
         }))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_text()
-        .child(div().text_color(rgb(theme::TEXT_MUTED)).child(label))
+        .child(
+            div()
+                .text_color(rgb(theme::tokens_now().text_tertiary))
+                .child(label),
+        )
         .child(
             div()
                 .id(SharedString::from(format!("{id}-value")))
@@ -952,7 +960,7 @@ fn print_toggle_row<T: ExportHost>(
         .px(px(10.0))
         .py(px(3.0))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_pointer()
         .child(if on { "☑" } else { "☐" })
         .child(toggle.label())
@@ -999,9 +1007,9 @@ pub fn export_dialog<T: ExportHost>(
         .gap_1()
         .p(px(10.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER));
+        .border_color(rgb(theme::tokens_now().border));
 
     // ── The header ─────────────────────────────────────────────────────────
     card = card.child(
@@ -1014,7 +1022,7 @@ pub fn export_dialog<T: ExportHost>(
                 div()
                     .text_xs()
                     .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(theme::TEXT))
+                    .text_color(rgb(theme::tokens_now().text))
                     .child(TITLE),
             )
             .child(
@@ -1022,9 +1030,9 @@ pub fn export_dialog<T: ExportHost>(
                     .id("export-close")
                     .debug_selector(|| "export-close".to_owned())
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
                     .cursor_pointer()
-                    .hover(|style| style.text_color(rgb(theme::TEXT)))
+                    .hover(|style| style.text_color(rgb(theme::tokens_now().text)))
                     .child("×")
                     .on_click(cx.listener(|host, _, _, cx| host.close_export(cx))),
             ),
@@ -1038,7 +1046,7 @@ pub fn export_dialog<T: ExportHost>(
                 div()
                     .px(px(10.0))
                     .text_xs()
-                    .text_color(rgb(theme::TEXT))
+                    .text_color(rgb(theme::tokens_now().text))
                     .child(job.file.clone()),
             );
         }
@@ -1119,12 +1127,16 @@ pub fn export_dialog<T: ExportHost>(
             .gap_2()
             .px(px(10.0))
             .text_xs()
-            .child(div().text_color(rgb(theme::TEXT_MUTED)).child("Preview"))
+            .child(
+                div()
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
+                    .child("Preview"),
+            )
             .child(
                 div()
                     .id("export-preview")
                     .debug_selector(|| "export-preview".to_owned())
-                    .text_color(rgb(theme::TEXT))
+                    .text_color(rgb(theme::tokens_now().text))
                     .child(model.preview.clone()),
             ),
     );

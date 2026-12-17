@@ -663,9 +663,9 @@ impl CropBar {
             .gap(px(GAP))
             .p(px(PAD))
             .rounded(px(RADIUS))
-            .bg(colour(theme::SURFACE_RAISED))
+            .bg(colour(theme::tokens_now().field))
             .border_1()
-            .border_color(colour(theme::BORDER));
+            .border_color(colour(theme::tokens_now().border));
         for aspect in Aspect::ALL {
             bar = bar.child(ratio_button(
                 Rc::clone(&self.session),
@@ -709,8 +709,8 @@ fn cell(key: &'static str, label: &'static str) -> Stateful<Div> {
         .justify_center()
         .cursor_pointer()
         .text_size(px(FONT))
-        .text_color(colour(theme::TEXT_SECONDARY))
-        .hover(|style| style.bg(colour(theme::SURFACE_HOVER)))
+        .text_color(colour(theme::tokens_now().text_secondary))
+        .hover(|style| style.bg(colour(theme::tokens_now().hover)))
         .child(label)
 }
 
@@ -728,8 +728,8 @@ fn ratio_button(
     let button = cell(aspect.key(), aspect.label());
     let button = if chosen {
         button
-            .bg(colour(theme::ACCENT_WASH))
-            .text_color(colour(theme::ACCENT))
+            .bg(colour(theme::tokens_now().selected_row))
+            .text_color(colour(theme::tokens_now().accent))
     } else {
         button
     };
@@ -761,7 +761,7 @@ fn divider() -> AnyElement {
     div()
         .w(px(1.0))
         .h(px(16.0))
-        .bg(colour(theme::BORDER))
+        .bg(colour(theme::tokens_now().border))
         .into_any_element()
 }
 

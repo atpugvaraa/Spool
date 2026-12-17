@@ -341,7 +341,7 @@ where
         .flex()
         .w_full()
         .h_full()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .child(sidebar)
         .child(main)
 }
@@ -362,7 +362,7 @@ where
         .h_full()
         .p(px(8.0))
         .border_r_1()
-        .border_color(rgb(theme::BORDER));
+        .border_color(rgb(theme::tokens_now().border));
     out = out.child(top_bar(model, cx));
     out = out.child(div().h(px(12.0)));
     for (section, label) in Section::ALL {
@@ -391,7 +391,7 @@ where
                 div()
                     .text_size(px(16.0))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(theme::TEXT))
+                    .text_color(rgb(theme::tokens_now().text))
                     .child("Spool"),
             ),
         )
@@ -417,14 +417,14 @@ where
         .w_full()
         .px(px(8.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_size(px(12.0))
         .text_color(rgb(if empty {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         } else {
-            theme::TEXT
+            theme::tokens_now().text
         }))
         .cursor_text()
         .track_focus(&focus)
@@ -485,10 +485,10 @@ where
         .px(px(10.0))
         .rounded_md()
         .text_size(px(12.0))
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         .cursor_pointer()
-        .when(current, |d| d.bg(rgb(theme::ACCENT_WASH)))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .when(current, |d| d.bg(rgb(theme::tokens_now().selected_row)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(move |host, _, _, cx| {
             Action::ShowSection(section).apply(host, cx);
             cx.notify();
@@ -510,9 +510,9 @@ where
         .px(px(10.0))
         .rounded_md()
         .text_size(px(12.0))
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(|host, _, _, cx| {
             Action::Preferences.apply(host, cx);
             cx.notify();
@@ -629,11 +629,11 @@ where
         .h(px(72.0))
         .px(px(16.0))
         .rounded_md()
-        .bg(rgb(theme::SURFACE))
+        .bg(rgb(theme::tokens_now().panel))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(move |host, _, _, cx| {
             action.clone().apply(host, cx);
             cx.notify();
@@ -642,13 +642,13 @@ where
             div()
                 .text_size(px(12.0))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(title),
         )
         .child(
             div()
                 .text_size(px(11.0))
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(sub),
         )
 }
@@ -713,24 +713,24 @@ where
                     .items_center()
                     .justify_center()
                     .rounded_full()
-                    .bg(rgb(theme::SURFACE_RAISED))
+                    .bg(rgb(theme::tokens_now().field))
                     .text_size(px(10.0))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .child((i + 1).to_string()),
             )
             .child(
                 div()
                     .text_size(px(12.0))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(theme::TEXT))
+                    .text_color(rgb(theme::tokens_now().text))
                     .child(tr(title)),
             );
         if let Some(key) = shortcut(command) {
             head = head.child(
                 div()
                     .text_size(px(11.0))
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
                     .child(key),
             );
         }
@@ -746,7 +746,7 @@ where
                     div()
                         .pl(px(28.0))
                         .text_size(px(11.0))
-                        .text_color(rgb(theme::TEXT_SECONDARY))
+                        .text_color(rgb(theme::tokens_now().text_secondary))
                         .line_clamp(2)
                         .child(tr(line)),
                 ),
@@ -764,9 +764,9 @@ where
         .max_w(px(784.0))
         .p(px(16.0))
         .rounded_md()
-        .bg(rgb(theme::SURFACE))
+        .bg(rgb(theme::tokens_now().panel))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .child(
             div()
                 .flex()
@@ -776,7 +776,7 @@ where
                     div()
                         .text_size(px(13.0))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(theme::TEXT))
+                        .text_color(rgb(theme::tokens_now().text))
                         .child(tr("Getting started")),
                 )
                 .child(
@@ -790,7 +790,7 @@ where
                         .justify_center()
                         .rounded_md()
                         .cursor_pointer()
-                        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                         .on_click(cx.listener(move |_host, _, _, cx| {
                             state.borrow_mut().getting_started_dismissed = true;
                             cx.notify();
@@ -798,7 +798,7 @@ where
                         .child(icons::icon(
                             Icon::Close,
                             12.0,
-                            rgb(theme::TEXT_MUTED).into(),
+                            rgb(theme::tokens_now().text_tertiary).into(),
                         )),
                 ),
         )
@@ -927,7 +927,7 @@ where
                 .debug_selector(|| "home-templates-heading".to_owned())
                 .text_size(px(12.0))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child("Start from a template"),
         )
         .child(template_grid(TEMPLATES.iter().take(FIRST_RUN)))
@@ -973,8 +973,8 @@ fn template_card(template: &Template) -> Stateful<Div> {
         .rounded_lg()
         .overflow_hidden()
         .border_1()
-        .border_color(rgb(theme::BORDER))
-        .bg(rgb(theme::SURFACE))
+        .border_color(rgb(theme::tokens_now().border))
+        .bg(rgb(theme::tokens_now().panel))
         .child(
             // The thumbnail is a later slice: a plain placeholder for now.
             div()
@@ -983,11 +983,11 @@ fn template_card(template: &Template) -> Stateful<Div> {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(rgb(theme::SURFACE_RAISED))
+                .bg(rgb(theme::tokens_now().field))
                 .child(icons::icon(
                     Icon::Frame,
                     20.0,
-                    rgb(theme::TEXT_MUTED).into(),
+                    rgb(theme::tokens_now().text_tertiary).into(),
                 )),
         )
         .child(
@@ -1001,21 +1001,21 @@ fn template_card(template: &Template) -> Stateful<Div> {
                         .truncate()
                         .text_size(px(12.5))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(theme::TEXT))
+                        .text_color(rgb(theme::tokens_now().text))
                         .child(template.name),
                 )
                 .child(
                     div()
                         .line_clamp(2)
                         .text_size(px(11.0))
-                        .text_color(rgb(theme::TEXT_SECONDARY))
+                        .text_color(rgb(theme::tokens_now().text_secondary))
                         .child(template.description),
                 )
                 .child(
                     div()
                         .pt(px(2.0))
                         .text_size(px(10.0))
-                        .text_color(rgb(theme::TEXT_MUTED))
+                        .text_color(rgb(theme::tokens_now().text_tertiary))
                         .child(format!("{} · {}", template.kind.label(), template.size)),
                 ),
         )
@@ -1035,11 +1035,11 @@ where
         .items_center()
         .justify_center()
         .rounded_md()
-        .bg(rgb(theme::SURFACE_RAISED))
+        .bg(rgb(theme::tokens_now().field))
         .text_size(px(12.0))
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(|host, _, _, cx| {
             Action::ShowSection(Section::Templates).apply(host, cx);
             cx.notify();
@@ -1065,13 +1065,13 @@ where
             div()
                 .text_size(px(13.0))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child("No files or projects match your search"),
         )
         .child(
             div()
                 .text_size(px(12.0))
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child("Try another search, or browse all projects."),
         )
         .child(
@@ -1085,11 +1085,11 @@ where
                 .items_center()
                 .justify_center()
                 .rounded_md()
-                .bg(rgb(theme::SURFACE_RAISED))
+                .bg(rgb(theme::tokens_now().field))
                 .text_size(px(12.0))
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .on_click(cx.listener(|host, _, _, cx| {
                     Action::Search(String::new()).apply(host, cx);
                     cx.notify();
@@ -1103,7 +1103,7 @@ fn heading(text: &str) -> Div {
     div()
         .text_size(px(18.0))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         .child(text.to_owned())
 }
 

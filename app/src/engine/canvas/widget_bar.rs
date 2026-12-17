@@ -32,15 +32,15 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use figcraft_doc::{Document, NodeId};
+use figcraft_engine::widgets::{menu_of, MenuItem, MenuKind};
 use figcraft_engine::Session;
-use figcraft_engine::widgets::{MenuItem, MenuKind, menu_of};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    Point as GPoint, SharedString, StatefulInteractiveElement, Styled, TextRun, Window, div, point,
-    px, rgb, rgba,
+    div, point, px, rgb, rgba, AnyElement, Div, FontWeight, Hsla, InteractiveElement, IntoElement,
+    ParentElement, Point as GPoint, SharedString, StatefulInteractiveElement, Styled, TextRun,
+    Window,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::theme;
 
@@ -239,7 +239,7 @@ fn measure(window: &mut Window, text: &str) -> f32 {
     let run = TextRun {
         len: text.len(),
         font,
-        color: Hsla::from(rgb(theme::TEXT)),
+        color: Hsla::from(rgb(theme::tokens_now().text)),
         background_color: None,
         underline: None,
         strikethrough: None,
@@ -345,9 +345,9 @@ impl WidgetBarLayer {
                     .flex_row()
                     .items_center()
                     .px(px(PAD))
-                    .bg(rgb(theme::SURFACE_RAISED))
+                    .bg(rgb(theme::tokens_now().field))
                     .border_1()
-                    .border_color(rgb(theme::BORDER))
+                    .border_color(rgb(theme::tokens_now().border))
                     .rounded(px(6.0))
                     .children(items),
             )
@@ -363,7 +363,12 @@ fn divider() -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .child(div().w(px(1.0)).h(px(16.0)).bg(rgb(theme::BORDER)))
+        .child(
+            div()
+                .w(px(1.0))
+                .h(px(16.0))
+                .bg(rgb(theme::tokens_now().border)),
+        )
         .into_any_element()
 }
 
@@ -389,9 +394,9 @@ fn button(
         .justify_center()
         .rounded(px(5.0))
         .cursor_pointer()
-        .when(on, |button| button.bg(rgb(theme::ACCENT)))
+        .when(on, |button| button.bg(rgb(theme::tokens_now().accent)))
         .when(!on, |button| {
-            button.hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            button.hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         })
         .on_click(move |_event, _window, _cx| {
             if let Some(value) = value.clone() {
@@ -402,7 +407,11 @@ fn button(
             div()
                 .text_size(px(11.0))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(if on { theme::WINDOW } else { theme::TEXT }))
+                .text_color(rgb(if on {
+                    theme::tokens_now().bg
+                } else {
+                    theme::tokens_now().text
+                }))
                 .child(SharedString::from(label)),
         )
         .into_any_element()
@@ -442,9 +451,11 @@ fn swatches(
                 .justify_center()
                 .rounded(px(6.0))
                 .cursor_pointer()
-                .when(on, |ring| ring.border_1().border_color(rgb(theme::TEXT)))
+                .when(on, |ring| {
+                    ring.border_1().border_color(rgb(theme::tokens_now().text))
+                })
                 .when(!on, |ring| {
-                    ring.hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    ring.hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 })
                 .on_click(move |_event, _window, _cx| {
                     if let Some(value) = value.clone() {

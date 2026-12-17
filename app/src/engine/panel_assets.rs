@@ -703,8 +703,8 @@ fn map_toggle<T: DesignMapHost>(
         .py(px(5.0))
         .rounded_md()
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .text_color(rgb(theme::tokens_now().text_secondary))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .cursor_pointer()
         .child(label)
         .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -739,17 +739,21 @@ fn fill_row<T: AssetsHost>(model: &AssetsModel, cx: &mut Context<T>) -> AnyEleme
         .px(px(8.0))
         .py(px(7.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
-        .child(div().text_color(rgb(theme::TEXT_MUTED)).child("Image"))
+        .child(
+            div()
+                .text_color(rgb(theme::tokens_now().text_tertiary))
+                .child("Image"),
+        )
         .child(
             div()
                 .id(SharedString::from(value_selector.clone()))
                 .debug_selector(move || value_selector.clone())
                 .flex_1()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(shown),
         );
     // The way to take the image off is only there when there is one image to
@@ -766,8 +770,8 @@ fn fill_row<T: AssetsHost>(model: &AssetsModel, cx: &mut Context<T>) -> AnyEleme
                 .w(px(20.0))
                 .h(px(20.0))
                 .rounded_sm()
-                .text_color(rgb(theme::TEXT_MUTED))
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .cursor_pointer()
                 .child("×")
                 .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -796,17 +800,21 @@ fn scale_row<T: AssetsHost>(model: &AssetsModel, cx: &mut Context<T>) -> AnyElem
         .px(px(8.0))
         .py(px(7.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
-        .child(div().text_color(rgb(theme::TEXT_MUTED)).child("Scale"))
+        .child(
+            div()
+                .text_color(rgb(theme::tokens_now().text_tertiary))
+                .child("Scale"),
+        )
         .child(
             div()
                 .id(SharedString::from(value_selector.clone()))
                 .debug_selector(move || value_selector.clone())
                 .flex_1()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(shown),
         );
     // The scale is part of the fill, and a fill names one image: it can only
@@ -832,23 +840,23 @@ fn scale_row<T: AssetsHost>(model: &AssetsModel, cx: &mut Context<T>) -> AnyElem
                 .py(px(4.0))
                 .rounded_md()
                 .bg(rgb(if current {
-                    theme::ACCENT_WASH
+                    theme::tokens_now().selected_row
                 } else {
-                    theme::SURFACE
+                    theme::tokens_now().panel
                 }))
                 .border_1()
                 .border_color(rgb(if current {
-                    theme::ACCENT
+                    theme::tokens_now().accent
                 } else {
                     theme::BORDER_SOFT
                 }))
                 .text_xs()
                 .text_color(rgb(if current {
-                    theme::TEXT
+                    theme::tokens_now().text
                 } else {
-                    theme::TEXT_SECONDARY
+                    theme::tokens_now().text_secondary
                 }))
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .cursor_pointer()
                 .child(mode_label(mode))
                 .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -888,7 +896,7 @@ fn images_block<T: AssetsHost>(
             .debug_selector(|| "assets-title".to_owned())
             .text_xs()
             .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(rgb(theme::TEXT))
+            .text_color(rgb(theme::tokens_now().text))
             .child("Images"),
     );
     // figcraft toasts "Select layers to apply the style to" when a style row
@@ -944,11 +952,11 @@ fn search_field<T: AssetsHost>(
         .px(px(8.0))
         .py(px(7.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_text()
         .child(shown)
         .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -977,7 +985,7 @@ fn empty_state(model: &AssetsModel) -> AnyElement {
         .id(SharedString::from(selector.clone()))
         .debug_selector(move || selector.clone())
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(hint.to_owned())
         .into_any_element()
 }
@@ -1028,7 +1036,7 @@ fn tile<T: AssetsHost>(model: &AssetsModel, image: &AssetEntry, cx: &mut Context
                 .w(px(100.0))
                 .h(px(60.0))
                 .rounded_md()
-                .bg(rgb(theme::SURFACE))
+                .bg(rgb(theme::tokens_now().panel))
                 .border_1()
                 .border_color(rgb(theme::BORDER_SOFT))
                 .child(
@@ -1036,20 +1044,20 @@ fn tile<T: AssetsHost>(model: &AssetsModel, image: &AssetEntry, cx: &mut Context
                         .id(SharedString::from(size_selector.clone()))
                         .debug_selector(move || size_selector.clone())
                         .text_xs()
-                        .text_color(rgb(theme::TEXT_SECONDARY))
+                        .text_color(rgb(theme::tokens_now().text_secondary))
                         .child(size),
                 )
                 .child(
                     div()
                         .text_xs()
-                        .text_color(rgb(theme::TEXT_MUTED))
+                        .text_color(rgb(theme::tokens_now().text_tertiary))
                         .child(image.format),
                 ),
         )
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(short.clone()),
         );
     if image.used > 0 {
@@ -1061,7 +1069,7 @@ fn tile<T: AssetsHost>(model: &AssetsModel, image: &AssetEntry, cx: &mut Context
         column = column.child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(used),
         );
     }
@@ -1082,8 +1090,8 @@ fn tile<T: AssetsHost>(model: &AssetsModel, image: &AssetEntry, cx: &mut Context
             .w(px(20.0))
             .h(px(20.0))
             .rounded_sm()
-            .text_color(rgb(theme::TEXT_MUTED))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .child("＋")
             .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -1107,7 +1115,7 @@ fn tile<T: AssetsHost>(model: &AssetsModel, image: &AssetEntry, cx: &mut Context
 fn caption(text: &str) -> Div {
     div()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
 }
 

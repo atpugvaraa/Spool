@@ -24,7 +24,7 @@ use std::cmp::Ordering;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Div, SharedString, Stateful, TextRun, Window, div, px, rgb};
+use gpui::{div, px, rgb, AnyElement, Context, Div, SharedString, Stateful, TextRun, Window};
 
 use crate::theme;
 
@@ -496,7 +496,7 @@ fn text_width(window: &mut Window, text: &str) -> f32 {
     let run = TextRun {
         len: text.len(),
         font: window.text_style().font(),
-        color: rgb(theme::TEXT).into(),
+        color: rgb(theme::tokens_now().text).into(),
         background_color: None,
         underline: None,
         strikethrough: None,
@@ -557,7 +557,7 @@ fn model_widths(window: &mut Window, rows: &[[String; 6]]) -> Vec<Option<f32>> {
 fn toolbar_label(text: &'static str) -> Div {
     div()
         .text_size(px(TEXT_PX))
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text)
 }
 
@@ -565,7 +565,7 @@ fn toolbar_label(text: &'static str) -> Div {
 fn note(text: &'static str) -> Div {
     div()
         .text_size(px(TEXT_PX))
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .child(text)
 }
 
@@ -588,17 +588,17 @@ fn choice<T: CreditsHost>(
         .items_center()
         .text_size(px(TEXT_PX))
         .text_color(rgb(if active {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_SECONDARY
+            theme::tokens_now().text_secondary
         }))
         .bg(rgb(if active {
-            theme::SURFACE_HOVER
+            theme::tokens_now().hover
         } else {
-            theme::SURFACE_RAISED
+            theme::tokens_now().field
         }))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(label)
         .on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)))
 }
@@ -624,12 +624,12 @@ fn tab_button<T: CreditsHost>(
         .text_size(px(12.0))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(rgb(if active {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_SECONDARY
+            theme::tokens_now().text_secondary
         }))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(tab.label().to_owned())
         .on_click(cx.listener(move |_host, _, _, cx| {
             let mut state = shared.borrow_mut();
@@ -638,7 +638,7 @@ fn tab_button<T: CreditsHost>(
             cx.notify();
         }));
     if active {
-        button = button.bg(rgb(theme::SURFACE_HOVER));
+        button = button.bg(rgb(theme::tokens_now().hover));
     }
     button
 }
@@ -649,9 +649,9 @@ fn close_button<T: CreditsHost>(cx: &mut Context<T>) -> Stateful<Div> {
         .id("credits-close")
         .debug_selector(|| "credits-close".to_owned())
         .text_size(px(12.0))
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .cursor_pointer()
-        .hover(|style| style.text_color(rgb(theme::TEXT)))
+        .hover(|style| style.text_color(rgb(theme::tokens_now().text)))
         .child("×")
         .on_click(cx.listener(|host, _, _, cx| host.close_credits(cx)))
 }
@@ -666,7 +666,7 @@ fn header<T: CreditsHost>(cx: &mut Context<T>) -> Div {
             div()
                 .text_size(px(12.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child("About Spool"),
         )
         .child(close_button(cx))
@@ -701,9 +701,9 @@ pub fn credits_dialog<T: CreditsHost>(
         .gap_2()
         .p(px(10.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER));
+        .border_color(rgb(theme::tokens_now().border));
     card = card.child(header(cx));
     let mut strip = div().flex().items_center().gap(px(2.0));
     for each in CreditsTab::ALL {
@@ -738,7 +738,7 @@ fn contributors_body<T: CreditsHost>(
         div()
             .debug_selector(|| "credits-counts".to_owned())
             .text_size(px(TEXT_PX))
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .child(format!(
                 "Contributors: {} · Commits: {}",
                 group(list.len() as u64),
@@ -840,9 +840,9 @@ fn sort_menu_box<T: CreditsHost>(
         .gap(px(1.0))
         .p(px(4.0))
         .rounded_md()
-        .bg(rgb(theme::SURFACE_RAISED))
+        .bg(rgb(theme::tokens_now().field))
         .border_1()
-        .border_color(rgb(theme::BORDER));
+        .border_color(rgb(theme::tokens_now().border));
     for key in SortKey::ALL {
         let shared = Rc::clone(state);
         let (long, short) = key.label();
@@ -857,12 +857,12 @@ fn sort_menu_box<T: CreditsHost>(
                 .rounded_sm()
                 .text_size(px(TEXT_PX))
                 .text_color(rgb(if key == view.key {
-                    theme::TEXT
+                    theme::tokens_now().text
                 } else {
-                    theme::TEXT_SECONDARY
+                    theme::tokens_now().text_secondary
                 }))
                 .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .child(if key == view.key {
                     format!("✓ {long}")
                 } else {
@@ -893,9 +893,9 @@ fn contributor_link<T: CreditsHost>(
         .id(SharedString::from(id))
         .debug_selector(move || debug.clone())
         .text_size(px(TEXT_PX))
-        .text_color(rgb(theme::ACCENT))
+        .text_color(rgb(theme::tokens_now().accent))
         .cursor_pointer()
-        .hover(|style| style.text_color(rgb(theme::TEXT)))
+        .hover(|style| style.text_color(rgb(theme::tokens_now().text)))
         .child(c.name(names))
         .on_click(cx.listener(move |host, _, _, cx| host.open_credits_link(&url, cx)))
 }
@@ -930,7 +930,7 @@ fn table_cell(width: Option<f32>, numeric: bool, text: String) -> Div {
         .h_full()
         .px(px(CELL_PAD))
         .text_size(px(TEXT_PX))
-        .text_color(rgb(theme::TEXT_SECONDARY));
+        .text_color(rgb(theme::tokens_now().text_secondary));
     if let Some(width) = width {
         cell = cell.w(px(width)).flex_shrink_0();
     } else {
@@ -965,12 +965,12 @@ fn header_cell<T: CreditsHost>(
         .text_size(px(TEXT_PX))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(rgb(if sort.is_some() {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_SECONDARY
+            theme::tokens_now().text_secondary
         }))
         .cursor_pointer()
-        .hover(|style| style.text_color(rgb(theme::TEXT)))
+        .hover(|style| style.text_color(rgb(theme::tokens_now().text)))
         .child(short.to_owned())
         .on_click(cx.listener(move |_host, _, _, cx| {
             let mut state = shared.borrow_mut();
@@ -991,11 +991,11 @@ fn header_cell<T: CreditsHost>(
         cell = cell.justify_end();
     }
     if let Some(ascending) = sort {
-        cell = cell.child(div().text_color(rgb(theme::ACCENT)).child(if ascending {
-            "▲"
-        } else {
-            "▼"
-        }));
+        cell = cell.child(
+            div()
+                .text_color(rgb(theme::tokens_now().accent))
+                .child(if ascending { "▲" } else { "▼" }),
+        );
     }
     cell
 }
@@ -1009,7 +1009,7 @@ fn model_header_cell(head: &str, width: Option<f32>, numeric: bool) -> Div {
         .px(px(CELL_PAD))
         .text_size(px(TEXT_PX))
         .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .child(head.to_owned());
     if let Some(width) = width {
         cell = cell.w(px(width)).flex_shrink_0();
@@ -1045,7 +1045,7 @@ fn contributors_table<T: CreditsHost>(
         .items_center()
         .h(px(TABLE_HEADER_H))
         .border_b_1()
-        .border_color(rgb(theme::BORDER));
+        .border_color(rgb(theme::tokens_now().border));
     for key in SortKey::ALL {
         header = header.child(header_cell(key, width_of(key), view, state, cx));
     }
@@ -1067,9 +1067,9 @@ fn contributors_table<T: CreditsHost>(
             .items_center()
             .h(px(TABLE_ROW_H))
             .bg(rgb(if k % 2 == 1 {
-                theme::SURFACE
+                theme::tokens_now().panel
             } else {
-                theme::WINDOW
+                theme::tokens_now().bg
             }));
         row = row.child(
             div()
@@ -1121,7 +1121,7 @@ fn models_body(window: &mut Window) -> AnyElement {
         .items_center()
         .h(px(TABLE_HEADER_H))
         .border_b_1()
-        .border_color(rgb(theme::BORDER));
+        .border_color(rgb(theme::tokens_now().border));
     for (i, head) in MODEL_HEADS.iter().enumerate() {
         header = header.child(model_header_cell(head, widths[i], i >= 3));
     }
@@ -1138,9 +1138,9 @@ fn models_body(window: &mut Window) -> AnyElement {
             .items_center()
             .h(px(TABLE_ROW_H))
             .bg(rgb(if k % 2 == 1 {
-                theme::SURFACE
+                theme::tokens_now().panel
             } else {
-                theme::WINDOW
+                theme::tokens_now().bg
             }));
         for (i, text) in cells.iter().enumerate() {
             row = row.child(table_cell(widths[i], i >= 3, text.clone()));

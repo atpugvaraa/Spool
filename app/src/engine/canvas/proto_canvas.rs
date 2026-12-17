@@ -429,7 +429,7 @@ fn run(session: &Rc<RefCell<Session>>, command: &ProtoCommand) -> Option<Value> 
 /// The prototype accent: the selection colour, so the ghost reads as an editor
 /// object and never as artwork.
 fn accent() -> Hsla {
-    Hsla::from(gpui::rgb(crate::theme::ACCENT))
+    Hsla::from(gpui::rgb(crate::theme::tokens_now().accent))
 }
 
 /// A rectangle's outline in the window.

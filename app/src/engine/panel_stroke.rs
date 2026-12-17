@@ -796,7 +796,7 @@ fn header<T: StrokeHost>(
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child("Stroke"),
         )
         .child(
@@ -1230,7 +1230,7 @@ fn setting_row(label: &str, control: impl IntoElement) -> gpui::Div {
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(label.to_owned()),
         )
         .child(control)
@@ -1248,8 +1248,8 @@ fn small_button(selector: String, glyph: &'static str) -> gpui::Stateful<gpui::D
         .h(px(18.0))
         .rounded_sm()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .cursor_pointer()
         .child(glyph)
 }
@@ -1263,11 +1263,11 @@ fn field(selector: String, text: String) -> gpui::Stateful<gpui::Div> {
         .px(px(5.0))
         .py(px(3.0))
         .rounded_sm()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_text()
         .child(text)
 }
@@ -1285,14 +1285,14 @@ fn dropdown(selector: String, label: &str, open: bool) -> gpui::Stateful<gpui::D
         .py(px(3.0))
         .rounded_sm()
         .bg(if open {
-            rgb(theme::SURFACE_HOVER)
+            rgb(theme::tokens_now().hover)
         } else {
-            rgb(theme::WINDOW)
+            rgb(theme::tokens_now().bg)
         })
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_pointer()
         .child(label.to_owned())
         .child("⌄")
@@ -1310,17 +1310,17 @@ fn toggle(selector: String, on: bool) -> gpui::Stateful<gpui::Div> {
         .py(px(3.0))
         .rounded_sm()
         .bg(if on {
-            rgb(theme::ACCENT_WASH)
+            rgb(theme::tokens_now().selected_row)
         } else {
-            rgb(theme::WINDOW)
+            rgb(theme::tokens_now().bg)
         })
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
         .text_color(if on {
-            rgb(theme::ACCENT)
+            rgb(theme::tokens_now().accent)
         } else {
-            rgb(theme::TEXT_MUTED)
+            rgb(theme::tokens_now().text_tertiary)
         })
         .cursor_pointer()
         .child(if on { "On" } else { "Off" })
@@ -1338,16 +1338,16 @@ fn menu_item(selector: String, label: &str, active: bool) -> gpui::Stateful<gpui
         .rounded_sm()
         .text_xs()
         .text_color(if active {
-            rgb(theme::ACCENT)
+            rgb(theme::tokens_now().accent)
         } else {
-            rgb(theme::TEXT_SECONDARY)
+            rgb(theme::tokens_now().text_secondary)
         })
         .bg(if active {
-            rgb(theme::ACCENT_WASH)
+            rgb(theme::tokens_now().selected_row)
         } else {
-            rgb(theme::WINDOW)
+            rgb(theme::tokens_now().bg)
         })
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .cursor_pointer()
         .child(label.to_owned())
 }

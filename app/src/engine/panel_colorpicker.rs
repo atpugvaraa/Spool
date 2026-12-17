@@ -1538,12 +1538,12 @@ fn header<T: ColorHost>(
                 .gap_2()
                 .text_xs()
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(model.target.label())
                 .child(
                     div()
                         .text_xs()
-                        .text_color(rgb(theme::TEXT_MUTED))
+                        .text_color(rgb(theme::tokens_now().text_tertiary))
                         .child(word.to_owned()),
                 ),
         )
@@ -1555,8 +1555,8 @@ fn header<T: ColorHost>(
                 .py(px(3.0))
                 .rounded_sm()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .cursor_pointer()
                 .child("✕")
                 .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -1832,13 +1832,13 @@ fn model_menu<T: ColorHost>(
         .px(px(6.0))
         .py(px(5.0))
         .rounded_sm()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(current.label())
         .on_click(cx.listener(move |_host, _event, _window, cx| {
             let mut state = toggling.borrow_mut();
@@ -1856,9 +1856,9 @@ fn model_menu<T: ColorHost>(
         .gap_1()
         .p(px(5.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER));
+        .border_color(rgb(theme::tokens_now().border));
     for model in ColorModel::ALL {
         let chosen = model == current;
         let choosing = choosing.clone();
@@ -1877,11 +1877,11 @@ fn model_menu<T: ColorHost>(
                 .rounded_sm()
                 .text_xs()
                 .text_color(rgb(if chosen {
-                    theme::ACCENT
+                    theme::tokens_now().accent
                 } else {
-                    theme::TEXT_SECONDARY
+                    theme::tokens_now().text_secondary
                 }))
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .cursor_pointer()
                 .child(model.label())
                 .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -1937,11 +1937,11 @@ fn field_box<T: ColorHost>(
         .px(px(6.0))
         .py(px(5.0))
         .rounded_sm()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_text()
         .child(shown)
         .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -1982,7 +1982,7 @@ fn swatch_row<T: ColorHost>(
                 .size(px(14.0))
                 .rounded_sm()
                 .border_1()
-                .border_color(rgb(theme::BORDER))
+                .border_color(rgb(theme::tokens_now().border))
                 .bg(rgba(rgba_u32(color)))
                 .cursor_pointer()
                 .hover(|style| style.opacity(0.8))
@@ -1998,7 +1998,7 @@ fn swatch_row<T: ColorHost>(
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(label.to_owned()),
         )
         .child(row)
@@ -2008,7 +2008,7 @@ fn swatch_row<T: ColorHost>(
 fn note(text: &'static str) -> impl IntoElement {
     div()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
 }
 
@@ -2308,31 +2308,31 @@ fn kind_row<T: ColorHost>(
             .rounded_sm()
             .text_xs()
             .bg(rgb(if active {
-                theme::SURFACE_HOVER
+                theme::tokens_now().hover
             } else {
-                theme::WINDOW
+                theme::tokens_now().bg
             }))
             .border_1()
             .border_color(rgb(if active {
-                theme::ACCENT
+                theme::tokens_now().accent
             } else {
                 theme::BORDER_SOFT
             }))
             .text_color(rgb(if enabled {
-                theme::TEXT_SECONDARY
+                theme::tokens_now().text_secondary
             } else {
-                theme::TEXT_MUTED
+                theme::tokens_now().text_tertiary
             }))
             .when(enabled, |style| {
                 style
                     .cursor_pointer()
-                    .hover(|hover| hover.bg(rgb(theme::SURFACE_HOVER)))
+                    .hover(|hover| hover.bg(rgb(theme::tokens_now().hover)))
             })
             .child(choice.label());
         if let Some(reason) = choice.unavailable().filter(|_| !enabled) {
             tab = tab.child(
                 div()
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
                     .child(format!("· {reason}")),
             );
         }
@@ -2371,13 +2371,13 @@ fn blend_row<T: ColorHost>(
         .px(px(6.0))
         .py(px(5.0))
         .rounded_sm()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(target.paint.blend.label())
         .on_click(cx.listener(move |_host, _event, _window, cx| {
             let mut state = toggling.borrow_mut();
@@ -2400,9 +2400,9 @@ fn blend_row<T: ColorHost>(
             .gap_1()
             .p(px(5.0))
             .rounded_md()
-            .bg(rgb(theme::WINDOW))
+            .bg(rgb(theme::tokens_now().bg))
             .border_1()
-            .border_color(rgb(theme::BORDER));
+            .border_color(rgb(theme::tokens_now().border));
         for entry in menu.entries() {
             match entry {
                 MenuEntry::Item(item) => {
@@ -2580,11 +2580,11 @@ fn image_menu_item<T: ColorHost>(
         .rounded_sm()
         .text_xs()
         .text_color(rgb(if chosen {
-            theme::ACCENT
+            theme::tokens_now().accent
         } else {
-            theme::TEXT_SECONDARY
+            theme::tokens_now().text_secondary
         }))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .cursor_pointer()
         .child(label)
         .on_click(cx.listener(move |host, _event, _window, cx| on_click(host, cx)))
@@ -2607,13 +2607,13 @@ fn scale_row<T: ColorHost>(
         .px(px(6.0))
         .py(px(5.0))
         .rounded_sm()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(scale_label(image.scale_mode))
         .on_click(cx.listener(move |_host, _event, _window, cx| {
             let mut state = toggling.borrow_mut();
@@ -2635,8 +2635,8 @@ fn scale_row<T: ColorHost>(
             .py(px(3.0))
             .rounded_sm()
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .text_color(rgb(theme::tokens_now().text_secondary))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .child("↻")
             .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -2667,9 +2667,9 @@ fn scale_row<T: ColorHost>(
             .gap_1()
             .p(px(5.0))
             .rounded_md()
-            .bg(rgb(theme::WINDOW))
+            .bg(rgb(theme::tokens_now().bg))
             .border_1()
-            .border_color(rgb(theme::BORDER));
+            .border_color(rgb(theme::tokens_now().border));
         for mode in [
             ImageScaleMode::Fill,
             ImageScaleMode::Fit,
@@ -2711,7 +2711,7 @@ fn profile_row(target: &ImageTarget) -> impl IntoElement {
         .id("color-picker-image-profile")
         .debug_selector(|| "color-picker-image-profile".to_owned())
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(format!("Color profile: {source}"))
 }
 
@@ -2754,13 +2754,13 @@ fn presets_row<T: ColorHost>(
         .px(px(6.0))
         .py(px(5.0))
         .rounded_sm()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(preset_name(&image.filters, &settings.presets))
         .on_click(cx.listener(move |_host, _event, _window, cx| {
             let mut state = toggling.borrow_mut();
@@ -2783,8 +2783,8 @@ fn presets_row<T: ColorHost>(
             .py(px(3.0))
             .rounded_sm()
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .text_color(rgb(theme::tokens_now().text_secondary))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .child("Reset")
             .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -2808,9 +2808,9 @@ fn presets_row<T: ColorHost>(
             .gap_1()
             .p(px(5.0))
             .rounded_md()
-            .bg(rgb(theme::WINDOW))
+            .bg(rgb(theme::tokens_now().bg))
             .border_1()
-            .border_color(rgb(theme::BORDER));
+            .border_color(rgb(theme::tokens_now().border));
         for (id, label, filters) in ImageFilters::PRESETS.iter() {
             // Reset is the button beside the menu, not an entry in it.
             if *id == "reset" {
@@ -2870,8 +2870,8 @@ fn presets_row<T: ColorHost>(
                             .px(px(4.0))
                             .rounded_sm()
                             .text_xs()
-                            .text_color(rgb(theme::TEXT_MUTED))
-                            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                            .text_color(rgb(theme::tokens_now().text_tertiary))
+                            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                             .cursor_pointer()
                             .child("✕")
                             .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -2937,11 +2937,11 @@ fn preset_name_row<T: ColorHost>(
                 .px(px(6.0))
                 .py(px(5.0))
                 .rounded_sm()
-                .bg(rgb(theme::WINDOW))
+                .bg(rgb(theme::tokens_now().bg))
                 .border_1()
                 .border_color(rgb(theme::BORDER_SOFT))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .cursor_text()
                 .child(draft.text)
                 .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -2959,8 +2959,8 @@ fn preset_name_row<T: ColorHost>(
                 .py(px(3.0))
                 .rounded_sm()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .text_color(rgb(theme::tokens_now().text_secondary))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .cursor_pointer()
                 .child("Save")
                 .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -3008,7 +3008,7 @@ fn filter_row<T: ColorHost>(
             div()
                 .w(px(72.0))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(filter.label()),
         )
         .child(
@@ -3050,7 +3050,7 @@ fn filter_row<T: ColorHost>(
             div()
                 .w(px(36.0))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(format!("{value:+.2}")),
         )
 }
@@ -3085,7 +3085,7 @@ fn paint_filter_track(window: &mut Window, bounds: Bounds<Pixels>, at: f32) {
             origin,
             size: size(px(width), bounds.size.height),
         },
-        Hsla::from(rgb(theme::ACCENT)),
+        Hsla::from(rgb(theme::tokens_now().accent)),
     ));
 }
 
@@ -3101,7 +3101,7 @@ fn paint_level_track(window: &mut Window, bounds: Bounds<Pixels>, at: f32) {
             origin: bounds.origin,
             size: size(px(width), bounds.size.height),
         },
-        Hsla::from(rgb(theme::ACCENT)),
+        Hsla::from(rgb(theme::tokens_now().accent)),
     ));
 }
 
@@ -3392,8 +3392,8 @@ fn gradient_action<T: ColorHost>(
         .py(px(3.0))
         .rounded_sm()
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .text_color(rgb(theme::tokens_now().text_secondary))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .cursor_pointer()
         .child(label)
         .on_click(cx.listener(move |host, _event, _window, cx| on_click(host, cx)))
@@ -3417,13 +3417,13 @@ fn gradient_readout(gradient: &Gradient, selected: usize) -> impl IntoElement {
                 .size(px(14.0))
                 .rounded_sm()
                 .border_1()
-                .border_color(rgb(theme::BORDER))
+                .border_color(rgb(theme::tokens_now().border))
                 .bg(rgba(swatch)),
         )
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(text),
         )
 }
@@ -3684,7 +3684,7 @@ fn pattern_field<T: ColorHost>(
             div()
                 .w(px(72.0))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(label),
         )
         .child(
@@ -3728,7 +3728,7 @@ fn pattern_field<T: ColorHost>(
             div()
                 .w(px(44.0))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(shown),
         )
 }
@@ -3767,13 +3767,13 @@ fn dropdown_trigger<T: ColorHost>(
         .px(px(6.0))
         .py(px(5.0))
         .rounded_sm()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(label)
         .on_click(cx.listener(move |_host, _event, _window, cx| {
             let mut state = state.borrow_mut();
@@ -3795,9 +3795,9 @@ fn menu_box() -> gpui::Div {
         .gap_1()
         .p(px(5.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
 }
 
 /// A muted line in a menu.
@@ -3806,7 +3806,7 @@ fn small_note(text: &'static str) -> impl IntoElement {
         .px(px(6.0))
         .py(px(4.0))
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text)
 }
 

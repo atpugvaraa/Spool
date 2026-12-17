@@ -2547,7 +2547,7 @@ fn collections_block<T: VariablesHost>(
             .debug_selector(|| "variables-collections-title".to_owned())
             .text_xs()
             .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(rgb(theme::TEXT))
+            .text_color(rgb(theme::tokens_now().text))
             .child("Collections"),
     );
     let new_name = model.next_collection_name();
@@ -2567,8 +2567,8 @@ fn collections_block<T: VariablesHost>(
             .id(SharedString::from("variables-sort-collections"))
             .debug_selector(|| "variables-sort-collections".to_owned())
             .text_xs()
-            .text_color(rgb(theme::TEXT_MUTED))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .child(sort_word)
             .on_click(cx.listener(move |host, _, _, cx| {
@@ -2585,8 +2585,8 @@ fn collections_block<T: VariablesHost>(
             .id(SharedString::from("variables-create-collection"))
             .debug_selector(|| "variables-create-collection".to_owned())
             .text_xs()
-            .text_color(rgb(theme::TEXT_MUTED))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .child("＋")
             .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -2706,12 +2706,12 @@ fn collection_row<T: VariablesHost>(
         .py(px(6.0))
         .rounded_md()
         .bg(if selected {
-            rgb(theme::SURFACE_HOVER)
+            rgb(theme::tokens_now().hover)
         } else {
             rgba(0x00000000)
         })
         .text_xs()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .cursor_pointer()
         .relative();
     let position = model
@@ -2780,7 +2780,7 @@ fn collection_row<T: VariablesHost>(
                 )))
                 .debug_selector(move || format!("variables-collection-{}-name", collection.id))
                 .flex_1()
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(name.clone())
                 // A double click renames, as the reference's list does.
                 .on_click(
@@ -2813,7 +2813,7 @@ fn collection_row<T: VariablesHost>(
                     collection.id
                 )))
                 .debug_selector(move || format!("variables-collection-{}-count", collection.id))
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(count.to_string()),
         )
         .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -2866,8 +2866,8 @@ fn collection_menu<T: VariablesHost>(
             .py(px(5.0))
             .rounded_sm()
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .text_color(rgb(theme::tokens_now().text_secondary))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .child("Rename")
             .on_click(cx.listener(move |host, _event, window, cx| {
@@ -2995,8 +2995,8 @@ fn group_menu<T: VariablesHost>(
             .py(px(5.0))
             .rounded_sm()
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .text_color(rgb(theme::tokens_now().text_secondary))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .child("Rename group")
             .on_click(cx.listener(move |host, _event, window, cx| {
@@ -3217,12 +3217,12 @@ fn group_row<T: VariablesHost>(
         .py(px(4.0))
         .rounded_md()
         .bg(if selected {
-            rgb(theme::SURFACE_HOVER)
+            rgb(theme::tokens_now().hover)
         } else {
             rgba(0x00000000)
         })
         .text_xs()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .cursor_pointer()
         .relative();
     // The row is what a group drag starts on (All variables is not a group), and it
@@ -3292,7 +3292,7 @@ fn group_row<T: VariablesHost>(
                 )))
                 .debug_selector(move || format!("variables-group-{name_key}-name"))
                 .flex_1()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(label.to_owned())
                 // A double click renames, as the reference's list does.
                 .on_click(
@@ -3309,7 +3309,7 @@ fn group_row<T: VariablesHost>(
         row = row.child(
             div()
                 .flex_1()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(label.to_owned()),
         );
     }
@@ -3318,7 +3318,7 @@ fn group_row<T: VariablesHost>(
             div()
                 .id(SharedString::from(format!("variables-group-{key}-count")))
                 .debug_selector(move || format!("variables-group-{count_key}-count"))
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(count.to_string()),
         )
         .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -3339,8 +3339,8 @@ fn group_row<T: VariablesHost>(
                 .id(SharedString::from(format!("variables-group-{key}-menu")))
                 .debug_selector(move || format!("variables-group-{menu_key}-menu"))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .cursor_pointer()
                 .child("⋯")
                 .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -3387,11 +3387,11 @@ fn table<T: VariablesHost>(
                     .px(px(6.0))
                     .py(px(5.0))
                     .rounded_sm()
-                    .bg(rgb(theme::WINDOW))
+                    .bg(rgb(theme::tokens_now().bg))
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                     .child("+ Create variable")
                     .on_click(cx.listener(move |_host, _, _, cx| {
                         {
@@ -3438,7 +3438,7 @@ fn table<T: VariablesHost>(
                 .id(SharedString::from(selector.clone()))
                 .debug_selector(move || selector.clone())
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(NO_MATCHING_VARIABLES.to_owned()),
         );
     }
@@ -3513,7 +3513,7 @@ fn table<T: VariablesHost>(
                         .py(px(4.0))
                         .text_xs()
                         .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(rgb(theme::TEXT_SECONDARY))
+                        .text_color(rgb(theme::tokens_now().text_secondary))
                         .child(group.to_owned()),
                 );
             }
@@ -3611,11 +3611,11 @@ fn search_field<T: VariablesHost>(
         .px(px(8.0))
         .py(px(7.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_text()
         .child(shown)
         .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -3649,11 +3649,11 @@ fn sort_chip<T: VariablesHost>(
         .px(px(6.0))
         .py(px(5.0))
         .rounded_sm()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(word)
         .on_click(cx.listener(move |_host, _, _, cx| {
             {
@@ -3733,8 +3733,8 @@ fn sort_item<T: VariablesHost>(
         .py(px(5.0))
         .rounded_sm()
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .text_color(rgb(theme::tokens_now().text_secondary))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .cursor_pointer()
         .child(if checked {
             format!("✓ {label}")
@@ -3776,11 +3776,11 @@ fn modes_strip<T: VariablesHost>(
             .px(px(6.0))
             .py(px(4.0))
             .rounded_md()
-            .bg(rgb(theme::WINDOW))
+            .bg(rgb(theme::tokens_now().bg))
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .cursor_pointer()
             .child(match name_descending {
                 Some(true) => "Name ↓",
@@ -3804,11 +3804,11 @@ fn modes_strip<T: VariablesHost>(
             .px(px(6.0))
             .py(px(4.0))
             .rounded_md()
-            .bg(rgb(theme::WINDOW))
+            .bg(rgb(theme::tokens_now().bg))
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY));
+            .text_color(rgb(theme::tokens_now().text_secondary));
         let name = mode.name.clone();
         let renaming = {
             let state = state.borrow();
@@ -3903,8 +3903,8 @@ fn modes_strip<T: VariablesHost>(
                 .id(SharedString::from("variables-add-mode"))
                 .debug_selector(|| "variables-add-mode".to_owned())
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .cursor_pointer()
                 .child("＋")
                 .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -3958,8 +3958,8 @@ fn mode_menu<T: VariablesHost>(
             .py(px(5.0))
             .rounded_sm()
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .text_color(rgb(theme::tokens_now().text_secondary))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .child("Rename mode")
             .on_click(cx.listener(move |host, _event, window, cx| {
@@ -4062,9 +4062,9 @@ fn variable_card<T: VariablesHost>(
         .py(px(7.0))
         .rounded_md()
         .bg(rgb(if state.borrow().selected.contains(&variable.id) {
-            theme::ACCENT_WASH
+            theme::tokens_now().selected_row
         } else {
-            theme::WINDOW
+            theme::tokens_now().bg
         }))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
@@ -4117,7 +4117,7 @@ fn variable_card<T: VariablesHost>(
                 )))
                 .debug_selector(move || format!("variables-row-{}-name", variable.id))
                 .flex_1()
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(name.clone())
                 // A double click renames, as the reference's table row does.
                 .on_click(
@@ -4223,8 +4223,8 @@ fn variable_menu<T: VariablesHost>(
             .py(px(5.0))
             .rounded_sm()
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .text_color(rgb(theme::tokens_now().text_secondary))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .child("Edit variable")
             .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -4253,8 +4253,8 @@ fn variable_menu<T: VariablesHost>(
                 .py(px(5.0))
                 .rounded_sm()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .text_color(rgb(theme::tokens_now().text_secondary))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .cursor_pointer()
                 .child("Rename")
                 .on_click(cx.listener(move |host, _event, window, cx| {
@@ -4324,8 +4324,8 @@ fn variable_menu<T: VariablesHost>(
                 .py(px(5.0))
                 .rounded_sm()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .text_color(rgb(theme::tokens_now().text_secondary))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .cursor_pointer()
                 .child("Edit variables")
                 .on_click(cx.listener(move |_host, _, _, cx| {
@@ -4473,8 +4473,8 @@ fn new_group_item<T: VariablesHost>(
             .py(px(5.0))
             .rounded_sm()
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .text_color(rgb(theme::tokens_now().text_secondary))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .child("Move to new group")
             .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -4519,7 +4519,7 @@ fn kind_glyph(variable: &VariableEntry) -> Div {
             .justify_center()
             .w(px(14.0))
             .h(px(14.0))
-            .text_color(rgb(theme::TEXT_MUTED))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
             .child("#"),
         VariableType::String => div()
             .flex()
@@ -4527,7 +4527,7 @@ fn kind_glyph(variable: &VariableEntry) -> Div {
             .justify_center()
             .w(px(14.0))
             .h(px(14.0))
-            .text_color(rgb(theme::TEXT_MUTED))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
             .child("T"),
         VariableType::Boolean => div()
             .flex()
@@ -4535,7 +4535,7 @@ fn kind_glyph(variable: &VariableEntry) -> Div {
             .justify_center()
             .w(px(14.0))
             .h(px(14.0))
-            .text_color(rgb(theme::TEXT_MUTED))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
             .child("◐"),
         VariableType::Easing => div()
             .flex()
@@ -4543,7 +4543,7 @@ fn kind_glyph(variable: &VariableEntry) -> Div {
             .justify_center()
             .w(px(14.0))
             .h(px(14.0))
-            .text_color(rgb(theme::TEXT_MUTED))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
             .child("∿"),
     }
 }
@@ -4568,14 +4568,14 @@ fn value_cell<T: VariablesHost>(
                 .w(px(2.0))
                 .h(px(14.0))
                 .rounded_sm()
-                .bg(rgb(theme::ACCENT)),
+                .bg(rgb(theme::tokens_now().accent)),
         );
     }
     row = row.child(
         div()
             .w(px(72.0))
             .flex_none()
-            .text_color(rgb(theme::TEXT_MUTED))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
             .child(mode.name.clone()),
     );
     let Some(value) = variable.value_in(&mode.id) else {
@@ -4601,10 +4601,10 @@ fn value_cell<T: VariablesHost>(
                     .px(px(6.0))
                     .py(px(4.0))
                     .rounded_md()
-                    .bg(rgb(theme::SURFACE))
+                    .bg(rgb(theme::tokens_now().panel))
                     .border_1()
                     .border_color(rgb(theme::BORDER_SOFT))
-                    .text_color(rgb(theme::TEXT))
+                    .text_color(rgb(theme::tokens_now().text))
                     .cursor_pointer()
                     .on_click({
                         let shared = Rc::clone(state);
@@ -4636,8 +4636,8 @@ fn value_cell<T: VariablesHost>(
                             format!("variables-value-{}-{}-detach", variable.id, mode.id)
                         })
                         .text_xs()
-                        .text_color(rgb(theme::TEXT_MUTED))
-                        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                        .text_color(rgb(theme::tokens_now().text_tertiary))
+                        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                         .cursor_pointer()
                         .child("⊘")
                         .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -4726,10 +4726,10 @@ fn value_cell<T: VariablesHost>(
                         .px(px(6.0))
                         .py(px(4.0))
                         .rounded_md()
-                        .bg(rgb(theme::SURFACE))
+                        .bg(rgb(theme::tokens_now().panel))
                         .border_1()
                         .border_color(rgb(theme::BORDER_SOFT))
-                        .text_color(rgb(theme::TEXT_SECONDARY))
+                        .text_color(rgb(theme::tokens_now().text_secondary))
                         .cursor_text()
                         .child(shown.clone())
                         .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -4763,7 +4763,7 @@ fn value_cell<T: VariablesHost>(
                             format!("variables-value-{}-{}-alpha", alpha_variable, alpha_mode)
                         })
                         .flex_none()
-                        .text_color(rgb(theme::TEXT_MUTED))
+                        .text_color(rgb(theme::tokens_now().text_tertiary))
                         .cursor_pointer()
                         .child(alpha)
                         .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -4798,7 +4798,7 @@ fn value_cell<T: VariablesHost>(
                             .h(px(8.0))
                             .rounded_full()
                             .bg(rgb(if step as f32 / 10.0 <= color.a {
-                                theme::ACCENT
+                                theme::tokens_now().accent
                             } else {
                                 theme::BORDER_SOFT
                             }))
@@ -4863,10 +4863,10 @@ fn value_cell<T: VariablesHost>(
                     .px(px(6.0))
                     .py(px(4.0))
                     .rounded_md()
-                    .bg(rgb(theme::SURFACE))
+                    .bg(rgb(theme::tokens_now().panel))
                     .border_1()
                     .border_color(rgb(theme::BORDER_SOFT))
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .cursor_text()
                     .child(shown.clone())
                     // Sideways, the cell scrubs: half a step a point, as the reference's field.
@@ -4981,10 +4981,10 @@ fn value_cell<T: VariablesHost>(
                     .px(px(6.0))
                     .py(px(4.0))
                     .rounded_md()
-                    .bg(rgb(theme::SURFACE))
+                    .bg(rgb(theme::tokens_now().panel))
                     .border_1()
                     .border_color(rgb(theme::BORDER_SOFT))
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .cursor_text()
                     .child(shown.clone())
                     .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -5017,10 +5017,10 @@ fn value_cell<T: VariablesHost>(
                     .px(px(6.0))
                     .py(px(4.0))
                     .rounded_md()
-                    .bg(rgb(theme::SURFACE))
+                    .bg(rgb(theme::tokens_now().panel))
                     .border_1()
                     .border_color(rgb(theme::BORDER_SOFT))
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .cursor_pointer()
                     .child(if *flag { "True" } else { "False" })
                     .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -5052,10 +5052,10 @@ fn value_cell<T: VariablesHost>(
                     .px(px(6.0))
                     .py(px(4.0))
                     .rounded_md()
-                    .bg(rgb(theme::SURFACE))
+                    .bg(rgb(theme::tokens_now().panel))
                     .border_1()
                     .border_color(rgb(theme::BORDER_SOFT))
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .cursor_pointer()
                     .child(easing.label())
                     .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -5098,10 +5098,10 @@ fn value_cell<T: VariablesHost>(
                     .px(px(6.0))
                     .py(px(4.0))
                     .rounded_md()
-                    .bg(rgb(theme::SURFACE))
+                    .bg(rgb(theme::tokens_now().panel))
                     .border_1()
                     .border_color(rgb(theme::BORDER_SOFT))
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .child(shown),
             );
             if let Some(resolved) = variable.resolved.get(&mode.id).cloned() {
@@ -5117,8 +5117,8 @@ fn value_cell<T: VariablesHost>(
                             format!("variables-value-{}-{}-detach", variable.id, mode.id)
                         })
                         .text_xs()
-                        .text_color(rgb(theme::TEXT_MUTED))
-                        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                        .text_color(rgb(theme::tokens_now().text_tertiary))
+                        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                         .cursor_pointer()
                         .child("⊘")
                         .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -5156,8 +5156,8 @@ fn value_cell<T: VariablesHost>(
                 )
             })
             .text_xs()
-            .text_color(rgb(theme::TEXT_MUTED))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .child("var")
             .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -5191,8 +5191,8 @@ fn value_cell<T: VariablesHost>(
                     format!("variables-value-{}-{}-reset", variable.id, mode.id)
                 })
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .cursor_pointer()
                 .child("↺")
                 .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -5326,7 +5326,7 @@ fn alias_menu<T: VariablesHost>(
                 .px(px(6.0))
                 .py(px(5.0))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(empty_picker_message(model, &[variable.kind])),
         );
     }
@@ -5343,8 +5343,8 @@ fn create_variable_row<T: VariablesHost>(
         .id(SharedString::from("variables-create-variable"))
         .debug_selector(|| "variables-create-variable".to_owned())
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .cursor_pointer()
         .child("+ Create variable")
         .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -5397,7 +5397,7 @@ fn empty_state<T: VariablesHost>(model: &VariablesModel, cx: &mut Context<T>) ->
             .id(SharedString::from(selector.clone()))
             .debug_selector(move || selector.clone())
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .child(NO_COLLECTIONS.to_owned()),
     );
     let new_name = model.next_collection_name();
@@ -5406,8 +5406,8 @@ fn empty_state<T: VariablesHost>(model: &VariablesModel, cx: &mut Context<T>) ->
             .id(SharedString::from("variables-empty-create-collection"))
             .debug_selector(|| "variables-empty-create-collection".to_owned())
             .text_xs()
-            .text_color(rgb(theme::TEXT_MUTED))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .child("Create collection")
             .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -5437,7 +5437,7 @@ fn selection_block<T: VariablesHost>(
                 .id(SharedString::from("variables-selection-empty"))
                 .debug_selector(|| "variables-selection-empty".to_owned())
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child("Select a layer to bind variables to."),
         );
         return column.into_any_element();
@@ -5451,8 +5451,8 @@ fn selection_block<T: VariablesHost>(
         .id(SharedString::from("variables-bind-variable"))
         .debug_selector(|| "variables-bind-variable".to_owned())
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .cursor_pointer()
         .child("+ Bind a variable")
         .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -5503,7 +5503,7 @@ fn bulk_details<T: VariablesHost>(
         .px(px(6.0))
         .py(px(6.0))
         .rounded_md()
-        .bg(rgb(theme::SURFACE))
+        .bg(rgb(theme::tokens_now().panel))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT));
     column = column.child(
@@ -5512,7 +5512,7 @@ fn bulk_details<T: VariablesHost>(
             .items_center()
             .justify_between()
             .text_xs()
-            .text_color(rgb(theme::TEXT))
+            .text_color(rgb(theme::tokens_now().text))
             .child(format!("Edit {} variables", ids.len()))
             .child(
                 div()
@@ -5635,14 +5635,14 @@ fn bulk_tab<T: VariablesHost>(
         .text_xs()
         .cursor_pointer()
         .bg(rgb(if open {
-            theme::ACCENT_WASH
+            theme::tokens_now().selected_row
         } else {
-            theme::SURFACE
+            theme::tokens_now().panel
         }))
         .text_color(rgb(if open {
-            theme::ACCENT
+            theme::tokens_now().accent
         } else {
-            theme::TEXT_SECONDARY
+            theme::tokens_now().text_secondary
         }))
         .child(label)
         .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -5676,8 +5676,8 @@ fn bulk_row<T: VariablesHost>(
         .py(px(4.0))
         .rounded_md()
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .text_color(rgb(theme::tokens_now().text_secondary))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .cursor_pointer()
         .child(format!("{mark} {label}"))
         .on_click(cx.listener(move |host, _, _, cx| {
@@ -5711,8 +5711,8 @@ fn bind_field_menu<T: VariablesHost>(
                 .py(px(5.0))
                 .rounded_sm()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .text_color(rgb(theme::tokens_now().text_secondary))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .cursor_pointer()
                 .child(name.clone())
                 .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -5814,14 +5814,14 @@ fn bind_variable_menu<T: VariablesHost>(
         .px(px(8.0))
         .py(px(6.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
         .text_color(rgb(if query.is_empty() {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         } else {
-            theme::TEXT
+            theme::tokens_now().text
         }))
         .cursor_text()
         .child(shown)
@@ -5848,7 +5848,7 @@ fn bind_variable_menu<T: VariablesHost>(
             div()
                 .px(px(6.0))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(empty_picker_message(model, kinds)),
         );
     }
@@ -5860,7 +5860,7 @@ fn bind_variable_menu<T: VariablesHost>(
                 .pb(px(2.0))
                 .text_size(px(10.0))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(collection.to_owned()),
         );
         for variable in variables {
@@ -5885,8 +5885,8 @@ fn bind_variable_menu<T: VariablesHost>(
                     .py(px(5.0))
                     .rounded_sm()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_SECONDARY))
-                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
+                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                     .cursor_pointer()
                     .child(label)
                     .on_click(cx.listener(move |host, _, _, cx| {
@@ -5947,14 +5947,14 @@ fn binding_row<T: VariablesHost>(
         .px(px(6.0))
         .py(px(6.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs();
     row = row.child(
         div()
             .flex_1()
-            .text_color(rgb(theme::TEXT_MUTED))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
             .child(binding.field.clone()),
     );
     row = row.child(
@@ -5964,7 +5964,7 @@ fn binding_row<T: VariablesHost>(
                 binding.field
             )))
             .debug_selector(move || format!("variables-binding-{}-value", binding.field))
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .child(shown),
     );
     // The way to unbind the field.
@@ -5979,8 +5979,8 @@ fn binding_row<T: VariablesHost>(
                 )))
                 .debug_selector(move || format!("variables-binding-{}-unbind", binding.field))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .cursor_pointer()
                 .child("×")
                 .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -6040,14 +6040,14 @@ fn collection_mode_row<T: VariablesHost>(
         .px(px(6.0))
         .py(px(6.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs();
     row = row.child(
         div()
             .flex_1()
-            .text_color(rgb(theme::TEXT_MUTED))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
             .child(collection),
     );
     row = row.child(
@@ -6057,7 +6057,7 @@ fn collection_mode_row<T: VariablesHost>(
                 mode.collection
             )))
             .debug_selector(move || format!("variables-collection-mode-{}-value", mode.collection))
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .child(shown),
     );
     row = row.child(menu_button(
@@ -6140,8 +6140,8 @@ fn details<T: VariablesHost>(
                     .px(px(4.0))
                     .rounded_sm()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_MUTED))
-                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
+                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                     .cursor_pointer()
                     .child("×")
                     .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -6191,9 +6191,9 @@ fn details<T: VariablesHost>(
             .px(px(6.0))
             .py(px(5.0))
             .rounded_md()
-            .bg(rgb(theme::SURFACE))
+            .bg(rgb(theme::tokens_now().panel))
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .cursor_pointer()
             .child(if hidden { "☑" } else { "☐" })
             .child("Hide from publishing")
@@ -6247,9 +6247,9 @@ fn details<T: VariablesHost>(
                 .px(px(6.0))
                 .py(px(5.0))
                 .rounded_md()
-                .bg(rgb(theme::SURFACE))
+                .bg(rgb(theme::tokens_now().panel))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .cursor_pointer()
                 .child(if all { "☑" } else { "☐" })
                 .child("All supported properties")
@@ -6298,7 +6298,7 @@ fn details<T: VariablesHost>(
                     .py(px(4.0))
                     .rounded_md()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .cursor_pointer()
                     .child(if on { "☑" } else { "☐" })
                     .child(label.to_owned())
@@ -6372,13 +6372,13 @@ fn label_field<T: VariablesHost>(
         .px(px(8.0))
         .py(px(6.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
         .child(
             div()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(label.to_owned()),
         )
         .child(
@@ -6387,7 +6387,7 @@ fn label_field<T: VariablesHost>(
                     "variables-field-{field_name}-value"
                 )))
                 .debug_selector(move || format!("variables-field-{field_name}-value"))
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .cursor_text()
                 .child(shown),
         )
@@ -6516,10 +6516,10 @@ fn draft_field<T: VariablesHost>(
         .px(px(2.0))
         .py(px(1.0))
         .rounded_sm()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::ACCENT))
-        .text_color(rgb(theme::TEXT))
+        .border_color(rgb(theme::tokens_now().accent))
+        .text_color(rgb(theme::tokens_now().text))
         .cursor_text()
         .track_focus(&focus)
         // A click in the field is the field's, not the row's.
@@ -6585,8 +6585,8 @@ fn menu_button<T: VariablesHost>(
         .w(px(20.0))
         .h(px(20.0))
         .rounded_sm()
-        .text_color(rgb(theme::TEXT_MUTED))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .cursor_pointer()
         .child(if open { "▾" } else { "⋯" })
         .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -6616,8 +6616,8 @@ fn menu_item<T: VariablesHost>(
         .py(px(5.0))
         .rounded_sm()
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .text_color(rgb(theme::tokens_now().text_secondary))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .cursor_pointer()
         .child(label.to_owned())
         .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -6634,16 +6634,16 @@ fn menu_box() -> Div {
         .gap_1()
         .p(px(6.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
 }
 
 /// A caption: the dim text that names a group.
 fn caption(text: &str) -> Div {
     div()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
 }
 

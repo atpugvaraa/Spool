@@ -516,16 +516,16 @@ fn button<T: FindHost>(
         .items_center()
         .text_xs()
         .text_color(rgb(if enabled {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         }))
-        .bg(rgb(theme::SURFACE_RAISED))
+        .bg(rgb(theme::tokens_now().field))
         .child(label.to_owned());
     if enabled {
         out = out
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)));
     }
     out
@@ -546,7 +546,7 @@ fn checkbox<T: FindHost>(
         .items_center()
         .gap_1()
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_pointer()
         .child(if checked { "☑" } else { "☐" })
         .child(label)
@@ -571,14 +571,14 @@ fn text_field<T: FindHost>(
         .h(px(24.0))
         .px(px(8.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
         .text_color(rgb(if empty {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         } else {
-            theme::TEXT
+            theme::tokens_now().text
         }))
         .cursor_text()
         .child(if empty {
@@ -649,7 +649,7 @@ fn result_row<T: FindHost>(
                 .items_center()
                 .gap_1()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .cursor_pointer()
                 .child(if picked { "☑" } else { "☐" })
                 .child(div().truncate().child(name))
@@ -667,7 +667,7 @@ fn result_row<T: FindHost>(
                 .min_w(px(0.0))
                 .truncate()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(name),
         );
     }
@@ -677,7 +677,7 @@ fn result_row<T: FindHost>(
             .flex_none()
             .truncate()
             .text_xs()
-            .text_color(rgb(theme::TEXT_MUTED))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
             .child(page_name),
     );
     // Second line: the matched text, which steps to the result.
@@ -692,17 +692,19 @@ fn result_row<T: FindHost>(
         .px(px(3.0))
         .py(px(2.0))
         .rounded_sm()
-        .when(current == Some(k), |row| row.bg(rgb(theme::ACCENT_WASH)))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .when(current == Some(k), |row| {
+            row.bg(rgb(theme::tokens_now().selected_row))
+        })
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .cursor_pointer()
         .child(head)
         .child(
             div()
                 .text_xs()
                 .text_color(rgb(if current == Some(k) {
-                    theme::TEXT
+                    theme::tokens_now().text
                 } else {
-                    theme::TEXT_SECONDARY
+                    theme::tokens_now().text_secondary
                 }))
                 .truncate()
                 .child(text),
@@ -840,9 +842,9 @@ pub fn find_dialog<T: FindHost>(
         .gap_2()
         .p(px(10.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER));
+        .border_color(rgb(theme::tokens_now().border));
     card = card.child(
         div()
             .flex()
@@ -852,7 +854,7 @@ pub fn find_dialog<T: FindHost>(
                 div()
                     .text_xs()
                     .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(theme::TEXT))
+                    .text_color(rgb(theme::tokens_now().text))
                     .child("Find and replace"),
             )
             .child(
@@ -860,9 +862,9 @@ pub fn find_dialog<T: FindHost>(
                     .id("find-close")
                     .debug_selector(|| "find-close".to_owned())
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
                     .cursor_pointer()
-                    .hover(|style| style.text_color(rgb(theme::TEXT)))
+                    .hover(|style| style.text_color(rgb(theme::tokens_now().text)))
                     .child("×")
                     .on_click(cx.listener(|host, _, _, cx| host.close_find(cx))),
             ),
@@ -914,11 +916,11 @@ pub fn find_dialog<T: FindHost>(
             .h(px(22.0))
             .px(px(8.0))
             .rounded_md()
-            .bg(rgb(theme::SURFACE_RAISED))
+            .bg(rgb(theme::tokens_now().field))
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .child(find_type_label(kind))
             .child(if kind_menu { "▾" } else { "▸" })
             .on_click(cx.listener(move |host, _, _, cx| kind_toggle(host, cx))),
@@ -932,9 +934,9 @@ pub fn find_dialog<T: FindHost>(
             .gap(px(1.0))
             .p(px(4.0))
             .rounded_md()
-            .bg(rgb(theme::SURFACE_RAISED))
+            .bg(rgb(theme::tokens_now().field))
             .border_1()
-            .border_color(rgb(theme::BORDER));
+            .border_color(rgb(theme::tokens_now().border));
         for (id, label) in FIND_TYPES {
             let selected = kind == id;
             let item_state = Rc::clone(state);
@@ -947,12 +949,12 @@ pub fn find_dialog<T: FindHost>(
                     .rounded_sm()
                     .text_xs()
                     .text_color(rgb(if selected {
-                        theme::TEXT
+                        theme::tokens_now().text
                     } else {
-                        theme::TEXT_SECONDARY
+                        theme::tokens_now().text_secondary
                     }))
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                     .child(if selected {
                         format!("✓ {label}")
                     } else {
@@ -994,7 +996,7 @@ pub fn find_dialog<T: FindHost>(
             div()
                 .mt(px(6.0))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(matches_label(n)),
         );
         let mut list = div()

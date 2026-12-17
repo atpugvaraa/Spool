@@ -280,7 +280,7 @@ fn title(text: &'static str, selector: &'static str) -> AnyElement {
         .py(px(2.0))
         .text_size(px(11.0))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         .child(text)
         .into_any_element()
 }
@@ -293,7 +293,7 @@ fn hint(text: &'static str, selector: &'static str) -> AnyElement {
         .px(px(6.0))
         .py(px(2.0))
         .text_size(px(10.0))
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text)
         .into_any_element()
 }
@@ -318,16 +318,18 @@ fn row_element<T: DesignMapHost>(
         .h(px(ROW_H))
         .px(px(6.0))
         .rounded_md()
-        .when(selected, |row| row.bg(rgb(theme::ACCENT_WASH)))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .when(selected, |row| {
+            row.bg(rgb(theme::tokens_now().selected_row))
+        })
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .cursor_pointer()
         .text_size(px(11.0))
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         .child(div().truncate().child(row.name.clone()))
         .child(
             div()
                 .text_size(px(10.0))
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .truncate()
                 .child(row.detail.clone()),
         )

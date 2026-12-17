@@ -527,7 +527,7 @@ fn paint(
     let pointer = window.mouse_position();
     let hovering = hit(&handles, point(f32::from(pointer.x), f32::from(pointer.y)));
     let pink = Hsla::from(rgb(GRIP_HEX));
-    let accent = Hsla::from(rgb(theme::ACCENT));
+    let accent = Hsla::from(rgb(theme::tokens_now().accent));
     let clear = pink.alpha(0.0);
     for h in &handles {
         let hot = grab.as_ref() == Some(h) || hovering == Some(h);

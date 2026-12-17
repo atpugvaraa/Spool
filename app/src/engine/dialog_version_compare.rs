@@ -240,19 +240,19 @@ fn button<T: VersionCompareHost>(
         .items_center()
         .text_xs()
         .text_color(rgb(if enabled {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         }))
         .bg(rgb(match tone {
-            Tone::Quiet => theme::SURFACE_RAISED,
-            Tone::Primary => theme::ACCENT_WASH,
+            Tone::Quiet => theme::tokens_now().field,
+            Tone::Primary => theme::tokens_now().selected_row,
         }))
         .child(label.to_owned());
     if let Some(on_click) = on_click {
         out = out
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .on_click(cx.listener(move |host, _, window, cx| on_click(host, window, cx)));
     }
     out
@@ -264,7 +264,7 @@ fn note(text: &str) -> AnyElement {
         .px(px(16.0))
         .py_1()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
         .into_any_element()
 }
@@ -273,7 +273,7 @@ fn note(text: &str) -> AnyElement {
 fn label(text: &str) -> AnyElement {
     div()
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .child(text.to_owned())
         .into_any_element()
 }
@@ -325,7 +325,7 @@ fn image_element(shot: &Shot, w: f32, h: f32) -> AnyElement {
         None => div()
             .w(px(w))
             .h(px(h))
-            .bg(rgb(theme::WINDOW))
+            .bg(rgb(theme::tokens_now().bg))
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .into_any_element(),
@@ -381,7 +381,7 @@ fn pane(shot: &Shot, label: &str, side: &'static str) -> AnyElement {
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(label.to_owned()),
         )
         .child(
@@ -450,7 +450,7 @@ fn overlay<T: VersionCompareHost>(
                 .top(px(0.0))
                 .w(px(1.0))
                 .h(px(h))
-                .bg(rgb(theme::ACCENT)),
+                .bg(rgb(theme::tokens_now().accent)),
         );
     // The split: a segmented rail, and a drag along it for anything between the segments.
     let drag_state = Rc::clone(state);
@@ -481,7 +481,7 @@ fn overlay<T: VersionCompareHost>(
                 .h(px(6.0))
                 .rounded_full()
                 .bg(rgb(if chosen {
-                    theme::ACCENT
+                    theme::tokens_now().accent
                 } else {
                     theme::BORDER_SOFT
                 }))
@@ -513,21 +513,21 @@ fn missing(label: &str, selector: &'static str) -> AnyElement {
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(label.to_owned()),
         )
         .child(
             div()
                 .w(px(240.0))
                 .h(px(180.0))
-                .bg(rgb(theme::WINDOW))
+                .bg(rgb(theme::tokens_now().bg))
                 .border_1()
                 .border_color(rgb(theme::BORDER_SOFT))
                 .flex()
                 .items_center()
                 .justify_center()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child("Not in this version"),
         )
         .into_any_element()
@@ -548,12 +548,12 @@ fn option<T: VersionCompareHost>(
         .py_1()
         .text_xs()
         .text_color(rgb(if chosen {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_SECONDARY
+            theme::tokens_now().text_secondary
         }))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(text.to_owned())
         .on_click(cx.listener(move |host, _, window, cx| on_click(host, window, cx)))
 }
@@ -589,7 +589,7 @@ pub fn version_compare_dialog<T: VersionCompareHost>(
                 .py_1()
                 .text_xs()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(summary_line),
         );
     if let Some(cmp) = &view.comparison {
@@ -609,12 +609,12 @@ pub fn version_compare_dialog<T: VersionCompareHost>(
                     .gap_2()
                     .text_xs()
                     .text_color(rgb(if chosen {
-                        theme::TEXT
+                        theme::tokens_now().text
                     } else {
-                        theme::TEXT_SECONDARY
+                        theme::tokens_now().text_secondary
                     }))
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                     .child(
                         div()
                             .w(px(6.0))
@@ -633,7 +633,7 @@ pub fn version_compare_dialog<T: VersionCompareHost>(
                     div()
                         .pl(px(28.0))
                         .text_xs()
-                        .text_color(rgb(theme::TEXT_MUTED))
+                        .text_color(rgb(theme::tokens_now().text_tertiary))
                         .child(line.text.clone()),
                 );
             }
@@ -660,7 +660,7 @@ pub fn version_compare_dialog<T: VersionCompareHost>(
             .rounded_md()
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
-            .bg(rgb(theme::SURFACE_RAISED))
+            .bg(rgb(theme::tokens_now().field))
             .child(option(
                 0,
                 "Current version",
@@ -727,14 +727,14 @@ pub fn version_compare_dialog<T: VersionCompareHost>(
         .gap(px(8.0))
         .p(px(14.0))
         .rounded_lg()
-        .bg(rgb(theme::SURFACE))
+        .bg(rgb(theme::tokens_now().panel))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .child(
             div()
                 .text_sm()
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child("Compare versions"),
         )
         .child(match view.shots.as_ref() {

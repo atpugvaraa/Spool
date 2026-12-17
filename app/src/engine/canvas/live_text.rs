@@ -95,12 +95,12 @@ pub struct PeerColor {
 }
 
 impl PeerColor {
-    /// The colour `s` names, or [`theme::ACCENT`] when it isn't `#RRGGBB`.
+    /// The colour `s` names, or [`theme::tokens_now().accent`] when it isn't `#RRGGBB`.
     pub fn of(s: &str) -> Self {
         let fallback = (
-            ((theme::ACCENT >> 16) & 0xff) as u8,
-            ((theme::ACCENT >> 8) & 0xff) as u8,
-            (theme::ACCENT & 0xff) as u8,
+            ((theme::tokens_now().accent >> 16) & 0xff) as u8,
+            ((theme::tokens_now().accent >> 8) & 0xff) as u8,
+            (theme::tokens_now().accent & 0xff) as u8,
         );
         Self {
             rgb: parse_color(s).unwrap_or(fallback),
@@ -475,9 +475,9 @@ mod tests {
     /// The theme's accent, as the fallback colour's channels.
     fn accent() -> (u8, u8, u8) {
         (
-            ((theme::ACCENT >> 16) & 0xff) as u8,
-            ((theme::ACCENT >> 8) & 0xff) as u8,
-            (theme::ACCENT & 0xff) as u8,
+            ((theme::tokens_now().accent >> 16) & 0xff) as u8,
+            ((theme::tokens_now().accent >> 8) & 0xff) as u8,
+            (theme::tokens_now().accent & 0xff) as u8,
         )
     }
 

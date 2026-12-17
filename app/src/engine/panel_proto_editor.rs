@@ -1046,7 +1046,7 @@ fn paint(
 /// The prototype accent: the selection colour, so a wire reads as an editor
 /// object and never as artwork.
 fn accent() -> Hsla {
-    Hsla::from(rgb(crate::theme::ACCENT))
+    Hsla::from(rgb(crate::theme::tokens_now().accent))
 }
 
 /// White: handles and arrow rings are read on the accent and on any artwork.

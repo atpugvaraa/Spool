@@ -178,9 +178,9 @@ pub fn variables_dialog<T: VariablesDialogHost>(
             .w(px(200.0))
             .p(px(4.0))
             .rounded_md()
-            .bg(rgb(theme::SURFACE_RAISED))
+            .bg(rgb(theme::tokens_now().field))
             .border_1()
-            .border_color(rgb(theme::BORDER))
+            .border_color(rgb(theme::tokens_now().border))
             .shadow_lg();
         for (label, format) in [
             ("Variables JSON", "json"),
@@ -200,8 +200,8 @@ pub fn variables_dialog<T: VariablesDialogHost>(
                     .py(px(4.0))
                     .rounded_sm()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_SECONDARY))
-                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
+                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                     .cursor_pointer()
                     .child(label)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -256,7 +256,7 @@ pub fn variables_dialog<T: VariablesDialogHost>(
             div()
                 .text_sm()
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child("Local variables"),
         )
         .child(
@@ -275,9 +275,9 @@ pub fn variables_dialog<T: VariablesDialogHost>(
                                 .py(px(3.0))
                                 .rounded_sm()
                                 .cursor_pointer()
-                                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                                 .text_xs()
-                                .text_color(rgb(theme::TEXT_SECONDARY))
+                                .text_color(rgb(theme::tokens_now().text_secondary))
                                 .child("Export")
                                 .on_click(export),
                         )
@@ -291,9 +291,9 @@ pub fn variables_dialog<T: VariablesDialogHost>(
                         .py(px(3.0))
                         .rounded_sm()
                         .cursor_pointer()
-                        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                         .text_xs()
-                        .text_color(rgb(theme::TEXT_SECONDARY))
+                        .text_color(rgb(theme::tokens_now().text_secondary))
                         .child("Import")
                         .on_click(import),
                 )
@@ -308,8 +308,8 @@ pub fn variables_dialog<T: VariablesDialogHost>(
                         .h(px(20.0))
                         .rounded_sm()
                         .cursor_pointer()
-                        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
-                        .text_color(rgb(theme::TEXT_SECONDARY))
+                        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
+                        .text_color(rgb(theme::tokens_now().text_secondary))
                         .child("×")
                         .on_click(close),
                 ),
@@ -369,9 +369,9 @@ pub fn variables_dialog<T: VariablesDialogHost>(
         .flex()
         .flex_col()
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .child(header)
         // What the last export or import did not do, if anything.
         .child(match state.borrow().message.clone() {
@@ -381,7 +381,7 @@ pub fn variables_dialog<T: VariablesDialogHost>(
                 .px(px(12.0))
                 .py(px(4.0))
                 .text_xs()
-                .text_color(rgb(theme::DANGER))
+                .text_color(rgb(theme::tokens_now().danger))
                 .child(message)
                 .into_any_element(),
             None => div().into_any_element(),

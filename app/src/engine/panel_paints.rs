@@ -34,7 +34,7 @@
 
 use figcraft_doc::color::{BlendMode, Color as EngineColor, Paint, PaintKind};
 use figcraft_doc::{Document, Node, NodeId};
-use gpui::{Context, Hsla, SharedString, div, prelude::*, px, rgb, rgba};
+use gpui::{div, prelude::*, px, rgb, rgba, Context, Hsla, SharedString};
 use serde_json::{Map, Value as JsonValue};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -728,7 +728,7 @@ fn header<T: PaintsHost>(
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(slot.label()),
         )
         .child(
@@ -788,7 +788,7 @@ fn paint_row<T: PaintsHost>(
         // A test looks a row up by its list and index. A no-op in a release build.
         .debug_selector(move || format!("paint-{}-{}", slot.slug(), index));
     if model.highlight == Some(index) {
-        element = element.bg(rgb(theme::ACCENT_WASH));
+        element = element.bg(rgb(theme::tokens_now().selected_row));
     }
     // A click on the row highlights it: the background around the controls,
     // as the reference's row target does.
@@ -809,8 +809,8 @@ fn paint_row<T: PaintsHost>(
             .h(px(20.0))
             .rounded_sm()
             .border_1()
-            .border_color(rgb(theme::BORDER))
-            .bg(swatch.unwrap_or_else(|| rgb(theme::SURFACE_RAISED).into()))
+            .border_color(rgb(theme::tokens_now().border))
+            .bg(swatch.unwrap_or_else(|| rgb(theme::tokens_now().field).into()))
             .cursor_pointer()
             .on_click(cx.listener(move |host, _, _, cx| {
                 opening.borrow_mut().toggle(index);
@@ -823,7 +823,7 @@ fn paint_row<T: PaintsHost>(
         div()
             .flex_1()
             .text_xs()
-            .text_color(rgb(theme::TEXT))
+            .text_color(rgb(theme::tokens_now().text))
             .child(row.label.clone()),
     );
 
@@ -838,11 +838,11 @@ fn paint_row<T: PaintsHost>(
             .px(px(5.0))
             .py(px(3.0))
             .rounded_sm()
-            .bg(rgb(theme::WINDOW))
+            .bg(rgb(theme::tokens_now().bg))
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .cursor_text()
             .child(opacity_text)
             .on_click(cx.listener(move |_host, _, _, cx| {
@@ -907,8 +907,8 @@ fn small_button(selector: String, glyph: &'static str) -> gpui::Stateful<gpui::D
         .h(px(18.0))
         .rounded_sm()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .cursor_pointer()
         .child(glyph)
 }
@@ -917,7 +917,7 @@ fn small_button(selector: String, glyph: &'static str) -> gpui::Stateful<gpui::D
 fn note(text: &'static str) -> impl IntoElement {
     div()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text)
 }
 
@@ -932,8 +932,8 @@ mod tests {
     use super::*;
     use figcraft_doc::NodeKind;
     use gpui::{
-        Entity, IntoElement, Modifiers, Render, TestAppContext, VisualTestContext, Window, point,
-        size,
+        point, size, Entity, IntoElement, Modifiers, Render, TestAppContext, VisualTestContext,
+        Window,
     };
 
     /// A document with one rectangle painted with two fills.

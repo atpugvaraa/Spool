@@ -632,7 +632,7 @@ fn paint(
         }
     }
     let Some(m) = model else { return };
-    let accent = Hsla::from(rgb(theme::ACCENT));
+    let accent = Hsla::from(rgb(theme::tokens_now().accent));
     let white = Hsla::from(rgb(0xffffff));
     for h in m.drawn() {
         let Some(q) = m.at(h) else { continue };

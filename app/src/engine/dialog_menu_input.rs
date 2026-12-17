@@ -200,19 +200,19 @@ fn button<T: MenuInputHost>(
         .items_center()
         .text_xs()
         .text_color(rgb(if enabled {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         }))
         .bg(rgb(match tone {
-            Tone::Quiet => theme::SURFACE_RAISED,
-            Tone::Primary => theme::ACCENT_WASH,
+            Tone::Quiet => theme::tokens_now().field,
+            Tone::Primary => theme::tokens_now().selected_row,
         }))
         .child(label.to_owned());
     if let Some(on_click) = on_click {
         out = out
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .on_click(cx.listener(move |host, _, window, cx| on_click(host, window, cx)));
     }
     out
@@ -237,14 +237,14 @@ fn text_field<T: MenuInputHost>(
         .h(px(24.0))
         .px(px(8.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
         .text_color(rgb(if empty {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         } else {
-            theme::TEXT
+            theme::tokens_now().text
         }))
         .cursor_text()
         .track_focus(focus)
@@ -272,7 +272,7 @@ fn text_field<T: MenuInputHost>(
 fn label(text: &str) -> AnyElement {
     div()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
         .into_any_element()
 }
@@ -576,14 +576,14 @@ pub fn menu_input_dialog<T: MenuInputHost>(
         .gap(px(8.0))
         .p(px(14.0))
         .rounded_lg()
-        .bg(rgb(theme::SURFACE))
+        .bg(rgb(theme::tokens_now().panel))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .child(
             div()
                 .text_sm()
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(title),
         )
         .child(body)

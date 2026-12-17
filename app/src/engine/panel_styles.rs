@@ -1028,21 +1028,25 @@ fn slot_row<T: StylesHost>(
         .px(px(8.0))
         .py(px(7.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(if open {
-            theme::ACCENT
+            theme::tokens_now().accent
         } else {
             theme::BORDER_SOFT
         }))
         .text_xs()
-        .child(div().text_color(rgb(theme::TEXT_MUTED)).child(label))
+        .child(
+            div()
+                .text_color(rgb(theme::tokens_now().text_tertiary))
+                .child(label),
+        )
         .child(
             div()
                 .id(SharedString::from(value_selector.clone()))
                 .debug_selector(move || value_selector.clone())
                 .flex_1()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(shown),
         );
     let shared = Rc::clone(state);
@@ -1073,8 +1077,8 @@ fn slot_row<T: StylesHost>(
                 .w(px(20.0))
                 .h(px(20.0))
                 .rounded_sm()
-                .text_color(rgb(theme::TEXT_MUTED))
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .cursor_pointer()
                 .child("×")
                 .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -1161,7 +1165,7 @@ fn listing_header<T: StylesHost>(
             .debug_selector(|| "styles-picker-title".to_owned())
             .text_xs()
             .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(rgb(theme::TEXT))
+            .text_color(rgb(theme::tokens_now().text))
             .child(title),
     );
     // The create button. A style is made from a layer, so the button is only
@@ -1176,8 +1180,8 @@ fn listing_header<T: StylesHost>(
                 .id(SharedString::from("styles-picker-create"))
                 .debug_selector(|| "styles-picker-create".to_owned())
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .cursor_pointer()
                 .child("＋")
                 .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -1202,8 +1206,8 @@ fn listing_header<T: StylesHost>(
                 .id(SharedString::from("styles-picker-detach"))
                 .debug_selector(|| "styles-picker-detach".to_owned())
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .cursor_pointer()
                 .child("⊘")
                 .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -1226,8 +1230,8 @@ fn listing_header<T: StylesHost>(
                 .id(SharedString::from("styles-picker-view"))
                 .debug_selector(|| "styles-picker-view".to_owned())
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .cursor_pointer()
                 .child(if grid { "☰" } else { "▦" })
                 .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -1270,11 +1274,11 @@ fn search_field<T: StylesHost>(
         .px(px(8.0))
         .py(px(7.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_text()
         .child(shown)
         .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -1307,7 +1311,7 @@ fn empty_state(model: &StylesModel, slot: StyleSlot) -> AnyElement {
         .id(SharedString::from(selector.clone()))
         .debug_selector(move || selector.clone())
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(hint.to_owned())
         .into_any_element()
 }
@@ -1336,8 +1340,8 @@ fn folder_row<T: StylesHost>(
         .py(px(6.0))
         .rounded_md()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .cursor_pointer()
         .child(if closed { "▸" } else { "▾" })
         .child(folder.label.clone())
@@ -1386,7 +1390,7 @@ fn style_row<T: StylesHost>(
                 div()
                     .flex_1()
                     .text_size(px(size))
-                    .text_color(rgb(theme::TEXT))
+                    .text_color(rgb(theme::tokens_now().text))
                     .child(style.leaf().to_owned()),
             );
             let meta_selector = format!("styles-row-{}-{}", style.id, meta);
@@ -1394,7 +1398,7 @@ fn style_row<T: StylesHost>(
                 div()
                     .id(SharedString::from(meta_selector.clone()))
                     .debug_selector(move || meta_selector.clone())
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
                     .child(meta),
             );
         }
@@ -1403,7 +1407,7 @@ fn style_row<T: StylesHost>(
             row = row.child(
                 div()
                     .flex_1()
-                    .text_color(rgb(theme::TEXT))
+                    .text_color(rgb(theme::tokens_now().text))
                     .child(style.leaf().to_owned()),
             );
         }
@@ -1417,7 +1421,7 @@ fn style_row<T: StylesHost>(
                     style.id
                 )))
                 .debug_selector(move || format!("styles-row-{}-variables", style.id))
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child("var"),
         );
     }
@@ -1430,7 +1434,7 @@ fn style_row<T: StylesHost>(
                     style.id
                 )))
                 .debug_selector(move || format!("styles-row-{}-applied", style.id))
-                .text_color(rgb(theme::ACCENT))
+                .text_color(rgb(theme::tokens_now().accent))
                 .child("✓"),
         );
     }
@@ -1451,8 +1455,8 @@ fn style_row<T: StylesHost>(
                 .w(px(20.0))
                 .h(px(20.0))
                 .rounded_sm()
-                .text_color(rgb(theme::TEXT_MUTED))
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .cursor_pointer()
                 .child("✎")
                 .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -1538,15 +1542,15 @@ fn grid_cell<T: StylesHost>(
                 .w(px(54.0))
                 .h(px(44.0))
                 .rounded_md()
-                .bg(rgb(theme::SURFACE))
+                .bg(rgb(theme::tokens_now().panel))
                 .border_1()
                 .border_color(rgb(if applied {
-                    theme::ACCENT
+                    theme::tokens_now().accent
                 } else {
                     theme::BORDER_SOFT
                 }))
                 .text_size(px(size))
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child("Ag")
         }
         kind => div()
@@ -1555,7 +1559,7 @@ fn grid_cell<T: StylesHost>(
             .rounded_sm()
             .border_1()
             .border_color(rgb(if applied {
-                theme::ACCENT
+                theme::tokens_now().accent
             } else {
                 theme::BORDER_SOFT
             }))
@@ -1610,18 +1614,18 @@ fn variable_row<T: StylesHost>(
         .py(px(6.0))
         .rounded_md()
         .text_xs()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .cursor_pointer()
         .child(swatch_color(variable.color))
         .child(
             div()
                 .flex_1()
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(variable.name.clone()),
         )
         .child(
             div()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(variable.value.clone()),
         )
         .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -1688,8 +1692,8 @@ fn editor_header<T: StylesHost>(
                 .id(SharedString::from("styles-editor-back"))
                 .debug_selector(|| "styles-editor-back".to_owned())
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .cursor_pointer()
                 .child("‹")
                 .on_click(cx.listener(move |_host, _event, _window, cx| {
@@ -1707,7 +1711,7 @@ fn editor_header<T: StylesHost>(
                 .debug_selector(|| "styles-editor-title".to_owned())
                 .text_xs()
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child("Edit style"),
         )
         .child(div().flex_1())
@@ -1716,7 +1720,7 @@ fn editor_header<T: StylesHost>(
                 .id(SharedString::from(format!("styles-editor-id-{id}")))
                 .debug_selector(move || format!("styles-editor-id-{id}"))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(editing.name.clone()),
         )
         .into_any_element()
@@ -1823,10 +1827,14 @@ fn property_row(label: &str, paint: Option<&Paint>) -> Div {
         .py(px(6.0))
         .rounded_md()
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY));
+        .text_color(rgb(theme::tokens_now().text_secondary));
     row = match paint {
         Some(paint) => row.child(swatch(Some(paint))),
-        None => row.child(div().text_color(rgb(theme::TEXT_MUTED)).child("◆")),
+        None => row.child(
+            div()
+                .text_color(rgb(theme::tokens_now().text_tertiary))
+                .child("◆"),
+        ),
     };
     row.child(label.to_owned())
 }
@@ -1852,8 +1860,8 @@ fn binding_cell<T: StylesHost>(style: &StyleEntry, field: &str, cx: &mut Context
                 .border_1()
                 .border_color(rgb(theme::BORDER_SOFT))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .cursor_pointer()
                 .child("var")
                 .child(variable.to_owned())
@@ -1870,7 +1878,7 @@ fn binding_cell<T: StylesHost>(style: &StyleEntry, field: &str, cx: &mut Context
         }
         None => div()
             .text_xs()
-            .text_color(rgb(theme::TEXT_MUTED))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
             .child("")
             .into_any_element(),
     }
@@ -1900,17 +1908,17 @@ fn text_properties<T: StylesHost>(
             .px(px(8.0))
             .py(px(6.0))
             .rounded_md()
-            .bg(rgb(theme::SURFACE))
+            .bg(rgb(theme::tokens_now().panel))
             .child(
                 div()
                     .text_size(px(size))
-                    .text_color(rgb(theme::TEXT))
+                    .text_color(rgb(theme::tokens_now().text))
                     .child("Ag"),
             )
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
                     .child(summary),
             ),
     );
@@ -1997,13 +2005,13 @@ fn label_field<T: StylesHost>(
         .px(px(8.0))
         .py(px(7.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
         .child(
             div()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(label.to_owned()),
         )
         .child(
@@ -2013,7 +2021,7 @@ fn label_field<T: StylesHost>(
                     field_name(field)
                 )))
                 .debug_selector(move || format!("styles-field-{}-value", field_name(field)))
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .cursor_text()
                 .child(shown),
         )
@@ -2070,10 +2078,10 @@ fn editor_actions<T: StylesHost>(
                 .py(px(7.0))
                 .rounded_md()
                 .border_1()
-                .border_color(rgb(theme::BORDER))
+                .border_color(rgb(theme::tokens_now().border))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .text_color(rgb(theme::tokens_now().text_secondary))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .cursor_pointer()
                 .child("Update from selection")
                 .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -2100,10 +2108,10 @@ fn editor_actions<T: StylesHost>(
             .py(px(7.0))
             .rounded_md()
             .border_1()
-            .border_color(rgb(theme::BORDER))
+            .border_color(rgb(theme::tokens_now().border))
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .text_color(rgb(theme::tokens_now().text_secondary))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .child("Delete")
             .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -2123,7 +2131,7 @@ fn editor_actions<T: StylesHost>(
 fn caption(text: &str) -> Div {
     div()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
 }
 
@@ -2143,7 +2151,7 @@ fn preview(kind: &StyleKind) -> Div {
             .justify_center()
             .w(px(14.0))
             .h(px(14.0))
-            .text_color(rgb(theme::TEXT_MUTED))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
             .child("✦"),
         StyleKind::Grid { .. } => div()
             .flex()
@@ -2151,7 +2159,7 @@ fn preview(kind: &StyleKind) -> Div {
             .justify_center()
             .w(px(14.0))
             .h(px(14.0))
-            .text_color(rgb(theme::TEXT_MUTED))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
             .child("⊞"),
         StyleKind::Text { .. } => div()
             .flex()
@@ -2159,7 +2167,7 @@ fn preview(kind: &StyleKind) -> Div {
             .justify_center()
             .w(px(14.0))
             .h(px(14.0))
-            .text_color(rgb(theme::TEXT_MUTED))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
             .child("T"),
         // The engine marks an animation style with a play icon.
         StyleKind::Animation { .. } => div()
@@ -2168,7 +2176,7 @@ fn preview(kind: &StyleKind) -> Div {
             .justify_center()
             .w(px(14.0))
             .h(px(14.0))
-            .text_color(rgb(theme::TEXT_MUTED))
+            .text_color(rgb(theme::tokens_now().text_tertiary))
             .child("▶"),
     }
 }

@@ -78,8 +78,8 @@ impl ComboMenu {
             .p(px(6.0))
             .rounded_md()
             .border_1()
-            .border_color(rgb(theme::BORDER))
-            .bg(rgb(theme::SURFACE_RAISED));
+            .border_color(rgb(theme::tokens_now().border))
+            .bg(rgb(theme::tokens_now().field));
         if let Some(header) = self.header {
             column = column.child(header);
         }
@@ -153,8 +153,8 @@ impl ComboMenu {
             .p(px(6.0))
             .rounded_md()
             .border_1()
-            .border_color(rgb(theme::BORDER))
-            .bg(rgb(theme::SURFACE_RAISED));
+            .border_color(rgb(theme::tokens_now().border))
+            .bg(rgb(theme::tokens_now().field));
         if let Some(header) = self.header {
             column = column.child(header);
         }

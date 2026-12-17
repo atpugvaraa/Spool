@@ -353,19 +353,19 @@ fn button<T: BatchRenameHost>(
         .items_center()
         .text_xs()
         .text_color(rgb(if enabled {
-            theme::TEXT
+            theme::tokens_now().text
         } else {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         }))
         .bg(rgb(match tone {
-            Tone::Quiet => theme::SURFACE_RAISED,
-            Tone::Primary => theme::ACCENT_WASH,
+            Tone::Quiet => theme::tokens_now().field,
+            Tone::Primary => theme::tokens_now().selected_row,
         }))
         .child(label.to_owned());
     if let Some(on_click) = on_click {
         out = out
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .on_click(cx.listener(move |host, _, window, cx| on_click(host, window, cx)));
     }
     out
@@ -389,14 +389,14 @@ fn text_field<T: BatchRenameHost>(
         .h(px(24.0))
         .px(px(8.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
         .text_color(rgb(if empty {
-            theme::TEXT_MUTED
+            theme::tokens_now().text_tertiary
         } else {
-            theme::TEXT
+            theme::tokens_now().text
         }))
         .cursor_text()
         .child(if empty {
@@ -557,11 +557,11 @@ pub fn batch_rename_dialog<T: BatchRenameHost>(
         .min_w(px(48.0))
         .px(px(6.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         .cursor_text()
         .child(start.to_string());
     if let Some(focus) = start_focus.as_ref() {
@@ -582,9 +582,9 @@ pub fn batch_rename_dialog<T: BatchRenameHost>(
         .gap_2()
         .p(px(10.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER));
+        .border_color(rgb(theme::tokens_now().border));
     card = card.child(
         div()
             .flex()
@@ -594,7 +594,7 @@ pub fn batch_rename_dialog<T: BatchRenameHost>(
                 div()
                     .text_xs()
                     .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(theme::TEXT))
+                    .text_color(rgb(theme::tokens_now().text))
                     .child("Rename layers"),
             )
             .child(
@@ -602,9 +602,9 @@ pub fn batch_rename_dialog<T: BatchRenameHost>(
                     .id("batch-rename-close")
                     .debug_selector(|| "batch-rename-close".to_owned())
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
                     .cursor_pointer()
-                    .hover(|style| style.text_color(rgb(theme::TEXT)))
+                    .hover(|style| style.text_color(rgb(theme::tokens_now().text)))
                     .child("×")
                     .on_click(cx.listener(|host, _, _, cx| host.close_batch_rename(cx))),
             ),
@@ -612,7 +612,7 @@ pub fn batch_rename_dialog<T: BatchRenameHost>(
     card = card.child(
         div()
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .child(layers_label(n)),
     );
     card = card.child(text_field(
@@ -631,7 +631,7 @@ pub fn batch_rename_dialog<T: BatchRenameHost>(
             .items_center()
             .gap_1()
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .cursor_pointer()
             .child(if regex { "☑" } else { "☐" })
             .child("Regular expression")
@@ -654,7 +654,7 @@ pub fn batch_rename_dialog<T: BatchRenameHost>(
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .child("Start ascending from / stop descending at"),
             )
             .child(
@@ -686,7 +686,12 @@ pub fn batch_rename_dialog<T: BatchRenameHost>(
         .flex_col()
         .gap(px(2.0));
     if let Some(error) = error {
-        card = card.child(div().text_xs().text_color(rgb(theme::ACCENT)).child(error));
+        card = card.child(
+            div()
+                .text_xs()
+                .text_color(rgb(theme::tokens_now().accent))
+                .child(error),
+        );
     } else {
         for (old, new) in preview {
             preview_list = preview_list.child(
@@ -698,18 +703,27 @@ pub fn batch_rename_dialog<T: BatchRenameHost>(
                     .child(
                         div()
                             .truncate()
-                            .text_color(rgb(theme::TEXT_SECONDARY))
+                            .text_color(rgb(theme::tokens_now().text_secondary))
                             .child(old),
                     )
-                    .child(div().text_color(rgb(theme::TEXT_MUTED)).child("→"))
-                    .child(div().truncate().text_color(rgb(theme::TEXT)).child(new)),
+                    .child(
+                        div()
+                            .text_color(rgb(theme::tokens_now().text_tertiary))
+                            .child("→"),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_color(rgb(theme::tokens_now().text))
+                            .child(new),
+                    ),
             );
         }
         if ready && n > PREVIEW_ROWS {
             preview_list = preview_list.child(
                 div()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .child(more_label(n - PREVIEW_ROWS)),
             );
         }

@@ -24,7 +24,7 @@
 //! out of and which the returned bare fraction accounts for.
 
 use gpui::{
-    Background, Bounds, Corners, Hsla, PaintQuad, Pixels, Window, checkerboard, point, px, rgb,
+    checkerboard, point, px, rgb, Background, Bounds, Corners, Hsla, PaintQuad, Pixels, Window,
 };
 
 use crate::theme;
@@ -143,8 +143,11 @@ pub fn paint(
         // GPUI's checkerboard paints one colour over whatever is beneath it,
         // so the other is laid down first: together they are the reference's
         // repeating 2x2 texture.
-        window.paint_quad(fill(bounds, hsla(theme::CANVAS).into()));
-        window.paint_quad(fill(bounds, checkerboard(hsla(theme::SURFACE), SQUARE)));
+        window.paint_quad(fill(bounds, hsla(theme::tokens_now().canvas).into()));
+        window.paint_quad(fill(
+            bounds,
+            checkerboard(hsla(theme::tokens_now().panel), SQUARE),
+        ));
     }
     for strip in &plan.page {
         window.paint_quad(fill(*strip, background.into()));
@@ -366,11 +369,9 @@ mod tests {
         // Nothing covered is the rect itself; all covered is nothing.
         assert_eq!(outside(canvas(), None).collect::<Vec<_>>(), [canvas()]);
         assert!(outside(canvas(), Some(canvas())).next().is_none());
-        assert!(
-            outside(canvas(), Some(rect(-20.0, -20.0, 120.0, 120.0)))
-                .next()
-                .is_none()
-        );
+        assert!(outside(canvas(), Some(rect(-20.0, -20.0, 120.0, 120.0)))
+            .next()
+            .is_none());
         // Offscreen and merely edge-touching covers change nothing.
         assert_eq!(
             outside(canvas(), Some(rect(200.0, 200.0, 210.0, 210.0))).collect::<Vec<_>>(),

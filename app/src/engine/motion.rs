@@ -1921,12 +1921,12 @@ struct TimelineInk {
 impl TimelineInk {
     fn of() -> Self {
         Self {
-            panel: Hsla::from(rgb(theme::SURFACE)),
-            band: Hsla::from(rgb(theme::SURFACE_RAISED)),
-            border: Hsla::from(rgb(theme::BORDER)),
-            text: Hsla::from(rgb(theme::TEXT)),
-            muted: Hsla::from(rgb(theme::TEXT_SECONDARY)),
-            accent: Hsla::from(rgb(theme::ACCENT)),
+            panel: Hsla::from(rgb(theme::tokens_now().panel)),
+            band: Hsla::from(rgb(theme::tokens_now().field)),
+            border: Hsla::from(rgb(theme::tokens_now().border)),
+            text: Hsla::from(rgb(theme::tokens_now().text)),
+            muted: Hsla::from(rgb(theme::tokens_now().text_secondary)),
+            accent: Hsla::from(rgb(theme::tokens_now().accent)),
         }
     }
 }
