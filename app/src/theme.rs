@@ -174,6 +174,33 @@ pub const DARK: Tokens = Tokens {
 };
 
 /// The palette for `appearance`.
+/// The appearance the interface draws in, as runtime state.
+static APPEARANCE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+
+/// The appearance the interface draws in (dark until something sets it).
+pub fn appearance() -> Appearance {
+    if APPEARANCE.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+        Appearance::Light
+    } else {
+        Appearance::Dark
+    }
+}
+
+/// Draw in `appearance` from the next frame on: a surface that reads
+/// [`tokens_now`] where it draws changes with it.
+pub fn set_appearance(appearance: Appearance) {
+    let code = match appearance {
+        Appearance::Light => 0,
+        Appearance::Dark => 1,
+    };
+    APPEARANCE.store(code, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The palette of the current appearance, read where an element is drawn.
+pub fn tokens_now() -> Tokens {
+    tokens(appearance())
+}
+
 pub fn tokens(appearance: Appearance) -> Tokens {
     match appearance {
         Appearance::Light => LIGHT,
@@ -267,6 +294,17 @@ pub fn canvas_accent(page: u32) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_appearance_is_runtime_state() {
+        let before = appearance();
+        set_appearance(Appearance::Light);
+        assert_eq!(appearance(), Appearance::Light);
+        assert_eq!(tokens_now(), LIGHT);
+        set_appearance(Appearance::Dark);
+        assert_eq!(tokens_now(), DARK, "the same function follows the setting");
+        set_appearance(before);
+    }
+
     use super::*;
 
     #[test]

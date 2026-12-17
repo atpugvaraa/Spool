@@ -1092,11 +1092,11 @@ fn level_panel<T: MenuHost>(
         .p(px(MENU_INSET))
         .rounded_md()
         .border_1()
-        .border_color(rgb(theme::BORDER))
-        .bg(rgb(theme::SURFACE_RAISED))
+        .border_color(rgb(theme::tokens_now().border))
+        .bg(rgb(theme::tokens_now().field))
         .shadow_lg()
         .text_size(px(LABEL_PX))
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         // A press on any level is on the menu, not outside it: the layer behind
         // closes on what it sees, and a flyout lies beside the root's rect.
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
