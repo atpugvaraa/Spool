@@ -1640,6 +1640,57 @@ fn the_new_project_prompt_takes_the_letters(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn crop_mode_shows_the_bar_and_escape_leaves_it(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    let layer = window
+        .update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                let canvas = shell.engine_canvas().clone();
+                canvas.update(cx, |canvas, cx| {
+                    canvas.run_engine_command(
+                        "node.create",
+                        serde_json::json!({
+                            "type": "rectangle",
+                            "x": 40.0,
+                            "y": 40.0,
+                            "width": 80.0,
+                            "height": 60.0,
+                        }),
+                        cx,
+                    )
+                })
+            })
+        })
+        .and_then(|answer| answer["id"].as_u64())
+        .map(figcraft_doc::NodeId)
+        .expect("a layer");
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            let canvas = shell.engine_canvas().clone();
+            canvas.update(cx, |canvas, cx| canvas.begin_crop(layer, 0, cx));
+        });
+    });
+    redraw(&shell, window);
+    assert!(
+        window.debug_bounds("crop-bar").is_some(),
+        "the crop bar draws over the image"
+    );
+    let at = window
+        .debug_bounds("engine-canvas")
+        .expect("the canvas is laid out")
+        .center();
+    window.simulate_click(at, Modifiers::none());
+    window.run_until_parked();
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    redraw(&shell, window);
+    assert!(
+        window.debug_bounds("crop-bar").is_none(),
+        "escape left crop mode"
+    );
+}
+
+#[gpui::test]
 fn the_menu_bar_opens_a_menu(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     let title = window

@@ -1525,6 +1525,12 @@ impl AppShell {
             self.handle_new_project_key(key, typed, cx);
             return;
         }
+        // Crop mode is the canvas's: Escape leaves it before the ladder below.
+        if key == "escape" && self.engine_canvas.read(cx).is_cropping() {
+            self.engine_canvas
+                .update(cx, |canvas, cx| canvas.end_crop(cx));
+            return;
+        }
         if self
             .inspector
             .update(cx, |inspector, cx| inspector.handle_key(key, modifiers, cx))
@@ -4380,6 +4386,27 @@ impl Render for AppShell {
                     // lands here, not in `handle_key`. Answering it opens the
                     // ported palette instead of running the engine's command,
                     // which only queues an unanswered UI request.
+                    // CROP MODE IS THE CANVAS'S, AND THE ENGINE ONLY STARTS IT.
+                    // `image.crop` switches the fill to Crop and answers which
+                    // layer and fill it was; the canvas then shows the bar.
+                    if id == "image.crop" {
+                        shell.update(cx, |shell, cx| {
+                            let canvas = shell.engine_canvas.clone();
+                            let answer = canvas.update(cx, |canvas, cx| {
+                                canvas.run_engine_command("image.crop", params, cx)
+                            });
+                            if let Some(answer) = answer {
+                                let layer = answer["id"].as_u64().map(figcraft_doc::NodeId);
+                                let index = answer["index"].as_u64().unwrap_or(0) as usize;
+                                if let Some(layer) = layer {
+                                    canvas.update(cx, |canvas, cx| {
+                                        canvas.begin_crop(layer, index, cx);
+                                    });
+                                }
+                            }
+                        });
+                        return;
+                    }
                     if id == "app.actions" {
                         shell.update(cx, |shell, cx| {
                             shell.palette_open = !shell.palette_open;

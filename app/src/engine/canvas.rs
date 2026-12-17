@@ -278,6 +278,16 @@ pub fn screen_to_page(view: &ViewState, viewport: Viewport, at: GPoint<f32>) -> 
     Point::new(x, y)
 }
 
+/// The crop in progress: the image fill being cropped, its model, and the state
+/// the bar and the canvas handles share.
+#[derive(Clone)]
+pub struct CropSession {
+    pub layer: NodeId,
+    pub index: usize,
+    pub model: crop_bar::CropModel,
+    pub state: Rc<RefCell<crop_bar::CropState>>,
+}
+
 /// The pointer position as a page point. The one place a window coordinate becomes a page one.
 pub fn page_point(view: &ViewState, viewport: Viewport, at: GPoint<f32>) -> Point {
     screen_to_page(view, viewport, at)
@@ -1770,6 +1780,9 @@ pub struct EngineCanvas {
     variant_add_state: Rc<RefCell<variant_add::VariantAddState>>,
     /// What the frame-labels layer remembers between frames.
     frame_state: Rc<RefCell<frame_labels::FrameLabelsState>>,
+    /// The crop in progress, if any: the layer and fill, the model and the bar's
+    /// shared state.
+    crop: Option<CropSession>,
     /// What the board bar remembers between frames.
     board_state: Rc<RefCell<board_bar::BoardBarState>>,
     /// What the stamp wheel remembers between frames.
@@ -1809,6 +1822,7 @@ impl EngineCanvas {
             dev_mode: false,
             dev_filter: crate::engine::panel_devmode::CategoryFilter::All,
             state: CanvasState::default(),
+            crop: None,
             palette: Palette::new(),
             hitbox: Rc::new(RefCell::new(None)),
             viewport: Viewport::empty(),
@@ -1913,6 +1927,70 @@ impl EngineCanvas {
                 None
             }
         }
+    }
+
+    /// Start cropping fill `index` of layer `layer`: the image is the layer's own
+    /// bounds, and the bar edits it from there.
+    pub fn begin_crop(&mut self, layer: NodeId, index: usize, cx: &mut gpui::Context<Self>) {
+        let Some(bounds) = self
+            .session
+            .borrow()
+            .doc()
+            .ok()
+            .and_then(|doc| doc.world_bounds(layer))
+        else {
+            return;
+        };
+        let image = crop_bar::CropRect::new(
+            bounds.x0,
+            bounds.y0,
+            bounds.x1 - bounds.x0,
+            bounds.y1 - bounds.y0,
+        );
+        self.crop = Some(CropSession {
+            layer,
+            index,
+            model: crop_bar::CropModel::new(image),
+            state: Rc::new(RefCell::new(crop_bar::CropState::default())),
+        });
+        cx.notify();
+    }
+
+    /// Leave crop mode, keeping the fill as it is.
+    pub fn end_crop(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.crop.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Whether a crop is in progress.
+    pub fn is_cropping(&self) -> bool {
+        self.crop.is_some()
+    }
+
+    /// The crop bar, over the image, while one is.
+    fn crop_element(&self) -> Option<AnyElement> {
+        let crop = self.crop.as_ref()?;
+        let bounds = self
+            .session
+            .borrow()
+            .doc()
+            .ok()
+            .and_then(|doc| doc.world_bounds(crop.layer))?;
+        let view = self.view();
+        let (a, b) = (
+            page_to_screen(&view, self.viewport, bounds.x0, bounds.y0),
+            page_to_screen(&view, self.viewport, bounds.x1, bounds.y1),
+        );
+        let at = gpui::Bounds::new(point(px(a.x), px(a.y)), size(px(b.x - a.x), px(b.y - a.y)));
+        Some(
+            crop_bar::CropBar::with_state(self.session.clone(), Rc::clone(&crop.state)).element(
+                at,
+                &crop.model,
+                crop.layer,
+                crop.index,
+            ),
+        )
     }
 
     /// Turn the prototype's connections on and off.
@@ -4571,6 +4649,8 @@ impl Render for EngineCanvas {
                 .absolute()
                 .size_full()
             })
+            // The crop bar, over the image while one is cropped.
+            .children(self.crop_element())
             // The cursor: the pointer's glyph, and the system cursor it asks
             // for. Last, so it sits over every other layer.
             .child(
