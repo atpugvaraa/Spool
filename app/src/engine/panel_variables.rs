@@ -2434,13 +2434,7 @@ pub fn variables_section<T: VariablesHost>(
     state: &Rc<RefCell<VariablesPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let mut column = div()
-        .id("variables-section")
-        .flex()
-        .flex_col()
-        .gap_2()
-        .px(px(14.0))
-        .py(px(12.0));
+    let mut column = div().flex().flex_col().gap_2().px(px(14.0)).py(px(12.0));
     let up_state = Rc::clone(state);
     let up_model = model.clone();
     column = column.on_mouse_up(
@@ -2514,16 +2508,6 @@ pub fn variables_section<T: VariablesHost>(
             }
         }),
     );
-    // A click that reaches the section closes an open menu, as a popup closes on
-    // a press outside it. The menu buttons stop their own clicks, so they still
-    // toggle.
-    let close_state = Rc::clone(state);
-    column = column.on_click(cx.listener(move |_host, _event, _window, cx| {
-        let closed = close_state.borrow_mut().menu.take().is_some();
-        if closed {
-            cx.notify();
-        }
-    }));
     column = column.child(collections_block(model, state, cx));
     match current_collection(model, state) {
         Some(collection) => column = column.child(table(model, collection, state, cx)),
@@ -9155,28 +9139,6 @@ mod tests {
             text.as_deref(),
             Some("xy"),
             "the field had the keyboard: the first letter replaced the name, the second followed it"
-        );
-    }
-
-    #[gpui::test]
-    fn a_menu_closes_after_its_item_acts(cx: &mut gpui::TestAppContext) {
-        let (doc, id) = document_with_variables();
-        let model = VariablesModel::read(&doc, &[id]);
-        let (root, window) = open_section(cx, model);
-        draw(&root, window);
-        let button = bounds(window, "variables-collection-c1-menu");
-        window.simulate_click(button.center(), gpui::Modifiers::none());
-        window.run_until_parked();
-        draw(&root, window);
-        let item = bounds(window, "variables-collection-c1-extend");
-        window.simulate_click(item.center(), gpui::Modifiers::none());
-        window.run_until_parked();
-        draw(&root, window);
-        assert!(
-            window
-                .debug_bounds("variables-collection-c1-extend")
-                .is_none(),
-            "the menu closed with its item"
         );
     }
 
