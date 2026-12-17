@@ -2896,13 +2896,11 @@ impl Inspector {
     /// the keymap, the command palette, the CLI and a future agent all dispatch
     /// command ids, so an edit made by a click and an edit made by a shortcut
     /// go through the same code and produce the same history.
-    fn run(&mut self, id: &str, params: JsonValue, cx: &mut Context<Self>) -> bool {
-        let Some(engine) = self.engine.clone() else {
-            return false;
-        };
-        engine
-            .update(cx, |canvas, cx| canvas.run_engine_command(id, params, cx))
-            .is_some()
+    /// Run one engine command, giving back its answer (`None` when there is no
+    /// engine, or it failed).
+    fn run(&mut self, id: &str, params: JsonValue, cx: &mut Context<Self>) -> Option<JsonValue> {
+        let engine = self.engine.clone()?;
+        engine.update(cx, |canvas, cx| canvas.run_engine_command(id, params, cx))
     }
 
     /// The effects section: the selected layer's effects, in the engine's
