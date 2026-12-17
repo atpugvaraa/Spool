@@ -400,17 +400,23 @@ pub fn value_cmp(a: Option<&VariableValue>, b: Option<&VariableValue>) -> std::c
 pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     let (mut a, mut b) = (a, b);
     loop {
-        let digits = |text: &str| {
+        // The run without its leading zeros: its length and its text decide
+        // which number it is, however long it is. A nested function, so the
+        // run's lifetime is the text's.
+        fn digits(text: &str) -> (usize, &str) {
             let end = text
                 .find(|c: char| !c.is_ascii_digit())
                 .unwrap_or(text.len());
-            (end, text[..end].parse::<u128>().unwrap_or(u128::MAX))
-        };
+            (end, text[..end].trim_start_matches('0'))
+        }
         let number = |text: &str| text.starts_with(|c: char| c.is_ascii_digit());
         if number(a) && number(b) {
-            let ((end_a, a_value), (end_b, b_value)) = (digits(a), digits(b));
-            if a_value != b_value {
-                return a_value.cmp(&b_value);
+            let ((end_a, a_run), (end_b, b_run)) = (digits(a), digits(b));
+            // A longer run is a larger number; equal lengths compare as text.
+            // This never overflows, where parsing to u128 did.
+            let order = a_run.len().cmp(&b_run.len()).then_with(|| a_run.cmp(b_run));
+            if order != std::cmp::Ordering::Equal {
+                return order;
             }
             a = &a[end_a..];
             b = &b[end_b..];
@@ -8056,6 +8062,22 @@ mod tests {
                     && steps.iter().any(|(_, params)| params["name"] == json!("color/New group/accent"))),
             "{asked:?}"
         );
+    }
+
+    #[test]
+    fn a_digit_run_is_compared_as_its_number_without_overflow() {
+        use std::cmp::Ordering;
+        // Past u128 the run is still a number: length first, then text.
+        assert_eq!(
+            natural_cmp(
+                "a123456789012345678901234567890123456789",
+                "a123456789012345678901234567890123456790"
+            ),
+            Ordering::Less
+        );
+        assert_eq!(natural_cmp("2", "10"), Ordering::Less);
+        assert_eq!(natural_cmp("007", "7"), Ordering::Equal, "leading zeros");
+        assert_eq!(natural_cmp("item 10", "item 9"), Ordering::Greater);
     }
 
     #[test]
