@@ -171,13 +171,13 @@ impl Default for Palette {
 impl Palette {
     pub fn new() -> Self {
         Self {
-            canvas: hsla(theme::CANVAS),
-            accent: hsla(theme::ACCENT),
+            canvas: hsla(theme::tokens_now().canvas),
+            accent: hsla(theme::tokens_now().accent),
             guide: hsla(theme::SNAP_GUIDE),
             component: hsla(COMPONENT_HEX),
-            ink: hsla(theme::TEXT),
-            ink_soft: hsla(theme::TEXT_SECONDARY),
-            panel: hsla(theme::SURFACE),
+            ink: hsla(theme::tokens_now().text),
+            ink_soft: hsla(theme::tokens_now().text_secondary),
+            panel: hsla(theme::tokens_now().panel),
             danger: hsla(0xe5534b),
             white: Hsla {
                 h: 0.0,
@@ -1978,12 +1978,12 @@ impl EngineCanvas {
                         .px(px(10.0))
                         .py(px(5.0))
                         .rounded_md()
-                        .bg(rgb(theme::SURFACE_RAISED))
+                        .bg(rgb(theme::tokens_now().field))
                         .border_1()
-                        .border_color(rgb(theme::BORDER))
+                        .border_color(rgb(theme::tokens_now().border))
                         .shadow_lg()
                         .text_xs()
-                        .text_color(rgb(theme::TEXT))
+                        .text_color(rgb(theme::tokens_now().text))
                         .child(format!("Images to place: {waiting}"))
                         .child(
                             div()
@@ -1992,7 +1992,7 @@ impl EngineCanvas {
                                 .px(px(8.0))
                                 .py(px(3.0))
                                 .rounded_md()
-                                .bg(rgb(theme::SURFACE))
+                                .bg(rgb(theme::tokens_now().panel))
                                 .cursor_pointer()
                                 .on_click(cancel)
                                 .child("Cancel"),
@@ -2004,8 +2004,8 @@ impl EngineCanvas {
                                 .px(px(8.0))
                                 .py(px(3.0))
                                 .rounded_md()
-                                .bg(rgb(theme::ACCENT_WASH))
-                                .text_color(rgb(theme::ACCENT))
+                                .bg(rgb(theme::tokens_now().selected_row))
+                                .text_color(rgb(theme::tokens_now().accent))
                                 .cursor_pointer()
                                 .on_click(all)
                                 .child("Place all"),
@@ -4369,7 +4369,7 @@ impl Render for EngineCanvas {
             .size_full()
             .flex_1()
             .overflow_hidden()
-            .bg(rgb(theme::CANVAS))
+            .bg(rgb(theme::tokens_now().canvas))
             .track_focus(&focus)
             .on_key_down(cx.listener(Self::on_key_down))
             .on_key_up(cx.listener(Self::on_key_up))
