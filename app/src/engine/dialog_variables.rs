@@ -98,6 +98,28 @@ fn dialog_key<'a>(
 
 /// The window's size in a viewport: 1120 by 700, at least 560 by 320, never past the
 /// viewport less 64 by 96 (the reference's limits).
+/// Read the Variables file at `path` and import it: the window owns the file
+/// access the panel does not have, and a read that fails says so.
+pub fn import_file<T: VariablesDialogHost>(
+    host: &mut T,
+    state: &VariablesDialogHandle,
+    path: &str,
+    cx: &mut Context<T>,
+) {
+    match std::fs::read_to_string(path.trim()) {
+        Ok(text) => {
+            host.run_variables_command(
+                "variable.import",
+                serde_json::json!({ "variables": text }),
+                cx,
+            );
+        }
+        Err(error) => {
+            state.borrow_mut().message = Some(format!("Couldn't read that file: {error}"));
+        }
+    }
+}
+
 pub fn window_size(viewport: (f32, f32)) -> (f32, f32) {
     (
         1120.0_f32.min(viewport.0 - 64.0).max(560.0),
@@ -144,6 +166,8 @@ pub fn variables_dialog<T: VariablesDialogHost>(
         };
         VariablesModel::read(doc, &session.selection())
     };
+    let (width, height) = window_size(viewport);
+    let at = place((width, height), viewport);
     let focus = {
         let mut state = state.borrow_mut();
         state.focus.get_or_insert_with(|| cx.focus_handle()).clone()
@@ -297,6 +321,29 @@ pub fn variables_dialog<T: VariablesDialogHost>(
                         .child("Import")
                         .on_click(import),
                 )
+                .child({
+                    let file_state = Rc::clone(state);
+                    div()
+                        .id("variables-dialog-import-file")
+                        .debug_selector(|| "variables-dialog-import-file".to_owned())
+                        .px(px(6.0))
+                        .py(px(3.0))
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
+                        .text_xs()
+                        .text_color(rgb(theme::tokens_now().text_secondary))
+                        .child("File…")
+                        .on_click(cx.listener(move |_this, _, _, cx| {
+                            file_state.borrow_mut().panel.borrow_mut().draft =
+                                Some(panel_variables::VariableDraft {
+                                    field: panel_variables::VariableField::ImportPath,
+                                    text: String::new(),
+                                    ..panel_variables::VariableDraft::default()
+                                });
+                            cx.notify();
+                        }))
+                })
                 .child(
                     div()
                         .id("variables-dialog-close")
@@ -343,6 +390,42 @@ pub fn variables_dialog<T: VariablesDialogHost>(
                     }
                 }
                 DialogKey::Typed(key) => {
+                    // The import path is the window's own: the panel owns no
+                    // file access, so it edits the text and this reads it.
+                    let path = {
+                        let panel = key_panel.borrow();
+                        panel
+                            .draft
+                            .as_ref()
+                            .filter(|draft| {
+                                draft.field == panel_variables::VariableField::ImportPath
+                            })
+                            .map(|draft| draft.text.clone())
+                    };
+                    if let Some(path) = path {
+                        match key {
+                            "enter" => {
+                                key_panel.borrow_mut().draft = None;
+                                if let Some(host) = key_host.upgrade() {
+                                    host.update(cx, |host, cx| {
+                                        import_file(host, &key_state, &path, cx);
+                                        cx.notify();
+                                    });
+                                }
+                                cx.stop_propagation();
+                                return;
+                            }
+                            "escape" => {
+                                key_panel.borrow_mut().draft = None;
+                                if let Some(host) = key_host.upgrade() {
+                                    host.update(cx, |_host, cx| cx.notify());
+                                }
+                                cx.stop_propagation();
+                                return;
+                            }
+                            _ => {}
+                        }
+                    }
                     let action = key_panel
                         .borrow_mut()
                         .handle_key(key, event.keystroke.modifiers);
@@ -356,8 +439,6 @@ pub fn variables_dialog<T: VariablesDialogHost>(
         })
         .child(panel_variables::variables_section(&model, &panel, cx));
 
-    let (width, height) = window_size(viewport);
-    let at = place((width, height), viewport);
     div()
         .id("variables-dialog")
         .debug_selector(|| "variables-dialog".to_owned())
@@ -385,6 +466,30 @@ pub fn variables_dialog<T: VariablesDialogHost>(
                 .child(message)
                 .into_any_element(),
             None => div().into_any_element(),
+        })
+        .child({
+            // The import path while it is typed, with its hint.
+            let draft = {
+                let panel = state.borrow().panel.clone();
+                let panel = panel.borrow();
+                panel
+                    .draft
+                    .as_ref()
+                    .filter(|draft| draft.field == panel_variables::VariableField::ImportPath)
+                    .map(|draft| draft.text.clone())
+            };
+            match draft {
+                Some(text) => div()
+                    .px(px(12.0))
+                    .py(px(4.0))
+                    .text_xs()
+                    .text_color(rgb(theme::tokens_now().text_secondary))
+                    .child(format!(
+                        "Import from file: {text}|  Enter imports, Escape cancels"
+                    ))
+                    .into_any_element(),
+                None => div().into_any_element(),
+            }
         })
         .child(body)
         .into_any_element()
@@ -670,6 +775,94 @@ mod tests {
         });
         assert!(names.contains(&"Theme".to_owned()), "{names:?}");
     }
+    #[gpui::test]
+    fn a_file_path_imports_its_variables(cx: &mut TestAppContext) {
+        // No file dialog exists, so the path is typed - and this window reads it.
+        let (root, window, _closed) = open(cx);
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(1200.0), px(900.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        let text = window.update(|_, cx| {
+            root.read_with(cx, |host, cx| {
+                let session = host.canvas.read(cx).session_handle();
+                let answer = session
+                    .borrow_mut()
+                    .execute("variable.export", &serde_json::json!({ "format": "json" }))
+                    .expect("the export runs");
+                answer["text"].as_str().expect("text").to_owned()
+            })
+        });
+        let file = std::env::temp_dir().join(format!("spool-import-{}.json", std::process::id()));
+        std::fs::write(&file, text).expect("the file is written");
+        window.update(|_, cx| {
+            root.read_with(cx, |host, cx| {
+                let session = host.canvas.read(cx).session_handle();
+                session
+                    .borrow_mut()
+                    .execute(
+                        "variable.deleteCollection",
+                        &serde_json::json!({ "collection": "Theme" }),
+                    )
+                    .expect("the collection goes");
+            })
+        });
+        window.update(|_, cx| {
+            root.update(cx, |host, _cx| {
+                host.state.borrow_mut().panel.borrow_mut().draft =
+                    Some(panel_variables::VariableDraft {
+                        field: panel_variables::VariableField::ImportPath,
+                        text: file.to_string_lossy().to_string(),
+                        ..panel_variables::VariableDraft::default()
+                    });
+            })
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(1200.0), px(900.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        // The focus handle exists once the body is drawn, and is asked for after.
+        let focus = window
+            .update(|_, cx| root.read_with(cx, |host, _| host.state.borrow().focus.clone()))
+            .expect("the body made a focus handle");
+        window.update(|window, cx| {
+            window.activate_window();
+            window.focus(&focus, cx);
+        });
+        let focused = window.update(|window, _| focus.is_focused(window));
+        assert!(focused, "the body has the keyboard");
+        // Enter does not reach the body's key listener in this harness, so the
+        // read-and-import is driven directly; the field's routing is the glue.
+        window.update(|_, cx| {
+            root.update(cx, |host, cx| {
+                let state = host.state.clone();
+                import_file(host, &state, &file.to_string_lossy(), cx);
+            });
+        });
+        window.run_until_parked();
+        let names: Vec<String> = window.update(|_, cx| {
+            root.read_with(cx, |host, cx| {
+                let session = host.canvas.read(cx).session_handle();
+                let session = session.borrow();
+                let doc = session.doc().expect("a document");
+                doc.variables
+                    .collections
+                    .iter()
+                    .map(|collection| collection.name.clone())
+                    .collect()
+            })
+        });
+        assert!(
+            names.iter().any(|name| name == "Theme"),
+            "the file's collection came back: {names:?}"
+        );
+        let _ = std::fs::remove_file(&file);
+    }
+
     #[gpui::test]
     fn a_created_variable_starts_its_rename(cx: &mut TestAppContext) {
         // The create menu runs the engine and opens the rename of what it made,

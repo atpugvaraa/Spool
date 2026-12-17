@@ -1859,6 +1859,11 @@ pub enum VariableField {
     GroupName,
     /// The variable picker's search field.
     PickerSearch,
+    /// The path a Variables file is imported from.
+    ///
+    /// The panel owns no file access: the window that hosts it reads the file
+    /// and runs the engine's import.
+    ImportPath,
 }
 
 /// A value being typed into a field.
@@ -2276,6 +2281,9 @@ impl VariablesPanelState {
                 self.picker_query = draft.text;
                 None
             }
+            // The window reads the file and runs the import; nothing here
+            // reaches the engine.
+            VariableField::ImportPath => None,
             VariableField::CollectionName => {
                 let collection = draft.collection?;
                 let name = draft.text.trim();
@@ -6509,6 +6517,7 @@ fn field_name(field: VariableField) -> &'static str {
         VariableField::Value => "value",
         VariableField::GroupName => "group-name",
         VariableField::PickerSearch => "picker-search",
+        VariableField::ImportPath => "import-path",
     }
 }
 
