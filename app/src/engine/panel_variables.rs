@@ -2083,6 +2083,9 @@ pub struct VariablesPanelState {
     pub group_drag_rows: Vec<RowExtent>,
     /// What the variable picker is narrowed by.
     pub picker_query: String,
+    /// Whether a menu was open when the current press began: a click then
+    /// closes it, while the click that opens one does not.
+    pub menu_at_press: bool,
     /// The keyboard focus the in-place rename field takes.
     pub focus: Option<FocusHandle>,
     /// The subscription that commits a rename when its field loses focus.
@@ -2438,7 +2441,13 @@ pub fn variables_section<T: VariablesHost>(
     state: &Rc<RefCell<VariablesPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let mut column = div().flex().flex_col().gap_2().px(px(14.0)).py(px(12.0));
+    let mut column = div()
+        .id("variables-section")
+        .flex()
+        .flex_col()
+        .gap_2()
+        .px(px(14.0))
+        .py(px(12.0));
     let up_state = Rc::clone(state);
     let up_model = model.clone();
     column = column.on_mouse_up(
@@ -2512,6 +2521,28 @@ pub fn variables_section<T: VariablesHost>(
             }
         }),
     );
+    // A click that reaches the section closes a menu that was open when the
+    // press began, as a popup closes on a press outside it. The click that opens
+    // one is not that click, and the menu buttons stop their own.
+    let press_state = Rc::clone(state);
+    column = column.on_mouse_down(
+        gpui::MouseButton::Left,
+        cx.listener(move |_host, _event: &gpui::MouseDownEvent, _window, _cx| {
+            let mut state = press_state.borrow_mut();
+            state.menu_at_press = state.menu.is_some();
+        }),
+    );
+    let close_state = Rc::clone(state);
+    column = column.on_click(cx.listener(move |_host, _event, _window, cx| {
+        let closed = {
+            let mut state = close_state.borrow_mut();
+            let was_open = std::mem::take(&mut state.menu_at_press);
+            was_open && state.menu.take().is_some()
+        };
+        if closed {
+            cx.notify();
+        }
+    }));
     column = column.child(collections_block(model, state, cx));
     match current_collection(model, state) {
         Some(collection) => column = column.child(table(model, collection, state, cx)),
@@ -9150,6 +9181,29 @@ mod tests {
             text.as_deref(),
             Some("xy"),
             "the field had the keyboard: the first letter replaced the name, the second followed it"
+        );
+    }
+
+    #[gpui::test]
+    fn a_menu_closes_after_its_item_acts(cx: &mut gpui::TestAppContext) {
+        // A click while a menu was open closes it; the click that opened it does not.
+        let (doc, id) = document_with_variables();
+        let model = VariablesModel::read(&doc, &[id]);
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        let button = bounds(window, "variables-collection-c1-menu");
+        window.simulate_click(button.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        draw(&root, window);
+        let item = bounds(window, "variables-collection-c1-extend");
+        window.simulate_click(item.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        draw(&root, window);
+        assert!(
+            window
+                .debug_bounds("variables-collection-c1-extend")
+                .is_none(),
+            "the menu closed with its item"
         );
     }
 
