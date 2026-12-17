@@ -2427,7 +2427,13 @@ fn parse_value(
 /// surface stays the one operation boundary.
 pub trait VariablesHost: Sized + 'static {
     /// Run a change through the engine.
-    fn run_variables_action(&mut self, action: VariablesAction, cx: &mut Context<Self>);
+    /// Run a change through the engine, giving back its answer when the
+    /// surface has one - the id of what a create made, for the follow-through.
+    fn run_variables_action(
+        &mut self,
+        action: VariablesAction,
+        cx: &mut Context<Self>,
+    ) -> Option<serde_json::Value>;
 }
 
 /// The Variables section, as an element.
@@ -5411,14 +5417,57 @@ fn create_variable_menu<T: VariablesHost>(
         .id(SharedString::from("variables-create-variable-menu"))
         .debug_selector(|| "variables-create-variable-menu".to_owned());
     for kind in VARIABLE_TYPES {
-        let action = VariablesAction::CreateVariable {
-            collection: collection.id.clone(),
-            name: model.next_variable_name(&collection.id, kind),
-            kind,
-            value: VariableValue::default_for(kind),
-        };
+        let name = model.next_variable_name(&collection.id, kind);
         let selector = format!("variables-create-variable-{}", kind.id());
-        menu = menu.child(menu_item(&selector, kind_label(kind), action, cx));
+        let shared = Rc::clone(state);
+        let collection_id = collection.id.clone();
+        let debug = selector.clone();
+        // Not `menu_item`: what it made is renamed at once, as the reference's
+        // create does, and that needs the id the engine gives back.
+        menu = menu.child(
+            div()
+                .id(SharedString::from(selector))
+                .debug_selector(move || debug.clone())
+                .px(px(6.0))
+                .py(px(5.0))
+                .rounded_sm()
+                .text_xs()
+                .text_color(rgb(theme::tokens_now().text_secondary))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
+                .cursor_pointer()
+                .child(kind_label(kind))
+                .on_click(cx.listener(move |host, _event, window, cx| {
+                    let answer = host.run_variables_action(
+                        VariablesAction::CreateVariable {
+                            collection: collection_id.clone(),
+                            name: name.clone(),
+                            kind,
+                            value: VariableValue::default_for(kind),
+                        },
+                        cx,
+                    );
+                    let made = answer
+                        .as_ref()
+                        .and_then(|answer| answer["id"].as_str())
+                        .map(str::to_owned);
+                    if let Some(made) = made {
+                        shared.borrow_mut().menu = None;
+                        open_rename(
+                            host,
+                            &shared,
+                            VariableDraft {
+                                field: VariableField::VariableName,
+                                text: name.clone(),
+                                variable: Some(made),
+                                collection: Some(collection_id.clone()),
+                                ..VariableDraft::default()
+                            },
+                            window,
+                            cx,
+                        );
+                    }
+                })),
+        );
     }
     Some(menu.into_any_element())
 }
@@ -8708,12 +8757,17 @@ mod tests {
     }
 
     impl VariablesHost for Host {
-        fn run_variables_action(&mut self, action: VariablesAction, cx: &mut Context<Self>) {
+        fn run_variables_action(
+            &mut self,
+            action: VariablesAction,
+            cx: &mut Context<Self>,
+        ) -> Option<serde_json::Value> {
             self.asked.borrow_mut().push(action);
             if self.reenter {
                 let _ = self.state.borrow();
             }
             cx.notify();
+            None
         }
     }
 

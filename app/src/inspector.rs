@@ -3847,9 +3847,13 @@ impl StylesHost for Inspector {
 
 impl VariablesHost for Inspector {
     /// Run a variables change through the engine.
-    fn run_variables_action(&mut self, action: VariablesAction, cx: &mut Context<Self>) {
+    fn run_variables_action(
+        &mut self,
+        action: VariablesAction,
+        cx: &mut Context<Self>,
+    ) -> Option<JsonValue> {
         let (command, params) = action.command();
-        self.run(&command, params, cx);
+        self.run(&command, params, cx)
     }
 }
 

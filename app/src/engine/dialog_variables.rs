@@ -410,11 +410,15 @@ mod tests {
     }
 
     impl VariablesHost for Host {
-        fn run_variables_action(&mut self, action: VariablesAction, cx: &mut Context<Self>) {
+        fn run_variables_action(
+            &mut self,
+            action: VariablesAction,
+            cx: &mut Context<Self>,
+        ) -> Option<serde_json::Value> {
             let (command, params) = action.command();
             self.canvas.update(cx, |canvas, cx| {
                 canvas.run_engine_command(&command, params, cx)
-            });
+            })
         }
     }
 
@@ -666,6 +670,52 @@ mod tests {
         });
         assert!(names.contains(&"Theme".to_owned()), "{names:?}");
     }
+    #[gpui::test]
+    fn a_created_variable_starts_its_rename(cx: &mut TestAppContext) {
+        // The create menu runs the engine and opens the rename of what it made,
+        // reading the id the engine gives back.
+        let (root, window, _closed) = open(cx);
+        let draw = |window: &mut gpui::VisualTestContext| {
+            window.draw(
+                point(px(0.0), px(0.0)),
+                size(px(1200.0), px(900.0)),
+                |_, _| root.clone().into_any_element(),
+            );
+            window.run_until_parked();
+        };
+        draw(window);
+        let create = window
+            .debug_bounds("variables-create-variable")
+            .expect("the create row draws");
+        window.simulate_click(create.center(), Modifiers::none());
+        window.run_until_parked();
+        draw(window);
+        let kind = window
+            .debug_bounds("variables-create-variable-color")
+            .expect("the kinds are offered");
+        window.simulate_click(kind.center(), Modifiers::none());
+        window.run_until_parked();
+        draw(window);
+        let made = window.update(|_, cx| {
+            root.read_with(cx, |host, cx| {
+                let session = host.canvas.read(cx).session_handle();
+                let session = session.borrow();
+                let doc = session.doc().expect("a document");
+                doc.variables
+                    .variables
+                    .last()
+                    .map(|variable| variable.id.clone())
+                    .expect("a variable was made")
+            })
+        });
+        let selector: &'static str =
+            Box::leak(format!("variables-row-{made}-rename-field").into_boxed_str());
+        assert!(
+            window.debug_bounds(selector).is_some(),
+            "the made variable is renamed at once"
+        );
+    }
+
     #[gpui::test]
     fn a_failed_import_says_so(cx: &mut TestAppContext) {
         // Garbage on the clipboard: the engine refuses it, and the window says so
