@@ -405,24 +405,28 @@ pub fn blend_menu(
     mut command: impl FnMut(BlendMode) -> MenuCommand,
 ) -> Menu {
     let mut menu = Menu::new();
+    // A separator goes between groups, never after the last one: it is put
+    // before the next mode when the one before ended a group.
+    let mut separate = false;
     for blend in BlendMode::ALL
         .into_iter()
         .filter(|blend| selection.pass_through || *blend != BlendMode::PassThrough)
     {
+        if separate {
+            menu.push(MenuEntry::Separator);
+        }
         let mut item = MenuItem::new(blend.label(), command(blend));
         item.enabled = !selection.is_empty();
         item.preview = Some(blend);
         menu.push(MenuEntry::Item(item));
-        if matches!(
+        separate = matches!(
             blend,
             BlendMode::Normal
                 | BlendMode::ColorBurn
                 | BlendMode::ColorDodge
                 | BlendMode::HardLight
                 | BlendMode::Exclusion
-        ) {
-            menu.push(MenuEntry::Separator);
-        }
+        );
     }
     menu
 }
@@ -1391,6 +1395,10 @@ mod tests {
                 MenuEntry::Submenu { .. } => panic!("a blend menu has no submenus"),
             }
         }
+        assert!(
+            !matches!(menu.entries().last(), Some(MenuEntry::Separator)),
+            "no separator after the last group"
+        );
 
         // Layers blend through, and it comes first.
         let layers = MenuSelection {
