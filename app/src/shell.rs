@@ -3694,6 +3694,14 @@ impl crate::engine::panel_menu::MenuHost for AppShell {
     }
 }
 
+impl crate::engine::dialog_preferences::PreferencesHost for AppShell {
+    fn close_preferences(&mut self, cx: &mut Context<Self>) {
+        self.dialogs
+            .close(crate::engine::dialogs::Dialog::Preferences);
+        cx.notify();
+    }
+}
+
 impl ExportHost for AppShell {
     fn run_export(&mut self, request: ExportRequest, cx: &mut Context<Self>) {
         let _ = self
@@ -3959,9 +3967,12 @@ impl HomeHost for AppShell {
         cx.notify();
     }
 
-    /// No preferences surface exists in the shell yet, so there is nothing to
-    /// open.
-    fn preferences(&mut self, _cx: &mut Context<Self>) {}
+    /// Open the Preferences window.
+    fn preferences(&mut self, cx: &mut Context<Self>) {
+        self.dialogs
+            .open(crate::engine::dialogs::Dialog::Preferences);
+        cx.notify();
+    }
 }
 
 impl RecentsHost for AppShell {
@@ -4292,6 +4303,10 @@ impl Render for AppShell {
                     // command: the engine queues a request for the surface
                     // and the UI is what answers it, the same way Dev Mode's
                     // request is answered by switching the Inspector's tab.
+                    if id == "app.preferences" {
+                        shell.update(cx, |shell, cx| shell.preferences(cx));
+                        return;
+                    }
                     if id == "help.shortcuts" {
                         shell.update(cx, |shell, cx| {
                             shell.shortcuts.borrow_mut().show();

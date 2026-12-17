@@ -65,6 +65,7 @@ use crate::engine::dialog_menu_input::{menu_input_dialog, MenuInputHandle, MenuI
 use crate::engine::dialog_missing_fonts::{
     missing_fonts_dialog, MissingFontsHandle, MissingFontsHost,
 };
+use crate::engine::dialog_preferences::{preferences_dialog, PreferencesHost};
 use crate::engine::dialog_sampled_color::{
     sampled_color_dialog, SampledColorHandle, SampledColorHost,
 };
@@ -108,11 +109,13 @@ pub enum Dialog {
     VersionCompare,
     /// The file's colour profile, drawn by [`crate::engine::dialog_color_profile`].
     ColorProfile,
+    /// The app's own settings, drawn by [`crate::engine::dialog_preferences`].
+    Preferences,
 }
 
 impl Dialog {
     /// Every dialog, in the order the reference's `show` draws them.
-    pub const ALL: [Dialog; 12] = [
+    pub const ALL: [Dialog; 13] = [
         Dialog::Find,
         Dialog::Credits,
         Dialog::Export,
@@ -125,6 +128,7 @@ impl Dialog {
         Dialog::BranchReview,
         Dialog::VersionCompare,
         Dialog::ColorProfile,
+        Dialog::Preferences,
     ];
 
     /// The dialog's stable id, for a registry key, a test or a control message.
@@ -142,6 +146,7 @@ impl Dialog {
             Dialog::BranchReview => "branch-review",
             Dialog::VersionCompare => "version-compare",
             Dialog::ColorProfile => "color-profile",
+            Dialog::Preferences => "preferences",
         }
     }
 
@@ -165,6 +170,7 @@ impl Dialog {
             Dialog::BranchReview => "Review and merge",
             Dialog::VersionCompare => "Compare versions",
             Dialog::ColorProfile => "Color profile",
+            Dialog::Preferences => "Preferences",
         }
     }
 }
@@ -399,6 +405,7 @@ pub trait DialogsHost:
     + BranchHost
     + VersionCompareHost
     + ColorProfileHost
+    + PreferencesHost
 {
     /// The engine session the dialogs read and act on.
     fn session(&self) -> &Rc<RefCell<Session>>;
@@ -458,6 +465,7 @@ pub fn show<T: DialogsHost>(
         Dialog::BranchReview => branch_review_dialog(host.branch_review(), cx),
         Dialog::VersionCompare => version_compare_dialog(host.version_compare(), cx),
         Dialog::ColorProfile => color_profile_dialog(host.color_profile(), host.session(), cx),
+        Dialog::Preferences => preferences_dialog(cx),
     };
     div()
         .id(SharedString::from(format!("dialog-open-{}", dialog.id())))
@@ -683,6 +691,10 @@ mod tests {
         fn close_color_profile(&mut self, _cx: &mut Context<Self>) {}
     }
 
+    impl crate::engine::dialog_preferences::PreferencesHost for Surface {
+        fn close_preferences(&mut self, _cx: &mut Context<Self>) {}
+    }
+
     impl VersionCompareHost for Surface {
         fn close_version_compare(&mut self, _cx: &mut Context<Self>) {}
     }
@@ -805,6 +817,7 @@ mod tests {
             Dialog::BranchReview => "dialog-open-branch-review",
             Dialog::VersionCompare => "dialog-open-version-compare",
             Dialog::ColorProfile => "dialog-open-color-profile",
+            Dialog::Preferences => "dialog-open-preferences",
         }
     }
 
