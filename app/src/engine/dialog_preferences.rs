@@ -110,6 +110,34 @@ pub fn preferences_dialog<T: PreferencesHost>(cx: &mut Context<T>) -> AnyElement
         ));
     }
     card = card.child(appearances);
+    // The updates surface's shell: the version, and a check that waits on
+    // Spool's own backend (not craft-update, which the project decided against).
+    card = card.child(
+        div()
+            .text_xs()
+            .text_color(rgb(theme::tokens_now().text_secondary))
+            .child("Updates"),
+    );
+    card = card.child(
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(theme::tokens_now().text))
+                    .child(format!("Spool {}", env!("CARGO_PKG_VERSION"))),
+            )
+            .child(
+                div()
+                    .id("preferences-check-updates")
+                    .debug_selector(|| "preferences-check-updates".to_owned())
+                    .text_xs()
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
+                    .child("Check for updates (waits on Spool's update backend)"),
+            ),
+    );
     card.into_any_element()
 }
 
@@ -164,6 +192,10 @@ mod tests {
         window.run_until_parked();
         assert_eq!(theme::appearance(), Appearance::Light, "the click switches");
 
+        assert!(
+            window.debug_bounds("preferences-check-updates").is_some(),
+            "the updates surface's shell draws"
+        );
         let close = window
             .debug_bounds("preferences-close")
             .expect("the close button draws");
