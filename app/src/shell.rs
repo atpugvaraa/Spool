@@ -1646,6 +1646,12 @@ impl AppShell {
     }
 
     /// Ages the status toast past its seconds, for the window tests.
+    /// Whether the Variables panel has a text draft open - in the Inspector or
+    /// the Variables window, which share it.
+    fn variables_draft_open(&self, cx: &gpui::App) -> bool {
+        self.inspector.read(cx).variables_draft_open()
+    }
+
     /// The New Project prompt's text, for the window tests.
     #[cfg(test)]
     pub fn test_new_project_text(&self) -> Option<&str> {
@@ -4334,6 +4340,14 @@ impl Render for AppShell {
                     // reach the field. Skipping the shortcut lets the key
                     // travel on to the field that wants it.
                     if inspector.read(cx).has_text_field(window, cx)
+                        && !crate::engine::keymap::live_while_editing_text(&id)
+                    {
+                        cx.propagate();
+                        return;
+                    }
+                    // The Variables window's draft is a text field too, and its
+                    // body is outside the Inspector's own.
+                    if shell.read(cx).variables_draft_open(cx)
                         && !crate::engine::keymap::live_while_editing_text(&id)
                     {
                         cx.propagate();

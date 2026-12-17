@@ -2870,6 +2870,12 @@ impl Inspector {
         })
     }
 
+    /// Whether the Variables panel has a text draft open: its letters are not
+    /// shortcuts.
+    pub fn variables_draft_open(&self) -> bool {
+        self.variables_state.borrow().draft.is_some()
+    }
+
     /// The selection's common clip setting, read from the engine's document.
     ///
     /// `None` when the selection disagrees: one frame clips its content and
