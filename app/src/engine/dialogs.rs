@@ -69,6 +69,7 @@ use crate::engine::dialog_preferences::{preferences_dialog, PreferencesHost};
 use crate::engine::dialog_sampled_color::{
     sampled_color_dialog, SampledColorHandle, SampledColorHost,
 };
+use crate::engine::dialog_updates::{updates_dialog, UpdateState, UpdatesHost};
 use crate::engine::dialog_version_compare::{
     version_compare_dialog, VersionCompareHandle, VersionCompareHost,
 };
@@ -111,11 +112,13 @@ pub enum Dialog {
     ColorProfile,
     /// The app's own settings, drawn by [`crate::engine::dialog_preferences`].
     Preferences,
+    /// Software updates, drawn by [`crate::engine::dialog_updates`].
+    Updates,
 }
 
 impl Dialog {
     /// Every dialog, in the order the reference's `show` draws them.
-    pub const ALL: [Dialog; 13] = [
+    pub const ALL: [Dialog; 14] = [
         Dialog::Find,
         Dialog::Credits,
         Dialog::Export,
@@ -129,6 +132,7 @@ impl Dialog {
         Dialog::VersionCompare,
         Dialog::ColorProfile,
         Dialog::Preferences,
+        Dialog::Updates,
     ];
 
     /// The dialog's stable id, for a registry key, a test or a control message.
@@ -147,6 +151,7 @@ impl Dialog {
             Dialog::VersionCompare => "version-compare",
             Dialog::ColorProfile => "color-profile",
             Dialog::Preferences => "preferences",
+            Dialog::Updates => "updates",
         }
     }
 
@@ -171,6 +176,7 @@ impl Dialog {
             Dialog::VersionCompare => "Compare versions",
             Dialog::ColorProfile => "Color profile",
             Dialog::Preferences => "Preferences",
+            Dialog::Updates => "Software updates",
         }
     }
 }
@@ -406,6 +412,7 @@ pub trait DialogsHost:
     + VersionCompareHost
     + ColorProfileHost
     + PreferencesHost
+    + UpdatesHost
 {
     /// The engine session the dialogs read and act on.
     fn session(&self) -> &Rc<RefCell<Session>>;
@@ -466,6 +473,8 @@ pub fn show<T: DialogsHost>(
         Dialog::VersionCompare => version_compare_dialog(host.version_compare(), cx),
         Dialog::ColorProfile => color_profile_dialog(host.color_profile(), host.session(), cx),
         Dialog::Preferences => preferences_dialog(cx),
+        // No updating backend is built yet: the window shows that state.
+        Dialog::Updates => updates_dialog(&UpdateState::Unavailable, cx),
     };
     div()
         .id(SharedString::from(format!("dialog-open-{}", dialog.id())))
@@ -693,6 +702,12 @@ mod tests {
 
     impl crate::engine::dialog_preferences::PreferencesHost for Surface {
         fn close_preferences(&mut self, _cx: &mut Context<Self>) {}
+
+        fn open_updates(&mut self, _cx: &mut Context<Self>) {}
+    }
+
+    impl crate::engine::dialog_updates::UpdatesHost for Surface {
+        fn close_updates(&mut self, _cx: &mut Context<Self>) {}
     }
 
     impl VersionCompareHost for Surface {
@@ -818,6 +833,7 @@ mod tests {
             Dialog::VersionCompare => "dialog-open-version-compare",
             Dialog::ColorProfile => "dialog-open-color-profile",
             Dialog::Preferences => "dialog-open-preferences",
+            Dialog::Updates => "dialog-open-updates",
         }
     }
 

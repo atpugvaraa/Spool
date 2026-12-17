@@ -3694,7 +3694,19 @@ impl crate::engine::panel_menu::MenuHost for AppShell {
     }
 }
 
+impl crate::engine::dialog_updates::UpdatesHost for AppShell {
+    fn close_updates(&mut self, cx: &mut Context<Self>) {
+        self.dialogs.close(crate::engine::dialogs::Dialog::Updates);
+        cx.notify();
+    }
+}
+
 impl crate::engine::dialog_preferences::PreferencesHost for AppShell {
+    fn open_updates(&mut self, cx: &mut Context<Self>) {
+        self.dialogs.open(crate::engine::dialogs::Dialog::Updates);
+        cx.notify();
+    }
+
     fn close_preferences(&mut self, cx: &mut Context<Self>) {
         self.dialogs
             .close(crate::engine::dialogs::Dialog::Preferences);

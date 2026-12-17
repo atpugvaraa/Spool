@@ -14,6 +14,8 @@ use crate::theme::{self, Appearance};
 pub trait PreferencesHost: Sized + 'static {
     /// Close it.
     fn close_preferences(&mut self, cx: &mut Context<Self>);
+    /// Open the updates window.
+    fn open_updates(&mut self, cx: &mut Context<Self>);
 }
 
 /// One choice: a word, lit when it is the current one, running `on_click`.
@@ -129,14 +131,13 @@ pub fn preferences_dialog<T: PreferencesHost>(cx: &mut Context<T>) -> AnyElement
                     .text_color(rgb(theme::tokens_now().text))
                     .child(format!("Spool {}", env!("CARGO_PKG_VERSION"))),
             )
-            .child(
-                div()
-                    .id("preferences-check-updates")
-                    .debug_selector(|| "preferences-check-updates".to_owned())
-                    .text_xs()
-                    .text_color(rgb(theme::tokens_now().text_tertiary))
-                    .child(crate::engine::dialog_updates::UpdateState::Unavailable.line()),
-            ),
+            .child(choice(
+                "preferences-check-updates",
+                "Check for updates…",
+                false,
+                |host, cx| host.open_updates(cx),
+                cx,
+            )),
     );
     card.into_any_element()
 }
@@ -159,6 +160,8 @@ mod tests {
         fn close_preferences(&mut self, _cx: &mut Context<Self>) {
             self.closed.set(self.closed.get() + 1);
         }
+
+        fn open_updates(&mut self, _cx: &mut Context<Self>) {}
     }
 
     impl Render for Host {
