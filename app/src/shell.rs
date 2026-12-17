@@ -2408,8 +2408,8 @@ impl AppShell {
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .text_color(rgb(theme::tokens_now().text_secondary))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.new_project = match this.new_project.take() {
                     Some(_) => None,
@@ -2448,9 +2448,9 @@ impl AppShell {
             .w(px(360.0))
             .p(px(10.0))
             .rounded_lg()
-            .bg(rgb(theme::SURFACE_RAISED))
+            .bg(rgb(theme::tokens_now().field))
             .border_1()
-            .border_color(rgb(theme::BORDER))
+            .border_color(rgb(theme::tokens_now().border))
             .shadow_lg()
             .flex()
             .flex_col()
@@ -2459,7 +2459,7 @@ impl AppShell {
                 div()
                     .text_xs()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(rgb(theme::TEXT))
+                    .text_color(rgb(theme::tokens_now().text))
                     .child("New Spool Project"),
             )
             .child(
@@ -2467,18 +2467,18 @@ impl AppShell {
                     .px(px(8.0))
                     .py(px(6.0))
                     .rounded_md()
-                    .bg(rgb(theme::CANVAS))
+                    .bg(rgb(theme::tokens_now().canvas))
                     .border_1()
                     .border_color(rgb(theme::BORDER_SOFT))
                     .text_xs()
                     .text_color(if buffer.is_empty() {
-                        rgb(theme::TEXT_MUTED)
+                        rgb(theme::tokens_now().text_tertiary)
                     } else {
-                        rgb(theme::TEXT)
+                        rgb(theme::tokens_now().text)
                     })
                     .child(shown),
             )
-            .child(div().text_xs().text_color(rgb(theme::TEXT_MUTED)).child(
+            .child(div().text_xs().text_color(rgb(theme::tokens_now().text_tertiary)).child(
                 "The directory name is the project name. Enter creates and opens it; Esc cancels.",
             ))
     }
@@ -2779,9 +2779,9 @@ impl AppShell {
                 .px(px(10.0))
                 .py(px(8.0))
                 .rounded_md()
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.notices.set_open(!this.notices.is_open());
                     cx.notify();
@@ -2796,8 +2796,8 @@ impl AppShell {
                             .min_w(px(14.0))
                             .h(px(14.0))
                             .rounded_full()
-                            .bg(rgb(theme::ACCENT))
-                            .text_color(rgb(theme::WINDOW))
+                            .bg(rgb(theme::tokens_now().accent))
+                            .text_color(rgb(theme::tokens_now().bg))
                             .text_size(px(9.0))
                             .child(unread.to_string()),
                     )
@@ -2832,9 +2832,9 @@ impl AppShell {
                         .py(px(8.0))
                         .text_xs()
                         .text_color(rgb(if unread {
-                            theme::TEXT
+                            theme::tokens_now().text
                         } else {
-                            theme::TEXT_SECONDARY
+                            theme::tokens_now().text_secondary
                         }))
                         .when(unread, |row| {
                             row.child(
@@ -2843,7 +2843,7 @@ impl AppShell {
                                     .mt(px(4.0))
                                     .size(px(6.0))
                                     .rounded_full()
-                                    .bg(rgb(theme::ACCENT)),
+                                    .bg(rgb(theme::tokens_now().accent)),
                             )
                         })
                         .child(
@@ -2853,15 +2853,17 @@ impl AppShell {
                                     .items_center()
                                     .gap_2()
                                     .debug_selector(move || format!("alert-time-{index}-{shown}"))
-                                    .text_color(rgb(theme::TEXT_MUTED))
+                                    .text_color(rgb(theme::tokens_now().text_tertiary))
                                     .child(time)
                                     .child(
                                         div()
                                             .id(SharedString::from(format!("alert-copy-{index}")))
                                             .debug_selector(move || format!("alert-copy-{index}"))
-                                            .text_color(rgb(theme::ACCENT))
+                                            .text_color(rgb(theme::tokens_now().accent))
                                             .cursor_pointer()
-                                            .hover(|style| style.text_color(rgb(theme::TEXT)))
+                                            .hover(|style| {
+                                                style.text_color(rgb(theme::tokens_now().text))
+                                            })
                                             .child("Copy")
                                             .on_click(cx.listener(move |_, _, _, cx| {
                                                 cx.write_to_clipboard(
@@ -2887,9 +2889,9 @@ impl AppShell {
                 .w(px(320.0))
                 .max_h(px(360.0))
                 .rounded_lg()
-                .bg(rgb(theme::SURFACE_RAISED))
+                .bg(rgb(theme::tokens_now().field))
                 .border_1()
-                .border_color(rgb(theme::BORDER))
+                .border_color(rgb(theme::tokens_now().border))
                 .shadow_lg();
             if any {
                 list = list.child(rows).child(
@@ -2901,9 +2903,9 @@ impl AppShell {
                         .border_t_1()
                         .border_color(rgb(theme::BORDER_SOFT))
                         .text_xs()
-                        .text_color(rgb(theme::TEXT_SECONDARY))
+                        .text_color(rgb(theme::tokens_now().text_secondary))
                         .cursor_pointer()
-                        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                         .child("Clear all")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.notices.clear();
@@ -2916,7 +2918,7 @@ impl AppShell {
                         .px(px(14.0))
                         .py(px(8.0))
                         .text_xs()
-                        .text_color(rgb(theme::TEXT_MUTED))
+                        .text_color(rgb(theme::tokens_now().text_tertiary))
                         .child("Nothing yet."),
                 );
             }
@@ -2941,9 +2943,9 @@ impl AppShell {
                 .px(px(10.0))
                 .py(px(8.0))
                 .rounded_md()
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.zoom_open = !this.zoom_open;
                     this.share_open = false;
@@ -2970,9 +2972,9 @@ impl AppShell {
             .w(px(116.0))
             .p(px(6.0))
             .rounded_lg()
-            .bg(rgb(theme::SURFACE_RAISED))
+            .bg(rgb(theme::tokens_now().field))
             .border_1()
-            .border_color(rgb(theme::BORDER))
+            .border_color(rgb(theme::tokens_now().border))
             .shadow_lg()
             .child(self.zoom_option("25%", Some(25), cx))
             .child(self.zoom_option("50%", Some(50), cx))
@@ -2993,9 +2995,9 @@ impl AppShell {
             .px(px(9.0))
             .py(px(8.0))
             .rounded_md()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .on_click(cx.listener(move |this, _, _, cx| {
                 // The engine's own camera commands, so the zoom a menu item
                 // asks for is the zoom the engine's keymap and the CLI ask
@@ -3042,15 +3044,19 @@ impl AppShell {
                     .px(px(14.0))
                     .py(px(7.0))
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.run_palette_entry(&entry, cx);
                         cx.notify();
                     }))
                     .child(label)
-                    .child(div().text_color(rgb(theme::TEXT_MUTED)).child(shortcut)),
+                    .child(
+                        div()
+                            .text_color(rgb(theme::tokens_now().text_tertiary))
+                            .child(shortcut),
+                    ),
             );
         }
         div()
@@ -3070,9 +3076,9 @@ impl AppShell {
                     .max_h(px(420.0))
                     .overflow_hidden()
                     .rounded_lg()
-                    .bg(rgb(theme::SURFACE_RAISED))
+                    .bg(rgb(theme::tokens_now().field))
                     .border_1()
-                    .border_color(rgb(theme::BORDER))
+                    .border_color(rgb(theme::tokens_now().border))
                     .shadow_lg()
                     .child(
                         div()
@@ -3083,7 +3089,7 @@ impl AppShell {
                             .border_b_1()
                             .border_color(rgb(theme::BORDER_SOFT))
                             .text_sm()
-                            .text_color(rgb(theme::TEXT))
+                            .text_color(rgb(theme::tokens_now().text))
                             .child(format!("{}|", self.palette_query)),
                     )
                     .child(rows),
@@ -3106,9 +3112,9 @@ impl AppShell {
                 .px(px(10.0))
                 .py(px(8.0))
                 .rounded_md()
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.language_open = !this.language_open;
                     this.share_open = false;
@@ -3142,9 +3148,9 @@ impl AppShell {
             .overflow_y_scroll()
             .p(px(6.0))
             .rounded_lg()
-            .bg(rgb(theme::SURFACE_RAISED))
+            .bg(rgb(theme::tokens_now().field))
             .border_1()
-            .border_color(rgb(theme::BORDER))
+            .border_color(rgb(theme::tokens_now().border))
             .shadow_lg()
             .child(
                 div()
@@ -3152,7 +3158,7 @@ impl AppShell {
                     .py(px(6.0))
                     .text_xs()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
                     .child(i18n::tr("Language")),
             );
         for lang in i18n::languages() {
@@ -3167,12 +3173,12 @@ impl AppShell {
                     .px(px(9.0))
                     .py(px(8.0))
                     .rounded_md()
-                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                     .text_xs()
                     .text_color(rgb(if selected {
-                        theme::TEXT
+                        theme::tokens_now().text
                     } else {
-                        theme::TEXT_SECONDARY
+                        theme::tokens_now().text_secondary
                     }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         i18n::set(lang.code, None);
@@ -3191,14 +3197,14 @@ impl AppShell {
         for (index, page) in PAGES.iter().enumerate() {
             let selected = self.selected_page == index;
             let background = if selected {
-                theme::SURFACE_HOVER
+                theme::tokens_now().hover
             } else {
-                theme::SURFACE
+                theme::tokens_now().panel
             };
             let foreground = if selected {
-                theme::TEXT
+                theme::tokens_now().text
             } else {
-                theme::TEXT_SECONDARY
+                theme::tokens_now().text_secondary
             };
             pages = pages.child(
                 div()
@@ -3210,7 +3216,7 @@ impl AppShell {
                     .px(px(9.0))
                     .rounded_md()
                     .bg(rgb(background))
-                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                     .text_sm()
                     .text_color(rgb(foreground))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -3233,7 +3239,7 @@ impl AppShell {
             .flex_col()
             .w(px(self.left_width))
             .flex_shrink_0()
-            .bg(rgb(theme::SURFACE))
+            .bg(rgb(theme::tokens_now().panel))
             .border_r_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .child(
@@ -3248,13 +3254,13 @@ impl AppShell {
                         div()
                             .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(theme::TEXT_SECONDARY))
+                            .text_color(rgb(theme::tokens_now().text_secondary))
                             .child("PAGES"),
                     )
                     .child(
                         div()
                             .text_sm()
-                            .text_color(rgb(theme::TEXT_MUTED))
+                            .text_color(rgb(theme::tokens_now().text_tertiary))
                             .child("+"),
                     ),
             )
@@ -3272,13 +3278,13 @@ impl AppShell {
                         div()
                             .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(theme::TEXT_SECONDARY))
+                            .text_color(rgb(theme::tokens_now().text_secondary))
                             .child("LAYERS"),
                     )
                     .child(
                         div()
                             .text_sm()
-                            .text_color(rgb(theme::TEXT_MUTED))
+                            .text_color(rgb(theme::tokens_now().text_tertiary))
                             .child("+"),
                     ),
             )
@@ -3299,7 +3305,7 @@ impl AppShell {
                             .px(px(9.0))
                             .py(px(8.0))
                             .rounded_md()
-                            .bg(rgb(theme::WINDOW))
+                            .bg(rgb(theme::tokens_now().bg))
                             .border_1()
                             .border_color(rgb(theme::BORDER_SOFT))
                             .cursor_pointer()
@@ -3316,12 +3322,12 @@ impl AppShell {
                                 div()
                                     .size(px(7.0))
                                     .rounded_full()
-                                    .bg(rgb(theme::TEXT_MUTED)),
+                                    .bg(rgb(theme::tokens_now().text_tertiary)),
                             )
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(rgb(theme::TEXT_SECONDARY))
+                                    .text_color(rgb(theme::tokens_now().text_secondary))
                                     .child("Prototype workspace"),
                             ),
                     ),
@@ -3337,20 +3343,20 @@ impl AppShell {
             .w(px(58.0))
             .p(px(5.0))
             .rounded_lg()
-            .bg(rgb(theme::SURFACE))
+            .bg(rgb(theme::tokens_now().panel))
             .border_1()
-            .border_color(rgb(theme::BORDER));
+            .border_color(rgb(theme::tokens_now().border));
         for (index, (icon, label, _shortcut, tool)) in TOOLS.iter().enumerate() {
             let selected = self.engine_tool_is_highlighted(engine_tool_name(*tool), cx);
             let background = if selected {
-                theme::ACCENT_WASH
+                theme::tokens_now().selected_row
             } else {
-                theme::SURFACE
+                theme::tokens_now().panel
             };
             let foreground = if selected {
-                theme::ACCENT
+                theme::tokens_now().accent
             } else {
-                theme::TEXT_SECONDARY
+                theme::tokens_now().text_secondary
             };
             let tool = engine_tool_name(*tool);
             palette = palette.child(
@@ -3365,7 +3371,7 @@ impl AppShell {
                     .h(px(43.0))
                     .rounded_md()
                     .bg(rgb(background))
-                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                     .active(|style| style.opacity(0.78))
                     .text_color(rgb(foreground))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -3375,7 +3381,7 @@ impl AppShell {
                     .child(
                         div()
                             .text_size(px(9.0))
-                            .text_color(rgb(theme::TEXT_MUTED))
+                            .text_color(rgb(theme::tokens_now().text_tertiary))
                             .child(*label),
                     ),
             );
@@ -3390,7 +3396,7 @@ impl AppShell {
             .flex_1()
             .relative()
             .overflow_hidden()
-            .bg(rgb(theme::CANVAS))
+            .bg(rgb(theme::tokens_now().canvas))
             .child(self.engine_canvas.clone());
 
         // A new message starts the toast over and joins the session's log; one that has
@@ -3448,7 +3454,7 @@ impl AppShell {
             .gap_3()
             .p(px(12.0))
             .overflow_hidden()
-            .bg(rgb(theme::CANVAS))
+            .bg(rgb(theme::tokens_now().canvas))
             .child(self.tool_palette(cx))
             .child(content)
     }
@@ -3485,8 +3491,8 @@ impl AppShell {
                                     .justify_center()
                                     .size(px(27.0))
                                     .rounded_full()
-                                    .bg(rgb(theme::ACCENT_WASH))
-                                    .text_color(rgb(theme::ACCENT))
+                                    .bg(rgb(theme::tokens_now().selected_row))
+                                    .text_color(rgb(theme::tokens_now().accent))
                                     .child("✦"),
                             )
                             .child(
@@ -3498,13 +3504,13 @@ impl AppShell {
                                         div()
                                             .text_sm()
                                             .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(rgb(theme::TEXT))
+                                            .text_color(rgb(theme::tokens_now().text))
                                             .child("Spool Agent"),
                                     )
                                     .child(
                                         div()
                                             .text_xs()
-                                            .text_color(rgb(theme::TEXT_MUTED))
+                                            .text_color(rgb(theme::tokens_now().text_tertiary))
                                             .child("Local model · not connected"),
                                     ),
                             ),
@@ -3513,8 +3519,8 @@ impl AppShell {
                         div()
                             .id("close-agent")
                             .px(px(5.0))
-                            .text_color(rgb(theme::TEXT_MUTED))
-                            .hover(|style| style.text_color(rgb(theme::TEXT)))
+                            .text_color(rgb(theme::tokens_now().text_tertiary))
+                            .hover(|style| style.text_color(rgb(theme::tokens_now().text)))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.ai_open = false;
                                 cx.notify();
@@ -3526,7 +3532,7 @@ impl AppShell {
                 div()
                     .text_size(px(17.0))
                     .line_height(px(22.0))
-                    .text_color(rgb(theme::TEXT))
+                    .text_color(rgb(theme::tokens_now().text))
                     .child("What should we make better?"),
             )
             .child(
@@ -3546,11 +3552,11 @@ impl AppShell {
                     .px(px(11.0))
                     .py(px(9.0))
                     .rounded_md()
-                    .bg(rgb(theme::WINDOW))
+                    .bg(rgb(theme::tokens_now().bg))
                     .border_1()
-                    .border_color(rgb(theme::BORDER))
+                    .border_color(rgb(theme::tokens_now().border))
                     .text_sm()
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
                     .child("Ask about this design…")
                     .child(
                         div()
@@ -3559,8 +3565,8 @@ impl AppShell {
                             .items_center()
                             .justify_center()
                             .rounded_md()
-                            .bg(rgb(theme::ACCENT_WASH))
-                            .text_color(rgb(theme::ACCENT))
+                            .bg(rgb(theme::tokens_now().selected_row))
+                            .text_color(rgb(theme::tokens_now().accent))
                             .child("↑"),
                     ),
             )
@@ -3628,11 +3634,15 @@ impl AppShell {
                     .rounded_md()
                     .border_1()
                     .border_color(rgb(theme::BORDER_SOFT))
-                    .bg(rgb(if open { theme::ACCENT } else { theme::SURFACE }))
-                    .text_color(rgb(if open {
-                        theme::WINDOW
+                    .bg(rgb(if open {
+                        theme::tokens_now().accent
                     } else {
-                        theme::TEXT_SECONDARY
+                        theme::tokens_now().panel
+                    }))
+                    .text_color(rgb(if open {
+                        theme::tokens_now().bg
+                    } else {
+                        theme::tokens_now().text_secondary
                     }))
                     .cursor_pointer()
                     .child(icon)
@@ -4207,8 +4217,8 @@ impl Render for AppShell {
             .flex()
             .flex_col()
             .size_full()
-            .bg(rgb(theme::WINDOW))
-            .text_color(rgb(theme::TEXT))
+            .bg(rgb(theme::tokens_now().bg))
+            .text_color(rgb(theme::tokens_now().text))
             .on_drop::<gpui::ExternalPaths>(cx.listener(
                 |this, paths: &gpui::ExternalPaths, _window, cx| this.drop_paths(paths, cx),
             ))
@@ -4532,9 +4542,9 @@ impl Render for AppShell {
                             .px(px(10.0))
                             .py(px(4.0))
                             .rounded_md()
-                            .bg(rgb(theme::SURFACE_RAISED))
+                            .bg(rgb(theme::tokens_now().field))
                             .text_xs()
-                            .text_color(rgb(theme::TEXT_SECONDARY))
+                            .text_color(rgb(theme::tokens_now().text_secondary))
                             .child(message.clone())
                             .into_any_element(),
                         None => div().into_any_element(),
@@ -4566,9 +4576,9 @@ impl Render for AppShell {
                             .w(px(480.0))
                             .p(px(16.0))
                             .rounded_lg()
-                            .bg(rgb(theme::SURFACE))
+                            .bg(rgb(theme::tokens_now().panel))
                             .border_1()
-                            .border_color(rgb(theme::BORDER))
+                            .border_color(rgb(theme::tokens_now().border))
                             .flex()
                             .flex_col()
                             .gap_1()
@@ -4576,13 +4586,13 @@ impl Render for AppShell {
                                 div()
                                     .text_sm()
                                     .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(rgb(theme::TEXT))
+                                    .text_color(rgb(theme::tokens_now().text))
                                     .child(self.pending_opens.title(&doc_name)),
                             )
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(rgb(theme::TEXT_SECONDARY))
+                                    .text_color(rgb(theme::tokens_now().text_secondary))
                                     .child("Opening the file…"),
                             ),
                     )
@@ -4657,13 +4667,17 @@ pub(crate) fn agent_suggestion(icon: &'static str, label: &'static str) -> impl 
         .px(px(10.0))
         .py(px(8.0))
         .rounded_md()
-        .bg(rgb(theme::SURFACE_RAISED))
+        .bg(rgb(theme::tokens_now().field))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
-        .child(div().text_color(rgb(theme::ACCENT)).child(icon))
+        .text_color(rgb(theme::tokens_now().text_secondary))
+        .child(
+            div()
+                .text_color(rgb(theme::tokens_now().accent))
+                .child(icon),
+        )
         .child(label)
 }
 
@@ -4678,21 +4692,21 @@ fn share_popover() -> impl IntoElement {
         .w(px(240.0))
         .p(px(14.0))
         .rounded_lg()
-        .bg(rgb(theme::SURFACE_RAISED))
+        .bg(rgb(theme::tokens_now().field))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .shadow_lg()
         .child(
             div()
                 .text_sm()
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child("Share this project"),
         )
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child("Invites and shared links will be available here."),
         )
         .child(
@@ -4701,9 +4715,9 @@ fn share_popover() -> impl IntoElement {
                 .px(px(10.0))
                 .py(px(8.0))
                 .rounded_md()
-                .bg(rgb(theme::ACCENT_WASH))
+                .bg(rgb(theme::tokens_now().selected_row))
                 .text_xs()
-                .text_color(rgb(theme::ACCENT))
+                .text_color(rgb(theme::tokens_now().accent))
                 .child("Sharing not connected"),
         )
 }
@@ -4719,9 +4733,9 @@ fn export_popover() -> impl IntoElement {
         .w(px(205.0))
         .p(px(7.0))
         .rounded_lg()
-        .bg(rgb(theme::SURFACE_RAISED))
+        .bg(rgb(theme::tokens_now().field))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::tokens_now().border))
         .shadow_lg()
         .child(popover_row("Export selection…", "⇧ E"))
         .child(popover_row("Export page…", ""))
@@ -4738,11 +4752,15 @@ fn popover_row(label: &'static str, shortcut: &'static str) -> impl IntoElement 
         .px(px(9.0))
         .py(px(8.0))
         .rounded_md()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .text_xs()
-        .text_color(rgb(theme::TEXT_SECONDARY))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .child(label)
-        .child(div().text_color(rgb(theme::TEXT_MUTED)).child(shortcut))
+        .child(
+            div()
+                .text_color(rgb(theme::tokens_now().text_tertiary))
+                .child(shortcut),
+        )
 }
 
 #[cfg(test)]
