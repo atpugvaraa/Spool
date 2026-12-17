@@ -1151,16 +1151,20 @@ fn group_of(name: &str) -> &str {
 
 /// The first of `base`, `base 2`, `base 3`… that `taken` does not hold.
 pub(crate) fn unique_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
-    (1..10_000)
-        .map(|number| {
-            if number == 1 {
-                base.to_owned()
-            } else {
-                format!("{base} {number}")
-            }
-        })
-        .find(|name| !taken(name))
-        .unwrap_or_else(|| base.to_owned())
+    // No bound: the candidates are endless and distinct, so a finite set of
+    // taken names always leaves one - a cap would quietly hand back a taken name.
+    let mut number = 1;
+    loop {
+        let name = if number == 1 {
+            base.to_owned()
+        } else {
+            format!("{base} {number}")
+        };
+        if !taken(&name) {
+            return name;
+        }
+        number += 1;
+    }
 }
 
 /// The `variable.move` params moving `variable` up or down among its group's rows in the
@@ -8064,6 +8068,13 @@ mod tests {
                     && steps.iter().any(|(_, params)| params["name"] == json!("color/New group/accent"))),
             "{asked:?}"
         );
+    }
+
+    #[test]
+    fn a_name_is_found_past_the_old_cap() {
+        // Only the ten-thousandth candidate is free: the search must not stop.
+        let taken = |name: &str| name != "Layer 10000";
+        assert_eq!(unique_name("Layer", taken), "Layer 10000");
     }
 
     #[test]
