@@ -6648,17 +6648,19 @@ fn caption(text: &str) -> Div {
 }
 
 /// A colour's swatch.
+/// The colour a swatch paints, as GPUI's `0xRRGGBBAA`: the colour with its
+/// alpha, so a translucent one reads as translucent.
+fn swatch_rgba(color: Color) -> u32 {
+    let [r, g, b, a] = color.to_rgba8();
+    (u32::from(r) << 24) | (u32::from(g) << 16) | (u32::from(b) << 8) | u32::from(a)
+}
+
 fn swatch(color: Option<Color>) -> Div {
     match color {
-        Some(color) => {
-            let [r, g, b, _] = color.to_rgba8();
-            div()
-                .size(px(14.0))
-                .rounded_sm()
-                .bg(rgb((u32::from(r) << 16)
-                    | (u32::from(g) << 8)
-                    | u32::from(b)))
-        }
+        Some(color) => div()
+            .size(px(14.0))
+            .rounded_sm()
+            .bg(rgba(swatch_rgba(color))),
         None => div().size(px(14.0)).rounded_sm().bg(rgba(0x00000000)),
     }
 }
@@ -8061,6 +8063,19 @@ mod tests {
                 if steps.iter().any(|(_, params)| params["name"] == json!("color/New group/brand"))
                     && steps.iter().any(|(_, params)| params["name"] == json!("color/New group/accent"))),
             "{asked:?}"
+        );
+    }
+
+    #[test]
+    fn a_swatch_keeps_its_alpha() {
+        assert_eq!(
+            swatch_rgba(Color::from_rgba8(0x22, 0x66, 0xcc, 128)),
+            0x2266_cc80,
+            "half alpha is half alpha, not opaque"
+        );
+        assert_eq!(
+            swatch_rgba(Color::from_rgb8_const(0x22, 0x66, 0xcc)),
+            0x2266_ccff
         );
     }
 
