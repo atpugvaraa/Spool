@@ -135,7 +135,7 @@ pub fn preferences_dialog<T: PreferencesHost>(cx: &mut Context<T>) -> AnyElement
                     .debug_selector(|| "preferences-check-updates".to_owned())
                     .text_xs()
                     .text_color(rgb(theme::tokens_now().text_tertiary))
-                    .child("Check for updates (waits on Spool's update backend)"),
+                    .child(crate::engine::dialog_updates::UpdateState::Unavailable.line()),
             ),
     );
     card.into_any_element()
