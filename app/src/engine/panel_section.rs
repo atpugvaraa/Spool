@@ -255,7 +255,7 @@ pub fn section_panel<T: SectionHost>(
         body = body.child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child("Section color"),
         );
         body = body.child(color_row(panel, cx));
@@ -270,7 +270,7 @@ pub fn section_panel<T: SectionHost>(
         body = body.child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(SharedString::from(format!("Last change: {note}"))),
         );
     }
@@ -285,10 +285,10 @@ pub fn section_panel<T: SectionHost>(
                 .px(px(8.0))
                 .py(px(6.0))
                 .rounded_md()
-                .bg(rgb(theme::SURFACE_RAISED))
+                .bg(rgb(theme::tokens_now().field))
                 .cursor_pointer()
                 .text_xs()
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .hover(|style| style.bg(rgb(theme::BORDER_SOFT)))
                 .on_click(cx.listener(move |host, _, _, cx| {
                     host.run_section_action(SectionAction::resize_to_fit(&ids), cx);
@@ -326,7 +326,7 @@ fn color_row<T: SectionHost>(panel: &SectionPanel, cx: &mut Context<T>) -> AnyEl
             .bg(rgb(hex_rgb(&hex)))
             .border_2()
             .border_color(rgb(if selected {
-                theme::TEXT
+                theme::tokens_now().text
             } else {
                 theme::BORDER_SOFT
             }))
@@ -350,7 +350,7 @@ fn hide_contents_row<T: SectionHost>(panel: &SectionPanel, cx: &mut Context<T>) 
         .gap_2()
         .cursor_pointer()
         .text_xs()
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         .on_click(cx.listener(move |host, _, _, cx| {
             let action = if hidden {
                 SectionAction::show_contents(&ids)
@@ -379,7 +379,7 @@ fn status_row<T: SectionHost>(
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child("Status"),
         )
         .child(
@@ -391,12 +391,12 @@ fn status_row<T: SectionHost>(
                 .px(px(8.0))
                 .py(px(6.0))
                 .rounded_md()
-                .bg(rgb(theme::WINDOW))
+                .bg(rgb(theme::tokens_now().bg))
                 .border_1()
                 .border_color(rgb(theme::BORDER_SOFT))
                 .cursor_pointer()
                 .text_xs()
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .on_click(cx.listener(move |_host, _, _, cx| {
                     let mut state = toggle.borrow_mut();
                     state.status_open = !state.status_open;
@@ -425,8 +425,8 @@ fn status_row<T: SectionHost>(
                     .rounded_md()
                     .cursor_pointer()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT))
-                    .hover(|style| style.bg(rgb(theme::SURFACE_RAISED)))
+                    .text_color(rgb(theme::tokens_now().text))
+                    .hover(|style| style.bg(rgb(theme::tokens_now().field)))
                     .on_click(cx.listener(move |host, _, _, cx| {
                         host.run_section_action(SectionAction::set_status(&ids, status), cx);
                         close.borrow_mut().status_open = false;
@@ -471,14 +471,14 @@ fn resolve_row<T: SectionHost>(
         .px(px(8.0))
         .py(px(6.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
         .text_color(if hint {
-            rgb(theme::TEXT_MUTED)
+            rgb(theme::tokens_now().text_tertiary)
         } else {
-            rgb(theme::TEXT_SECONDARY)
+            rgb(theme::tokens_now().text_secondary)
         })
         .cursor_text()
         .track_focus(&focus)
@@ -541,10 +541,10 @@ fn resolve_row<T: SectionHost>(
         .px(px(8.0))
         .py(px(6.0))
         .rounded_md()
-        .bg(rgb(theme::SURFACE_RAISED))
+        .bg(rgb(theme::tokens_now().field))
         .cursor_pointer()
         .text_xs()
-        .text_color(rgb(theme::TEXT))
+        .text_color(rgb(theme::tokens_now().text))
         .hover(|style| style.bg(rgb(theme::BORDER_SOFT)))
         .on_click(cx.listener(move |host, _, _, cx| {
             let reason = resolving
