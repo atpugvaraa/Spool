@@ -1957,7 +1957,7 @@ impl Inspector {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT))
+                    .text_color(rgb(theme::tokens_now().text))
                     .child("Color profile"),
             )
             .child(
@@ -1970,10 +1970,10 @@ impl Inspector {
                     .flex()
                     .items_center()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT))
-                    .bg(rgb(theme::SURFACE_RAISED))
+                    .text_color(rgb(theme::tokens_now().text))
+                    .bg(rgb(theme::tokens_now().field))
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                     .child(profile.label().to_owned())
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.color_profile_asked = true;
@@ -1997,7 +1997,7 @@ impl Inspector {
                 div()
                     .text_xs()
                     .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(theme::TEXT))
+                    .text_color(rgb(theme::tokens_now().text))
                     .child("Check designs"),
             )
             .child(
@@ -2010,10 +2010,10 @@ impl Inspector {
                     .flex()
                     .items_center()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT))
-                    .bg(rgb(theme::SURFACE_RAISED))
+                    .text_color(rgb(theme::tokens_now().text))
+                    .bg(rgb(theme::tokens_now().field))
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                     .child("Find hard-coded values")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.check_designs_asked = true;
@@ -3282,8 +3282,8 @@ impl Inspector {
             .py(px(3.0))
             .rounded_sm()
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .text_color(rgb(theme::tokens_now().text_secondary))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .cursor_pointer()
             .child("⤢")
             .on_click(cx.listener(|this, _, _, cx| {
@@ -3695,15 +3695,15 @@ impl Inspector {
                     .px(px(6.0))
                     .py(px(4.0))
                     .rounded_sm()
-                    .bg(rgb(theme::WINDOW))
+                    .bg(rgb(theme::tokens_now().bg))
                     .border_1()
                     .border_color(rgb(if editing {
-                        theme::ACCENT
+                        theme::tokens_now().accent
                     } else {
                         theme::BORDER_SOFT
                     }))
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .cursor_text()
                     .child(shown)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -3719,7 +3719,7 @@ impl Inspector {
                 div()
                     .text_xs()
                     .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .child("Spacing"),
             )
             .child(fields)
@@ -4146,7 +4146,7 @@ impl Render for Inspector {
             .flex_col()
             .w(px(self.width))
             .flex_shrink_0()
-            .bg(rgb(theme::SURFACE))
+            .bg(rgb(theme::tokens_now().panel))
             .border_l_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .child(self.tabs(cx))
@@ -4246,7 +4246,7 @@ impl Inspector {
                     .justify_between()
                     .px(px(14.0))
                     .py(px(12.0))
-                    .hover(|style| style.bg(rgb(theme::SURFACE_RAISED)))
+                    .hover(|style| style.bg(rgb(theme::tokens_now().field)))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.sections.toggle(slot);
@@ -4256,7 +4256,7 @@ impl Inspector {
                         div()
                             .text_sm()
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(theme::TEXT))
+                            .text_color(rgb(theme::tokens_now().text))
                             .child(title),
                     )
                     .child({
@@ -4267,7 +4267,7 @@ impl Inspector {
                         right.child(
                             div()
                                 .text_sm()
-                                .text_color(rgb(theme::TEXT_MUTED))
+                                .text_color(rgb(theme::tokens_now().text_tertiary))
                                 .child(if collapsed { "＋" } else { "−" }),
                         )
                     }),
@@ -4302,13 +4302,13 @@ impl Inspector {
                     div()
                         .text_sm()
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(theme::TEXT))
+                        .text_color(rgb(theme::tokens_now().text))
                         .child("No selection"),
                 )
                 .child(
                     div()
                         .text_xs()
-                        .text_color(rgb(theme::TEXT_MUTED))
+                        .text_color(rgb(theme::tokens_now().text_tertiary))
                         .child("Select an object on the canvas or in Layers."),
                 )
                 .child(self.variables_section(cx))
@@ -4483,7 +4483,7 @@ impl Inspector {
                         .child(
                             div()
                                 .text_sm()
-                                .text_color(rgb(theme::TEXT_MUTED))
+                                .text_color(rgb(theme::tokens_now().text_tertiary))
                                 .child("▱"),
                         )
                         .child(self.object_name(object, cx)),
@@ -4491,7 +4491,7 @@ impl Inspector {
                 .child(
                     div()
                         .text_xs()
-                        .text_color(rgb(theme::TEXT_MUTED))
+                        .text_color(rgb(theme::tokens_now().text_tertiary))
                         .child(object.kind.clone()),
                 ),
         )
@@ -4513,9 +4513,9 @@ impl Inspector {
             .text_sm()
             .font_weight(FontWeight::MEDIUM)
             .text_color(rgb(if renaming.is_some() {
-                theme::ACCENT
+                theme::tokens_now().accent
             } else {
-                theme::TEXT
+                theme::tokens_now().text
             }))
             .child(match &renaming {
                 Some(buffer) => format!("{buffer}|"),
@@ -4694,8 +4694,8 @@ impl Inspector {
                 .py(px(3.0))
                 .rounded_sm()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .text_color(rgb(theme::tokens_now().text_secondary))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .cursor_pointer()
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -4986,7 +4986,7 @@ impl Inspector {
                                 div()
                                     .w(px(24.0))
                                     .text_xs()
-                                    .text_color(rgb(theme::TEXT_SECONDARY))
+                                    .text_color(rgb(theme::tokens_now().text_secondary))
                                     .child(SharedString::from(format!("{letter}{}", index + 1))),
                             )
                             .child(div().flex_1().child(self.panel_number_field(
@@ -5019,11 +5019,11 @@ impl Inspector {
             .h(px(24.0))
             .px(px(6.0))
             .rounded_sm()
-            .bg(rgb(theme::WINDOW))
+            .bg(rgb(theme::tokens_now().bg))
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .child("Auto");
         if anchored && enabled {
             chip = chip
@@ -5086,11 +5086,11 @@ impl Inspector {
             .h(px(24.0))
             .px(px(6.0))
             .rounded_sm()
-            .bg(rgb(theme::WINDOW))
+            .bg(rgb(theme::tokens_now().bg))
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .child(word);
         if !enabled {
             return chip;
@@ -5148,11 +5148,11 @@ impl Inspector {
             .justify_center()
             .h(px(24.0))
             .rounded_sm()
-            .bg(rgb(theme::WINDOW))
+            .bg(rgb(theme::tokens_now().bg))
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .child(SharedString::from(format!("{axis} {word}")));
         if enabled {
             chip = chip
@@ -5183,15 +5183,15 @@ impl Inspector {
             .h(px(22.0))
             .rounded_sm()
             .bg(rgb(if locked {
-                theme::ACCENT_WASH
+                theme::tokens_now().selected_row
             } else {
-                theme::WINDOW
+                theme::tokens_now().bg
             }))
             .text_xs()
             .text_color(rgb(if locked {
-                theme::ACCENT
+                theme::tokens_now().accent
             } else {
-                theme::TEXT_MUTED
+                theme::tokens_now().text_tertiary
             }))
             .child(word.unwrap_or("⛓"));
         if enabled {
@@ -5237,11 +5237,11 @@ impl Inspector {
             .h(px(24.0))
             .px(px(6.0))
             .rounded_sm()
-            .bg(rgb(theme::WINDOW))
+            .bg(rgb(theme::tokens_now().bg))
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .child(SharedString::from(format!("{axis} {word}")));
         if enabled {
             chip = chip
@@ -5339,19 +5339,23 @@ impl Inspector {
             .px(px(8.0))
             .py(px(5.0))
             .rounded_md()
-            .bg(rgb(theme::WINDOW))
+            .bg(rgb(theme::tokens_now().bg))
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .child(SharedString::from(label))
-            .child(div().text_color(rgb(theme::TEXT_MUTED)).child("▾"));
+            .child(
+                div()
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
+                    .child("▾"),
+            );
         if !enabled {
             return trigger.opacity(0.55);
         }
         trigger
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                 let at = event.position();
                 this.menu = Some(menu.clone());
@@ -5379,15 +5383,15 @@ impl Inspector {
             .h(px(22.0))
             .rounded_sm()
             .bg(rgb(if open {
-                theme::ACCENT_WASH
+                theme::tokens_now().selected_row
             } else {
-                theme::WINDOW
+                theme::tokens_now().bg
             }))
             .text_xs()
             .text_color(rgb(if open {
-                theme::ACCENT
+                theme::tokens_now().accent
             } else {
-                theme::TEXT_MUTED
+                theme::tokens_now().text_tertiary
             }))
             .cursor_pointer()
             .child("⋯")
@@ -5512,11 +5516,11 @@ impl Inspector {
             .h(px(24.0))
             .px(px(6.0))
             .rounded_sm()
-            .bg(rgb(theme::WINDOW))
+            .bg(rgb(theme::tokens_now().bg))
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .text_xs()
-            .text_color(rgb(theme::TEXT_SECONDARY))
+            .text_color(rgb(theme::tokens_now().text_secondary))
             .child("Limits");
         if enabled && !menu.is_empty() {
             let menu = menu.clone();
@@ -5575,23 +5579,35 @@ impl Inspector {
                     .h(px(14.0))
                     .rounded_sm()
                     .border_1()
-                    .border_color(rgb(if on { theme::ACCENT } else { theme::BORDER }))
-                    .bg(rgb(if on { theme::ACCENT } else { theme::WINDOW }))
+                    .border_color(rgb(if on {
+                        theme::tokens_now().accent
+                    } else {
+                        theme::tokens_now().border
+                    }))
+                    .bg(rgb(if on {
+                        theme::tokens_now().accent
+                    } else {
+                        theme::tokens_now().bg
+                    }))
                     .text_xs()
-                    .text_color(rgb(if on { theme::WINDOW } else { theme::TEXT }))
+                    .text_color(rgb(if on {
+                        theme::tokens_now().bg
+                    } else {
+                        theme::tokens_now().text
+                    }))
                     .child(if on { "✓" } else { "" }),
             )
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .child("Align text baselines"),
             );
         if state.cross_align.is_mixed() {
             row = row.child(
                 div()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
                     .child(MIXED),
             );
         }
@@ -5645,13 +5661,13 @@ impl Inspector {
                 div()
                     .w(px(14.0))
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .child(mark),
             )
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .child("Clip content"),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -5745,13 +5761,13 @@ impl Inspector {
                 .w(px(if cell.horizontal { 4.0 } else { 12.0 }))
                 .h(px(if cell.horizontal { 12.0 } else { 4.0 }))
                 .rounded_sm()
-                .bg(rgb(theme::ACCENT))
+                .bg(rgb(theme::tokens_now().accent))
         } else {
             div()
                 .w(px(3.0))
                 .h(px(3.0))
                 .rounded_full()
-                .bg(rgb(theme::TEXT_MUTED))
+                .bg(rgb(theme::tokens_now().text_tertiary))
         };
         let cell_div = div()
             .id(SharedString::from(selector.clone()))
@@ -5762,7 +5778,7 @@ impl Inspector {
             .items_center()
             .justify_center()
             .rounded_sm()
-            .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .child(mark);
         let cell_div = if enabled {
             cell_div.cursor_pointer()
@@ -6003,24 +6019,24 @@ impl Inspector {
             .px(px(8.0))
             .py(px(8.0))
             .rounded_md()
-            .bg(rgb(theme::WINDOW))
+            .bg(rgb(theme::tokens_now().bg))
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .text_xs()
             .child(
                 div()
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .child(label.to_owned()),
             )
-            .child(div().text_color(rgb(theme::TEXT_MUTED)).child(if open {
-                "▴"
-            } else {
-                "▾"
-            }));
+            .child(
+                div()
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
+                    .child(if open { "▴" } else { "▾" }),
+            );
         let trigger = if enabled {
             trigger
                 .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         } else {
             trigger.cursor_default().opacity(0.55)
         };
@@ -6044,9 +6060,9 @@ impl Inspector {
                 .gap_1()
                 .p(px(6.0))
                 .rounded_md()
-                .bg(rgb(theme::WINDOW))
+                .bg(rgb(theme::tokens_now().bg))
                 .border_1()
-                .border_color(rgb(theme::BORDER));
+                .border_color(rgb(theme::tokens_now().border));
             for (index, (name, edit)) in options.into_iter().enumerate() {
                 let item = div()
                     .id(SharedString::from(format!("{selector}-item-{index}")))
@@ -6055,8 +6071,8 @@ impl Inspector {
                     .py(px(5.0))
                     .rounded_sm()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_SECONDARY))
-                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
+                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                     .cursor_pointer()
                     .child(name)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -6075,8 +6091,13 @@ impl Inspector {
         let fill = Paint::read(selected, |object| object.fill);
         let stroke = Paint::read(selected, |object| object.stroke.map(|stroke| stroke.color));
         section_body()
-            .child(self.paint_block(StyleProperty::Fill, fill, theme::SURFACE_RAISED, cx))
-            .child(self.paint_block(StyleProperty::Stroke, stroke, theme::BORDER, cx))
+            .child(self.paint_block(StyleProperty::Fill, fill, theme::tokens_now().field, cx))
+            .child(self.paint_block(
+                StyleProperty::Stroke,
+                stroke,
+                theme::tokens_now().border,
+                cx,
+            ))
             // The paint lists and the stroke settings sit with the paint rows
             // they edit: a fill's stack and a stroke's weight are the same
             // section's business as the colour above them.
@@ -6114,7 +6135,12 @@ impl Inspector {
         // figcraft's position -- and it moved rather than being copied, because
         // two number widgets for one property is two owners of one value.
         let color = Paint::read(selected, |object| object.text_color);
-        section_body().child(self.paint_block(StyleProperty::TextColor, color, theme::TEXT, cx))
+        section_body().child(self.paint_block(
+            StyleProperty::TextColor,
+            color,
+            theme::tokens_now().text,
+            cx,
+        ))
     }
 
     // ── Numbers ─────────────────────────────────────────────────────────────
@@ -6150,7 +6176,7 @@ impl Inspector {
         let text = editing.unwrap_or_else(|| SharedString::from(shown));
         let dragging = self.scrub.is_some() && self.focus == Some(focus);
         let border = if dragging {
-            theme::ACCENT
+            theme::tokens_now().accent
         } else {
             theme::BORDER_SOFT
         };
@@ -6272,13 +6298,13 @@ impl Inspector {
                 div()
                     .flex_1()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .child(label),
             )
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
                     .child(text),
             );
         for preset in presets {
@@ -6298,15 +6324,15 @@ impl Inspector {
                 .px(px(7.0))
                 .py(px(5.0))
                 .rounded_sm()
-                .bg(rgb(theme::WINDOW))
+                .bg(rgb(theme::tokens_now().bg))
                 .border_1()
                 .border_color(rgb(theme::BORDER_SOFT))
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(*preset);
             let chip = if enabled {
                 chip.cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             } else {
                 chip.cursor_default().opacity(0.55)
             };
@@ -6378,7 +6404,7 @@ impl Inspector {
                 div()
                     .flex_1()
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_SECONDARY))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .child(property.label()),
             )
             .child(segmented(
@@ -6408,10 +6434,10 @@ impl Inspector {
                     .px(px(6.0))
                     .py(px(5.0))
                     .rounded_sm()
-                    .bg(rgb(theme::WINDOW))
+                    .bg(rgb(theme::tokens_now().bg))
                     .border_1()
                     .border_color(rgb(theme::BORDER_SOFT))
-                    .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         // The engine's colour picker, not the old static
@@ -6430,7 +6456,7 @@ impl Inspector {
                     .child(
                         div()
                             .text_xs()
-                            .text_color(rgb(theme::TEXT_SECONDARY))
+                            .text_color(rgb(theme::tokens_now().text_secondary))
                             .child(paint.label()),
                     ),
             )
@@ -6490,7 +6516,7 @@ fn setting_row(name: &'static str, control: impl IntoElement) -> Div {
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(name),
         )
         .child(control)
@@ -6519,12 +6545,20 @@ fn field_chrome(label: SharedString, value: SharedString, border: u32, dimmed: b
         .px(px(8.0))
         .py(px(8.0))
         .rounded_md()
-        .bg(rgb(theme::WINDOW))
+        .bg(rgb(theme::tokens_now().bg))
         .border_1()
         .border_color(rgb(border))
         .text_xs()
-        .child(div().text_color(rgb(theme::TEXT_MUTED)).child(label))
-        .child(div().text_color(rgb(theme::TEXT_SECONDARY)).child(value));
+        .child(
+            div()
+                .text_color(rgb(theme::tokens_now().text_tertiary))
+                .child(label),
+        )
+        .child(
+            div()
+                .text_color(rgb(theme::tokens_now().text_secondary))
+                .child(value),
+        );
     if dimmed {
         field.opacity(0.55)
     } else {
@@ -6540,7 +6574,7 @@ fn field_chrome(label: SharedString, value: SharedString, border: u32, dimmed: b
 fn sublabel(text: &str) -> Div {
     div()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
 }
 
@@ -6552,7 +6586,7 @@ fn sublabel(text: &str) -> Div {
 fn disabled_note(reason: &'static str) -> Div {
     div()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(reason.to_owned())
 }
 
@@ -6563,7 +6597,7 @@ fn disabled_note(reason: &'static str) -> Div {
 fn empty_note(message: &'static str) -> Div {
     div()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
         .px(px(14.0))
         .py(px(12.0))
         .child(message)
@@ -6585,13 +6619,13 @@ fn text_block(content: &str) -> Div {
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child("Text content"),
         )
         .child(
             div()
                 .text_sm()
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(content.to_owned()),
         )
 }
@@ -6603,13 +6637,13 @@ fn multi_header(count: usize) -> Div {
             div()
                 .text_sm()
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(format!("{count} objects selected")),
         )
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child("Style changes apply to the entire selection."),
         )
 }
@@ -6639,7 +6673,7 @@ fn segmented(
         row = row.child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(state),
         );
     }
@@ -6661,24 +6695,24 @@ fn segmented(
             .px(px(8.0))
             .rounded_sm()
             .bg(rgb(if pressed {
-                theme::ACCENT_WASH
+                theme::tokens_now().selected_row
             } else {
-                theme::WINDOW
+                theme::tokens_now().bg
             }))
             .border_1()
             .border_color(rgb(theme::BORDER_SOFT))
             .text_xs()
             .text_color(rgb(if pressed {
-                theme::ACCENT
+                theme::tokens_now().accent
             } else {
-                theme::TEXT_SECONDARY
+                theme::tokens_now().text_secondary
             }))
             .child(*label);
         let option = if grow { option.flex_1() } else { option };
         let option = if enabled {
             option
                 .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         } else {
             option.cursor_default().opacity(0.55)
         };
@@ -6706,19 +6740,19 @@ fn ai_body() -> AnyElement {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(div().text_color(rgb(theme::ACCENT)).child("✦"))
+                .child(div().text_color(rgb(theme::tokens_now().accent)).child("✦"))
                 .child(
                     div()
                         .text_sm()
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(theme::TEXT))
+                        .text_color(rgb(theme::tokens_now().text))
                         .child("Design with context"),
                 ),
         )
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_SECONDARY))
+                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child("Spool can work with the selected Hero section and the styles around it."),
         )
         .child(crate::shell::agent_suggestion("↗", "Make this responsive"))
