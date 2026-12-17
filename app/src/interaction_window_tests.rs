@@ -1578,6 +1578,36 @@ fn the_palettes_shortcut_opens_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_open_palette_takes_the_letters(cx: &mut TestAppContext) {
+    // `r` is bound to the rectangle tool, but an open palette owns the keyboard.
+    let (shell, window) = open_shell(cx);
+    let at = window
+        .debug_bounds("engine-canvas")
+        .expect("the canvas is laid out")
+        .center();
+    window.simulate_click(at, Modifiers::none());
+    window.run_until_parked();
+    window.dispatch_action(crate::engine::keymap::RunCommand::new(
+        "app.actions",
+        serde_json::json!({}),
+    ));
+    window.run_until_parked();
+    redraw(&shell, window);
+    window.simulate_keystrokes("r");
+    window.run_until_parked();
+    let (tool, query) = window.update(|_, cx| {
+        shell.read_with(cx, |shell, cx| {
+            (
+                shell.engine_canvas().read(cx).active_tool(),
+                shell.test_palette_query().to_owned(),
+            )
+        })
+    });
+    assert_eq!(tool, "move", "the letter did not reach the tool");
+    assert_eq!(query, "r", "it went to the palette's query instead");
+}
+
+#[gpui::test]
 fn the_menu_bar_opens_a_menu(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     let title = window

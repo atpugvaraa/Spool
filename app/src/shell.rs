@@ -1646,6 +1646,12 @@ impl AppShell {
     }
 
     /// Ages the status toast past its seconds, for the window tests.
+    /// The palette's query, for the window tests.
+    #[cfg(test)]
+    pub fn test_palette_query(&self) -> &str {
+        &self.palette_query
+    }
+
     /// The left panel's fitted width, for the window tests.
     #[cfg(test)]
     pub fn test_left_width(&self) -> f32 {
@@ -4273,6 +4279,13 @@ impl Render for AppShell {
                 move |action: &crate::engine::keymap::RunCommand, window, cx| {
                     let id = action.id.clone();
                     let params = action.params.clone();
+                    // An open palette owns the keyboard: its letters are text,
+                    // not shortcuts, so every action goes on to the key handler
+                    // (which the palette branch reads).
+                    if shell.read(cx).palette_open {
+                        cx.propagate();
+                        return;
+                    }
                     // A TEXT SESSION IS ABOVE THE CANVAS.
                     //
                     // figcraft's own keymap says where each shortcut is live:
