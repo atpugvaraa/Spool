@@ -147,7 +147,7 @@ Reference: `panels.rs` + `panels/*`, `right.rs` + `right/*`.
 
 | unit | reference | state |
 |---|---|---|
-| home | `home.rs` | ✅ `2ab305a`/`01c9aae`/`3db4db7` (5 tests), mounted `8f78440`/`41f9aff` (routing has a `cfg!(test)` seam, see the shell); the getting started card is `5072972f8` (the six tips with their shortcuts, dismissible; session-local, with a window test), and the template gallery is `7a333b6` (the reference's nine templates as data, first-run cards on Recents, See all, the Templates page grid; placeholder thumbnails and inert cards, as opening one needs a host command the trait lacks) |
+| home | `home.rs` | ✅ `2ab305a`/`01c9aae`/`3db4db7` (5 tests), mounted `8f78440`/`41f9aff` (routing has a `cfg!(test), and so is the canvas daaf42681`` seam, see the shell); the getting started card is `5072972f8` (the six tips with their shortcuts, dismissible; session-local, with a window test), and the template gallery is `7a333b6` (the reference's nine templates as data, first-run cards on Recents, See all, the Templates page grid; placeholder thumbnails and inert cards, as opening one needs a host command the trait lacks) |
 | recents | `home/home_recents.rs` | ✅ `a3dbfea`/`5332491`/`9f8bae3` (7 tests), mounted in the home `01c9aae` with the shell's `RecentsHost` `8f78440` |
 | projects | `home/home_projects.rs` | ✅ `5c200a5`/`6a3c22d`/`735030e` (10 tests), mounted in the home `01c9aae` with the shell's `ProjectsHost` `8f78440` |
 | online / server files | `home/*` | ⬜ (need the deferred server) |
