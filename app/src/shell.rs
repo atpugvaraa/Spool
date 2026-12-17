@@ -4699,7 +4699,8 @@ impl Render for AppShell {
             } else {
                 div().into_any_element()
             });
-        crate::diagnostics::record("shell_render_build", render_start);
+        // One kind for the frame's count and its time, as `ui.inspect` reads them.
+        crate::diagnostics::record("shell_render", render_start);
         element
     }
 }

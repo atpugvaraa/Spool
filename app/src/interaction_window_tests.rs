@@ -1625,6 +1625,31 @@ fn the_notices_list_copies_and_clears(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_frame_times_are_measured(cx: &mut TestAppContext) {
+    // The render's timer is recorded under the same kind as its count, so the
+    // inspection's frameTimes is not always zero.
+    crate::diagnostics::enable_for_tests();
+    let (shell, window) = open_shell(cx);
+    redraw(&shell, window);
+    let answer = window
+        .update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.test_control(r#"{"id":1,"method":"ui.inspect","params":{}}"#, cx)
+            })
+        })
+        .expect("answered");
+    let times = &answer["result"]["frameTimes"];
+    assert!(
+        times["frames"].as_u64().unwrap_or(0) > 0,
+        "the frame time is measured: {times}"
+    );
+    assert!(
+        times["maxMs"].as_f64().unwrap_or(0.0) > 0.0,
+        "and it is not zero: {times}"
+    );
+}
+
+#[gpui::test]
 fn the_inspection_reports_the_canvas_rect(cx: &mut TestAppContext) {
     // The canvas area and its uncovered share are part of ui.inspect, not
     // always-null fields.
