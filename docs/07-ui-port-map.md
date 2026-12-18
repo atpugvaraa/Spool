@@ -4,7 +4,7 @@ The working agreement for how a slice is ported is `docs/06-ui-parity.md`. This
 file is the inventory: every reference surface, what Spool has, and the units
 the work splits into.
 
-Progress, counted from the state column below (2026-12-14): **99 ✅ / 3 🟡 /
+Progress, counted from the state column below (2026-12-14): **100 ✅ / 2 🟡 /
 2 🔧 / 2 ⬜ / 2 ⛔**, plus the live/agents/chat surface deferred as a whole. The
 last rows to flip are `draw`, `place queue`, `branch_ui` and `framework, channel,
 control`: each carries its own documented deviations in its row. Other units
@@ -62,7 +62,7 @@ Reference: `canvas.rs` + `canvas/*`.
 | board bar / connect / facilitate / fit | `canvas/board_*.rs` | `canvas/board_bar.rs` | ✅ board bar `6cf0cd3` (13 tests); connect/facilitate/fit ⬜ |
 | shape builder | `canvas/builder.rs` | `canvas/builder.rs` | ✅ `builder.rs` ported with 5 tests (contour cleaning, slivers, segments) and mounted in `canvas.rs` `7ed688c` (the shape-builder overlay and the vector-edit region hatch now run through it; the inline overlay it replaces drew joined paths, which can mître into spikes on hairpins) |
 | comments | `canvas/comments.rs` | `panel_comments.rs` | ✅ `683dd05` |
-| crop bar | `canvas/crop_bar.rs` | `canvas/crop_bar.rs` | 🟡 `53b5bcf`/`eaeafac`/`6ede770` (9 tests), drag fix `5cf16e5`; the host's first slice is in: the engine's `image.crop` answer starts a `CropSession` (the image's bounds as the model, the bar's shared state), the bar mounts over the image and Escape leaves it `35b7ad899` (a window test) - the overlay (dim, rect and its eight handles) is `d92b99f55`, the handles drag `461babf79` (the hit test unit-tested) and a drag writes the paint's crop transform on release `bddc0af7a` (the share math unit-tested), a held ratio shaping the rect at once being `6417078f4` (the presets' button cannot be clicked in the test window, so a hook holds it) |
+| crop bar | `canvas/crop_bar.rs` | `canvas/crop_bar.rs` | ✅ `53b5bcf`/`eaeafac`/`6ede770` (9 tests), drag fix `5cf16e5`; the host's first slice is in: the engine's `image.crop` answer starts a `CropSession` (the image's bounds as the model, the bar's shared state), the bar mounts over the image and Escape leaves it `35b7ad899` (a window test) - the overlay (dim, rect and its eight handles) is `d92b99f55`, the handles drag `461babf79` (the hit test unit-tested) and a drag writes the paint's crop transform on release `bddc0af7a` (the share math unit-tested), a held ratio shaping the rect at once being `6417078f4` (the presets' button cannot be clicked in the test window, so a hook holds it) |
 | drag sprite | `canvas/drag_sprite.rs` | `canvas/drag_sprite.rs` | ✅ `d91ca5c`/`fed548e`/`c664dec` (5 tests), mounted in `canvas.rs` `fcc6d41`; the port draws a vector ghost where the reference renders the dragged layers into a texture (the module says why) |
 | frame add / labels / stats | `canvas/frame_*.rs` | `canvas/frame_labels.rs` | ✅ labels `539823a`/`294623f`/`a498e26` (21 tests), mounted `9402815`; frame add/stats ⬜ |
 | grid clip | `canvas/grid_clip.rs` | `canvas/grid_clip.rs` | ✅ mounted in `canvas.rs` `6bc5e4b` (`all_layout_grids` cuts each frame's grids to its clipping ancestors); model and tests were already there |
