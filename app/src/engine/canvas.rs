@@ -286,6 +286,36 @@ pub struct CropSession {
     pub index: usize,
     pub model: crop_bar::CropModel,
     pub state: Rc<RefCell<crop_bar::CropState>>,
+    /// The handle being dragged, if one is.
+    pub drag: Option<crop_bar::Handle>,
+}
+
+/// How near a crop handle a press counts as on it, in screen points.
+const CROP_HIT: f32 = 8.0;
+
+/// The handle at `at` (screen) of a crop drawn at `rect` (`[x0, y0, x1, y1]`):
+/// the eight sides and corners, then the middle that moves the whole crop.
+fn crop_handle_at(rect: [f32; 4], at: GPoint<f32>) -> Option<crop_bar::Handle> {
+    let [x0, y0, x1, y1] = rect;
+    let (mx, my) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+    // In `Handle::ALL`'s order: the corners and sides around, then the middle.
+    let spots = [
+        (x0, y0),
+        (mx, y0),
+        (x1, y0),
+        (x1, my),
+        (x1, y1),
+        (mx, y1),
+        (x0, y1),
+        (x0, my),
+        (mx, my),
+    ];
+    crop_bar::Handle::ALL
+        .iter()
+        .copied()
+        .zip(spots)
+        .find(|(_, (x, y))| (at.x - x).abs() <= CROP_HIT && (at.y - y).abs() <= CROP_HIT)
+        .map(|(handle, _)| handle)
 }
 
 /// The pointer position as a page point. The one place a window coordinate becomes a page one.
@@ -1952,6 +1982,7 @@ impl EngineCanvas {
             index,
             model: crop_bar::CropModel::new(image),
             state: Rc::new(RefCell::new(crop_bar::CropState::default())),
+            drag: None,
         });
         cx.notify();
     }
@@ -2923,6 +2954,12 @@ impl EngineCanvas {
                 cx.notify();
             }
             MouseButton::Left => {
+                // A crop owns the press: a handle takes it, and the tools get
+                // nothing while it is on.
+                if self.crop.is_some() {
+                    self.crop_press(at, cx);
+                    return;
+                }
                 if self.state.zoom_tool.is_some() {
                     self.state.zoom_drag = Some(at);
                     cx.notify();
@@ -2947,6 +2984,20 @@ impl EngineCanvas {
         cx: &mut gpui::Context<Self>,
     ) {
         let at = f32_point(event.position);
+        // A crop handle being dragged resizes it, keeping the ratio the bar holds.
+        let view = self.view();
+        if let Some(crop) = self.crop.as_mut() {
+            if let Some(handle) = crop.drag {
+                let p = page_point(&view, self.viewport, at);
+                let ratio = crop.state.borrow().held;
+                crop.model.rect =
+                    crop.model
+                        .rect
+                        .resized(handle, p.x, p.y, crop.model.image, ratio);
+                cx.notify();
+                return;
+            }
+        }
         let m = Mods::of(&event.modifiers);
         // The autopan keeps the pointer's last position: a still pointer held near the
         // edge keeps panning.
@@ -2982,6 +3033,19 @@ impl EngineCanvas {
         cx.notify();
     }
 
+    /// A crop press: the handle under it starts a drag.
+    fn crop_press(&mut self, at: GPoint<f32>, cx: &mut gpui::Context<Self>) {
+        let view = self.view();
+        let Some(crop) = self.crop.as_mut() else {
+            return;
+        };
+        let rect = crop.model.rect;
+        let a = page_to_screen(&view, self.viewport, rect.x, rect.y);
+        let b = page_to_screen(&view, self.viewport, rect.right(), rect.bottom());
+        crop.drag = crop_handle_at([a.x, a.y, b.x, b.y], at);
+        cx.notify();
+    }
+
     fn on_mouse_up(
         &mut self,
         event: &MouseUpEvent,
@@ -2990,6 +3054,13 @@ impl EngineCanvas {
     ) {
         let at = f32_point(event.position);
         let m = Mods::of(&event.modifiers);
+        // The release ends a crop drag.
+        if let Some(crop) = self.crop.as_mut() {
+            if crop.drag.take().is_some() {
+                cx.notify();
+                return;
+            }
+        }
         match event.button {
             MouseButton::Middle => {
                 self.state.middle_pan = None;

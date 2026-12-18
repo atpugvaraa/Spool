@@ -140,6 +140,18 @@ fn drag(session: &mut Session, from: Point, to: Point) {
 /// The camera's own maths is the reference; these wrappers must add the viewport's top-left and
 /// change nothing else.
 #[test]
+fn a_crop_press_finds_the_handle_it_is_near() {
+    use crate::engine::canvas::crop_bar::Handle;
+    let rect = [100.0, 50.0, 300.0, 150.0];
+    let at = |x: f32, y: f32| gpui::point(x, y);
+    assert_eq!(crop_handle_at(rect, at(100.0, 50.0)), Some(Handle::NorthWest));
+    assert_eq!(crop_handle_at(rect, at(200.0, 50.0)), Some(Handle::North));
+    assert_eq!(crop_handle_at(rect, at(300.0, 150.0)), Some(Handle::SouthEast));
+    assert_eq!(crop_handle_at(rect, at(200.0, 100.0)), Some(Handle::Move));
+    assert_eq!(crop_handle_at(rect, at(50.0, 50.0)), None, "nowhere near");
+}
+
+#[test]
 fn page_to_screen_adds_the_viewports_top_left_and_nothing_else() {
     let view = fitted(ViewState::default());
     let vp = Viewport {
