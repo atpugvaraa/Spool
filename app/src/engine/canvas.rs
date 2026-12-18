@@ -4802,6 +4802,7 @@ impl Render for EngineCanvas {
                 board_bar::BoardBarLayer::new(self.session.clone(), self.board_state.clone())
                     .element(),
             )
+            .child(board_fit::BoardFitLayer::new(self.session.clone()).element())
             .child(widget_bar::WidgetBarLayer::new(self.session.clone()).element(window))
             .child(
                 stamp_wheel::StampWheelLayer::new(self.session.clone(), self.stamp_state.clone())
