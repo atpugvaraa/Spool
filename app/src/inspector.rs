@@ -8872,6 +8872,57 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_padding_command_writes(cx: &mut gpui::TestAppContext) {
+        let (session, id) = session_with_a_selected_frame();
+        session
+            .borrow_mut()
+            .execute("layout.add", &serde_json::json!({}))
+            .expect("a layout");
+        let (command, params) = model::layout_command(
+            &model::LayoutEdit::PaddingHorizontal(20.0),
+            &[figcraft_doc::NodeId(id)],
+        );
+        session
+            .borrow_mut()
+            .execute(&command, &params)
+            .expect("the command runs");
+        let padding = {
+            let session = session.borrow();
+            let doc = session.doc().expect("a document");
+            doc.node(model::EngineObjectId(id))
+                .expect("the layer")
+                .layout
+                .as_ref()
+                .expect("a layout")
+                .padding[1]
+        };
+        assert_eq!(padding, 20.0, "the command writes the padding: {command}");
+    }
+
+    #[test]
+    fn a_padding_is_a_layout_edit() {
+        use crate::engine::inspector_model::LayoutEdit;
+        assert!(
+            Property::PaddingHorizontal.style_edit(20.0).is_none(),
+            "a padding is not a style edit"
+        );
+        assert!(matches!(
+            Property::PaddingHorizontal.layout_edit(20.0),
+            Some(LayoutEdit::PaddingHorizontal(value)) if value == 20.0
+        ));
+    }
+
+    #[test]
+    fn a_relative_text_parses_as_a_relative_edit() {
+        use crate::engine::widget_field_math::{self, Percent, Typed};
+        let parsed = widget_field_math::parse("+10", Percent::Relative);
+        assert!(
+            matches!(parsed, Some(Typed::Rel(_))),
+            "+10 is a relative edit: {parsed:?}"
+        );
+    }
+
+    #[gpui::test]
     fn a_dimmed_preset_chip_does_nothing(cx: &mut gpui::TestAppContext) {
         // The chip is dimmed without a stroke, and being dimmed must mean inert.
         let (root, window, session, id) = open_panel(cx);
