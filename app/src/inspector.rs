@@ -2161,6 +2161,8 @@ impl Inspector {
             // text buffers like any other, and the ladder has to know.
             || self.variables_state.borrow().is_busy()
             || self.prototyping_state.borrow().is_busy()
+            // The Scale tool's factor draft.
+            || self.scale_state.borrow().is_editing()
     }
 
     /// Whether a text field is open somewhere in the Inspector.
@@ -2190,6 +2192,7 @@ impl Inspector {
             || self.stroke_state.borrow().is_busy()
             || self.variables_state.borrow().is_busy()
             || self.prototyping_state.borrow().is_busy()
+            || self.scale_state.borrow().is_editing()
             || self.comments_state.borrow().is_searching(window)
             || self
                 .effects
@@ -2230,6 +2233,11 @@ impl Inspector {
             // the same promise the engine keeps for a canvas drag.
             let _ = scrub;
             self.cancel_gesture(cx);
+            cx.notify();
+            return true;
+        }
+        // The Scale tool's factor draft.
+        if self.scale_state.borrow_mut().factor.take().is_some() {
             cx.notify();
             return true;
         }
@@ -2874,6 +2882,10 @@ impl Inspector {
     /// shortcuts.
     pub fn variables_draft_open(&self) -> bool {
         self.variables_state.borrow().draft.is_some()
+            || self
+                .variables_dialog
+                .as_ref()
+                .is_some_and(|dialog| dialog.borrow().panel.borrow().draft.is_some())
     }
 
     /// The selection's common clip setting, read from the engine's document.
@@ -8755,6 +8767,40 @@ mod tests {
             .and_then(|axis| axis.value)
         };
         assert_eq!(spacing, Some(24.0), "the typed spacing reached the engine");
+    }
+
+    #[gpui::test]
+    fn the_scale_draft_and_the_window_draft_reach_the_gate(cx: &mut gpui::TestAppContext) {
+        let (root, window, _session, _id) = open_panel(cx);
+        let inspector = window.update(|_, cx| root.read_with(cx, |panel, _| panel.0.clone()));
+        let (cancelled, still_open) = window.update(|_, cx| {
+            inspector.update(cx, |inspector, cx| {
+                inspector.scale_state.borrow_mut().factor =
+                    Some(crate::inspector::draft::TextDraft::new("2", true));
+                let cancelled = inspector.cancel_in_flight(cx);
+                (cancelled, inspector.scale_state.borrow().factor.is_some())
+            })
+        });
+        assert!(cancelled, "the scale draft is a rung of the ladder");
+        assert!(!still_open, "and it is given up");
+        // The Variables window's own drafts count as text fields too.
+        let open = window.update(|_, cx| {
+            inspector.update(cx, |inspector, _| {
+                inspector.variables_dialog =
+                    Some(Rc::new(RefCell::new(VariablesDialogState::default())));
+                let closed = inspector.variables_draft_open();
+                inspector
+                    .variables_dialog
+                    .as_ref()
+                    .expect("just set")
+                    .borrow_mut()
+                    .panel
+                    .borrow_mut()
+                    .draft = Some(crate::engine::panel_variables::VariableDraft::default());
+                (closed, inspector.variables_draft_open())
+            })
+        });
+        assert_eq!(open, (false, true), "a draft in the window is a text field");
     }
 
     #[gpui::test]
