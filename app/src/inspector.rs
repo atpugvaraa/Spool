@@ -3538,12 +3538,19 @@ impl Inspector {
     fn commit_text(&mut self, focus: Focus, text: &str, cx: &mut Context<Self>) {
         let spec = focus.property.spec();
         // A relative edit (`+10`, `*2`, `50%`) applies to the value the field shows now.
-        let current = focus.object.and_then(|object| {
-            self.selected(cx)
-                .into_iter()
-                .find(|selected| selected.id == object)
-                .and_then(|selected| focus.property.read(&selected))
-        });
+        // A relative edit (`+10`, `*2`) starts from the value the field shows:
+        // one object's, or the selection's when the field names none - a gap or
+        // a padding belongs to the selection, not to one layer.
+        let current = {
+            let selected = self.selected(cx);
+            match focus.object {
+                Some(object) => selected
+                    .iter()
+                    .find(|row| row.id == object)
+                    .and_then(|row| focus.property.read(row)),
+                None => selected_value(&selected, focus.property).value(),
+            }
+        };
         let percent = if spec.suffix == "%" {
             widget_field_math::Percent::Unit
         } else {
