@@ -8955,6 +8955,95 @@ mod tests {
         assert!(!stale, "a row from another selection reads as none");
     }
 
+    #[gpui::test]
+    fn a_relative_padding_writes(cx: &mut gpui::TestAppContext) {
+        let (root, window, session, id) = open_panel_with_a_frame(cx);
+        // A non-zero start: `+10` from 20 is 30 only if the edit reads the
+        // field's value (the absolute fallback would write 10).
+        let (command, params) = model::layout_command(
+            &model::LayoutEdit::PaddingHorizontal(20.0),
+            &[figcraft_doc::NodeId(id)],
+        );
+        session
+            .borrow_mut()
+            .execute(&command, &params)
+            .expect("the padding is set");
+        window.update(|window, cx| {
+            window.resize(size(px(300.0), px(6000.0)));
+            window.bounds_changed(cx);
+        });
+        draw(&root, window);
+        let padding = || {
+            let session = session.borrow();
+            session
+                .doc()
+                .expect("a document")
+                .node(model::EngineObjectId(id))
+                .expect("the layer")
+                .layout
+                .as_ref()
+                .expect("a layout")
+                .padding[1]
+        };
+        let before = padding();
+        // Open the field.
+        let field = window
+            .debug_bounds("inspector-selection-padding-h")
+            .expect("the panel shows the padding field");
+        let at = field.center();
+        window.simulate_event(gpui::MouseDownEvent {
+            position: at,
+            modifiers: gpui::Modifiers::none(),
+            button: gpui::MouseButton::Left,
+            click_count: 2,
+            first_mouse: false,
+        });
+        window.simulate_event(gpui::MouseUpEvent {
+            position: at,
+            modifiers: gpui::Modifiers::none(),
+            button: gpui::MouseButton::Left,
+            click_count: 2,
+        });
+        window.run_until_parked();
+        let press = |key: &str, window: &mut gpui::VisualTestContext, root: &Entity<Panel>| {
+            window.update(|_, cx| {
+                root.read_with(cx, |panel, _| panel.0.clone())
+                    .update(cx, |inspector, cx| {
+                        inspector.handle_key(key, gpui::Modifiers::none(), cx)
+                    })
+            })
+        };
+        let state = |window: &mut gpui::VisualTestContext, root: &Entity<Panel>| {
+            window.update(|_, cx| {
+                root.read_with(cx, |panel, _| panel.0.clone())
+                    .update(cx, |inspector, _| {
+                        inspector
+                            .edit
+                            .as_ref()
+                            .map(|edit| (edit.focus.property, edit.buffer().to_owned()))
+                    })
+            })
+        };
+        let opened = state(window, &root);
+        assert!(
+            matches!(opened, Some((Property::PaddingHorizontal, _))),
+            "the press opened the padding field: {opened:?}"
+        );
+        for (key, buffer) in [("+", "+"), ("1", "+1"), ("0", "+10")] {
+            assert!(press(key, window, &root), "{key} is the field's");
+            let typed = state(window, &root).map(|(_, buffer)| buffer);
+            assert_eq!(typed.as_deref(), Some(buffer), "after {key}");
+        }
+        assert!(press("enter", window, &root), "enter is the field's");
+        assert_eq!(state(window, &root), None, "the field closed");
+        assert_eq!(before, 20.0, "the field starts from the seeded padding");
+        assert_eq!(
+            padding(),
+            30.0,
+            "the relative edit wrote from the shown value"
+        );
+    }
+
     #[test]
     fn a_mixed_size_offers_no_limit() {
         // Both sizes known: all four are offered.
