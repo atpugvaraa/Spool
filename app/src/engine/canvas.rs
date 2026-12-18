@@ -3117,11 +3117,13 @@ impl EngineCanvas {
     ) {
         let at = f32_point(event.position);
         let m = Mods::of(&event.modifiers);
-        // The release ends a crop drag and writes the crop it made.
-        let ended = match self.crop.as_mut() {
-            Some(crop) => crop.drag.take().is_some(),
-            None => false,
-        };
+        // The release ends a crop drag and writes the crop it made - the left
+        // button's release only: a middle release mid-drag must still end a pan.
+        let ended = event.button == MouseButton::Left
+            && match self.crop.as_mut() {
+                Some(crop) => crop.drag.take().is_some(),
+                None => false,
+            };
         if ended {
             self.apply_crop();
             cx.notify();
@@ -3415,7 +3417,11 @@ impl EngineCanvas {
 
         // A gesture owns the pointer until it ends: without this a drag that leaves the canvas
         // would stop receiving moves and the engine would never see the release.
-        if self.state.dragging || self.state.middle_pan.is_some() {
+        if self.state.dragging
+            || self.state.middle_pan.is_some()
+            || self.crop.as_ref().is_some_and(|crop| crop.drag.is_some())
+            || self.state.zoom_drag.is_some()
+        {
             if let Some(h) = hitbox.as_ref() {
                 ov.window.capture_pointer(h.id);
             }
