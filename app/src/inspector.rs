@@ -3160,6 +3160,8 @@ impl Inspector {
     /// The Prototype tab is a MODE as well as a panel: the canvas draws the
     /// prototype's connections while it is open, so the canvas is told.
     pub fn open_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        // A field left open on the old tab would be invisible and still take keys.
+        self.cancel_in_flight(cx);
         self.tab = index;
         if let Some(engine) = self.engine.clone() {
             engine.update(cx, |canvas, cx| {
@@ -3783,6 +3785,13 @@ impl Inspector {
         }
         if self.focus.is_some_and(|focus| gone(focus.object)) {
             self.focus = None;
+        }
+        if self
+            .rename
+            .as_ref()
+            .is_some_and(|rename| !selected.iter().any(|object| object.id == rename.id))
+        {
+            self.rename = None;
         }
     }
 
@@ -8832,6 +8841,45 @@ mod tests {
             })
         });
         assert_eq!(open, (false, true), "a draft in the window is a text field");
+    }
+
+    #[gpui::test]
+    fn a_rename_and_a_field_go_with_their_surface(cx: &mut gpui::TestAppContext) {
+        let (root, window, session, id) = open_panel(cx);
+        let inspector = window.update(|_, cx| root.read_with(cx, |panel, _| panel.0.clone()));
+        // A rename on the selected layer, and a field open on it.
+        window.update(|_, cx| {
+            inspector.update(cx, |inspector, _| {
+                inspector.rename = Some(RenameSession {
+                    id: model::EngineObjectId(id),
+                    buffer: "Card".to_owned(),
+                    select_all: true,
+                });
+                inspector.edit = Some(NumberEdit::editing(
+                    Focus {
+                        object: Some(model::EngineObjectId(id)),
+                        property: Property::X,
+                    },
+                    "10".to_owned(),
+                ));
+            });
+        });
+        // Another selection: the rename no longer has a layer.
+        session
+            .borrow_mut()
+            .execute("select.set", &serde_json::json!({ "ids": [] }))
+            .expect("the selection clears");
+        draw(&root, window);
+        let renamed =
+            window.update(|_, cx| inspector.update(cx, |inspector, _| inspector.rename.is_some()));
+        assert!(!renamed, "the rename went with its layer");
+        // Another tab: the open field goes with the old one.
+        window.update(|_, cx| {
+            inspector.update(cx, |inspector, cx| inspector.open_tab(1, cx));
+        });
+        let edited =
+            window.update(|_, cx| inspector.update(cx, |inspector, _| inspector.edit.is_some()));
+        assert!(!edited, "the field was given up on the tab switch");
     }
 
     #[gpui::test]
