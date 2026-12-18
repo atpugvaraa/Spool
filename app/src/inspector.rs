@@ -2409,9 +2409,10 @@ impl Inspector {
             return true;
         }
         let mut params = serde_json::json!({ "ids": ids });
+        // The highlighted row only supplies the index while it still belongs to
+        // the selection shown: a stale one would paste into another layer's slot.
         if let Some(row) = self
-            .property_row
-            .as_ref()
+            .current_property_row(cx)
             .filter(|row| row.kind == copied.kind)
         {
             params["index"] = serde_json::json!(row.index);
@@ -8910,6 +8911,48 @@ mod tests {
                 .padding[1]
         };
         assert_eq!(padding, 20.0, "the command writes the padding: {command}");
+    }
+
+    #[gpui::test]
+    fn a_stale_highlight_supplies_no_paste_index(cx: &mut gpui::TestAppContext) {
+        // The paste index comes from the highlighted row only while it belongs
+        // to the selection shown.
+        let (root, window, session, _id) = open_panel(cx);
+        let inspector = window.update(|_, cx| root.read_with(cx, |panel, _| panel.0.clone()));
+        let (doc_uid, selection) = {
+            let session = session.borrow();
+            let ds = session.ds().expect("a document");
+            (ds.uid, ds.selection.clone())
+        };
+        let highlight = |ids: Vec<figcraft_doc::NodeId>| Highlight {
+            kind: PropertyKind::Fill,
+            index: 0,
+            ids,
+            doc: doc_uid,
+            rect: None,
+        };
+        window.update(|_, cx| {
+            inspector.update(cx, |inspector, _| {
+                inspector.property_row = Some(highlight(selection));
+            });
+        });
+        let kept = window.update(|_, cx| {
+            inspector.update(cx, |inspector, cx| {
+                inspector.current_property_row(cx).is_some()
+            })
+        });
+        assert!(kept, "the row belongs to the selection shown");
+        window.update(|_, cx| {
+            inspector.update(cx, |inspector, _| {
+                inspector.property_row = Some(highlight(Vec::new()));
+            });
+        });
+        let stale = window.update(|_, cx| {
+            inspector.update(cx, |inspector, cx| {
+                inspector.current_property_row(cx).is_some()
+            })
+        });
+        assert!(!stale, "a row from another selection reads as none");
     }
 
     #[test]
