@@ -2736,6 +2736,19 @@ impl Inspector {
         if vertical == focus.property.is_horizontal() {
             return false;
         }
+        // The field may have gone Mixed or disabled since it opened (a shift
+        // click on the canvas), and then an arrow must not commit.
+        let selected = self.selected(cx);
+        if !self
+            .availability(
+                focus.property,
+                &selected_value(&selected, focus.property),
+                selected.len(),
+            )
+            .is_editable()
+        {
+            return false;
+        }
         let Some(object) = focus.object else {
             return false;
         };
@@ -6385,6 +6398,11 @@ impl Inspector {
                     property.slug(),
                     preset
                 )))
+                // GPUI's hook for locating an element from a test; a no-op in release builds.
+                .debug_selector({
+                    let selector = format!("preset-{}-{}", property.slug(), preset);
+                    move || selector.clone()
+                })
                 .px(px(7.0))
                 .py(px(5.0))
                 .rounded_sm()
@@ -6394,17 +6412,20 @@ impl Inspector {
                 .text_xs()
                 .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(*preset);
+            // A dimmed chip is inert: no listener at all, not one that
+            // commits anyway.
             let chip = if enabled {
                 chip.cursor_pointer()
                     .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(edit) = edit {
+                            this.commit_style(edit, cx);
+                        }
+                    }))
             } else {
                 chip.cursor_default().opacity(0.55)
             };
-            row = row.child(chip.on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(edit) = edit {
-                    this.commit_style(edit, cx);
-                }
-            })));
+            row = row.child(chip);
         }
         row
     }
@@ -8841,6 +8862,43 @@ mod tests {
             })
         });
         assert_eq!(open, (false, true), "a draft in the window is a text field");
+    }
+
+    #[gpui::test]
+    fn a_dimmed_preset_chip_does_nothing(cx: &mut gpui::TestAppContext) {
+        // The chip is dimmed without a stroke, and being dimmed must mean inert.
+        let (root, window, session, id) = open_panel(cx);
+        let width = |session: &Rc<RefCell<figcraft_engine::Session>>| {
+            let session = session.borrow();
+            let doc = session.doc().expect("a document");
+            doc.node(model::EngineObjectId(id))
+                .expect("the layer")
+                .stroke
+                .weight
+        };
+        let before = width(&session);
+        // The presets are low in the panel: the window is made tall enough to
+        // reach and click them.
+        window.update(|window, cx| {
+            window.resize(size(px(300.0), px(20_000.0)));
+            window.bounds_changed(cx);
+        });
+        window.draw(
+            point(px(0.0), px(0.0)),
+            size(px(300.0), px(20_000.0)),
+            |_, _| root.clone().into_any_element(),
+        );
+        window.run_until_parked();
+        assert!(
+            window.debug_bounds("fill-color-trigger").is_some(),
+            "the appearance section draws"
+        );
+        let chip = window
+            .debug_bounds("preset-stroke-width-4")
+            .expect("the width presets draw");
+        window.simulate_click(chip.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        assert_eq!(width(&session), before, "a dimmed chip commits nothing");
     }
 
     #[gpui::test]
