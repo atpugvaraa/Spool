@@ -140,6 +140,21 @@ fn drag(session: &mut Session, from: Point, to: Point) {
 /// The camera's own maths is the reference; these wrappers must add the viewport's top-left and
 /// change nothing else.
 #[test]
+fn a_crop_rect_is_a_share_of_its_image() {
+    use crate::engine::canvas::crop_bar::CropRect;
+    let image = CropRect::new(10.0, 20.0, 200.0, 100.0);
+    let rect = CropRect::new(60.0, 45.0, 100.0, 50.0);
+    assert_eq!(crop_share(image, rect), (0.25, 0.25, 0.75, 0.75));
+    assert_eq!(
+        crop_share(image, image),
+        (0.0, 0.0, 1.0, 1.0),
+        "the whole image is the whole unit box"
+    );
+    let flat = CropRect::new(0.0, 0.0, 0.0, 0.0);
+    assert_eq!(crop_share(flat, flat), (0.0, 0.0, 0.0, 0.0), "no division by zero");
+}
+
+#[test]
 fn a_crop_press_finds_the_handle_it_is_near() {
     use crate::engine::canvas::crop_bar::Handle;
     let rect = [100.0, 50.0, 300.0, 150.0];

@@ -293,6 +293,24 @@ pub struct CropSession {
 /// How near a crop handle a press counts as on it, in screen points.
 const CROP_HIT: f32 = 8.0;
 
+/// The crop `rect` as a share of the image `image`: the unit-box rect the
+/// image paint stores (the reference's crop_from_rect arguments).
+fn crop_share(image: crop_bar::CropRect, rect: crop_bar::CropRect) -> (f64, f64, f64, f64) {
+    let share = |v: f64, from: f64, span: f64| {
+        if span.abs() > 1e-9 {
+            (v - from) / span
+        } else {
+            0.0
+        }
+    };
+    (
+        share(rect.x, image.x, image.w),
+        share(rect.y, image.y, image.h),
+        share(rect.right(), image.x, image.w),
+        share(rect.bottom(), image.y, image.h),
+    )
+}
+
 /// The handle at `at` (screen) of a crop drawn at `rect` (`[x0, y0, x1, y1]`):
 /// the eight sides and corners, then the middle that moves the whole crop.
 fn crop_handle_at(rect: [f32; 4], at: GPoint<f32>) -> Option<crop_bar::Handle> {
@@ -3033,6 +3051,36 @@ impl EngineCanvas {
         cx.notify();
     }
 
+    /// Write the crop in progress to the paint it edits: the image's crop is
+    /// the rect as a share of the layer's box, as the reference writes it.
+    fn apply_crop(&mut self) {
+        let Some(crop) = self.crop.as_ref() else {
+            return;
+        };
+        let (layer, index) = (crop.layer, crop.index);
+        let (x0, y0, x1, y1) = crop_share(crop.model.image, crop.model.rect);
+        let mut session = self.session.borrow_mut();
+        let paint = match session.doc() {
+            Ok(doc) => doc
+                .node(layer)
+                .and_then(|node| node.fills.get(index).cloned()),
+            Err(_) => None,
+        };
+        let Some(mut paint) = paint else {
+            return;
+        };
+        let figcraft_doc::color::PaintKind::Image(image) = &mut paint.kind else {
+            return;
+        };
+        image.crop = Some(figcraft_doc::color::ImagePaint::crop_from_rect(
+            x0, y0, x1, y1,
+        ));
+        let _ = session.execute(
+            "fill.set",
+            &serde_json::json!({ "ids": [layer], "index": index, "paint": paint }),
+        );
+    }
+
     /// A crop press: the handle under it starts a drag.
     fn crop_press(&mut self, at: GPoint<f32>, cx: &mut gpui::Context<Self>) {
         let view = self.view();
@@ -3054,12 +3102,15 @@ impl EngineCanvas {
     ) {
         let at = f32_point(event.position);
         let m = Mods::of(&event.modifiers);
-        // The release ends a crop drag.
-        if let Some(crop) = self.crop.as_mut() {
-            if crop.drag.take().is_some() {
-                cx.notify();
-                return;
-            }
+        // The release ends a crop drag and writes the crop it made.
+        let ended = match self.crop.as_mut() {
+            Some(crop) => crop.drag.take().is_some(),
+            None => false,
+        };
+        if ended {
+            self.apply_crop();
+            cx.notify();
+            return;
         }
         match event.button {
             MouseButton::Middle => {
