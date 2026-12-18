@@ -4753,7 +4753,13 @@ impl Inspector {
         // without a layout of its own. A selection with neither has none.
         let sizing = match state.present {
             Fold::One(true) => Some(availability),
-            _ if in_layout => Some(Availability::Supported),
+            // A child of a layout frame is sized by it - unless it sits in an
+            // instance, whose layout is the main component's.
+            _ if in_layout => Some(if availability == Availability::Disabled(IN_INSTANCE) {
+                availability
+            } else {
+                Availability::Supported
+            }),
             _ => None,
         };
         if let Some(sizing) = sizing {
@@ -5436,9 +5442,16 @@ impl Inspector {
             return div().into_any_element();
         };
         let selected = self.selected(cx);
+        let ids: Vec<model::EngineObjectId> = selected.iter().map(|object| object.id).collect();
         let state = LayoutState::read(&selected);
         let frames = !selected.is_empty() && selected.iter().all(|object| object.frame_like);
-        let availability = layout_availability(&state, frames);
+        // An instance's layers take their layout from the main component, so
+        // the popover's rows are disabled there too.
+        let availability = if self.in_instance_of(&ids, cx) {
+            Availability::Disabled(IN_INSTANCE)
+        } else {
+            layout_availability(&state, frames)
+        };
         let content = self.layout_settings(&state, availability, &selected, cx);
         let screen = figcraft_geom::Rect::new(
             0.0,
