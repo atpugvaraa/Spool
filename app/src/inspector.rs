@@ -5532,6 +5532,34 @@ impl Inspector {
 
     /// The limits menu: add a min or max for an axis from the layer's size, or remove
     /// both. It opens the panel's one menu (`inspector-menu`).
+    /// The limit items a menu offers: a size with no single value (Mixed) seeds
+    /// nothing, and a limit already set is not offered again.
+    fn limit_items(
+        width: Option<f32>,
+        height: Option<f32>,
+        limits: [bool; 4],
+    ) -> Vec<(&'static str, serde_json::Value)> {
+        let [min_w, max_w, min_h, max_h] = limits;
+        let mut items = Vec::new();
+        if let Some(width) = width {
+            if !min_w {
+                items.push(("Add min width", serde_json::json!({ "minWidth": width })));
+            }
+            if !max_w {
+                items.push(("Add max width", serde_json::json!({ "maxWidth": width })));
+            }
+        }
+        if let Some(height) = height {
+            if !min_h {
+                items.push(("Add min height", serde_json::json!({ "minHeight": height })));
+            }
+            if !max_h {
+                items.push(("Add max height", serde_json::json!({ "maxHeight": height })));
+            }
+        }
+        items
+    }
+
     fn limit_menu(
         &self,
         state: &LayoutState,
@@ -5540,8 +5568,10 @@ impl Inspector {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let ids: Vec<u64> = selected.iter().map(|object| object.id.0).collect();
-        let width = state.width.value().unwrap_or(0.0);
-        let height = state.height.value().unwrap_or(0.0);
+        // A mixed size has no number to seed a limit with: nothing is offered
+        // for it rather than a limit of zero, which would collapse the layers.
+        let width = state.width.value();
+        let height = state.height.value();
         let has = |limit: Fold<f32>| limit.value().is_some();
         let (min_w, max_w) = (has(state.min_w), has(state.max_w));
         let (min_h, max_h) = (has(state.min_h), has(state.max_h));
@@ -5552,29 +5582,12 @@ impl Inspector {
             )
         };
         let mut menu = Menu::new();
-        if !min_w {
-            menu = menu.item(
-                "Add min width",
-                set(serde_json::json!({ "minWidth": width })),
-            );
-        }
-        if !max_w {
-            menu = menu.item(
-                "Add max width",
-                set(serde_json::json!({ "maxWidth": width })),
-            );
-        }
-        if !min_h {
-            menu = menu.item(
-                "Add min height",
-                set(serde_json::json!({ "minHeight": height })),
-            );
-        }
-        if !max_h {
-            menu = menu.item(
-                "Add max height",
-                set(serde_json::json!({ "maxHeight": height })),
-            );
+        for (label, props) in Self::limit_items(
+            state.width.value(),
+            state.height.value(),
+            [min_w, max_w, min_h, max_h],
+        ) {
+            menu = menu.item(label, set(props));
         }
         if min_w || max_w || min_h || max_h {
             menu = menu.separator();
@@ -8897,6 +8910,26 @@ mod tests {
                 .padding[1]
         };
         assert_eq!(padding, 20.0, "the command writes the padding: {command}");
+    }
+
+    #[test]
+    fn a_mixed_size_offers_no_limit() {
+        // Both sizes known: all four are offered.
+        assert_eq!(
+            Inspector::limit_items(Some(10.0), Some(20.0), [false; 4]).len(),
+            4
+        );
+        // A mixed width has no number to seed a limit with.
+        let items = Inspector::limit_items(None, Some(20.0), [false; 4]);
+        assert_eq!(items.len(), 2);
+        assert!(items
+            .iter()
+            .all(|(_, props)| props.get("minWidth").is_none() && props.get("maxWidth").is_none()));
+        // A limit already there is not offered again.
+        assert_eq!(
+            Inspector::limit_items(Some(10.0), Some(20.0), [true, true, false, true]).len(),
+            1
+        );
     }
 
     #[test]
