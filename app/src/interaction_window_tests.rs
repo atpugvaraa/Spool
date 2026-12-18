@@ -1718,6 +1718,61 @@ fn crop_mode_shows_the_bar_and_escape_leaves_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn escape_closes_the_inspectors_popover(cx: &mut TestAppContext) {
+    // Its dropdowns and popovers are rungs of the ladder, not things Escape
+    // skips on its way to the selection.
+    let (shell, window) = open_shell(cx);
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            let canvas = shell.engine_canvas().clone();
+            canvas.update(cx, |canvas, cx| {
+                let answer = canvas.run_engine_command(
+                    "node.create",
+                    serde_json::json!({
+                        "type": "frame",
+                        "x": 40.0,
+                        "y": 40.0,
+                        "width": 320.0,
+                        "height": 200.0,
+                    }),
+                    cx,
+                );
+                let id = answer.as_ref().and_then(|answer| answer["id"].as_u64());
+                if let Some(id) = id {
+                    canvas.run_engine_command("select.set", serde_json::json!({ "ids": [id] }), cx);
+                }
+                // The settings chip sits on the sizing row, which needs a layout.
+                canvas.run_engine_command("layout.add", serde_json::json!({}), cx);
+            });
+        });
+    });
+    redraw(&shell, window);
+    let settings = window
+        .debug_bounds("inspector-layout-settings")
+        .expect("the layout section offers its settings");
+    window.simulate_click(settings.center(), Modifiers::none());
+    window.run_until_parked();
+    redraw(&shell, window);
+    assert!(
+        window.debug_bounds("popover-card").is_some(),
+        "the settings popover draws"
+    );
+    let at = window
+        .debug_bounds("engine-canvas")
+        .expect("the canvas is laid out")
+        .center();
+    window.simulate_click(at, Modifiers::none());
+    window.run_until_parked();
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    redraw(&shell, window);
+    assert!(
+        window.debug_bounds("popover-card").is_none(),
+        "escape closed it"
+    );
+}
+
+#[gpui::test]
 fn the_menu_bar_opens_a_menu(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     let title = window

@@ -2163,6 +2163,10 @@ impl Inspector {
             || self.prototyping_state.borrow().is_busy()
             // The Scale tool's factor draft.
             || self.scale_state.borrow().is_editing()
+            // Its dropdowns and popovers.
+            || self.menu.is_some()
+            || self.layout_menu.is_some()
+            || self.layout_settings.is_some()
     }
 
     /// Whether a text field is open somewhere in the Inspector.
@@ -2318,6 +2322,20 @@ impl Inspector {
                 cx.notify();
                 return true;
             }
+        }
+        // The Inspector's own dropdowns and popovers, topmost first.
+        if self.layout_settings.take().is_some() {
+            cx.notify();
+            return true;
+        }
+        if self.menu.take().is_some() {
+            self.menu_state.borrow_mut().close();
+            cx.notify();
+            return true;
+        }
+        if self.layout_menu.take().is_some() {
+            cx.notify();
+            return true;
         }
         // A highlighted property row goes, the selection stays.
         if self.property_row.take().is_some() {
