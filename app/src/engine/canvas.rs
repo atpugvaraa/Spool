@@ -2012,6 +2012,21 @@ impl EngineCanvas {
         }
     }
 
+    /// The crop rect's ratio, for the window tests.
+    #[cfg(test)]
+    pub fn test_crop_ratio(&self) -> Option<f64> {
+        self.crop.as_ref().map(|crop| crop.model.rect.ratio())
+    }
+
+    /// Hold a ratio as the bar's preset would, for the window tests (the bar's
+    /// button is below the test window, so its click cannot land).
+    #[cfg(test)]
+    pub fn test_hold_crop_ratio(&mut self, ratio: f64) {
+        if let Some(crop) = self.crop.as_mut() {
+            crop.state.borrow_mut().held = Some(ratio);
+        }
+    }
+
     /// Whether a crop is in progress.
     pub fn is_cropping(&self) -> bool {
         self.crop.is_some()
@@ -4608,6 +4623,16 @@ fn utf8_range_to_utf16(text: &str, range: Range<usize>) -> Range<usize> {
 
 impl Render for EngineCanvas {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        // A ratio the bar holds shapes the crop at once, not only on the next
+        // drag: the bar sets it when a preset is chosen.
+        if let Some(crop) = self.crop.as_mut() {
+            let ratio = crop.state.borrow().held;
+            if let Some(ratio) = ratio {
+                if (crop.model.rect.ratio() - ratio).abs() > 1e-6 {
+                    crop.model.rect = crop.model.rect.fit_ratio(ratio);
+                }
+            }
+        }
         // THE RULERS ARE ON, because the ruler-guides layer is mounted.
         //
         // The engine's `view.rulers` flag is figcraft's VIEW MENU state: in

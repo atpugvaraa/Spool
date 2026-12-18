@@ -1688,6 +1688,33 @@ fn crop_mode_shows_the_bar_and_escape_leaves_it(cx: &mut TestAppContext) {
         window.debug_bounds("crop-bar").is_none(),
         "escape left crop mode"
     );
+    // A preset shapes the rect at once: the bar holds its ratio.
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            let canvas = shell.engine_canvas().clone();
+            canvas.update(cx, |canvas, cx| canvas.begin_crop(layer, 0, cx));
+        });
+    });
+    redraw(&shell, window);
+    // The bar's preset button sits below the window, so the click cannot land:
+    // the held ratio is set as the button would set it.
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            let canvas = shell.engine_canvas().clone();
+            canvas.update(cx, |canvas, _| canvas.test_hold_crop_ratio(1.0));
+        });
+    });
+    redraw(&shell, window);
+    let ratio = window.update(|_, cx| {
+        shell.read_with(cx, |shell, cx| {
+            shell.engine_canvas().read(cx).test_crop_ratio()
+        })
+    });
+    let ratio = ratio.expect("a crop is still on");
+    assert!(
+        (ratio - 1.0).abs() < 1e-3,
+        "the square preset squares the rect: {ratio}"
+    );
 }
 
 #[gpui::test]
