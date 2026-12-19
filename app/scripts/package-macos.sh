@@ -41,7 +41,8 @@ printf '==> version %s (from app/Cargo.toml)\n' "$version"
 printf '==> building %s (release, %s)\n' "$app_name" "$arch"
 (cd "$app_dir" && cargo build --release --locked)
 
-built_binary="$app_dir/target/release/$app_name"
+# The workspace root owns the target directory (Spool builds from the repo root).
+built_binary="${CARGO_TARGET_DIR:-$repo_root/target}/release/$app_name"
 [ -x "$built_binary" ] || die "expected executable at $built_binary"
 
 app_bundle="$out_dir/$app_name.app"

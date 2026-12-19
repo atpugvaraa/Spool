@@ -198,6 +198,12 @@ opt-level = 2
 
 [profile.dev]
 opt-level = 1
+# Disk: macOS defaults to split-debuginfo = "unpacked", which leaves thousands of
+# `.o` files per test binary in target/debug/deps that are never cleaned up. That
+# pushed target/ past 80 GB. "packed" writes one .dSYM per binary instead, and
+# line tables keep file:line in panics and backtraces at a fraction of the size.
+split-debuginfo = "packed"
+debug = "line-tables-only"
 
 [profile.release]
 lto = "thin"
