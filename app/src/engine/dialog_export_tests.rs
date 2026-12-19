@@ -6,7 +6,7 @@
 
 use super::*;
 
-use gpui::{point, size, Entity, Render, VisualTestContext};
+use gpui::{Entity, Render, VisualTestContext, point, size};
 
 // ── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -73,7 +73,9 @@ fn presets_are_every_format_at_the_size_it_means_something_at() {
     let labels: Vec<String> = model.presets.iter().map(|p| p.label()).collect();
     assert_eq!(
         labels,
-        vec!["PNG @1x", "PNG @2x", "PNG @3x", "JPG @2x", "WebP @2x", "SVG", "PDF", "XML",],
+        vec![
+            "PNG @1x", "PNG @2x", "PNG @3x", "JPG @2x", "WebP @2x", "SVG", "PDF", "XML",
+        ],
         "a raster row says its size; a vector row does not"
     );
 
@@ -292,6 +294,23 @@ fn requests_carry_each_commands_params() {
     assert_eq!(motion.suggested, format!("{}.webm", model.name));
     assert_eq!(motion.writes, ExportWrites::OneFile);
     assert_eq!(motion.extension, Some("webm"));
+}
+
+#[test]
+fn export_page_as_png_takes_every_top_level_layer_named_after_the_page() {
+    let mut session = Session::new();
+    let a = frame(&mut session, "A");
+    let b = frame(&mut session, "B");
+    let page = session.page().expect("a page");
+    let doc = session.doc().expect("the document");
+    let request = page_png_request(doc, page).expect("a page export");
+    assert_eq!(request.command, "file.export");
+    assert_eq!(request.params["ids"], json!([a, b]));
+    assert_eq!(request.params["format"], json!("png"));
+    let name = doc.node(page).expect("the page").name.clone();
+    assert_eq!(request.suggested, format!("{name}.png"));
+    assert_eq!(request.writes, ExportWrites::OneFile);
+    assert_eq!(request.extension, Some("png"));
 }
 
 #[test]

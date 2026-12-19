@@ -4786,6 +4786,42 @@ impl Inspector {
                 ),
             )
             .child(separator())
+            // export_panel::page_section: the whole page as one PNG.
+            .child(header("Export", false))
+            .child(
+                row().child(
+                    div()
+                        .id("export-page-png")
+                        .debug_selector(|| "export-page-png".to_owned())
+                        .flex()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .h(px(28.0))
+                        .rounded(px(5.0))
+                        .border_1()
+                        .border_color(rgb(t.border))
+                        .hover(|style| style.bg(rgb(t.hover)))
+                        .text_size(px(11.0))
+                        .text_color(rgb(t.text))
+                        .child("Export page as PNG")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            // The shell owns the save dialog.
+                            if let Some(engine) = this.engine.clone() {
+                                let session = engine.read(cx).session_handle();
+                                session
+                                    .borrow_mut()
+                                    .ui_requests
+                                    .push(figcraft_engine::UiRequest {
+                                        kind: "export.page".into(),
+                                        data: serde_json::json!({}),
+                                    });
+                            }
+                            cx.notify();
+                        })),
+                ),
+            )
+            .child(separator())
             .into_any_element()
     }
 

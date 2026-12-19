@@ -35,12 +35,12 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use figcraft_doc::{Document, ExportFormat, ExportSetting, ExportSize, NodeId, PrintSettings};
-use figcraft_engine::board::is_board;
-use figcraft_engine::cmd::file::{export_jobs, exportable_layers, ExportJob};
 use figcraft_engine::Session;
+use figcraft_engine::board::is_board;
+use figcraft_engine::cmd::file::{ExportJob, export_jobs, exportable_layers};
 use gpui::prelude::*;
-use gpui::{div, px, rgb, AnyElement, Context, Div, FocusHandle, SharedString, Stateful};
-use serde_json::{json, Value};
+use gpui::{AnyElement, Context, Div, FocusHandle, SharedString, Stateful, div, px, rgb};
+use serde_json::{Value, json};
 
 use crate::theme;
 
@@ -462,6 +462,22 @@ pub fn suggested_name(
 ///
 /// The suffix is left out: the suggested file name already carries it, and a
 /// path the host picks decides the name anyway.
+/// The page's "Export page as PNG" (`export_panel::page_section`): every top-level layer of
+/// `page` as one PNG with the default setting, named after the page.
+pub fn page_png_request(doc: &Document, page: NodeId) -> Option<ExportRequest> {
+    let node = doc.node(page)?;
+    let setting = ExportSetting::default();
+    let mut params = setting_params(&setting);
+    params["ids"] = json!(node.children);
+    Some(ExportRequest {
+        command: "file.export",
+        params,
+        suggested: format!("{}.{}", node.name, setting.format.ext()),
+        writes: ExportWrites::OneFile,
+        extension: Some(setting.format.ext()),
+    })
+}
+
 pub fn setting_params(setting: &ExportSetting) -> Value {
     let mut params = serde_json::to_value(setting).unwrap_or_else(|_| json!({}));
     if let Value::Object(map) = &mut params {

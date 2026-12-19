@@ -2148,6 +2148,16 @@ impl AppShell {
         let mut unanswered = Vec::new();
         for request in requests {
             match request.kind.as_str() {
+                // The page section's "Export page as PNG".
+                "export.page" => {
+                    let request = self.engine_canvas.read(cx).with_session(|session| {
+                        let page = session.page().ok()?;
+                        crate::engine::dialog_export::page_png_request(session.doc().ok()?, page)
+                    });
+                    if let Some(request) = request {
+                        self.run_export(request, cx);
+                    }
+                }
                 // The rail's Variables item.
                 "variables.open" => self
                     .inspector
