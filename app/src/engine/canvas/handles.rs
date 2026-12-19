@@ -313,7 +313,7 @@ fn in_quad(q: &[Point; 4], p: Point) -> bool {
 fn nearest_on_segment(p: Point, a: Point, b: Point) -> (f64, f64) {
     let ab = b - a;
     let len2 = ab.x * ab.x + ab.y * ab.y;
-    if !(len2 > 0.0) || !len2.is_finite() {
+    if !len2.is_finite() || len2 <= 0.0 {
         return ((p - a).hypot(), 0.0);
     }
     let ap = p - a;

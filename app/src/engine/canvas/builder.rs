@@ -25,12 +25,12 @@
 //! [`segments`] draws the result segment by segment rather than as one joined
 //! path, so no join is ever asked for.
 
-use figcraft_engine::Session;
 use figcraft_engine::shapebuilder::{Arrangement, Region};
+use figcraft_engine::Session;
 use figcraft_geom::{Affine, Rect};
-use gpui::{Hsla, Point as GPoint, point};
+use gpui::{point, Hsla, Point as GPoint};
 
-use super::{HATCH_GAP, OverlayView, Overlays, Palette, hatch_lines};
+use super::{hatch_lines, OverlayView, Overlays, Palette, HATCH_GAP};
 
 /// Width of the lines hatching the hovered and selected regions in vector edit
 /// mode (screen px).
@@ -48,7 +48,7 @@ fn distance(a: GPoint<f32>, b: GPoint<f32>) -> f32 {
 /// `view` is page → screen as an affine, with the viewport's top-left added, and
 /// the clip is the visible part of the canvas: exactly what egui's painter gave
 /// figcraft.
-pub fn region_hatch(session: &Session, ov: &mut Overlays<'_>) {
+pub(crate) fn region_hatch(session: &Session, ov: &mut Overlays<'_>) {
     let Ok(ds) = session.ds() else { return };
     let (ox, oy) = ds.view.page_to_screen(0.0, 0.0);
     let z = ds.view.zoom;
@@ -85,7 +85,7 @@ pub fn region_hatch(session: &Session, ov: &mut Overlays<'_>) {
 ///
 /// `overlay` is the engine's published overlay for this frame: figcraft reads
 /// the same two fields off `app.session.tool.overlay`.
-pub fn builder_overlay(ov: &mut Overlays<'_>, overlay: &OverlayView, arr: &Arrangement) {
+pub(crate) fn builder_overlay(ov: &mut Overlays<'_>, overlay: &OverlayView, arr: &Arrangement) {
     let pal = ov.pal;
     // Edges read on any fill: a light halo under a thin accent line.
     let halo = Palette::fade(pal.white, 150.0 / 255.0);

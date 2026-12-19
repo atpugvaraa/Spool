@@ -379,10 +379,10 @@ impl<'a> Parser<'a> {
                         quotes += 1;
                     }
                     if quotes >= 3 {
-                        out.extend(std::iter::repeat(quote).take(quotes - 3));
+                        out.extend(std::iter::repeat_n(quote, quotes - 3));
                         return Ok(out);
                     }
-                    out.extend(std::iter::repeat(quote).take(quotes));
+                    out.extend(std::iter::repeat_n(quote, quotes));
                 }
                 '\\' if quote == '"' => {
                     let escape = self.bump().ok_or("an escape is cut short")?;

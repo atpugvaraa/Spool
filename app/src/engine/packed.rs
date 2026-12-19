@@ -63,7 +63,10 @@ mod tests {
             Some(&b"hello hello hello"[..])
         );
         for end in 0..packed.len() {
-            assert!(unpack(&packed[..end], 17).is_none(), "cut off at byte {end}");
+            assert!(
+                unpack(&packed[..end], 17).is_none(),
+                "cut off at byte {end}"
+            );
         }
         let mut trailing = packed.clone();
         trailing.push(0);

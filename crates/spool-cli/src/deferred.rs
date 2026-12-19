@@ -97,7 +97,9 @@ mod tests {
         "plugin.directory.install", // plugin_directory::specs()
         "plugin.directory.list",
         "plugin.directory.publish",
+        "plugin.directory.rate",
         "plugin.directory.unpublish",
+        "plugin.directory.updates",
         "plugin.event",
         "plugin.import",
         "plugin.list",
@@ -107,8 +109,12 @@ mod tests {
         "plugins.manage",
         "plugins.runLast",
         "widget.click", // widgets::specs()
+        "widget.fireTimers",
+        "widget.hover",
         "widget.insert",
         "widget.list",
+        "widget.menu",
+        "widget.setText",
     ];
 
     /// In scope, and each of them for a reason: collaboration is assigned by the policy, the rest

@@ -560,7 +560,7 @@ pub fn save_project_with(
             original,
             plan.html.get(file).unwrap_or(&BTreeMap::new()),
             plan.creates.get(file),
-            plan.removes.get(file),
+            plan.removes.get(file).map(Vec::as_slice),
         );
         rewritten.push((file.clone(), rendered));
     }
@@ -2173,7 +2173,7 @@ fn render_html(
     original: &str,
     writes: &BTreeMap<NodeId, ElementWrite>,
     creates: Option<&BTreeMap<Host, PlannedInsertion>>,
-    removes: Option<&Vec<PlannedRemoval>>,
+    removes: Option<&[PlannedRemoval]>,
 ) -> String {
     let mut replacements: Vec<(ByteRange, String)> = Vec::new();
     for write in writes.values() {
@@ -2550,7 +2550,7 @@ mod tests {
             range: start..start + removal.len(),
             node: NodeId::new("2").expect("a valid id"),
         }];
-        let out = render_html(original, &BTreeMap::new(), None, Some(&removals));
+        let out = render_html(original, &BTreeMap::new(), None, Some(removals.as_slice()));
         assert_eq!(
             out, r#"<body><div data-spool-id="a"></div></body>"#,
             "the parent and the sibling survive"

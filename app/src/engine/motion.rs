@@ -1807,9 +1807,9 @@ pub fn tick_step(axis: &TimeAxis) -> u32 {
 /// [`tick_step`], with four minors between majors when the step divides.
 pub fn ruler_ticks(axis: &TimeAxis, duration_ms: u32, left: f32, right: f32) -> Vec<Tick> {
     let step = tick_step(axis);
-    let minor = if step % 5 == 0 {
+    let minor = if step.is_multiple_of(5) {
         (step / 5).max(1)
-    } else if step % 2 == 0 {
+    } else if step.is_multiple_of(2) {
         (step / 2).max(1)
     } else {
         step.max(1)
@@ -1828,7 +1828,7 @@ pub fn ruler_ticks(axis: &TimeAxis, duration_ms: u32, left: f32, right: f32) -> 
             ticks.push(Tick {
                 time_ms: t,
                 x,
-                major: t % step == 0,
+                major: t.is_multiple_of(step),
             });
         }
         let Some(next) = t.checked_add(minor) else {

@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use figcraft_doc::proto::Transition;
 use figcraft_geom::{Point, Rect, Vec2};
-use gpui::{img, px, AnyElement, IntoElement, ParentElement, RenderImage, Styled};
+use gpui::{img, px, AnyElement, IntoElement, RenderImage, Styled};
 
 use super::present_transition::FramePlacement;
 

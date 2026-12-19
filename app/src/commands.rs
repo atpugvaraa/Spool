@@ -251,7 +251,7 @@ pub fn resolve(key: &str, modifiers: Modifiers, scope: Scope) -> Option<Command>
             "f2" => Some(Command::Rename),
             // `⇧Tab` steps back. Bound in the plain table so a forward `Tab`
             // below can own the bare key without a shifted duplicate.
-            "tab" => Some(Command::Traverse(Traversal::Sibling(true))),
+            "tab" => Some(Command::Traverse(Traversal::NextSibling)),
             "v" => Some(Command::Tool(Tool::Select)),
             "f" => Some(Command::Tool(Tool::Frame)),
             "r" => Some(Command::Tool(Tool::Rectangle)),
@@ -293,7 +293,7 @@ pub fn resolve(key: &str, modifiers: Modifiers, scope: Scope) -> Option<Command>
     // carry one.
     if modifiers.shift && !modifiers.platform && !modifiers.control && !modifiers.alt {
         let shifted = match key {
-            "tab" => Some(Traversal::Sibling(false)),
+            "tab" => Some(Traversal::PreviousSibling),
             "enter" => Some(Traversal::Ascend),
             _ => None,
         };

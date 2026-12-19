@@ -42,15 +42,23 @@ pub struct TextDraft {
 }
 
 impl TextDraft {
-    /// A draft over `text`, with the caret at the end.
-    pub fn new(text: impl Into<String>, select_all: bool) -> Self {
+    /// A draft over `text`, with the caret at the end and nothing selected.
+    pub fn new(text: impl Into<String>) -> Self {
         let text = text.into();
         let caret = text.chars().count();
         Self {
             text,
             caret,
-            select_all,
+            select_all: false,
         }
+    }
+
+    /// A draft over `text` with the whole text selected: the next keystroke
+    /// replaces it. What a field opened from a click or a rename wants.
+    pub fn selected(text: impl Into<String>) -> Self {
+        let mut draft = Self::new(text);
+        draft.select_all = true;
+        draft
     }
 
     /// The text as typed.
@@ -261,7 +269,7 @@ mod tests {
 
     #[test]
     fn typing_replaces_the_selection_and_then_appends() {
-        let mut draft = TextDraft::new("120", true);
+        let mut draft = TextDraft::selected("120");
         assert_eq!(draft.handle_key("5"), KeyOutcome::Consumed);
         assert_eq!(draft.text(), "5");
         for key in ["0", ".", "5"] {
@@ -272,7 +280,7 @@ mod tests {
 
     #[test]
     fn backspace_deletes_the_selection_first() {
-        let mut draft = TextDraft::new("120", true);
+        let mut draft = TextDraft::selected("120");
         draft.backspace();
         assert_eq!(draft.text(), "");
         assert!(!draft.is_all_selected());
@@ -283,7 +291,7 @@ mod tests {
 
     #[test]
     fn delete_removes_the_character_at_the_caret() {
-        let mut draft = TextDraft::new("abc", false);
+        let mut draft = TextDraft::new("abc");
         draft.home();
         draft.delete();
         assert_eq!(draft.text(), "bc");
@@ -296,7 +304,7 @@ mod tests {
 
     #[test]
     fn delete_clears_a_selection() {
-        let mut draft = TextDraft::new("abc", true);
+        let mut draft = TextDraft::selected("abc");
         draft.delete();
         assert_eq!(draft.text(), "");
         assert!(!draft.is_all_selected());
@@ -304,7 +312,7 @@ mod tests {
 
     #[test]
     fn the_arrows_move_the_caret_and_drop_the_selection() {
-        let mut draft = TextDraft::new("abc", true);
+        let mut draft = TextDraft::selected("abc");
         draft.left();
         assert_eq!(draft.caret(), 2);
         assert!(!draft.is_all_selected());
@@ -321,7 +329,7 @@ mod tests {
 
     #[test]
     fn home_and_end_go_to_the_edges() {
-        let mut draft = TextDraft::new("abc", false);
+        let mut draft = TextDraft::new("abc");
         draft.home();
         assert_eq!(draft.caret(), 0);
         draft.end();
@@ -330,7 +338,7 @@ mod tests {
 
     #[test]
     fn inserting_in_the_middle_keeps_the_caret_with_the_text() {
-        let mut draft = TextDraft::new("ac", false);
+        let mut draft = TextDraft::new("ac");
         draft.left();
         draft.insert("b");
         assert_eq!(draft.text(), "abc");
@@ -342,7 +350,7 @@ mod tests {
 
     #[test]
     fn a_multibyte_character_is_one_caret_step() {
-        let mut draft = TextDraft::new("héllo", false);
+        let mut draft = TextDraft::new("héllo");
         assert_eq!(draft.caret(), 5);
         // Three steps to sit just after the `é`: it is ONE character, though
         // it is two bytes.
@@ -358,7 +366,7 @@ mod tests {
 
     #[test]
     fn enter_and_escape_are_outcomes_not_edits() {
-        let mut draft = TextDraft::new("12", true);
+        let mut draft = TextDraft::selected("12");
         assert_eq!(draft.handle_key("enter"), KeyOutcome::Commit);
         assert_eq!(draft.text(), "12", "the caller decides what Enter means");
         assert_eq!(draft.handle_key("escape"), KeyOutcome::Cancel);
@@ -367,7 +375,7 @@ mod tests {
 
     #[test]
     fn a_modifier_combination_is_not_a_character() {
-        let mut draft = TextDraft::new("", false);
+        let mut draft = TextDraft::new("");
         for key in ["cmd-d", "cmd-shift-z", "tab", "space"] {
             assert_eq!(draft.handle_key(key), KeyOutcome::Ignored);
         }
@@ -376,7 +384,7 @@ mod tests {
 
     #[test]
     fn a_field_without_a_caret_swallows_the_keys_that_would_move_one() {
-        let mut draft = TextDraft::new("abc", true);
+        let mut draft = TextDraft::selected("abc");
         for key in ["left", "right", "home", "end", "up", "down", "delete"] {
             assert_eq!(draft.handle_field_key(key), KeyOutcome::Ignored);
             assert_eq!(draft.text(), "abc", "{key} edited a field with no caret");
@@ -388,12 +396,12 @@ mod tests {
 
     #[test]
     fn take_commits_and_cancel_abandons() {
-        let mut draft = TextDraft::new("name", true);
+        let mut draft = TextDraft::selected("name");
         assert_eq!(draft.take(), "name");
         assert_eq!(draft.text(), "");
         assert!(!draft.is_all_selected());
 
-        let mut draft = TextDraft::new("name", true);
+        let mut draft = TextDraft::selected("name");
         draft.cancel();
         assert_eq!(draft.text(), "");
         assert_eq!(draft.caret(), 0);
@@ -424,7 +432,7 @@ mod tests {
 
     #[test]
     fn set_text_puts_the_caret_at_the_end_and_drops_the_selection() {
-        let mut draft = TextDraft::new("old", true);
+        let mut draft = TextDraft::selected("old");
         draft.set_text("new");
         assert_eq!(draft.text(), "new");
         assert_eq!(draft.caret(), 3);

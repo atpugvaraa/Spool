@@ -73,8 +73,11 @@ const BIND_WAIT: Duration = Duration::from_secs(1);
 /// request: the gate is what decides who wins. Either the UI answers first and
 /// the client consumes that reply, or the client gives up first and the UI's
 /// answer is dropped - never both, and never neither.
+/// The gate's shared state: the decision, and the reply sender.
+type GateShared = Arc<(Mutex<GateState>, Mutex<Option<Sender<String>>>)>;
+
 #[derive(Clone, Default)]
-pub struct Gate(Arc<(Mutex<GateState>, Mutex<Option<Sender<String>>>)>);
+pub struct Gate(GateShared);
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum GateState {

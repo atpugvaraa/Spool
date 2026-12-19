@@ -53,6 +53,11 @@ use super::present_layout::{OverlayPlacement, Place, PresentScale, PresentView};
 use super::present_media::Media;
 use super::present_player::{OverlayAction, PresentPlayer, PresentPlayerLayer};
 
+/// Where a drag-started transition follows the pointer: where the drag began,
+/// the unit vector it moves along, and the distance that completes it, in
+/// screen points.
+pub type Follow = ((f32, f32), (f32, f32), f32);
+
 // ---------------------------------------------------------------------------
 // The host
 // ---------------------------------------------------------------------------
@@ -180,7 +185,7 @@ pub struct Anim {
     /// Started by a drag: while the pointer stays down the transition follows it
     /// (where the drag began, the unit vector it moves along and the distance that
     /// completes it, in screen points).
-    pub follow: Option<((f32, f32), (f32, f32), f32)>,
+    pub follow: Option<Follow>,
     /// A frame of it has been drawn.
     pub shown: bool,
 }
@@ -363,6 +368,10 @@ pub struct Presenter {
     /// The screen transition playing, if one is.
     pub(crate) anim: Option<Anim>,
     /// The animation's texture, once a frame has been rendered.
+    #[allow(
+        dead_code,
+        reason = "kept alive for the animation's lifetime; dropping it frees the texture"
+    )]
     pub(crate) anim_tex: Option<Arc<RenderImage>>,
     /// The resolution fraction the last smart-animate frame was rendered at.
     pub(crate) anim_detail: f64,
@@ -627,6 +636,10 @@ impl Presenter {
     /// texture is capped below it: asked of a worker once the view is still, and the last
     /// detail while it covers the view. `whole` is the frame's page bounds, `visible` what is
     /// in view and `side` the GPU's texture limit.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the texture request has independent dimensions"
+    )]
     pub fn detail_texture(
         &mut self,
         doc: &Document,

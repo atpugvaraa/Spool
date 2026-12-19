@@ -370,7 +370,7 @@ fn ink_bar(session: &Rc<RefCell<Session>>, model: &Model) -> AnyElement {
         .border_color(border());
     let rect = Bounds::new(point(px(0.0), px(0.0)), size(px(width), px(height)));
     let mut x_end = 0.0_f32;
-    for k in 0..groups.len() {
+    for (k, group_width) in groups.iter().enumerate() {
         let (x, cy) = next_group(rect, &rows, k, x_end);
         if k > 0 && rows.get(k) == rows.get(k - 1) {
             pill = pill.child(divider_at(x_end, cy));
@@ -394,7 +394,7 @@ fn ink_bar(session: &Rc<RefCell<Session>>, model: &Model) -> AnyElement {
                 .gap(px(GAP))
                 .child(content),
         );
-        x_end = x + groups[k];
+        x_end = x + group_width;
     }
     pill.into_any_element()
 }

@@ -38,9 +38,9 @@ pub struct Lang {
     /// A draft: waiting for a native speaker's review, or reviewed and waiting for a maintainer's
     /// approval.
     pub draft: bool,
-    /// Index into [`LANGS`] of the catalog a regional one overlays ("es" under "es-419": it lists
-    /// only what differs), else 0 (English).
-    pub parent: usize,
+    /// The language code of the catalog a regional one overlays ("es" under
+    /// "es-419": it lists only what differs), or `None` for English itself.
+    pub parent: Option<&'static str>,
     ui: &'static [(&'static str, Text)],
     commands: &'static [(&'static str, Text)],
     menu: &'static [(&'static str, Text)],
@@ -74,7 +74,7 @@ pub static LANGS: &[Lang] = &[
         code: "en",
         name: EN_NAME,
         draft: false,
-        parent: 0,
+        parent: None,
         ui: EN_UI,
         commands: EN_COMMANDS,
         menu: EN_MENU,
@@ -83,7 +83,7 @@ pub static LANGS: &[Lang] = &[
         code: "es",
         name: ES_NAME,
         draft: true,
-        parent: 0,
+        parent: None,
         ui: ES_UI,
         commands: ES_COMMANDS,
         menu: ES_MENU,
@@ -92,7 +92,7 @@ pub static LANGS: &[Lang] = &[
         code: "es-419",
         name: ES_419_NAME,
         draft: true,
-        parent: 1,
+        parent: Some("es"),
         ui: ES_419_UI,
         commands: ES_419_COMMANDS,
         menu: ES_419_MENU,
@@ -101,7 +101,7 @@ pub static LANGS: &[Lang] = &[
         code: "fr",
         name: FR_NAME,
         draft: true,
-        parent: 0,
+        parent: None,
         ui: FR_UI,
         commands: FR_COMMANDS,
         menu: FR_MENU,
@@ -110,7 +110,7 @@ pub static LANGS: &[Lang] = &[
         code: "pt-BR",
         name: PT_BR_NAME,
         draft: true,
-        parent: 0,
+        parent: None,
         ui: PT_BR_UI,
         commands: PT_BR_COMMANDS,
         menu: PT_BR_MENU,
@@ -119,7 +119,7 @@ pub static LANGS: &[Lang] = &[
         code: "de",
         name: DE_NAME,
         draft: true,
-        parent: 0,
+        parent: None,
         ui: DE_UI,
         commands: DE_COMMANDS,
         menu: DE_MENU,
@@ -128,7 +128,7 @@ pub static LANGS: &[Lang] = &[
         code: "it",
         name: IT_NAME,
         draft: true,
-        parent: 0,
+        parent: None,
         ui: IT_UI,
         commands: IT_COMMANDS,
         menu: IT_MENU,
@@ -137,7 +137,7 @@ pub static LANGS: &[Lang] = &[
         code: "nl",
         name: NL_NAME,
         draft: true,
-        parent: 0,
+        parent: None,
         ui: NL_UI,
         commands: NL_COMMANDS,
         menu: NL_MENU,
@@ -146,7 +146,7 @@ pub static LANGS: &[Lang] = &[
         code: "sv",
         name: SV_NAME,
         draft: false,
-        parent: 0,
+        parent: None,
         ui: SV_UI,
         commands: SV_COMMANDS,
         menu: SV_MENU,
@@ -155,7 +155,7 @@ pub static LANGS: &[Lang] = &[
         code: "fi",
         name: FI_NAME,
         draft: true,
-        parent: 0,
+        parent: None,
         ui: FI_UI,
         commands: FI_COMMANDS,
         menu: FI_MENU,
@@ -164,7 +164,7 @@ pub static LANGS: &[Lang] = &[
         code: "cs",
         name: CS_NAME,
         draft: true,
-        parent: 0,
+        parent: None,
         ui: CS_UI,
         commands: CS_COMMANDS,
         menu: CS_MENU,
@@ -173,7 +173,7 @@ pub static LANGS: &[Lang] = &[
         code: "bs",
         name: BS_NAME,
         draft: true,
-        parent: 0,
+        parent: None,
         ui: BS_UI,
         commands: BS_COMMANDS,
         menu: BS_MENU,
@@ -182,7 +182,7 @@ pub static LANGS: &[Lang] = &[
         code: "hi",
         name: HI_NAME,
         draft: true,
-        parent: 0,
+        parent: None,
         ui: HI_UI,
         commands: HI_COMMANDS,
         menu: HI_MENU,
@@ -191,7 +191,7 @@ pub static LANGS: &[Lang] = &[
         code: "bn",
         name: BN_NAME,
         draft: true,
-        parent: 0,
+        parent: None,
         ui: BN_UI,
         commands: BN_COMMANDS,
         menu: BN_MENU,
@@ -200,7 +200,7 @@ pub static LANGS: &[Lang] = &[
         code: "he",
         name: HE_NAME,
         draft: true,
-        parent: 0,
+        parent: None,
         ui: HE_UI,
         commands: HE_COMMANDS,
         menu: HE_MENU,
@@ -209,7 +209,7 @@ pub static LANGS: &[Lang] = &[
         code: "tr",
         name: TR_NAME,
         draft: false,
-        parent: 0,
+        parent: None,
         ui: TR_UI,
         commands: TR_COMMANDS,
         menu: TR_MENU,
@@ -218,7 +218,7 @@ pub static LANGS: &[Lang] = &[
         code: "ka",
         name: KA_NAME,
         draft: true,
-        parent: 0,
+        parent: None,
         ui: KA_UI,
         commands: KA_COMMANDS,
         menu: KA_MENU,
@@ -227,7 +227,7 @@ pub static LANGS: &[Lang] = &[
         code: "ta",
         name: TA_NAME,
         draft: true,
-        parent: 0,
+        parent: None,
         ui: TA_UI,
         commands: TA_COMMANDS,
         menu: TA_MENU,
@@ -236,7 +236,7 @@ pub static LANGS: &[Lang] = &[
         code: "ar",
         name: AR_NAME,
         draft: true,
-        parent: 0,
+        parent: None,
         ui: AR_UI,
         commands: AR_COMMANDS,
         menu: AR_MENU,
@@ -245,7 +245,7 @@ pub static LANGS: &[Lang] = &[
         code: "id",
         name: ID_NAME,
         draft: true,
-        parent: 0,
+        parent: None,
         ui: ID_UI,
         commands: ID_COMMANDS,
         menu: ID_MENU,
@@ -254,7 +254,7 @@ pub static LANGS: &[Lang] = &[
         code: "ru",
         name: RU_NAME,
         draft: false,
-        parent: 0,
+        parent: None,
         ui: RU_UI,
         commands: RU_COMMANDS,
         menu: RU_MENU,
@@ -263,7 +263,7 @@ pub static LANGS: &[Lang] = &[
         code: "pl",
         name: PL_NAME,
         draft: false,
-        parent: 0,
+        parent: None,
         ui: PL_UI,
         commands: PL_COMMANDS,
         menu: PL_MENU,
@@ -272,7 +272,7 @@ pub static LANGS: &[Lang] = &[
         code: "ja",
         name: JA_NAME,
         draft: true,
-        parent: 0,
+        parent: None,
         ui: JA_UI,
         commands: JA_COMMANDS,
         menu: JA_MENU,
@@ -281,7 +281,7 @@ pub static LANGS: &[Lang] = &[
         code: "ko",
         name: KO_NAME,
         draft: true,
-        parent: 0,
+        parent: None,
         ui: KO_UI,
         commands: KO_COMMANDS,
         menu: KO_MENU,
@@ -290,7 +290,7 @@ pub static LANGS: &[Lang] = &[
         code: "th",
         name: TH_NAME,
         draft: true,
-        parent: 0,
+        parent: None,
         ui: TH_UI,
         commands: TH_COMMANDS,
         menu: TH_MENU,
@@ -299,7 +299,7 @@ pub static LANGS: &[Lang] = &[
         code: "vi",
         name: VI_NAME,
         draft: true,
-        parent: 0,
+        parent: None,
         ui: VI_UI,
         commands: VI_COMMANDS,
         menu: VI_MENU,
@@ -308,7 +308,7 @@ pub static LANGS: &[Lang] = &[
         code: "zh-Hans",
         name: ZH_HANS_NAME,
         draft: true,
-        parent: 0,
+        parent: None,
         ui: ZH_HANS_UI,
         commands: ZH_HANS_COMMANDS,
         menu: ZH_HANS_MENU,
@@ -317,7 +317,7 @@ pub static LANGS: &[Lang] = &[
         code: "zh-Hant",
         name: ZH_HANT_NAME,
         draft: true,
-        parent: 0,
+        parent: None,
         ui: ZH_HANT_UI,
         commands: ZH_HANT_COMMANDS,
         menu: ZH_HANT_MENU,
@@ -495,8 +495,11 @@ fn find(table: &'static [(&'static str, Text)], key: &str) -> Option<&'static Te
 
 /// Language `lang`, the catalog it overlays ("es" under "es-419"), then English.
 fn chain(lang: usize) -> impl Iterator<Item = &'static Lang> {
-    let parent = LANGS.get(lang).map_or(0, |l| l.parent);
-    [lang, parent, 0].into_iter().filter_map(|i| LANGS.get(i))
+    let current = LANGS.get(lang);
+    let parent = current
+        .and_then(|l| l.parent)
+        .and_then(|code| LANGS.iter().find(|l| l.code == code));
+    [current, parent, LANGS.first()].into_iter().flatten()
 }
 
 /// `key`'s entry in language `lang`, else in the catalog it overlays, else in English.
@@ -1033,6 +1036,8 @@ mod tests {
         let _current = CURRENT_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Don't inherit whatever another locked test left behind.
+        set("en", None);
         assert_eq!(
             fill("Delete {name}?", &[("name", &"Frame {1}")]),
             "Delete Frame {1}?"
@@ -1169,7 +1174,7 @@ mod tests {
         }
         let es = at("es");
         let la = at("es-419");
-        assert_eq!(LANGS[la].parent, es);
+        assert_eq!(LANGS[la].parent, Some(LANGS[es].code));
         assert!(es < la, "the picker lists Español first");
         // Its own wording, else Spanish's, else English's.
         for (k, _) in LANGS[es]
@@ -1189,8 +1194,8 @@ mod tests {
         };
         assert_eq!(undo(la), undo(es), "command labels fall back too");
         // An overlay lists only what differs from the catalog under it.
-        for lang in LANGS.iter().filter(|l| l.parent != 0) {
-            let under = &LANGS[lang.parent];
+        for lang in LANGS.iter().filter(|l| l.parent.is_some()) {
+            let under = &LANGS[at(lang.parent.expect("filtered to parents"))];
             for (table, base) in [
                 (lang.ui(), under.ui()),
                 (lang.commands(), under.commands()),
@@ -1738,8 +1743,9 @@ mod tests {
         );
     }
 
-    /// The language switch, an unknown key's fallback and the current-language helpers. The only
-    /// test that touches the global `CURRENT`, so nothing else races it.
+    /// The language switch, an unknown key's fallback and the current-language helpers. It and
+    /// `lookups_fall_back_to_english_and_fill_placeholders` are the tests that touch the global
+    /// `CURRENT`, serialised by `CURRENT_LOCK`, and each sets the language it starts from.
     #[test]
     fn the_language_switches_and_unknown_keys_read_themselves() {
         let _current = CURRENT_LOCK

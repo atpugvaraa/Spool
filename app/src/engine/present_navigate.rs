@@ -13,7 +13,7 @@ use figcraft_doc::proto::Action;
 use figcraft_doc::{Document, NodeId};
 use figcraft_engine::proto_run;
 
-use super::present_player::{Motion, PresentPlayer};
+use super::present_player::PresentPlayer;
 
 impl PresentPlayer {
     /// The frames of the flow playing: [`flow_frames`] from where it started, with the frame on
@@ -77,6 +77,7 @@ pub fn flow_frames(doc: &Document, start: NodeId) -> Vec<NodeId> {
 
 #[cfg(test)]
 mod tests {
+    use crate::engine::present_player::Motion;
     use std::collections::BTreeMap;
     use std::sync::Arc;
 

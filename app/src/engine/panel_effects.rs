@@ -51,6 +51,9 @@ use crate::engine::canvas::EngineCanvas;
 use crate::inspector::fold::Fold;
 use crate::theme;
 
+/// The callback a row runs when it is highlighted.
+type HighlightAction = Rc<dyn Fn(usize, &mut gpui::App)>;
+
 // ═══════════════════════════════════════════════════════════════════════════
 // The words
 // ═══════════════════════════════════════════════════════════════════════════
@@ -843,10 +846,10 @@ impl EffectsModel {
     /// A layer the document does not hold is skipped rather than shown as an
     /// empty one, and a selection with no effects at all has no rows.
     pub fn read(doc: &Document, selection: &[NodeId]) -> Self {
-        let effects: Vec<&Vec<Effect>> = selection
+        let effects: Vec<&[Effect]> = selection
             .iter()
             .filter_map(|id| doc.node(*id))
-            .map(|node| &node.effects)
+            .map(|node| node.effects.as_slice())
             .collect();
         let count = effects.iter().map(|list| list.len()).max().unwrap_or(0);
         let mut rows = Vec::new();
@@ -1002,7 +1005,7 @@ pub struct EffectsPanel {
     /// The highlighted row, shared with the Inspector (which owns the copy state).
     highlight: Rc<RefCell<Option<usize>>>,
     /// What a row click does in the Inspector: it takes the highlight and notifies.
-    on_highlight: Rc<dyn Fn(usize, &mut gpui::App)>,
+    on_highlight: HighlightAction,
 }
 
 /// The panel's own state. Presentation only: never in the document.
@@ -1130,7 +1133,7 @@ impl EffectsPanel {
     /// does with it (the Inspector owns the copy state) and `highlight` is the row shown.
     pub fn with_highlight(
         mut self,
-        on_highlight: Rc<dyn Fn(usize, &mut gpui::App)>,
+        on_highlight: HighlightAction,
         highlight: Rc<RefCell<Option<usize>>>,
     ) -> Self {
         self.on_highlight = on_highlight;
@@ -1349,6 +1352,11 @@ impl EffectsPanel {
                 let Ok(alpha) = text.trim().parse::<f32>() else {
                     return;
                 };
+                // `f32::clamp` lets NaN through, and a NaN alpha would reach
+                // the document.
+                if !alpha.is_finite() {
+                    return;
+                }
                 let Some(current) = self.property_color(index, property, cx) else {
                     return;
                 };
@@ -2594,7 +2602,7 @@ mod tests {
         let recorded = Rc::clone(&clicked);
         let highlight = Rc::new(RefCell::new(None));
         let shown = Rc::clone(&highlight);
-        let on: Rc<dyn Fn(usize, &mut gpui::App)> = Rc::new(move |index, _| {
+        let on: HighlightAction = Rc::new(move |index, _| {
             recorded.borrow_mut().push(index);
             *shown.borrow_mut() = Some(index);
         });

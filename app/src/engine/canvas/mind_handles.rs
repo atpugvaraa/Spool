@@ -381,7 +381,7 @@ enum Pressed {
 }
 
 /// What the layer remembers between frames.
-pub(super) struct LayerState {
+pub(crate) struct LayerState {
     /// Where the canvas is: the layer's own bounds, set in prepaint.
     viewport: Viewport,
     /// The control held down, until the release.
@@ -420,7 +420,7 @@ impl MindHandlesLayer {
     }
 
     /// A layer over the canvas with a state the canvas already owns.
-    pub fn with_state(
+    pub(crate) fn with_state(
         session: Rc<RefCell<Session>>,
         focus: FocusHandle,
         state: Rc<RefCell<LayerState>>,
@@ -681,7 +681,7 @@ fn paint_fold(window: &mut Window, app: &mut App, rect: Bounds<Pixels>, fold: Mi
     let run = TextRun {
         len: text.len(),
         font: window.text_style().font(),
-        color: ink.into(),
+        color: ink,
         background_color: None,
         underline: None,
         strikethrough: None,
@@ -713,7 +713,7 @@ fn count_width(window: &mut Window, fold: MindFold) -> f32 {
     let run = TextRun {
         len: text.len(),
         font: window.text_style().font(),
-        color: Hsla::from(rgb(theme::tokens_now().accent)).into(),
+        color: Hsla::from(rgb(theme::tokens_now().accent)),
         background_color: None,
         underline: None,
         strikethrough: None,
@@ -760,7 +760,6 @@ fn ring() -> Edges<Pixels> {
 mod tests {
     use super::*;
 
-    use figcraft_doc::NodeKind;
     use gpui::{Context, Render, TestAppContext};
 
     /// A 100 by 50 box at (10, 20).

@@ -236,7 +236,7 @@ pub fn markdown_section<T: MarkdownHost>(
                     state.draft = Some(MarkdownDraft {
                         node,
                         original: source.clone(),
-                        text: TextDraft::new(source.clone(), false),
+                        text: TextDraft::new(source.clone()),
                     });
                 }
                 let Some(draft) = state.draft.as_mut() else {

@@ -308,7 +308,7 @@ pub fn on_screen(session: &Session, design: bool, viewport: Viewport) -> Vec<Spa
 }
 
 /// The grip under `at`, if any: the first whose press target contains it.
-pub fn hit<'a>(handles: &'a [SpacingHandle], at: GPoint<f32>) -> Option<&'a SpacingHandle> {
+pub fn hit(handles: &[SpacingHandle], at: GPoint<f32>) -> Option<&SpacingHandle> {
     handles
         .iter()
         .find(|h| h.hit.contains(&point(px(at.x), px(at.y))))
@@ -574,7 +574,7 @@ fn shape(text: &str, window: &mut Window, scale: f32) -> ShapedLine {
     let run = TextRun {
         len: text.len(),
         font: window.text_style().font(),
-        color: Hsla::from(rgb(0xffffff)).into(),
+        color: Hsla::from(rgb(0xffffff)),
         background_color: None,
         underline: None,
         strikethrough: None,
@@ -668,8 +668,10 @@ mod tests {
     fn no_zoom_means_no_screen_geometry() {
         let (doc, [a, b]) = two_columns(50.0, 50.0, 50.0);
         let axis = horizontal_axis(&doc, &[a, b]);
-        let mut view = ViewState::default();
-        view.zoom = 0.0;
+        let mut view = ViewState {
+            zoom: 0.0,
+            ..ViewState::default()
+        };
         assert!(handles(&doc, &axis, &view, Viewport::empty()).is_empty());
         view.zoom = f64::NAN;
         assert!(handles(&doc, &axis, &view, Viewport::empty()).is_empty());

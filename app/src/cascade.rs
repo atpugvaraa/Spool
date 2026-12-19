@@ -62,11 +62,16 @@ pub fn stylesheet_order(sources: &HashMap<String, String>) -> Vec<String> {
             }
         }
     }
-    for name in sources.keys().filter(|name| name.ends_with(".css")) {
-        if !order.contains(name) {
-            order.push(name.clone());
-        }
-    }
+    let mut unlinked: Vec<String> = sources
+        .keys()
+        .filter(|name| name.ends_with(".css") && !order.contains(name))
+        .cloned()
+        .collect();
+    // `sources` is a HashMap, so these arrive in no particular order. Sort
+    // them: cascade order is a tie-break, and an order that changes between
+    // runs would change which sheet wins. (Linked sheets keep link order.)
+    unlinked.sort_unstable();
+    order.extend(unlinked);
     order
 }
 
@@ -239,4 +244,44 @@ pub fn owning_sheet(
         }
     }
     cascade.sheet_of(property)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sources(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn unlinked_stylesheets_follow_linked_ones_in_a_stable_order() {
+        // `sources` is a HashMap: without sorting, the unlinked sheets would
+        // come out in a different order from run to run, and cascade order is a
+        // tie-break.
+        let sources = sources(&[
+            (
+                "pages/index.html",
+                r#"<link rel="stylesheet" href="../styles/b.css">
+                   <link rel="stylesheet" href="../styles/a.css">"#,
+            ),
+            ("styles/a.css", ""),
+            ("styles/b.css", ""),
+            ("styles/m.css", ""),
+            ("styles/z.css", ""),
+        ]);
+        assert_eq!(
+            stylesheet_order(&sources),
+            [
+                "styles/b.css",
+                "styles/a.css",
+                "styles/m.css",
+                "styles/z.css"
+            ],
+            "linked sheets keep link order; the rest are sorted"
+        );
+    }
 }

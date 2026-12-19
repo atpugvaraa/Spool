@@ -31,8 +31,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use figcraft_doc::{Document, NodeKind};
-use figcraft_engine::Session;
 use figcraft_engine::tools::{PointerEvent, PointerKind};
+use figcraft_engine::Session;
 use figcraft_render::Options;
 use serde_json::json;
 
@@ -514,45 +514,6 @@ fn convert_indexed(pixmap: &figcraft_render::Pixmap) -> Vec<u8> {
         chunk[1] = c.green();
         chunk[2] = c.red();
         chunk[3] = c.alpha();
-    }
-    out
-}
-
-/// The conversion with the demultiply done in integers.
-///
-/// tiny-skia's `demultiply` divides by the alpha in `f32`, three times per
-/// pixel. The same rounding is available in integers, and an opaque pixel
-/// (the overwhelming majority) needs no division at all.
-fn convert_integers(pixmap: &figcraft_render::Pixmap) -> Vec<u8> {
-    let pixels = pixmap.pixels();
-    let mut out = vec![0u8; pixels.len() * 4];
-    for (pixel, chunk) in pixels.iter().zip(out.chunks_exact_mut(4)) {
-        let a = pixel.alpha();
-        if a == 255 {
-            chunk[0] = pixel.blue();
-            chunk[1] = pixel.green();
-            chunk[2] = pixel.red();
-            chunk[3] = 255;
-            continue;
-        }
-        if a == 0 {
-            chunk[0] = 0;
-            chunk[1] = 0;
-            chunk[2] = 0;
-            chunk[3] = 0;
-            continue;
-        }
-        let alpha = u32::from(a);
-        // `r * 255 / a`, rounded down, in integers: the same value
-        // tiny-skia's `f32` division produces, for every channel.
-        let scale = |c: u8| -> u8 {
-            let v = u32::from(c) * 255 / alpha;
-            if v > 255 { 255 } else { v as u8 }
-        };
-        chunk[0] = scale(pixel.blue());
-        chunk[1] = scale(pixel.green());
-        chunk[2] = scale(pixel.red());
-        chunk[3] = a;
     }
     out
 }

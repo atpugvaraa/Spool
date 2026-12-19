@@ -40,7 +40,7 @@ pub enum ManifestError {
     #[error(
         "unsupported lamine.yaml version {found}; this build understands 1 and {MANIFEST_VERSION}"
     )]
-    Version { found: u32 },
+    Version { found: u64 },
     #[error("node id {0} is reserved for the page")]
     ReservedId(u64),
     #[error("node id {0} appears more than once")]
@@ -573,10 +573,10 @@ impl Manifest {
         let version = raw
             .get("version")
             .and_then(serde_json::Value::as_u64)
-            .unwrap_or(1) as u32;
+            .unwrap_or(1);
         match version {
             1 => Self::from_v1(&raw),
-            MANIFEST_VERSION => {
+            v if v == u64::from(MANIFEST_VERSION) => {
                 serde_json::from_value(raw).map_err(|e| ManifestError::Yaml(e.to_string()))
             }
             found => Err(ManifestError::Version { found }),
@@ -1007,6 +1007,18 @@ mod tests {
         assert_eq!(
             Manifest::from_yaml(yaml),
             Err(ManifestError::Version { found: 99 })
+        );
+    }
+
+    #[test]
+    fn a_version_wider_than_u32_is_not_truncated_into_a_known_one() {
+        // 2^32 + 1 narrows to 1 under `as u32`, which used to make this parse as
+        // a version 1 file. The version is compared at its own width now.
+        let found = u64::from(u32::MAX) + 2;
+        let yaml = format!("version: {found}\nnodes: []\n");
+        assert_eq!(
+            Manifest::from_yaml(&yaml),
+            Err(ManifestError::Version { found })
         );
     }
 

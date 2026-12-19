@@ -962,8 +962,7 @@ fn open_levels<'a>(
         entries: menu.entries(),
         rect: root,
     }];
-    loop {
-        let Some(parent) = levels.last() else { break };
+    while let Some(parent) = levels.last() {
         let path = parent.path.clone();
         let entries = parent.entries;
         let rect = parent.rect;

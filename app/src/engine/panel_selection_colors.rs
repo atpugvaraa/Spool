@@ -306,6 +306,10 @@ fn percent_value(text: &str) -> Option<f64> {
 
 /// A change the panel asks the engine for.
 #[derive(Clone, Debug, PartialEq)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "short-lived UI actions; boxing the paint would add indirection to every match"
+)]
 pub enum SelectionColorsAction {
     /// Set one row's paint on every slot that uses it.
     SetPaint {
@@ -464,7 +468,7 @@ impl SelectionColorsState {
         self.draft = Some(ColorRowDraft {
             row,
             field,
-            text: TextDraft::new(text, true),
+            text: TextDraft::selected(text),
         });
     }
 

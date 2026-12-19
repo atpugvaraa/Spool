@@ -239,7 +239,7 @@ fn screen(ov: &Overlays<'_>, p: Point) -> GPoint<f32> {
 /// A circle's outline: GPUI's path builder has no circle, so two half arcs,
 /// the same pair the canvas's dots are made of.
 fn circle_ring(ov: &mut Overlays<'_>, at: GPoint<f32>, radius: f32, width: f32, color: Hsla) {
-    if !(radius > 0.0) || !radius.is_finite() {
+    if !radius.is_finite() || radius <= 0.0 {
         return;
     }
     let mut path = PathBuilder::stroke(px(width));

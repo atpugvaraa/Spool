@@ -96,8 +96,6 @@ fn dialog_key<'a>(
     )
 }
 
-/// The window's size in a viewport: 1120 by 700, at least 560 by 320, never past the
-/// viewport less 64 by 96 (the reference's limits).
 /// Read the Variables file at `path` and import it: the window owns the file
 /// access the panel does not have, and a read that fails says so.
 pub fn import_file<T: VariablesDialogHost>(
@@ -120,6 +118,8 @@ pub fn import_file<T: VariablesDialogHost>(
     }
 }
 
+/// The window's size in a viewport: 1120 by 700, at least 560 by 320, never past the
+/// viewport less 64 by 96 (the reference's limits).
 pub fn window_size(viewport: (f32, f32)) -> (f32, f32) {
     (
         1120.0_f32.min(viewport.0 - 64.0).max(560.0),

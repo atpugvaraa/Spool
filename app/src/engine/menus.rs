@@ -23,7 +23,7 @@
 //! resolving is a failing test rather than a dead menu item.
 
 use figcraft_engine::catalog::{MENU, SEP};
-use figcraft_engine::{Session, find_command};
+use figcraft_engine::{find_command, Session};
 use serde_json::Value;
 
 use super::keymap;

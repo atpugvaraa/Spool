@@ -403,7 +403,7 @@ impl CreditsTab {
 /// the Contributors list is shown.
 ///
 /// Presentation only: never in the document.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct CreditsState {
     /// Whether the dialog is open.
     pub open: bool,
@@ -413,17 +413,6 @@ pub struct CreditsState {
     pub view: View,
     /// Whether the sort menu is open.
     pub sort_menu: bool,
-}
-
-impl Default for CreditsState {
-    fn default() -> Self {
-        Self {
-            open: false,
-            tab: CreditsTab::Contributors,
-            view: View::default(),
-            sort_menu: false,
-        }
-    }
 }
 
 impl CreditsState {

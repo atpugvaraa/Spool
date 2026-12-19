@@ -22,14 +22,6 @@
 //! GPUI layer that turns window events into the [`KeyEvent`]s this unit plays. [`fire`] runs
 //! one interaction on the player; the player will grow that method itself.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the presenter wires this slice in with its input unit"
-    )
-)]
-
 use figcraft_doc::proto::{Interaction, KeyMods};
 use figcraft_doc::{Document, NodeId};
 

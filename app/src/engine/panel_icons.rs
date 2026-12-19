@@ -32,10 +32,6 @@ const TILE: f32 = 40.0;
 const GAP: f32 = 4.0;
 /// The icon drawn in a tile (points).
 const GLYPH: f32 = 24.0;
-/// Thumbnails rendered per frame.
-const THUMBS_PER_FRAME: usize = 24;
-/// Thumbnails kept; past this the cache starts again.
-const MAX_THUMBS: usize = 2000;
 /// The drawing area's height (points).
 const SKETCH_H: f32 = 140.0;
 
@@ -346,6 +342,7 @@ pub trait IconsHost: Sized + 'static {
 }
 
 /// The panel's own state: the controls and the search field's focus.
+#[derive(Default)]
 pub struct IconsPanelState {
     /// The controls above the tiles.
     pub choice: Choice,
@@ -357,18 +354,6 @@ pub struct IconsPanelState {
     size_text: Option<String>,
     /// The colour field's keyboard focus, made once.
     color_focus: Option<FocusHandle>,
-}
-
-impl Default for IconsPanelState {
-    fn default() -> Self {
-        Self {
-            choice: Choice::default(),
-            focus: None,
-            size_focus: None,
-            size_text: None,
-            color_focus: None,
-        }
-    }
 }
 
 /// The shared state a surface holds for the panel.
@@ -806,10 +791,11 @@ pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
     };
     let names = icons::names(lib, &variant);
     // A finished drawing ranks the icons; a search or an unrankable drawing lists them.
-    let found: Vec<String> = match {
+    let hits = {
         let state = state.borrow();
         sketch_hits(lib, &state.choice)
-    } {
+    };
+    let found: Vec<String> = match hits {
         Some(Ok(hits)) => hits,
         _ => icons::search(&names, &query)
             .into_iter()

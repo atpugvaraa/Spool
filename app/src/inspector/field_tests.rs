@@ -10,7 +10,7 @@
 //! shell the app opens, the same dispatch path the packaged app uses, and
 //! keystrokes delivered as events rather than as calls.
 
-use gpui::{point, px, size, Entity, IntoElement, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{Entity, IntoElement, Modifiers, TestAppContext, VisualTestContext, point, px, size};
 
 use crate::shell::AppShell;
 

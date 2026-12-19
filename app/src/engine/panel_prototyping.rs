@@ -1994,9 +1994,7 @@ impl ProtoPanelState {
                     return None;
                 }
                 let mut offset = offset;
-                let Some(slot) = offset.get_mut(axis) else {
-                    return None;
-                };
+                let slot = offset.get_mut(axis)?;
                 *slot = value.clamp(-100_000.0, 100_000.0).round();
                 Some(ProtoAction::SetAction {
                     ids: draft.ids,
@@ -2182,9 +2180,7 @@ impl ProtoPanelState {
                     return None;
                 }
                 let mut offset = offset;
-                let Some(slot) = offset.get_mut(axis) else {
-                    return None;
-                };
+                let slot = offset.get_mut(axis)?;
                 *slot = value.clamp(-100_000.0, 100_000.0).round();
                 Some(ProtoAction::SetAction {
                     ids: draft.ids,
@@ -3104,9 +3100,9 @@ fn interaction_editor<T: ProtoHost>(
                     stiffness,
                     damping,
                 } => vec![
-                    ("mass", f64::from(mass)),
-                    ("stiffness", f64::from(stiffness)),
-                    ("damping", f64::from(damping)),
+                    ("mass", mass),
+                    ("stiffness", stiffness),
+                    ("damping", damping),
                 ],
                 _ => Vec::new(),
             };
@@ -3183,6 +3179,10 @@ fn interaction_editor<T: ProtoHost>(
 /// what every edit here addresses: `proto.action.set` takes the interaction's
 /// index and the action's whole path, so an edit of the second action cannot
 /// land on the first.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the editor reads independent parts of the prototype model"
+)]
 fn action_editor<T: ProtoHost>(
     model: &ProtoModel,
     index: usize,
@@ -4750,7 +4750,6 @@ fn parse_literal(
         }),
         // An easing is picked, not typed.
         K::Easing => return None,
-        _ => return None,
     })
 }
 
@@ -6340,7 +6339,7 @@ mod tests {
             path: Vec::new(),
         };
         let mut state = ProtoPanelState::new();
-        let mut read = |state: &mut ProtoPanelState, draft| {
+        let read = |state: &mut ProtoPanelState, draft| {
             state.draft = Some(draft);
             let (command, params) = state
                 .handle_key("enter", gpui::Modifiers::none())
@@ -7584,9 +7583,9 @@ mod tests {
         );
         window.run_until_parked();
         let option = window
-            .debug_bounds(selector(format!(
-                "proto-set-variable-mode-mode-0-0-option-Dark"
-            )))
+            .debug_bounds(selector(
+                "proto-set-variable-mode-mode-0-0-option-Dark".to_owned(),
+            ))
             .expect("the second mode is offered");
         window.simulate_click(option.center(), gpui::Modifiers::none());
         window.run_until_parked();

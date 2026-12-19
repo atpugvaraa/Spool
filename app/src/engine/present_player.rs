@@ -997,14 +997,17 @@ fn paint(
     let Some(doc) = player.doc() else { return };
     // The playheads the actions set are drawn, not written back: the player's
     // document stays the design's. A smart animate draws its interpolated
-    // screen instead of the one the player is on.
-    let mut display = doc.clone();
-    apply_media(media, &mut display);
-    let mut interpolated = smart.cloned();
-    if let Some(interpolated) = &mut interpolated {
-        apply_media(media, interpolated);
-    }
-    let doc = interpolated.as_ref().unwrap_or(&display);
+    // screen instead of the one the player is on. These documents are large, so
+    // clone only when there is a playhead to apply.
+    let chosen = smart.unwrap_or(doc);
+    let mut display;
+    let doc = if media.is_empty() {
+        chosen
+    } else {
+        display = chosen.clone();
+        apply_media(media, &mut display);
+        &display
+    };
     let live = figcraft_render::Live {
         time: now,
         pointer: None,
@@ -1018,7 +1021,9 @@ fn paint(
         0.0,
         f64::from(top),
         f64::from(bounds.size.width),
-        f64::from(bounds.size.height),
+        // The bar takes `top` off the height: keeping the full height would
+        // fit the screen into a region that runs past the window's bottom.
+        (f64::from(bounds.size.height) - f64::from(top)).max(0.0),
     );
     let layout = PresentLayout::of(&PresentInput {
         frame: frame_bounds,
@@ -1036,12 +1041,14 @@ fn paint(
         if let Ok(mut presenter) = presenter.try_borrow_mut() {
             let pointer = window.mouse_position();
             let q = Point::new(f64::from(pointer.x), f64::from(pointer.y));
-            if layout.clip.contains(q) {
+            // Assigned every frame, including on a miss: keeping the last hit
+            // would leave the Inspect panel showing a layer the pointer left.
+            presenter.inspected = if layout.clip.contains(q) {
                 let page = layout.place.page(q);
-                if let Some(id) = super::present::layer_at(doc, frame, &layout.place, page) {
-                    presenter.inspected = Some(id);
-                }
-            }
+                super::present::layer_at(doc, frame, &layout.place, page)
+            } else {
+                None
+            };
         }
     }
     layout.paint_body(origin, window);

@@ -95,12 +95,25 @@ impl VideoPreview {
     /// Seconds in at UI clock `now` for a video `total` seconds long, and whether it plays on:
     /// it starts over at its end when it loops, else it stops there.
     pub fn time(&self, now: f64, total: f64, repeat: Repeat) -> (f64, bool) {
-        let Some(since) = self.since else {
-            return (self.at.clamp(0.0, total), false);
+        // A broken duration is a zero-length video: `clamp` panics on a NaN
+        // bound and `rem_euclid(0.0)` is NaN, so neither may see the raw value.
+        let total = if total.is_finite() && total > 0.0 {
+            total
+        } else {
+            0.0
         };
-        let raw = (self.at + (now - since).max(0.0)).max(0.0);
+        let at = if self.at.is_finite() {
+            self.at.max(0.0)
+        } else {
+            0.0
+        };
+        let Some(since) = self.since else {
+            return (at.clamp(0.0, total), false);
+        };
+        let raw = (at + (now - since).max(0.0)).max(0.0);
         match repeat {
-            Repeat::Loop => (raw.rem_euclid(total), true),
+            Repeat::Loop if total > 0.0 => (raw.rem_euclid(total), true),
+            Repeat::Loop => (0.0, true),
             Repeat::Once if raw >= total => (total, false),
             Repeat::Once => (raw, true),
         }
@@ -110,6 +123,10 @@ impl VideoPreview {
 /// The middle of the frame showing `at` seconds into a video `total` seconds long whose frames
 /// show `frame` seconds each: one time per frame, so a copy is made only when the frame changes.
 pub fn frame_secs(at: f64, total: f64, frame: f64) -> f64 {
+    if !frame.is_finite() || frame <= 0.0 || !total.is_finite() || total <= 0.0 {
+        return 0.0;
+    }
+    let at = if at.is_finite() { at.max(0.0) } else { 0.0 };
     let last = ((total / frame).ceil() - 1.0).max(0.0);
     let i = (at / frame).floor().clamp(0.0, last);
     ((i + 0.5) * frame).min(total)
@@ -387,6 +404,30 @@ mod tests {
             preview(9.0, Some(0.0)).time(4.0, 10.0, Repeat::Once),
             (10.0, false)
         );
+    }
+
+    #[test]
+    fn a_broken_duration_is_a_zero_length_video_not_a_panic() {
+        // `clamp` panics on a NaN bound, and `rem_euclid(0.0)` is NaN.
+        assert_eq!(
+            preview(2.0, None).time(50.0, f64::NAN, Repeat::Once),
+            (0.0, false)
+        );
+        assert_eq!(
+            preview(2.0, Some(1.0)).time(50.0, f64::NAN, Repeat::Once),
+            (0.0, false)
+        );
+        assert_eq!(
+            preview(9.0, Some(0.0)).time(4.0, 0.0, Repeat::Loop),
+            (0.0, true),
+            "a zero-length loop has no span to wrap in"
+        );
+        assert_eq!(
+            preview(f64::NAN, None).time(50.0, 10.0, Repeat::Once),
+            (0.0, false)
+        );
+        assert_eq!(frame_secs(1.0, 10.0, 0.0), 0.0, "no frame duration");
+        assert_eq!(frame_secs(f64::NAN, 10.0, 0.5), 0.25);
     }
 
     #[test]

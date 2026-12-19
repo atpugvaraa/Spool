@@ -102,6 +102,11 @@ impl FieldWheel {
         }
         let mut by = 0.0;
         for wheel in wheels {
+            // A non-finite delta is not a scroll: it would make `by` NaN (which
+            // `!= 0.0`) and poison the carried points for every later event.
+            if !wheel.delta.is_finite() {
+                continue;
+            }
             let notches = match wheel.unit {
                 WheelUnit::Notch => wheel.delta.signum(),
                 WheelUnit::Point => {
@@ -254,6 +259,27 @@ mod tests {
             field.step(WheelSteps::On, [notch(1.0), notch(-1.0)], SMALL, BIG),
             None,
             "a notch each way cancels"
+        );
+    }
+
+    #[test]
+    fn a_non_finite_scroll_steps_nothing_and_carries_nothing() {
+        let mut field = FieldWheel::new();
+        assert_eq!(
+            field.step(WheelSteps::On, [points(f32::NAN)], SMALL, BIG),
+            None
+        );
+        assert_eq!(
+            field.step(WheelSteps::On, [notch(f32::INFINITY)], SMALL, BIG),
+            None
+        );
+        // The bad events left nothing behind: a real half-notch still needs a
+        // whole one.
+        let half = POINTS_PER_STEP / 2.0;
+        assert_eq!(field.step(WheelSteps::On, [points(half)], SMALL, BIG), None);
+        assert_eq!(
+            field.step(WheelSteps::On, [points(half)], SMALL, BIG),
+            Some(SMALL)
         );
     }
 

@@ -824,7 +824,8 @@ mod tests {
                     .expect("a frame");
                 doc.create(page, NodeKind::Frame, "To", 20.0, 0.0, 10.0, 10.0)
                     .expect("a frame");
-                drop(doc);
+                // The `doc` borrow ends at its last use; `drop` on a reference
+                // would do nothing and is not needed to release `session`.
                 session
                     .execute("select.set", &json!({ "ids": [from] }))
                     .expect("a selection");

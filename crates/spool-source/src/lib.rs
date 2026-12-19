@@ -47,8 +47,6 @@
 //!
 //! [`Agents.md`]: ../../Agents.md
 
-#![deny(unsafe_code)]
-
 pub mod css;
 pub mod manifest;
 pub mod reader;

@@ -108,7 +108,7 @@ use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
 
-use super::panel_design_map::{design_map_section, DesignMap, DesignMapAction, DesignMapHost};
+use super::panel_design_map::{design_map_section, DesignMap, DesignMapHost};
 
 // ═══════════════════════════════════════════════════════════════════════════
 // The words
@@ -1122,6 +1122,7 @@ fn caption(text: &str) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::panel_design_map::DesignMapAction;
 
     use figcraft_doc::{ImageData, NodeKind};
     use figcraft_engine::Session;
@@ -1579,8 +1580,7 @@ mod tests {
         let (root, window) = open_section(cx, model);
         draw(&root, window);
 
-        let selector: &'static str =
-            Box::leak("assets-empty-No images yet.".to_owned().into_boxed_str());
+        let selector: &'static str = "assets-empty-No images yet.";
         let empty = bounds(window, selector);
         assert!(
             empty.size.height > px(0.0),

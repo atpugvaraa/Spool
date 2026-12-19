@@ -145,20 +145,6 @@ impl DeviceSize {
     pub fn pixels(self) -> u64 {
         u64::from(self.width).saturating_mul(u64::from(self.height))
     }
-
-    /// The size in logical points, which is what a GPUI element wants.
-    ///
-    /// A zero or negative ratio would make this infinite. [`device_view`] has
-    /// already refused such a ratio, so `1.0` here is a floor against a
-    /// divide-by-zero rather than a policy about broken windows.
-    pub fn logical(self, ratio: f32) -> (f32, f32) {
-        let ratio = if ratio.is_finite() && ratio > 0.0 {
-            ratio
-        } else {
-            1.0
-        };
-        (self.width as f32 / ratio, self.height as f32 / ratio)
-    }
 }
 
 /// A half-open device-pixel rectangle, `[x0, x1) × [y0, y1)`.
@@ -464,6 +450,10 @@ impl TextureCache {
     }
 
     /// The device size of the image in the texture.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "read by the texture cache's tests")
+    )]
     pub fn size(&self) -> Option<DeviceSize> {
         self.size
     }
@@ -1246,6 +1236,10 @@ impl CanvasRenderer {
     /// The ordinary way in. It sizes the view from the device pixel ratio, hands it
     /// to the render thread, and returns. A pan is a call with a different `origin`;
     /// a resize is a call with a different `logical`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the renderer's inputs are independent dimensions of one frame"
+    )]
     pub fn render_canvas(
         &self,
         doc: Arc<Document>,
@@ -1311,6 +1305,10 @@ impl CanvasRenderer {
     /// thread round trip and a repaint for nothing, and a repaint that cannot
     /// change the picture is a frame the user waits for. figcraft's egui
     /// frontend keeps the same key (`JobKey`) and does the same thing.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the job is described by independent pieces of render state"
+    )]
     pub fn would_repeat(
         &self,
         doc: &Arc<Document>,
@@ -1344,6 +1342,10 @@ impl CanvasRenderer {
     /// The hook runs on the *render* thread, not the UI thread, so it must be cheap
     /// and must not touch GPUI state. The usual shape is a closure over a channel or
     /// an atomic that the window's foreground task watches.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "driven by the renderer's tests")
+    )]
     pub fn install_wakeup(&self, wake: impl Fn() + Send + Sync + 'static) {
         *lock(&self.shared.wake) = Some(Arc::new(wake));
     }
@@ -1363,6 +1365,10 @@ impl CanvasRenderer {
     }
 
     /// Whether a submitted request is still being rendered.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "driven by the renderer's tests and bench")
+    )]
     pub fn is_rendering(&self) -> bool {
         self.shared.rendering.load(Ordering::Acquire)
     }

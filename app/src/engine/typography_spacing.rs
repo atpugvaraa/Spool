@@ -431,8 +431,10 @@ mod tests {
 
     #[test]
     fn readings_are_per_property_and_three_ways() {
-        let mut model = TypographyModel::default();
-        model.line_height = Fold::One(LineHeight::Percent(150.0));
+        let mut model = TypographyModel {
+            line_height: Fold::One(LineHeight::Percent(150.0)),
+            ..TypographyModel::default()
+        };
         let height = SpacingId::LineHeight.read(&model);
         assert_eq!(height.reading, FieldReading::Value(150.0));
         assert_eq!(height.unit, Some(FieldUnit::Percent));
@@ -569,8 +571,10 @@ mod tests {
         assert_eq!(SpacingId::ParagraphIndent.property(), "paragraphIndent");
         assert_eq!(SpacingId::ListSpacing.property(), "listSpacing");
 
-        let mut model = TypographyModel::default();
-        model.line_height = Fold::One(LineHeight::Percent(150.0));
+        let model = TypographyModel {
+            line_height: Fold::One(LineHeight::Percent(150.0)),
+            ..TypographyModel::default()
+        };
         let (id, params) = spacing_command(
             SpacingId::LineHeight,
             SpacingId::LineHeight.unit(&model),
@@ -682,8 +686,10 @@ mod tests {
 
     #[test]
     fn stepping_stays_inside_the_spec() {
-        let mut model = TypographyModel::default();
-        model.list_spacing = Fold::One(10_000.0);
+        let model = TypographyModel {
+            list_spacing: Fold::One(10_000.0),
+            ..TypographyModel::default()
+        };
         assert_eq!(
             SpacingId::ListSpacing.read(&model).stepped(1, &target()),
             Some(TypographyAction::Edit {

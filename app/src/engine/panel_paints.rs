@@ -34,13 +34,12 @@
 
 use figcraft_doc::color::{BlendMode, Color as EngineColor, Paint, PaintKind};
 use figcraft_doc::{Document, Node, NodeId};
+use figcraft_engine::cmd::lists::{moved_index, removed_index};
 use gpui::{div, prelude::*, px, rgb, rgba, Context, Hsla, SharedString};
 use serde_json::{Map, Value as JsonValue};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use super::panel_list_drag;
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
@@ -112,7 +111,7 @@ impl PaintSlot {
     }
 
     /// The paint list of one layer.
-    pub fn paints<'a>(self, node: &'a Node) -> &'a [Paint] {
+    pub fn paints(self, node: &Node) -> &[Paint] {
         match self {
             Self::Fill => &node.fills,
             Self::Stroke => &node.strokes,
@@ -350,13 +349,7 @@ pub enum PaintAction {
 }
 
 impl PaintAction {
-    /// The engine command this action is, spelled the way the engine spells
-    /// it.
-    ///
-    /// The parameter names are the engine's own (`index`, `opacity`,
-    /// `visible`, `showInExport`, `blend`, `from`, `to`), read out of the
-    /// engine's command specs rather than guessed.
-    /// The paint list it edits.
+    /// The paint list this action edits.
     pub fn slot(&self) -> PaintSlot {
         match self {
             Self::Add { slot, .. }
@@ -371,6 +364,12 @@ impl PaintAction {
         }
     }
 
+    /// The engine command this action is, spelled the way the engine spells
+    /// it.
+    ///
+    /// The parameter names are the engine's own (`index`, `opacity`,
+    /// `visible`, `showInExport`, `blend`, `from`, `to`), read out of the
+    /// engine's command specs rather than guessed.
     pub fn command(&self) -> (String, JsonValue) {
         let mut params = Map::new();
         let command = match self {
@@ -472,39 +471,6 @@ fn ids_json(ids: &[NodeId]) -> JsonValue {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Where an index goes
-// ═══════════════════════════════════════════════════════════════════════════
-
-/// Where a list index ends up when the item at `from` moves to `to`.
-///
-/// The engine moves an item by removing it and inserting it at `to`, so the
-/// items between the two indices shift one towards the hole.
-pub fn moved_index(index: usize, from: usize, to: usize) -> usize {
-    if index == from {
-        to
-    } else if from < index && index <= to {
-        index - 1
-    } else if to <= index && index < from {
-        index + 1
-    } else {
-        index
-    }
-}
-
-/// Where a list index ends up when the item at `removed` is removed.
-///
-/// `None` when the index is the item removed: it has no row any more.
-pub fn removed_index(index: usize, removed: usize) -> Option<usize> {
-    if index == removed {
-        None
-    } else if index > removed {
-        Some(index - 1)
-    } else {
-        Some(index)
-    }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
 // The panel's own state
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -543,12 +509,7 @@ impl PaintsState {
     /// The row flags stay with their rows (`panel_list_drag`'s rule), and the flag of the
     /// removed row goes with it.
     pub fn removed(&mut self, removed: usize) {
-        use figcraft_engine::cmd::lists::removed_index;
-
-        let mut flags: BTreeMap<usize, ()> =
-            self.open.map(|index| (index, ())).into_iter().collect();
-        panel_list_drag::remove_flags(&mut flags, removed);
-        self.open = flags.keys().next().copied();
+        self.open = self.open.and_then(|open| removed_index(open, removed));
         if let Some(mut draft) = self.draft.take() {
             if let Some(index) = removed_index(draft.index, removed) {
                 draft.index = index;
@@ -559,12 +520,7 @@ impl PaintsState {
 
     /// A paint moved from `from` to `to`: the open row and the draft follow it.
     pub fn moved(&mut self, from: usize, to: usize) {
-        use figcraft_engine::cmd::lists::moved_index;
-
-        let mut flags: BTreeMap<usize, ()> =
-            self.open.map(|index| (index, ())).into_iter().collect();
-        panel_list_drag::move_flags(&mut flags, from, to);
-        self.open = flags.keys().next().copied();
+        self.open = self.open.map(|open| moved_index(open, from, to));
         if let Some(draft) = &mut self.draft {
             draft.index = moved_index(draft.index, from, to);
         }
@@ -884,11 +840,7 @@ fn paint_row<T: PaintsHost>(
                 cx,
             );
             let mut state = closing.borrow_mut();
-            if state.open == Some(index) {
-                state.close();
-            } else {
-                state.open = state.open.and_then(|open| removed_index(open, index));
-            }
+            state.removed(index);
             drop(state);
             cx.notify();
         },

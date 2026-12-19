@@ -558,6 +558,15 @@ fn scan_markup<'a>(file: &str, source: &'a str) -> Result<Scanned<'a>, ReadError
         }
 
         if RAW_TEXT_ELEMENTS.contains(&tag.as_str()) {
+            // `<style/>` has no content: the self-closing branch above already
+            // recorded an empty span, and there is no element to pop. Running the
+            // raw-text scan for it would pop the *enclosing* element instead.
+            // The index still has to move past the tag, as it does for any other
+            // open tag.
+            if self_closing {
+                index = open_after;
+                continue;
+            }
             // The content of a `script` or `style` is text and ends at its own
             // closing tag, or at the end of the file when it has none.
             let content_end = match raw_text_end(source, open_after, &tag) {
@@ -1912,6 +1921,9 @@ fn apply_layout(
                 ));
             }
         }
+        // Owner B layout is not CSS's to drop: keep the manifest's even when
+        // there is no flex container to merge the Owner A half into.
+        node.layout = record.layout.clone();
         return;
     }
     let mut layout: AutoLayout = record.layout.clone().unwrap_or_default();
@@ -3286,6 +3298,24 @@ mod tests {
                 .unwrap_or_default()
         };
         assert_eq!(text("a"), "one two");
+    }
+
+    #[test]
+    fn a_self_closing_style_does_not_close_its_parent() {
+        // `<style/>` has no content and is never pushed on the open-element stack,
+        // so the raw-text scan must not pop the element that encloses it. Before
+        // the fix it popped `a`, and everything after was misattributed or lost.
+        let html = "<div data-spool-id=\"a\">one<style/>x</style>two</div>";
+        let scanned = scan_markup("index.html", html).expect("recovers");
+        let text = |key: &str| {
+            scanned
+                .elements
+                .iter()
+                .find(|element| element.spool_id.as_deref() == Some(key))
+                .map(|element| element.text.clone())
+                .unwrap_or_default()
+        };
+        assert_eq!(text("a"), "onextwo");
     }
 
     #[test]

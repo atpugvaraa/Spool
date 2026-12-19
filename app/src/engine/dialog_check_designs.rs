@@ -287,7 +287,7 @@ fn apply<T: CheckDesignsHost>(
         .collect();
     let n = steps.len();
     match steps.as_slice() {
-        [] => return,
+        [] => {}
         [one] => {
             let command = one["command"].as_str().unwrap_or_default();
             if session.execute(command, &one["params"]).is_ok() {
@@ -1013,7 +1013,7 @@ mod tests {
             "the style would drop the font size's binding"
         );
         assert!(
-            !left_by_apply_all(&[text_style.clone()], &text_style),
+            !left_by_apply_all(std::slice::from_ref(&text_style), &text_style),
             "no variable row for the style to drop"
         );
         assert!(

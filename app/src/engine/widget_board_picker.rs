@@ -411,7 +411,7 @@ pub fn picker<T: BoardPickerHost>(
         return trigger;
     }
     let keys = state.clone();
-    let mut root = div()
+    let root = div()
         .id("board-picker")
         .debug_selector(|| "board-picker".to_owned())
         .flex()
@@ -428,14 +428,6 @@ pub fn picker<T: BoardPickerHost>(
         }))
         .child(trigger)
         .child(popup(Rc::clone(&state), cx));
-    if state.borrow().highlight.is_none() {
-        root = root.child(
-            div()
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_tertiary))
-                .child("No matching board"),
-        );
-    }
     root.into_any_element()
 }
 
@@ -755,7 +747,7 @@ mod tests {
             assert!(!choice.label().is_empty());
             assert!(!choice.description().is_empty());
             assert!(choice.mark().svg().starts_with("<svg"));
-            assert_eq!(choice.command().0.starts_with("board."), true);
+            assert!(choice.command().0.starts_with("board."));
         }
     }
 }

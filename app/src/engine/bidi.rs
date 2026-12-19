@@ -97,7 +97,7 @@ pub enum Direction {
 impl Direction {
     /// The direction of a bidi level (odd levels run right to left).
     pub fn of_level(level: u8) -> Self {
-        if level % 2 == 0 {
+        if level.is_multiple_of(2) {
             Self::LeftToRight
         } else {
             Self::RightToLeft

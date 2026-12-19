@@ -207,6 +207,13 @@ impl EngineProject {
 /// Fails rather than approximating. A duplicate id, a dangling parent, a
 /// binding that matches nothing in the markup and a kind the engine does not
 /// have are all returned as errors; none of them becomes a default.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "test convenience; production goes through compile_with_metadata"
+    )
+)]
 pub fn compile(persistent: &PersistentDocument) -> Result<EngineProject, EngineProjectError> {
     compile_with_metadata(persistent, None)
 }

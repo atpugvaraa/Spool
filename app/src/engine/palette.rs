@@ -12,7 +12,7 @@
 
 use figcraft_engine::catalog::MENU;
 use figcraft_engine::keymap::Platform;
-use figcraft_engine::{Session, all_commands};
+use figcraft_engine::{all_commands, Session};
 use serde_json::Value;
 
 use super::keymap;
@@ -144,11 +144,9 @@ mod tests {
                 spec.id
             );
         }
-        assert!(
-            offered
-                .iter()
-                .all(|e| !e.id.is_empty() && !e.label.is_empty())
-        );
+        assert!(offered
+            .iter()
+            .all(|e| !e.id.is_empty() && !e.label.is_empty()));
     }
 
     #[test]

@@ -1055,9 +1055,11 @@ fn family_row<T: FontPickerHost>(
     let name = family.family.clone();
     let in_store = family.in_store;
     // Not installed: no preview, and where it downloads from.
-    let source = in_store
-        .then(|| figcraft_engine::fonts::source(&name).unwrap_or_default())
-        .unwrap_or_default();
+    let source = if in_store {
+        figcraft_engine::fonts::source(&name).unwrap_or_default()
+    } else {
+        String::new()
+    };
     let preview = if in_store {
         None
     } else {

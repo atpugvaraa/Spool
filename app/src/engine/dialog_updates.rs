@@ -135,9 +135,7 @@ pub fn updates_dialog<T: UpdatesHost>(state: &UpdateState, cx: &mut Context<T>) 
 mod tests {
     use super::*;
 
-    use gpui::{
-        point, prelude::*, size, Context, Entity, Modifiers, Render, TestAppContext, Window,
-    };
+    use gpui::{point, size, Context, Modifiers, Render, TestAppContext, Window};
     use std::cell::Cell;
     use std::rc::Rc;
 

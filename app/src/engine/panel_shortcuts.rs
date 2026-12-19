@@ -260,8 +260,13 @@ impl Row {
     /// The label is what the sheet shows and the command id is what the
     /// engine calls it, so `edit.undo` finds the row that says "Undo".
     pub fn matches(&self, query: &str) -> bool {
-        let query = query.to_lowercase();
-        self.label.to_lowercase().contains(&query) || self.id.to_lowercase().contains(&query)
+        self.matches_normalized(&query.trim().to_lowercase())
+    }
+
+    /// [`Row::matches`] for a query that is already trimmed and lowercased,
+    /// so a search normalises once rather than once per row.
+    fn matches_normalized(&self, query: &str) -> bool {
+        self.label.to_lowercase().contains(query) || self.id.to_lowercase().contains(query)
     }
 
     /// The name the row is drawn under, for a test to find it by.
@@ -331,7 +336,7 @@ impl ShortcutsModel {
         self.rows
             .iter()
             .filter(|row| group.is_none_or(|group| group == row.group))
-            .filter(|row| query.is_empty() || row.matches(&query))
+            .filter(|row| query.is_empty() || row.matches_normalized(&query))
             .collect()
     }
 }

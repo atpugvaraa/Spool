@@ -287,13 +287,8 @@ pub fn anchored_overlay_rect(
     anchor: Option<Rect>,
     offset: Option<Vec2>,
 ) -> Rect {
-    let on_trigger = anchor.and_then(|a| {
-        anchor_to.offset(
-            pos,
-            [a.width(), a.height()],
-            [f64::from(size.x), f64::from(size.y)],
-        )
-    });
+    let on_trigger =
+        anchor.and_then(|a| anchor_to.offset(pos, [a.width(), a.height()], [size.x, size.y]));
     match on_trigger {
         Some([x, y]) => super::present_transition::overlay_rect(
             OverlayPosition::Manual,
@@ -1401,7 +1396,7 @@ mod tests {
     fn an_overlays_offset_scales_with_the_view() {
         let (doc, overlay) = overlay_doc((100.0, 50.0));
         let settings = PrototypeSettings::default();
-        let mut layout = PresentLayout::of(&PresentInput {
+        let layout = PresentLayout::of(&PresentInput {
             view: PresentView {
                 scale: PresentScale::Fill,
                 device_frame: true,

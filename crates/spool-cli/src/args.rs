@@ -129,8 +129,7 @@ fn token(arg: &str) -> Option<&str> {
     if let Some(body) = arg.strip_prefix("--") {
         return (!body.is_empty()).then_some(body);
     }
-    arg.strip_prefix('-')
-        .filter(|body| body.len() == 1 && !body.is_empty())
+    arg.strip_prefix('-').filter(|body| body.len() == 1)
 }
 
 #[cfg(test)]

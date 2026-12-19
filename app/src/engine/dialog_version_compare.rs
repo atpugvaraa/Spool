@@ -36,8 +36,6 @@ pub struct CompareView {
     pub split: f32,
     /// The layer whose frame the images show.
     selected: Option<NodeId>,
-    hovered: Option<NodeId>,
-    cache: Option<Cached>,
     /// The saved versions the pickers list, newest first.
     pub versions: Vec<VersionRow>,
     /// The comparison shown, when both sides could be read.
@@ -57,8 +55,6 @@ impl CompareView {
             mode: Mode::default(),
             split: 0.5,
             selected: None,
-            hovered: None,
-            cache: None,
             versions: Vec::new(),
             comparison: None,
             shots: None,
@@ -116,17 +112,6 @@ impl CompareView {
         };
         Self::new(side("from"), side("to"))
     }
-}
-
-/// What the window shows, built for one pair of versions (and one state of the current file).
-struct Cached {
-    from: Option<String>,
-    to: Option<String>,
-    /// The two documents compared; `None` when a version can't be read.
-    docs: Option<[Arc<Document>; 2]>,
-    cmp: Option<Comparison>,
-    /// The frame the shots show, and its renderings in the `from` and `to` documents.
-    shots: Option<(NodeId, Option<Shot>, Option<Shot>)>,
 }
 
 /// A saved version as the pickers list it: (id, name, when).
@@ -216,8 +201,6 @@ pub type VersionCompareHandle = Rc<RefCell<CompareView>>;
 enum Tone {
     /// A secondary action.
     Quiet,
-    /// The window's main action.
-    Primary,
 }
 
 /// One small text button: quiet until hovered, dimmed when it has no action.
@@ -246,7 +229,6 @@ fn button<T: VersionCompareHost>(
         }))
         .bg(rgb(match tone {
             Tone::Quiet => theme::tokens_now().field,
-            Tone::Primary => theme::tokens_now().selected_row,
         }))
         .child(label.to_owned());
     if let Some(on_click) = on_click {

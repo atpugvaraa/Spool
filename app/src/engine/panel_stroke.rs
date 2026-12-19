@@ -788,7 +788,6 @@ fn header<T: StrokeHost>(
     state: Rc<RefCell<StrokePanelState>>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
-    let open = state.borrow().settings_open;
     div()
         .flex()
         .items_center()
@@ -803,7 +802,9 @@ fn header<T: StrokeHost>(
             small_button("stroke-settings-toggle".to_owned(), "⋯").on_click(cx.listener(
                 move |_host, _, _, cx| {
                     let mut state = state.borrow_mut();
-                    state.settings_open = !open;
+                    // Read the live value, not the one captured at paint: two
+                    // clicks before a repaint must toggle twice.
+                    state.settings_open = !state.settings_open;
                     drop(state);
                     cx.notify();
                 },

@@ -783,7 +783,7 @@ mod tests {
     }
 
     /// The node `id` in `doc`.
-    fn node<'a>(doc: &'a Document, id: NodeId) -> &'a Node {
+    fn node(doc: &Document, id: NodeId) -> &Node {
         doc.node(id).expect("the node is in the document")
     }
 

@@ -71,6 +71,7 @@ pub fn report(_label: &str) {}
 /// and other visual overflow are deliberately excluded. Invalid geometry, empty
 /// viewports, and non-positive zoom are not visible.
 #[inline]
+#[cfg_attr(not(test), expect(dead_code, reason = "covered by its own unit tests"))]
 pub fn intersects(
     position: gpui::Point<f32>,
     size: gpui::Size<f32>,

@@ -151,7 +151,11 @@ fn a_crop_rect_is_a_share_of_its_image() {
         "the whole image is the whole unit box"
     );
     let flat = CropRect::new(0.0, 0.0, 0.0, 0.0);
-    assert_eq!(crop_share(flat, flat), (0.0, 0.0, 0.0, 0.0), "no division by zero");
+    assert_eq!(
+        crop_share(flat, flat),
+        (0.0, 0.0, 0.0, 0.0),
+        "no division by zero"
+    );
 }
 
 #[test]
@@ -159,9 +163,15 @@ fn a_crop_press_finds_the_handle_it_is_near() {
     use crate::engine::canvas::crop_bar::Handle;
     let rect = [100.0, 50.0, 300.0, 150.0];
     let at = |x: f32, y: f32| gpui::point(x, y);
-    assert_eq!(crop_handle_at(rect, at(100.0, 50.0)), Some(Handle::NorthWest));
+    assert_eq!(
+        crop_handle_at(rect, at(100.0, 50.0)),
+        Some(Handle::NorthWest)
+    );
     assert_eq!(crop_handle_at(rect, at(200.0, 50.0)), Some(Handle::North));
-    assert_eq!(crop_handle_at(rect, at(300.0, 150.0)), Some(Handle::SouthEast));
+    assert_eq!(
+        crop_handle_at(rect, at(300.0, 150.0)),
+        Some(Handle::SouthEast)
+    );
     assert_eq!(crop_handle_at(rect, at(200.0, 100.0)), Some(Handle::Move));
     assert_eq!(crop_handle_at(rect, at(50.0, 50.0)), None, "nowhere near");
 }
@@ -620,14 +630,11 @@ fn an_idle_overlay_is_empty() {
 /// agent driving the same session would see a different canvas.
 #[test]
 fn the_json_overlay_is_the_typed_overlay() {
-    let (mut session, page) = session_with_rectangle();
-    let doc = session.doc().expect("the session has a document");
-    let child = only_child(doc, page);
+    let (mut session, _page) = session_with_rectangle();
     let down = at_page(&cam(&session), PointerKind::Down, 5000.0, 5000.0);
     session.pointer(&down).expect("a press is not an error");
     let hover = at_page(&cam(&session), PointerKind::Move, 5020.0, 5010.0);
     session.pointer(&hover).expect("a move is not an error");
-    let _ = (page, child);
 
     let typed = OverlayView::from_overlay(&session.tool.overlay);
     let json = OverlayView::from_tool_info(&session.tool_info()).expect("tool_info has an overlay");
@@ -809,7 +816,7 @@ fn a_square_with_a_hole_hatches_the_hole_too() {
         point(70.0, 70.0),
         point(30.0, 70.0),
     ];
-    let solid = hatch_lines(&[outer.clone()], HATCH_GAP).len();
+    let solid = hatch_lines(std::slice::from_ref(&outer), HATCH_GAP).len();
     let holed = hatch_lines(&[outer, inner], HATCH_GAP).len();
     assert!(
         holed > solid,
@@ -1255,12 +1262,14 @@ fn the_engines_pixels_land_under_the_overlay() {
     // Where the overlay puts the rectangle's centre, in window coordinates.
     // The camera's centre is the viewport's centre, so the page's origin is at
     // the viewport's top-left — the same origin the render was asked for.
-    let mut view = ViewState::default();
-    view.zoom = 1.0;
-    view.vw = 800.0;
-    view.vh = 600.0;
-    view.cx = 400.0;
-    view.cy = 300.0;
+    let view = ViewState {
+        zoom: 1.0,
+        vw: 800.0,
+        vh: 600.0,
+        cx: 400.0,
+        cy: 300.0,
+        ..ViewState::default()
+    };
     let viewport = Viewport {
         // The canvas element does not start at the window's top-left.
         origin: point(215.0, 90.0),
@@ -1485,12 +1494,14 @@ fn a_deep_click_on_empty_canvas_selects_nothing_either() {
 /// from the thing they belong to.
 #[test]
 fn the_frame_is_blitted_where_the_overlay_draws_it() {
-    let mut view = ViewState::default();
-    view.zoom = 1.5;
-    view.cx = 280.0;
-    view.cy = 230.0;
-    view.vw = 900.0;
-    view.vh = 800.0;
+    let view = ViewState {
+        zoom: 1.5,
+        cx: 280.0,
+        cy: 230.0,
+        vw: 900.0,
+        vh: 800.0,
+        ..ViewState::default()
+    };
     // The canvas element does not start at the window's top-left: it sits
     // beside a sidebar and below a toolbar, so this origin is never zero.
     let viewport = Viewport {
@@ -1573,14 +1584,12 @@ fn the_command_modifier_is_the_platforms() {
         cmd: true,
         ctrl: false,
     };
-    assert_eq!(
+    assert!(
         cmd_key.command_for(mac),
-        true,
         "the Cmd key is the command key on macOS"
     );
-    assert_eq!(
-        cmd_key.command_for(other),
-        false,
+    assert!(
+        !cmd_key.command_for(other),
         "and it is not on Windows or Linux, where the command key is Control"
     );
 
@@ -1592,14 +1601,12 @@ fn the_command_modifier_is_the_platforms() {
         cmd: false,
         ctrl: true,
     };
-    assert_eq!(
-        ctrl_key.command_for(mac),
-        false,
+    assert!(
+        !ctrl_key.command_for(mac),
         "Control is not the command key on macOS"
     );
-    assert_eq!(
+    assert!(
         ctrl_key.command_for(other),
-        true,
         "and it is on Windows and Linux"
     );
 }

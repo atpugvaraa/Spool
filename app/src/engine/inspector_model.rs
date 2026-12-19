@@ -913,7 +913,7 @@ pub fn sizing_word(sizing: Sizing) -> &'static str {
 
 /// A limit as `node.set` takes it: the number, or `null` to remove it.
 fn limit_value(limit: Option<f32>) -> Value {
-    limit.map_or(Value::Null, |limit| number(limit))
+    limit.map_or(Value::Null, number)
 }
 
 /// A grid anchor as `node.set` takes it: the 0-based index, or `null` for auto.

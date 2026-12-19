@@ -45,7 +45,7 @@ use super::canvas::cursor_name;
 use super::dialog_import_report::Report;
 use super::panel_comments::{CommentsMenu, CommentsPanelState};
 use super::panel_variables::VariablesModel;
-use super::present::{Host, LinkNotice, LinkTarget, Options, Presenter};
+use super::present::{LinkNotice, LinkTarget, Options, Presenter};
 use super::present_chrome::NavMenu;
 use super::present_layout::PresentScale;
 
@@ -227,6 +227,7 @@ mod tests {
     use std::rc::Rc;
     use std::sync::Arc;
 
+    use crate::engine::present::Host;
     use figcraft_doc::Document;
 
     use super::*;

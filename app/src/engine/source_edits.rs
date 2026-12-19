@@ -241,7 +241,14 @@ impl std::fmt::Display for EditError {
     }
 }
 
-impl std::error::Error for EditError {}
+impl std::error::Error for EditError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Project(error) => Some(error),
+            Self::Manifest { source, .. } => Some(source),
+        }
+    }
+}
 
 impl From<EditError> for BundleError {
     fn from(error: EditError) -> Self {
@@ -686,7 +693,6 @@ impl Plan {
                 kind: planned.kind.clone(),
                 parent: planned
                     .parent
-                    .filter(|parent| keys.contains_key(parent))
                     .and_then(|parent| keys.get(&parent))
                     .map(|key| (*key).clone()),
                 children: planned
@@ -1190,10 +1196,10 @@ impl Comparison<'_> {
         if let Some(color) = solid(live_node.fills.first()) {
             declarations.push(("background-color".to_owned(), css_color(color)));
         }
-        if let Some(radius) = live_node.corners.radii.first() {
+        if live_node.corners.radii != [0.0; 4] {
             declarations.push((
                 "border-radius".to_owned(),
-                format!("{}px", project_save::css_length(*radius as f32)),
+                radii_value(live_node.corners.radii),
             ));
         }
         let text = live_node
@@ -2870,8 +2876,10 @@ color_profile: srgb
         let root = layout_project("grid", NO_LAYOUT_CSS);
         let (project, mut document) = project_and_document(&root);
         let hero = engine_id(&project, "spool-frame-hero");
-        let mut layout = AutoLayout::default();
-        layout.mode = LayoutMode::Grid;
+        let layout = AutoLayout {
+            mode: LayoutMode::Grid,
+            ..AutoLayout::default()
+        };
         document.node_mut(hero).expect("the hero is there").layout = Some(layout);
 
         let edits = edits(&document, &project);

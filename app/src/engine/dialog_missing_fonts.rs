@@ -72,11 +72,7 @@ pub fn shown_in_label(shown_in: &[String]) -> String {
 
 /// A download's progress, as its row says it.
 pub fn download_progress(done: u64, total: u64) -> String {
-    let percent = if total == 0 {
-        0
-    } else {
-        done.saturating_mul(100) / total
-    };
+    let percent = done.saturating_mul(100).checked_div(total).unwrap_or(0);
     format!("Downloading… {percent}%")
 }
 

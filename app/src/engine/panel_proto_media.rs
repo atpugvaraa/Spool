@@ -225,12 +225,9 @@ impl ProtoMediaPanel {
                         ));
             }
         } else {
-            let Some(v) = sel
+            let v = sel
                 .first()
-                .and_then(|i| options(*i, *video_fills(doc, *i).first()?))
-            else {
-                return None;
-            };
+                .and_then(|i| options(*i, *video_fills(doc, *i).first()?))?;
             section = section.child(playback_rows(
                 &self.session,
                 &v,
@@ -261,7 +258,7 @@ impl ProtoMediaPanel {
                 .collect::<Vec<_>>();
             (name, layers)
         };
-        let is_open = self.state.borrow().open.as_ref() == Some(&slot);
+        let is_open = self.state.borrow().open.as_ref() == Some(slot);
         let toggle_state = Rc::clone(&self.state);
         let toggle_slot = slot.clone();
         let button = div()

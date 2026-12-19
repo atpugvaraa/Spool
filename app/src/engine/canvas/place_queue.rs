@@ -430,7 +430,7 @@ fn waiting_badge(ov: &mut Overlays<'_>, text: &str, center: GPoint<f32>, fill: H
     let run = TextRun {
         len: text.len(),
         font: ov.window.text_style().font(),
-        color: ink.into(),
+        color: ink,
         background_color: None,
         underline: None,
         strikethrough: None,

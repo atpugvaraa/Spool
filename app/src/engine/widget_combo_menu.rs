@@ -67,6 +67,12 @@ impl ComboMenu {
     /// The menu with `list` as its scrolling contents: give it rows, not a scroll area of
     /// its own.
     pub fn element(self, list: impl IntoElement) -> gpui::Stateful<Div> {
+        self.frame(list, false)
+    }
+
+    /// The shared frame both constructors build: the column, the fixed header, the scrolling
+    /// list area (tracking [`Self::scroll`] when `track` is set) and the fixed footer.
+    fn frame(self, list: impl IntoElement, track: bool) -> gpui::Stateful<Div> {
         let mut column = div()
             .id("combo-menu")
             .debug_selector(|| "combo-menu".to_owned())
@@ -83,17 +89,18 @@ impl ComboMenu {
         if let Some(header) = self.header {
             column = column.child(header);
         }
-        column = column.child(
-            div()
-                .id("combo-menu-list")
-                .debug_selector(|| "combo-menu-list".to_owned())
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h(px(0.0))
-                .overflow_y_scroll()
-                .child(list),
-        );
+        let mut area = div()
+            .id("combo-menu-list")
+            .debug_selector(|| "combo-menu-list".to_owned())
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.0))
+            .overflow_y_scroll();
+        if track {
+            area = area.track_scroll(&self.scroll);
+        }
+        column = column.child(area.child(list));
         if let Some(footer) = self.footer {
             column = column.child(footer);
         }
@@ -141,39 +148,7 @@ impl ComboMenu {
                     .h(px((count - range.end) as f32 * row_height)),
             );
         }
-
-        let mut column = div()
-            .id("combo-menu")
-            .debug_selector(|| "combo-menu".to_owned())
-            .flex()
-            .flex_col()
-            .w(px(self.width))
-            .max_h(px(self.height))
-            .gap_1()
-            .p(px(6.0))
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(theme::tokens_now().border))
-            .bg(rgb(theme::tokens_now().field));
-        if let Some(header) = self.header {
-            column = column.child(header);
-        }
-        column = column.child(
-            div()
-                .id("combo-menu-list")
-                .debug_selector(|| "combo-menu-list".to_owned())
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h(px(0.0))
-                .overflow_y_scroll()
-                .track_scroll(&self.scroll)
-                .child(list),
-        );
-        if let Some(footer) = self.footer {
-            column = column.child(footer);
-        }
-        column
+        self.frame(list, true)
     }
 }
 

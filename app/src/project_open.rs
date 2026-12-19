@@ -113,7 +113,15 @@ impl std::fmt::Display for ProjectOpenError {
     }
 }
 
-impl std::error::Error for ProjectOpenError {}
+impl std::error::Error for ProjectOpenError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Load(error) => Some(error),
+            // A list of binding errors is not one cause; each is in `Display`.
+            Self::Binding(_) | Self::NothingRenderable => None,
+        }
+    }
+}
 
 impl From<BundleError> for ProjectOpenError {
     fn from(error: BundleError) -> Self {

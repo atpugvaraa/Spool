@@ -204,7 +204,7 @@ pub trait BatchRenameHost: Sized + 'static {
 /// The dialog's own state: the model, and the focus of its fields.
 ///
 /// Presentation only: never in the document.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct BatchRenameState {
     /// The fields and the layers.
     pub model: BatchRenameModel,
@@ -214,17 +214,6 @@ pub struct BatchRenameState {
     to_focus: Option<FocusHandle>,
     /// The keyboard focus of the start number, made once.
     start_focus: Option<FocusHandle>,
-}
-
-impl Default for BatchRenameState {
-    fn default() -> Self {
-        Self {
-            model: BatchRenameModel::default(),
-            find_focus: None,
-            to_focus: None,
-            start_focus: None,
-        }
-    }
 }
 
 impl BatchRenameState {

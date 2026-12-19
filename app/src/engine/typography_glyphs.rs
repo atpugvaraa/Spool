@@ -33,6 +33,11 @@ use gpui::{div, px, rgb, AnyElement, Context, Div, IntoElement, SharedString};
 
 use crate::theme;
 
+/// The callback a glyph row runs when it is clicked.
+type GlyphAction<T> = Rc<dyn Fn(usize, &mut T, &mut Context<T>)>;
+/// The callback a glyph toggle runs when it is switched.
+type GlyphToggle<T> = Rc<dyn Fn(bool, &mut T, &mut Context<T>)>;
+
 // ═══════════════════════════════════════════════════════════════════════════
 // The model
 // ═══════════════════════════════════════════════════════════════════════════
@@ -360,7 +365,7 @@ pub fn text_seg<T: 'static>(
     action: impl Fn(usize, &mut T, &mut Context<T>) + 'static,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
-    let action: Rc<dyn Fn(usize, &mut T, &mut Context<T>)> = Rc::new(action);
+    let action: GlyphAction<T> = Rc::new(action);
     let mut row = div()
         .id(SharedString::from(format!("{salt}-seg")))
         .debug_selector(move || format!("{salt}-seg"))
@@ -421,7 +426,7 @@ pub fn feature_row<T: 'static>(
     } else {
         theme::tokens_now().text_tertiary
     };
-    let action: Rc<dyn Fn(bool, &mut T, &mut Context<T>)> = Rc::new(action);
+    let action: GlyphToggle<T> = Rc::new(action);
     let next = !feature.checked();
     div()
         .id(SharedString::from(format!("glyph-feature-{}", feature.tag)))

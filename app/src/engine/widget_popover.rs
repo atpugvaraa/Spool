@@ -56,13 +56,21 @@ pub fn max_height(screen: Rect) -> f64 {
     (screen.height() - 2.0 * EDGE).max(HEADER_H)
 }
 
+/// Which side of the Design panel a floating window opens on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanelSide {
+    /// Left of the panel: the usual layout.
+    Left,
+    /// Right of the panel, in a mirrored (right-to-left) window.
+    Right,
+}
+
 /// The left x of a window `width` wide that floats beside the Design panel (`panel`, its x range)
 /// `gap` out over the canvas: left of the panel, or right of it in a mirrored window.
-pub fn beside_panel(panel: (f64, f64), width: f64, gap: f64, mirrored: bool) -> f64 {
-    if mirrored {
-        panel.1 + gap
-    } else {
-        panel.0 - gap - width
+pub fn beside_panel(panel: (f64, f64), width: f64, gap: f64, side: PanelSide) -> f64 {
+    match side {
+        PanelSide::Right => panel.1 + gap,
+        PanelSide::Left => panel.0 - gap - width,
     }
 }
 
@@ -305,8 +313,11 @@ mod tests {
     #[test]
     fn a_window_beside_the_panel_is_left_of_it_or_right_in_a_mirrored_window() {
         let panel = (600.0, 1000.0);
-        assert_eq!(beside_panel(panel, 240.0, 8.0, false), 600.0 - 8.0 - 240.0);
-        assert_eq!(beside_panel(panel, 240.0, 8.0, true), 1008.0);
+        assert_eq!(
+            beside_panel(panel, 240.0, 8.0, PanelSide::Left),
+            600.0 - 8.0 - 240.0
+        );
+        assert_eq!(beside_panel(panel, 240.0, 8.0, PanelSide::Right), 1008.0);
     }
 
     #[test]
@@ -322,7 +333,7 @@ mod tests {
     fn the_card_closes_on_its_x_and_on_a_press_outside(cx: &mut gpui::TestAppContext) {
         use std::cell::Cell;
 
-        use gpui::{point, px, size, Modifiers, Render, TestAppContext};
+        use gpui::{point, px, size, Modifiers, Render};
 
         struct Host {
             closed: Rc<Cell<bool>>,

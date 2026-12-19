@@ -40,7 +40,6 @@ pub struct ReviewView {
     /// The layer whose frame the images show.
     selected: Option<NodeId>,
     hovered: Option<NodeId>,
-    cache: Option<Cached>,
     /// The review being shown, when one is open.
     pub review: Option<Review>,
     /// The frame the images show, and the main file's and the branch's renderings of it.
@@ -60,7 +59,6 @@ impl ReviewView {
             picks: BTreeMap::new(),
             selected: None,
             hovered: None,
-            cache: None,
             review: None,
             shots: None,
             shown: None,
@@ -91,16 +89,6 @@ impl ReviewView {
             .map(|(key, side)| (key.clone(), json!(side.name())))
             .collect::<serde_json::Map<_, _>>())
     }
-}
-
-/// What the dialog shows, built for one version of the main file and the branch.
-struct Cached {
-    /// The base, branch and main file it was built for (when one changes, it is built again).
-    docs: [Arc<Document>; 3],
-    /// The branch and the main file the review was worked out from, which the shots show: a
-    /// branch made outside a live session shows what it adds under the ids merging gives it.
-    shown: Option<(Arc<Document>, Arc<Document>)>,
-    review: Result<Review, String>,
 }
 
 /// The top-level frame (a page's child) `id` is in, or `id` itself.

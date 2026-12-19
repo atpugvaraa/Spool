@@ -58,6 +58,9 @@ use super::panel_typography::{
     typography_command, TypographyEdit, TypographyModel, TypographyTarget, MIXED, NOT_SET,
 };
 
+/// The callback a track runs when an axis changes.
+type AxisAction<T> = Rc<dyn Fn(AxisChange, &mut T, &mut Context<T>)>;
+
 // ═══════════════════════════════════════════════════════════════════════════
 // The model
 // ═══════════════════════════════════════════════════════════════════════════
@@ -109,12 +112,18 @@ impl AxisRow {
         }
     }
 
+    /// Whether this is a wide axis (weight, width) rather than a narrow one
+    /// (slant, optical size). The reference decides precision from the range.
+    fn is_wide(&self) -> bool {
+        self.max - self.min > 20.0
+    }
+
     /// How much one step changes the value.
     ///
     /// A wide axis (weight, width) steps by one; a narrow one (slant, optical
     /// size) by a tenth. The reference decides this from the range's width.
     pub fn step(&self) -> f64 {
-        if self.max - self.min > 20.0 {
+        if self.is_wide() {
             1.0
         } else {
             0.1
@@ -123,7 +132,7 @@ impl AxisRow {
 
     /// A value snapped to the axis's precision.
     pub fn round(&self, value: f64) -> f64 {
-        if self.max - self.min > 20.0 {
+        if self.is_wide() {
             value.round()
         } else {
             (value * 10.0).round() / 10.0
@@ -133,8 +142,13 @@ impl AxisRow {
     /// A value snapped and kept inside the axis's range.
     ///
     /// A value no number can express (NaN, an infinity) falls back to the
-    /// font's default, which is what `Axis::clamp` does in the engine.
+    /// font's default, which is what `Axis::clamp` does in the engine. Reversed
+    /// or non-finite bounds are malformed font data, and fall back to the
+    /// default too rather than letting `f64::clamp` panic.
     pub fn clamp(&self, value: f64) -> f64 {
+        if !(self.min.is_finite() && self.max.is_finite()) || self.min > self.max {
+            return self.default;
+        }
         if value.is_finite() {
             self.round(value).clamp(self.min, self.max)
         } else {
@@ -157,7 +171,7 @@ impl AxisRow {
     /// Where a value sits on the track, clamped to it.
     pub fn fraction_of(&self, value: f64) -> f64 {
         let span = self.max - self.min;
-        if span <= 0.0 {
+        if !span.is_finite() || span <= 0.0 || !value.is_finite() {
             0.0
         } else {
             ((value - self.min) / span).clamp(0.0, 1.0)
@@ -428,7 +442,7 @@ pub fn axes<T: 'static>(
     if model.is_empty() {
         return column;
     }
-    let action: Rc<dyn Fn(AxisChange, &mut T, &mut Context<T>)> = Rc::new(action);
+    let action: AxisAction<T> = Rc::new(action);
     column = column.child(
         div()
             .text_xs()
@@ -461,7 +475,7 @@ pub fn axes<T: 'static>(
 fn axis_row<T: 'static>(
     row: &AxisRow,
     state: &Rc<RefCell<AxesState>>,
-    action: Rc<dyn Fn(AxisChange, &mut T, &mut Context<T>)>,
+    action: AxisAction<T>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
     let draft_text = {
@@ -500,7 +514,7 @@ fn axis_row<T: 'static>(
 /// font's default. A click sets the axis to the value under the pointer.
 fn track<T: 'static>(
     row: &AxisRow,
-    action: Rc<dyn Fn(AxisChange, &mut T, &mut Context<T>)>,
+    action: AxisAction<T>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
     let fraction = row.track_fraction();
@@ -696,6 +710,23 @@ mod tests {
         assert_eq!(weight.clamp(9000.0), 900.0);
         assert_eq!(weight.clamp(0.0), 100.0);
         assert_eq!(weight.clamp(f64::NAN), 400.0, "no number means the default");
+    }
+
+    #[test]
+    fn malformed_axis_bounds_fall_back_instead_of_panicking() {
+        // A variable font can report reversed or non-finite bounds; `f64::clamp`
+        // panics on both, so the axis has to refuse them first.
+        let reversed = row("wght", 900.0, 100.0, 400.0, Fold::One(400.0));
+        assert_eq!(reversed.clamp(500.0), 400.0);
+        assert_eq!(reversed.fraction_of(500.0), 0.0);
+
+        let nan = row("wght", f64::NAN, 900.0, 400.0, Fold::One(400.0));
+        assert_eq!(nan.clamp(500.0), 400.0);
+        assert_eq!(nan.fraction_of(500.0), 0.0);
+
+        let infinite = row("wght", 100.0, f64::INFINITY, 400.0, Fold::One(400.0));
+        assert_eq!(infinite.clamp(500.0), 400.0);
+        assert_eq!(infinite.fraction_of(500.0), 0.0);
     }
 
     #[test]

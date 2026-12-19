@@ -44,6 +44,7 @@ impl Step {
 }
 
 /// What running a script produced: one record per step attempted, and the group's outcome.
+#[derive(Debug)]
 pub struct Run {
     /// One `{step, command, ok, result|error}` record per step, in order.
     pub steps: Vec<Value>,
@@ -54,21 +55,21 @@ pub struct Run {
 /// Parse script text: a JSON array of steps, or `{"commands": [...]}` / `{"steps": [...]}`.
 pub fn parse_script(text: &str) -> Result<Vec<Step>, String> {
     let value: Value = serde_json::from_str(text).map_err(|e| format!("not valid JSON: {e}"))?;
-    let array = match &value {
-        Value::Array(a) => a.clone(),
-        Value::Object(o) => {
+    // Move the step array out of `value` rather than cloning it out and re-wrapping it.
+    let steps_value = match value {
+        Value::Array(_) => value,
+        Value::Object(mut o) => {
             let key = ["steps", "commands"]
                 .into_iter()
                 .find(|k| o.contains_key(*k));
-            match key.and_then(|k| o.get(k)) {
-                Some(Value::Array(a)) => a.clone(),
+            match key.and_then(|k| o.remove(k)) {
+                Some(inner @ Value::Array(_)) => inner,
                 _ => return Err("a script is a JSON array of {\"id\", \"params\"} steps, or {\"commands\": [...]}".into()),
             }
         }
         _ => return Err("a script is a JSON array of {\"id\", \"params\"} steps".into()),
     };
-    let steps: Vec<Step> =
-        serde_json::from_value::<Vec<Step>>(Value::Array(array)).map_err(|e| e.to_string())?;
+    let steps: Vec<Step> = serde_json::from_value(steps_value).map_err(|e| e.to_string())?;
     // `params` is an object (or absent) in every step: catch a typo'd script before it touches a
     // document, rather than half way through a transaction.
     for (i, step) in steps.iter().enumerate() {

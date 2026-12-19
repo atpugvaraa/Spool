@@ -701,10 +701,10 @@ impl<'a> IntoIterator for &'a Ranked {
 
 impl IntoIterator for Ranked {
     type Item = (String, RankedValue);
-    type IntoIter = Box<dyn Iterator<Item = (String, RankedValue)> + 'static>;
+    type IntoIter = std::collections::btree_map::IntoIter<String, RankedValue>;
 
     fn into_iter(self) -> Self::IntoIter {
-        Box::new(self.entries.into_iter())
+        self.entries.into_iter()
     }
 }
 
@@ -784,16 +784,19 @@ impl Cascade {
     /// A tie cannot happen across sheets: `order` is unique within a sheet and
     /// `sheet` separates them, so exactly one declaration wins each property.
     pub fn consider(&mut self, property: &str, sheet: usize, resolved: &RankedValue) {
-        let candidate = CascadeWinner {
-            specificity: resolved.specificity,
-            sheet,
-            order: resolved.order,
-            value: resolved.value.clone(),
-        };
+        let rank = (resolved.specificity, sheet, resolved.order);
         match self.by_property.get(property) {
-            Some(current) if current.rank() >= candidate.rank() => {}
+            Some(current) if current.rank() >= rank => {}
             _ => {
-                self.by_property.insert(property.to_owned(), candidate);
+                self.by_property.insert(
+                    property.to_owned(),
+                    CascadeWinner {
+                        specificity: resolved.specificity,
+                        sheet,
+                        order: resolved.order,
+                        value: resolved.value.clone(),
+                    },
+                );
             }
         }
     }

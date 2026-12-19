@@ -1930,15 +1930,30 @@ pub enum VariablesMenu {
     /// The actions on a collection.
     Collection(String),
     /// The actions on a mode.
-    Mode(String, String),
+    Mode {
+        /// The collection the mode is in.
+        collection: String,
+        /// The mode.
+        mode: String,
+    },
     /// The actions on a variable.
     Variable(String),
     /// The kinds of variable a new one can be.
     CreateVariable,
     /// The variables a value can become an alias of.
-    Alias(String, String),
+    Alias {
+        /// The variable whose value is edited.
+        variable: String,
+        /// The mode it is edited in.
+        mode: String,
+    },
     /// The actions on a group.
-    Group(String, String),
+    Group {
+        /// The collection the group is in.
+        collection: String,
+        /// The group's path.
+        group: String,
+    },
     /// The fields a variable can be bound to.
     BindField,
     /// The variables that fit a field.
@@ -1948,9 +1963,19 @@ pub enum VariablesMenu {
     /// The table's order.
     Sort,
     /// The easings a value can be: the variable and its mode.
-    Easing(String, String),
+    Easing {
+        /// The variable whose value is edited.
+        variable: String,
+        /// The mode it is edited in.
+        mode: String,
+    },
     /// The alpha of a colour value: the variable and its mode.
-    Alpha(String, String),
+    Alpha {
+        /// The variable whose value is edited.
+        variable: String,
+        /// The mode it is edited in.
+        mode: String,
+    },
 }
 
 /// A number cell being scrubbed sideways: the value it started from and how far
@@ -2157,11 +2182,13 @@ impl VariablesPanelState {
         self.anchor = Some(id.to_owned());
     }
 
-    /// Whether the section is part-way through something.
+    /// Whether a text field is open and being typed into.
     ///
-    /// Read-only, and kept in step with [`Self::cancel`]: the editor's Escape
-    /// ladder reads this to decide which rung is on top, and only then asks
-    /// the section to act on it.
+    /// Read-only. The editor's Escape ladder reads this to decide which rung
+    /// is on top, and only then asks the section to act on it. It reports the
+    /// draft only: [`Self::cancel`] gives up an open menu or the selection
+    /// too, but those are not text fields, and the keyboard gate that asks
+    /// this is asking about text.
     pub fn is_busy(&self) -> bool {
         self.draft.is_some()
     }
@@ -2395,8 +2422,10 @@ fn parse_value(
             let color = if digits.len() == 8 && digits.chars().all(|ch| ch.is_ascii_hexdigit()) {
                 color
             } else {
+                // Six digits (or a name) change the colour only: the alpha the
+                // field held stays. Named so the two arms cannot read alike.
                 let alpha = match current {
-                    Some(VariableValue::Color(color)) => color.a,
+                    Some(VariableValue::Color(existing)) => existing.a,
                     _ => color.a,
                 };
                 color.with_alpha(alpha)
@@ -2434,7 +2463,6 @@ fn parse_value(
 /// The panel never touches the document itself, so the engine's command
 /// surface stays the one operation boundary.
 pub trait VariablesHost: Sized + 'static {
-    /// Run a change through the engine.
     /// Run a change through the engine, giving back its answer when the
     /// surface has one - the id of what a create made, for the follow-through.
     fn run_variables_action(
@@ -2492,11 +2520,8 @@ pub fn variables_section<T: VariablesHost>(
                     .map(|collection| collection.id.clone())
                     .unwrap_or_default();
                 let state = up_state.borrow();
-                let mut shown = up_model.visible_variables(
-                    &collection,
-                    state.group.as_deref(),
-                    &state.filter(),
-                );
+                let mut shown =
+                    up_model.visible_variables(&collection, state.group.as_deref(), state.filter());
                 VariablesModel::sort_rows(&mut shown, state.sort.as_ref());
                 shown.iter().map(|variable| variable.id.clone()).collect()
             };
@@ -3021,10 +3046,11 @@ fn group_menu<T: VariablesHost>(
     state: &Rc<RefCell<VariablesPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
+    let prefix = format!("{group}/");
     let members: Vec<&VariableEntry> = model
         .variables_in(&collection.id)
         .into_iter()
-        .filter(|variable| variable.name.starts_with(&format!("{group}/")))
+        .filter(|variable| variable.name.starts_with(&prefix))
         .collect();
     let variables: Vec<String> = members.iter().map(|variable| variable.id.clone()).collect();
     let mut menu = menu_box();
@@ -3212,10 +3238,11 @@ fn group_rows<T: VariablesHost>(
             if group.is_empty() {
                 return;
             }
+            let prefix = format!("{group}/");
             let members: Vec<&VariableEntry> = up_model
                 .variables_in(&up_collection.id)
                 .into_iter()
-                .filter(|variable| variable.name.starts_with(&format!("{group}/")))
+                .filter(|variable| variable.name.starts_with(&prefix))
                 .collect();
             if let Some((to, moves)) = group_drop(&members, group, onto) {
                 host.run_variables_action(
@@ -3234,7 +3261,10 @@ fn group_rows<T: VariablesHost>(
 
 /// One group row: the group's name, how many variables are in it, and the way
 /// to change it.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a row reads independent pieces of the group list"
+)]
 fn group_row<T: VariablesHost>(
     model: &VariablesModel,
     collection: &VariableCollection,
@@ -3395,17 +3425,20 @@ fn group_row<T: VariablesHost>(
                 .on_click(cx.listener(move |_host, _event, _window, cx| {
                     {
                         let mut state = shared.borrow_mut();
-                        state.menu = Some(VariablesMenu::Group(
-                            collection_id.clone(),
-                            group_path.clone(),
-                        ));
+                        state.menu = Some(VariablesMenu::Group {
+                            collection: collection_id.clone(),
+                            group: group_path.clone(),
+                        });
                         state.draft = None;
                     }
                     cx.notify();
                 })),
         );
         let group_menu_open = state.borrow().menu
-            == Some(VariablesMenu::Group(collection.id.clone(), path.to_owned()));
+            == Some(VariablesMenu::Group {
+                collection: collection.id.clone(),
+                group: path.to_owned(),
+            });
         if group_menu_open {
             row = row.child(group_menu(model, collection, path, state, cx));
         }
@@ -3491,15 +3524,17 @@ fn table<T: VariablesHost>(
                 .child(NO_MATCHING_VARIABLES.to_owned()),
         );
     }
-    let order: Vec<String> = variables
-        .iter()
-        .map(|variable| variable.id.clone())
-        .collect();
+    let order: Rc<Vec<String>> = Rc::new(
+        variables
+            .iter()
+            .map(|variable| variable.id.clone())
+            .collect(),
+    );
     // The state keeps what the table shows: Alt+Up/Down steps the selected
     // variable through these rows, of this collection.
     {
         let mut state = state.borrow_mut();
-        state.shown = order.clone();
+        state.shown = order.as_ref().clone();
         state.shown_collection = Some(collection.clone());
     }
     // The row drag: the pointer the rows' listeners kept, and the line a drop would show.
@@ -3932,11 +3967,17 @@ fn modes_strip<T: VariablesHost>(
             &format!("variables-mode-{}-menu", mode.id),
             &format!("variables-mode-{}-menu", mode.id),
             state,
-            VariablesMenu::Mode(collection.id.clone(), mode.id.clone()),
+            VariablesMenu::Mode {
+                collection: collection.id.clone(),
+                mode: mode.id.clone(),
+            },
             cx,
         ));
         let mode_menu_open = state.borrow().menu
-            == Some(VariablesMenu::Mode(collection.id.clone(), mode.id.clone()));
+            == Some(VariablesMenu::Mode {
+                collection: collection.id.clone(),
+                mode: mode.id.clone(),
+            });
         if mode_menu_open {
             chip = chip.child(mode_menu(collection, mode, index, state, cx));
         }
@@ -4097,7 +4138,7 @@ fn variable_card<T: VariablesHost>(
     model: &VariablesModel,
     collection: &VariableCollection,
     variable: &VariableEntry,
-    order: &[String],
+    order: &Rc<Vec<String>>,
     state: &Rc<RefCell<VariablesPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
@@ -4121,12 +4162,14 @@ fn variable_card<T: VariablesHost>(
     // A click selects the row (Shift a range, Cmd/Ctrl one more), as the reference's table.
     {
         let shared = Rc::clone(state);
-        let rows = order.to_vec();
+        let rows = Rc::clone(order);
         let id = variable.id.clone();
         card = card.on_click(cx.listener(move |_host, event: &gpui::ClickEvent, _, cx| {
-            shared
-                .borrow_mut()
-                .select_clicked(&rows, &id, ClickMode::of(event.modifiers()));
+            shared.borrow_mut().select_clicked(
+                rows.as_slice(),
+                &id,
+                ClickMode::of(event.modifiers()),
+            );
             cx.notify();
         }));
     }
@@ -4219,12 +4262,6 @@ fn variable_card<T: VariablesHost>(
     card.into_any_element()
 }
 
-/// The actions on a variable.
-///
-/// The enable/disable behaviour is figcraft's: an inherited variable is named
-/// and deleted in the collection it extends, so the panel does not offer
-/// either; and "Reset overrides" is only there when there is an override to
-/// reset.
 /// The variables a row's bulk menu acts on: the selection in table order, leaving
 /// out inherited variables (they change in their own collection), when `row` is
 /// part of a selection of several.
@@ -4250,6 +4287,12 @@ fn bulk_ids(
         .collect()
 }
 
+/// The actions on a variable.
+///
+/// The enable/disable behaviour is figcraft's: an inherited variable is named
+/// and deleted in the collection it extends, so the panel does not offer
+/// either; and "Reset overrides" is only there when there is an override to
+/// reset.
 fn variable_menu<T: VariablesHost>(
     model: &VariablesModel,
     collection: &VariableCollection,
@@ -4562,39 +4605,23 @@ fn kind_glyph(variable: &VariableEntry) -> Div {
                 });
             swatch(color)
         }
-        VariableType::Number => div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .w(px(14.0))
-            .h(px(14.0))
-            .text_color(rgb(theme::tokens_now().text_tertiary))
-            .child("#"),
-        VariableType::String => div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .w(px(14.0))
-            .h(px(14.0))
-            .text_color(rgb(theme::tokens_now().text_tertiary))
-            .child("T"),
-        VariableType::Boolean => div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .w(px(14.0))
-            .h(px(14.0))
-            .text_color(rgb(theme::tokens_now().text_tertiary))
-            .child("◐"),
-        VariableType::Easing => div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .w(px(14.0))
-            .h(px(14.0))
-            .text_color(rgb(theme::tokens_now().text_tertiary))
-            .child("∿"),
+        VariableType::Number => type_glyph("#"),
+        VariableType::String => type_glyph("T"),
+        VariableType::Boolean => type_glyph("◐"),
+        VariableType::Easing => type_glyph("∿"),
     }
+}
+
+/// One type marker: a symbol in the fixed box the glyph column gives it.
+fn type_glyph(symbol: &'static str) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(14.0))
+        .h(px(14.0))
+        .text_color(rgb(theme::tokens_now().text_tertiary))
+        .child(symbol)
 }
 
 /// One value cell: the value, in one mode.
@@ -4661,8 +4688,10 @@ fn value_cell<T: VariablesHost>(
                         let mode_id = mode.id.clone();
                         cx.listener(move |_host, _event, _window, cx| {
                             let mut state = shared.borrow_mut();
-                            state.menu =
-                                Some(VariablesMenu::Alias(variable_id.clone(), mode_id.clone()));
+                            state.menu = Some(VariablesMenu::Alias {
+                                variable: variable_id.clone(),
+                                mode: mode_id.clone(),
+                            });
                             state.draft = None;
                             cx.notify();
                         })
@@ -4728,6 +4757,11 @@ fn value_cell<T: VariablesHost>(
             let swatch_mode = mode.id.clone();
             let swatch_text = shown.clone();
             let swatch_current = current.clone();
+            let alpha_open = state.borrow().menu
+                == Some(VariablesMenu::Alpha {
+                    variable: variable.id.clone(),
+                    mode: mode.id.clone(),
+                });
             row = row
                 .child(
                     div()
@@ -4798,8 +4832,6 @@ fn value_cell<T: VariablesHost>(
                         })),
                 )
                 .child({
-                    let alpha_open = state.borrow().menu
-                        == Some(VariablesMenu::Alpha(variable.id.clone(), mode.id.clone()));
                     let shared = Rc::clone(state);
                     let variable_id = variable.id.clone();
                     let mode_id = mode.id.clone();
@@ -4820,14 +4852,15 @@ fn value_cell<T: VariablesHost>(
                             state.menu = if alpha_open {
                                 None
                             } else {
-                                Some(VariablesMenu::Alpha(variable_id.clone(), mode_id.clone()))
+                                Some(VariablesMenu::Alpha {
+                                    variable: variable_id.clone(),
+                                    mode: mode_id.clone(),
+                                })
                             };
                             cx.notify();
                         }))
                 });
             // The alpha is a rail of tenths (GPUI has no slider): a segment is its value.
-            let alpha_open = state.borrow().menu
-                == Some(VariablesMenu::Alpha(variable.id.clone(), mode.id.clone()));
             if alpha_open {
                 let mut rail = div().flex().items_center().gap(px(1.0)).w(px(120.0));
                 for step in 0..=10 {
@@ -5088,11 +5121,12 @@ fn value_cell<T: VariablesHost>(
         // is shown, not edited: it is read-only in the reference too.
         VariableValue::Easing(easing) => {
             let selector = format!("variables-value-{}-{}", variable.id, mode.id);
-            let open = state.borrow().menu
-                == Some(VariablesMenu::Easing(variable.id.clone(), mode.id.clone()));
+            let easing_menu = VariablesMenu::Easing {
+                variable: variable.id.clone(),
+                mode: mode.id.clone(),
+            };
+            let open = state.borrow().menu.as_ref() == Some(&easing_menu);
             let shared = Rc::clone(state);
-            let variable_id = variable.id.clone();
-            let mode_id = mode.id.clone();
             row = row.child(
                 div()
                     .id(SharedString::from(selector.clone()))
@@ -5112,7 +5146,7 @@ fn value_cell<T: VariablesHost>(
                         state.menu = if open {
                             None
                         } else {
-                            Some(VariablesMenu::Easing(variable_id.clone(), mode_id.clone()))
+                            Some(easing_menu.clone())
                         };
                         cx.notify();
                     })),
@@ -5212,17 +5246,20 @@ fn value_cell<T: VariablesHost>(
             .on_click(cx.listener(move |_host, _event, _window, cx| {
                 {
                     let mut state = shared.borrow_mut();
-                    state.menu = Some(VariablesMenu::Alias(
-                        alias_variable.clone(),
-                        alias_mode.clone(),
-                    ));
+                    state.menu = Some(VariablesMenu::Alias {
+                        variable: alias_variable.clone(),
+                        mode: alias_mode.clone(),
+                    });
                     state.draft = None;
                 }
                 cx.notify();
             })),
     );
-    let alias_menu_open =
-        state.borrow().menu == Some(VariablesMenu::Alias(variable.id.clone(), mode.id.clone()));
+    let alias_menu_open = state.borrow().menu
+        == Some(VariablesMenu::Alias {
+            variable: variable.id.clone(),
+            mode: mode.id.clone(),
+        });
     if alias_menu_open {
         row = row.child(alias_menu(model, variable, mode, cx));
     }
@@ -5258,10 +5295,6 @@ fn value_cell<T: VariablesHost>(
     row.into_any_element()
 }
 
-/// The variables a value can become an alias of.
-///
-/// An alias names a variable of the same type, and the engine refuses an alias
-/// that leads back to itself, so the variable itself is not offered.
 /// Whether `target` can become the alias of `variable`: the engine refuses a cycle, and
 /// the reference's picker asks it the same way.
 fn alias_allowed(model: &VariablesModel, variable: &str, target: &str) -> bool {
@@ -5282,7 +5315,7 @@ fn alias_allowed(model: &VariablesModel, variable: &str, target: &str) -> bool {
 /// of them would be wrong for the others. "Fit here" when the document has a
 /// variable of that kind at all, "yet" when it has none: the reference's
 /// `groups_any_kind`.
-fn empty_picker_message(model: &VariablesModel, kinds: &[VariableType]) -> String {
+fn empty_picker_message(model: &VariablesModel, kinds: &[VariableType]) -> &'static str {
     let kind = match kinds {
         [kind] => Some(*kind),
         _ => None,
@@ -5319,9 +5352,9 @@ fn empty_picker_message(model: &VariablesModel, kinds: &[VariableType]) -> Strin
         .flat_map(|collection| &collection.variables)
         .any(|variable| kind.is_none_or(|kind| variable.kind == kind));
     if any {
-        fit.to_owned()
+        fit
     } else {
-        none.to_owned()
+        none
     }
 }
 
@@ -5335,6 +5368,10 @@ fn picker_label(current: Option<&str>, target: &str, name: &str) -> String {
     }
 }
 
+/// The variables a value can become an alias of.
+///
+/// An alias names a variable of the same type, and the engine refuses an alias
+/// that leads back to itself, so the variable itself is not offered.
 fn alias_menu<T: VariablesHost>(
     model: &VariablesModel,
     variable: &VariableEntry,
@@ -5364,7 +5401,7 @@ fn alias_menu<T: VariablesHost>(
         };
         menu = menu.child(menu_item(
             &format!("variables-alias-{}", target.id),
-            &picker_label(current.as_deref(), &target.id, &target.name),
+            &picker_label(current, &target.id, &target.name),
             action,
             cx,
         ));
@@ -5605,7 +5642,10 @@ fn bulk_details<T: VariablesHost>(
             .justify_between()
             .text_xs()
             .text_color(rgb(theme::tokens_now().text))
-            .child(format!("Edit {} variables", ids.len()))
+            .child(match ids.len() {
+                1 => "Edit 1 variable".to_owned(),
+                count => format!("Edit {count} variables"),
+            })
             .child(
                 div()
                     .id("variables-bulk-close")
@@ -5632,18 +5672,10 @@ fn bulk_details<T: VariablesHost>(
                 "variables-bulk-tab-details",
                 "Details",
                 0,
-                tab == 0,
                 state,
                 cx,
             ))
-            .child(bulk_tab(
-                "variables-bulk-tab-scope",
-                "Scope",
-                1,
-                tab == 1,
-                state,
-                cx,
-            )),
+            .child(bulk_tab("variables-bulk-tab-scope", "Scope", 1, state, cx)),
     );
     if tab == 0 {
         let hidden = model.bulk_hidden(&ids);
@@ -5713,10 +5745,10 @@ fn bulk_tab<T: VariablesHost>(
     selector: &'static str,
     label: &'static str,
     index: usize,
-    open: bool,
     state: &Rc<RefCell<VariablesPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
+    let open = state.borrow().bulk_tab == index;
     let shared = Rc::clone(state);
     div()
         .id(selector)
@@ -5821,10 +5853,6 @@ fn bind_field_menu<T: VariablesHost>(
     menu.into_any_element()
 }
 
-/// The variables that fit a field.
-///
-/// The engine's own rules again: a variable of a kind the field does not take
-/// would be refused, so it is not offered.
 /// The variables a bind menu offers for `field`, grouped by collection: the collection's name
 /// and the variables of it that take the field's kind. A collection with nothing to offer is
 /// left out, as the reference's `groups` leaves empty ones out.
@@ -6416,7 +6444,10 @@ fn details<T: VariablesHost>(
 }
 
 /// A labelled field: the label, and the value that is being typed into.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the field's parts are independent inputs; grouping them into a target struct is the planned fix"
+)]
 fn label_field<T: VariablesHost>(
     label: &str,
     value: String,
@@ -6740,7 +6771,6 @@ fn caption(text: &str) -> Div {
         .child(text.to_owned())
 }
 
-/// A colour's swatch.
 /// The colour a swatch paints, as GPUI's `0xRRGGBBAA`: the colour with its
 /// alpha, so a translucent one reads as translucent.
 fn swatch_rgba(color: Color) -> u32 {
@@ -6748,6 +6778,7 @@ fn swatch_rgba(color: Color) -> u32 {
     (u32::from(r) << 24) | (u32::from(g) << 16) | (u32::from(b) << 8) | u32::from(a)
 }
 
+/// A colour's swatch.
 fn swatch(color: Option<Color>) -> Div {
     match color {
         Some(color) => div()
@@ -8500,7 +8531,13 @@ mod tests {
         doc.variables = Variables {
             collections: vec![collection("c1", "Theme", &["Light"])],
             variables: vec![
-                variable("v1", "color/a", "c1", VariableType::Color, &[plain.clone()]),
+                variable(
+                    "v1",
+                    "color/a",
+                    "c1",
+                    VariableType::Color,
+                    std::slice::from_ref(&plain),
+                ),
                 variable("v2", "color/b", "c1", VariableType::Color, &[value("v1")]),
                 variable("v3", "color/c", "c1", VariableType::Color, &[plain]),
             ],

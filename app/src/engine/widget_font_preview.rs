@@ -292,7 +292,8 @@ mod tests {
         let k = key(&base, "Aa", 2.0, 0xffffff);
         assert_eq!(k, key(&base, "Aa", 2.0, 0xffffff), "the same input");
 
-        let changes: [(&str, fn(&mut TextStyle)); 8] = [
+        type TextStyleChange = (&'static str, fn(&mut TextStyle));
+        let changes: [TextStyleChange; 8] = [
             ("family", |s| s.font_family = "Mono".to_owned()),
             ("style", |s| s.font_style = "Bold".to_owned()),
             ("size", |s| s.font_size = 18.0),

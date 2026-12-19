@@ -252,9 +252,6 @@ struct Cached {
 /// A rectangle in page units: x0, y0, x1, y1.
 type PageRect = (f64, f64, f64, f64);
 
-/// A rectangle on screen: x, y, width, height.
-type ScreenRect = (f32, f32, f32, f32);
-
 /// One version rendered: its image, the page area it shows and where each listed layer is.
 pub struct Shot {
     /// The rendered layer, when the engine could render it.
@@ -324,7 +321,7 @@ impl Shot {
     }
 
     /// The listed layers: their id, the kind of change and their page bounds.
-    pub fn boxes(&self) -> &[(NodeId, ChangeKind, (f64, f64, f64, f64))] {
+    pub fn boxes(&self) -> &[(NodeId, ChangeKind, PageRect)] {
         &self.boxes
     }
 }

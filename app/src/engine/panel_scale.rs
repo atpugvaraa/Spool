@@ -307,7 +307,7 @@ impl ScalePanelState {
 
     /// Open the factor field over `text`, selected so the first key replaces it.
     pub fn begin_factor(&mut self, text: impl Into<String>) {
-        self.factor = Some(TextDraft::new(text, true));
+        self.factor = Some(TextDraft::selected(text));
     }
 
     /// Apply one keystroke to the open factor field.

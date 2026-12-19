@@ -280,7 +280,10 @@ mod tests {
             [Some(1), Some(2)].into_iter().collect::<Fold<_>>(),
             Fold::Mixed
         );
-        assert_eq!([Some(1), None].into_iter().collect::<Fold<_>>(), Fold::Mixed);
+        assert_eq!(
+            [Some(1), None].into_iter().collect::<Fold<_>>(),
+            Fold::Mixed
+        );
         assert_eq!(
             [None::<i32>, None].into_iter().collect::<Fold<_>>(),
             Fold::Unset
@@ -368,7 +371,10 @@ mod tests {
 
     #[test]
     fn the_fold_only_needs_partial_eq() {
-        assert_eq!(Fold::across([Fold::One(1.5), Fold::One(1.5)]), Fold::One(1.5));
+        assert_eq!(
+            Fold::across([Fold::One(1.5), Fold::One(1.5)]),
+            Fold::One(1.5)
+        );
         // Equality is the caller's: two NaNs are not equal, so they disagree.
         assert_eq!(
             Fold::across([Fold::One(f32::NAN), Fold::One(f32::NAN)]),

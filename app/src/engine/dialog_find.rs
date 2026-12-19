@@ -363,7 +363,7 @@ pub trait FindHost: Sized + 'static {
 /// The dialog's own state: the model, and the presentation around it.
 ///
 /// Presentation only: never in the document.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct FindState {
     /// The fields and the results.
     pub model: FindModel,
@@ -373,17 +373,6 @@ pub struct FindState {
     find_focus: Option<FocusHandle>,
     /// The keyboard focus of the Replace field, made once.
     replace_focus: Option<FocusHandle>,
-}
-
-impl Default for FindState {
-    fn default() -> Self {
-        Self {
-            model: FindModel::default(),
-            kind_menu: false,
-            find_focus: None,
-            replace_focus: None,
-        }
-    }
 }
 
 impl FindState {

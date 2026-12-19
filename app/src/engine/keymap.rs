@@ -33,7 +33,7 @@
 
 use std::borrow::Cow;
 
-use figcraft_engine::keymap::{self, Binding, Context, Group, KEYS, Mods, Platform};
+use figcraft_engine::keymap::{self, Binding, Context, Group, Mods, Platform, KEYS};
 use gpui::{Action, DummyKeyboardMapper, KeyBinding, Keystroke};
 use serde_json::Value;
 
@@ -997,10 +997,9 @@ mod tests {
             Some("Ctrl+K")
         );
         // Every entry carries both spellings of its chord.
-        assert!(
-            mac.iter()
-                .all(|s| !s.keystroke.is_empty() && !s.display.is_empty())
-        );
+        assert!(mac
+            .iter()
+            .all(|s| !s.keystroke.is_empty() && !s.display.is_empty()));
         assert!(mac.iter().any(|s| s.context == Context::Text));
         assert!(mac.iter().any(|s| s.group == Group::Essential));
         assert!(mac.iter().all(|s| s.platform == Platform::Mac));

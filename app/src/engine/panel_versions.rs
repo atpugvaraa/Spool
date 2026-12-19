@@ -367,8 +367,8 @@ impl VersionForm {
         Self {
             id,
             branch: false,
-            name: TextDraft::new(name, true),
-            description: TextDraft::new(description, true),
+            name: TextDraft::selected(name),
+            description: TextDraft::selected(description),
             focus: FormField::Name,
         }
     }
@@ -1149,7 +1149,10 @@ fn autosave_group<T: VersionsHost>(
 }
 
 /// One version row: the timeline, its name, date, description and More menu.
-#[expect(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a row reads independent pieces of the version list"
+)]
 fn version_row<T: VersionsHost>(
     row: &VersionRow,
     previous: Option<&str>,
@@ -1397,7 +1400,6 @@ fn confirm_row<T: VersionsHost>(
 }
 
 /// The title/description form, with Cancel and a primary button.
-#[expect(clippy::too_many_arguments)]
 fn form_row<T: VersionsHost>(
     form: &VersionForm,
     submit: &'static str,
@@ -1523,7 +1525,10 @@ fn form_field<T: VersionsHost>(
 // ── Small pieces ───────────────────────────────────────────────────────────
 
 /// A button: Cancel, or the primary action.
-#[expect(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the button's parts are independent inputs of one control"
+)]
 fn button<T: VersionsHost>(
     selector: &'static str,
     label: &'static str,
@@ -1904,8 +1909,8 @@ mod tests {
         let form = state.form.as_ref().expect("the save form");
         assert!(form.is_new_version());
         // Type a name and a description.
-        state.form.as_mut().unwrap().name = TextDraft::new("Draft", true);
-        state.form.as_mut().unwrap().description = TextDraft::new(" first ", true);
+        state.form.as_mut().unwrap().name = TextDraft::selected("Draft");
+        state.form.as_mut().unwrap().description = TextDraft::selected(" first ");
         let command = state
             .apply(VersionAction::Submit, &rows())
             .expect("the save command");
@@ -1927,12 +1932,12 @@ mod tests {
         assert_eq!(form.name.text(), "Kickoff");
         assert_eq!(form.description.text(), "one box");
         // An empty rename is refused before it reaches the engine.
-        state.form.as_mut().unwrap().name = TextDraft::new("  ", true);
+        state.form.as_mut().unwrap().name = TextDraft::selected("  ");
         assert!(state.apply(VersionAction::Submit, &rows()).is_none());
         assert!(state.form.is_some(), "the form stays open to be fixed");
 
         // A named rename is the engine's command.
-        state.form.as_mut().unwrap().name = TextDraft::new("Renamed", true);
+        state.form.as_mut().unwrap().name = TextDraft::selected("Renamed");
         let command = state
             .apply(VersionAction::Submit, &rows())
             .expect("the rename command");
@@ -1948,7 +1953,7 @@ mod tests {
         let mut state = VersionsPanelState::new();
         state.apply(VersionAction::NewBranch, &rows());
         assert!(state.form.as_ref().is_some_and(|f| f.branch));
-        state.form.as_mut().unwrap().name = TextDraft::new("Explore", true);
+        state.form.as_mut().unwrap().name = TextDraft::selected("Explore");
         let command = state
             .apply(VersionAction::Submit, &rows())
             .expect("the branch command");
@@ -2132,8 +2137,8 @@ mod tests {
             window.debug_bounds("version-current").is_some(),
             "the current version's row"
         );
-        let newest = bounds(window, &format!("version-row-{}", ids[1]));
-        let oldest = bounds(window, &format!("version-row-{}", ids[0]));
+        let newest = bounds(window, format!("version-row-{}", ids[1]));
+        let oldest = bounds(window, format!("version-row-{}", ids[0]));
         assert!(
             newest.origin.y < oldest.origin.y,
             "the newest version is listed first: {newest:?} {oldest:?}"
@@ -2169,7 +2174,7 @@ mod tests {
         let (root, window) = open_section(cx, model);
         draw(&root, window);
 
-        let more = bounds(window, &format!("version-more-{}", ids[1]));
+        let more = bounds(window, format!("version-more-{}", ids[1]));
         window.simulate_click(more.center(), gpui::Modifiers::none());
         window.run_until_parked();
 
@@ -2197,10 +2202,10 @@ mod tests {
         let (root, window) = open_section(cx, model);
         draw(&root, window);
 
-        let more = bounds(window, &format!("version-more-{}", ids[0]));
+        let more = bounds(window, format!("version-more-{}", ids[0]));
         window.simulate_click(more.center(), gpui::Modifiers::none());
         window.run_until_parked();
-        let restore = bounds(window, &format!("version-menu-{}-restore", ids[0]));
+        let restore = bounds(window, format!("version-menu-{}-restore", ids[0]));
         window.simulate_click(restore.center(), gpui::Modifiers::none());
         window.run_until_parked();
 

@@ -457,7 +457,7 @@ fn resolve_row<T: SectionHost>(
         let mut state = state.borrow_mut();
         state
             .reason
-            .get_or_insert_with(|| TextDraft::new(String::new(), false))
+            .get_or_insert_with(|| TextDraft::new(String::new()))
             .text()
             .to_owned()
     };

@@ -40,8 +40,10 @@ pub enum Tool {
 /// touching the rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Traversal {
-    /// The next or previous sibling. Figma's `Tab` / `⇧Tab`.
-    Sibling(bool),
+    /// The next sibling. Figma's `Tab`.
+    NextSibling,
+    /// The previous sibling. Figma's `⇧Tab`.
+    PreviousSibling,
     /// Into the first child. Figma's `Enter`.
     Descend,
     /// Out to the parent. Figma's `⇧Enter`.

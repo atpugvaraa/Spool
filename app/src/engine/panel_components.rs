@@ -1130,13 +1130,7 @@ impl ComponentAction {
             ),
             Self::ResetOverride { id, group } => (
                 "component.resetOverride",
-                params(vec![
-                    ("id", Value::from(id.0)),
-                    (
-                        "group",
-                        group.clone().map(Value::String).unwrap_or(Value::Null),
-                    ),
-                ]),
+                params(vec![("id", Value::from(id.0)), ("group", optional(group))]),
             ),
             Self::GoToMain { id } => (
                 "component.goToMain",
@@ -1191,10 +1185,7 @@ impl ComponentAction {
                 "component.bindProperty",
                 params(vec![
                     ("layer", Value::from(layer.0)),
-                    (
-                        "property",
-                        property.clone().map(Value::String).unwrap_or(Value::Null),
-                    ),
+                    ("property", optional(property)),
                     ("field", Value::String(field.clone())),
                 ]),
             ),
@@ -1215,14 +1206,8 @@ impl ComponentAction {
                 "component.addVariant",
                 params(vec![
                     ("id", Value::from(id.0)),
-                    (
-                        "property",
-                        property.clone().map(Value::String).unwrap_or(Value::Null),
-                    ),
-                    (
-                        "value",
-                        value.clone().map(Value::String).unwrap_or(Value::Null),
-                    ),
+                    ("property", optional(property)),
+                    ("value", optional(value)),
                 ]),
             ),
             Self::EditVariant {
@@ -1237,22 +1222,10 @@ impl ComponentAction {
                 params(vec![
                     ("id", Value::from(id.0)),
                     ("name", Value::String(name.clone())),
-                    (
-                        "newName",
-                        new_name.clone().map(Value::String).unwrap_or(Value::Null),
-                    ),
-                    (
-                        "default",
-                        default.clone().map(Value::String).unwrap_or(Value::Null),
-                    ),
-                    (
-                        "value",
-                        value.clone().map(Value::String).unwrap_or(Value::Null),
-                    ),
-                    (
-                        "newValue",
-                        new_value.clone().map(Value::String).unwrap_or(Value::Null),
-                    ),
+                    ("newName", optional(new_name)),
+                    ("default", optional(default)),
+                    ("value", optional(value)),
+                    ("newValue", optional(new_value)),
                 ]),
             ),
             Self::AddProperty { id, name, kind } => (
@@ -1273,10 +1246,7 @@ impl ComponentAction {
                 params(vec![
                     ("id", Value::from(id.0)),
                     ("name", Value::String(name.clone())),
-                    (
-                        "newName",
-                        new_name.clone().map(Value::String).unwrap_or(Value::Null),
-                    ),
+                    ("newName", optional(new_name)),
                     ("default", default.clone().unwrap_or(Value::Null)),
                 ]),
             ),
@@ -1334,6 +1304,11 @@ impl ComponentAction {
             Self::SetDescription { .. } => SourceSupport::Unsupported(DESCRIPTION_REASON),
         }
     }
+}
+
+/// An optional string as the engine's parameter: the string, or `null`.
+fn optional(value: &Option<String>) -> Value {
+    value.clone().map(Value::String).unwrap_or(Value::Null)
 }
 
 /// A JSON object, built one entry at a time.
@@ -1764,15 +1739,7 @@ fn properties_section<T: ComponentsHost>(
         .items_center()
         .justify_between()
         .gap_2()
-        .child(
-            div()
-                .id(SharedString::from("components-properties-title"))
-                .debug_selector(|| "components-properties-title".to_owned())
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(theme::tokens_now().text))
-                .child(PROPERTIES),
-        )
+        .child(title("components-properties-title", PROPERTIES))
         .child(button(
             "+",
             ComponentAction::AddProperty {
@@ -1794,28 +1761,17 @@ fn properties_section<T: ComponentsHost>(
 
 /// A component's description.
 fn description_section(component: &ComponentView) -> Div {
-    let body = match &component.description {
-        Some(description) => div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(note(description))
-            .child(note(DESCRIPTION_REASON)),
-        None => div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(note(DESCRIPTION_REASON)),
-    };
-    let header = div().flex().items_center().justify_between().gap_2().child(
-        div()
-            .id(SharedString::from("components-description-title"))
-            .debug_selector(|| "components-description-title".to_owned())
-            .text_xs()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(theme::tokens_now().text))
-            .child(DESCRIPTION),
-    );
+    let mut body = div().flex().flex_col().gap_1();
+    if let Some(description) = &component.description {
+        body = body.child(note(description));
+    }
+    body = body.child(note(DESCRIPTION_REASON));
+    let header = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(title("components-description-title", DESCRIPTION));
     div()
         .flex()
         .flex_col()
@@ -1832,7 +1788,10 @@ fn slot_section<T: ComponentsHost>(
     cx: &mut Context<T>,
 ) -> Div {
     let label = if slot.edited {
-        format!("{} layers", slot.layers)
+        match slot.layers {
+            1 => "1 layer".to_owned(),
+            layers => format!("{layers} layers"),
+        }
     } else if slot.layers == 0 {
         "Empty".to_owned()
     } else {
@@ -1886,15 +1845,12 @@ fn slot_section<T: ComponentsHost>(
         });
     }
 
-    let header = div().flex().items_center().justify_between().gap_2().child(
-        div()
-            .id(SharedString::from("components-slot-title"))
-            .debug_selector(|| "components-slot-title".to_owned())
-            .text_xs()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(theme::tokens_now().text))
-            .child(SLOT),
-    );
+    let header = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(title("components-slot-title", SLOT));
     let body = section_body().child(row(
         &slot.name,
         dropdown(&label, ComponentsMenu::SlotFill, entries, state, cx),
@@ -1924,15 +1880,7 @@ fn overrides_section<T: ComponentsHost>(layer: &ComponentsLayer, cx: &mut Contex
         .items_center()
         .justify_between()
         .gap_2()
-        .child(
-            div()
-                .id(SharedString::from("components-overrides-title"))
-                .debug_selector(|| "components-overrides-title".to_owned())
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(theme::tokens_now().text))
-                .child(OVERRIDES),
-        )
+        .child(title("components-overrides-title", OVERRIDES))
         .child(button(
             RESET_ALL_OVERRIDES,
             ComponentAction::ResetOverride {
@@ -2009,14 +1957,11 @@ fn bind_section<T: ComponentsHost>(
                 enabled: true,
             });
         }
-        let shown = binding
-            .property
-            .clone()
-            .unwrap_or_else(|| "Not bound".to_owned());
+        let shown = binding.property.as_deref().unwrap_or("Not bound");
         body = body.child(row(
             &binding.label,
             dropdown(
-                &shown,
+                shown,
                 ComponentsMenu::Bind(binding.field.clone()),
                 entries,
                 state,
@@ -2024,15 +1969,12 @@ fn bind_section<T: ComponentsHost>(
             ),
         ));
     }
-    let header = div().flex().items_center().justify_between().gap_2().child(
-        div()
-            .id(SharedString::from("components-property-title"))
-            .debug_selector(|| "components-property-title".to_owned())
-            .text_xs()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(theme::tokens_now().text))
-            .child(COMPONENT_PROPERTY),
-    );
+    let header = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(title("components-property-title", COMPONENT_PROPERTY));
     div()
         .flex()
         .flex_col()
@@ -2046,6 +1988,17 @@ fn bind_section<T: ComponentsHost>(
 /// The body of a section: one column, one gap, one padding.
 fn section_body() -> Div {
     div().flex().flex_col().gap_2().px(px(14.0)).py(px(12.0))
+}
+
+/// A section's title line: one style, one selector rule, for every section.
+fn title(id: &'static str, text: impl IntoElement) -> Stateful<Div> {
+    div()
+        .id(SharedString::from(id))
+        .debug_selector(move || id.to_owned())
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(theme::tokens_now().text))
+        .child(text)
 }
 
 /// One row: a label on the left, a value on the right.

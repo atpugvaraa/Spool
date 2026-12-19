@@ -211,7 +211,9 @@ impl Default for ArrangeModel {
 pub fn selected_arrange(doc: &Document, selection: &[NodeId]) -> ArrangeModel {
     let ids: Vec<NodeId> = selection.to_vec();
     let count = ids.len();
-    let align = if engine_arrange::can_align(doc, &ids) {
+    let align = if engine_arrange::can_align(doc, &ids)
+        && !engine_arrange::align_blocked_by_auto_layout(doc, &ids)
+    {
         Availability::Supported
     } else {
         Availability::Disabled(ALIGN_REASON)

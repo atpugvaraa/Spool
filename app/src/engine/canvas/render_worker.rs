@@ -23,8 +23,6 @@
 //! an image of its own at its position; a canvas can draw them over the held image. The
 //! browser worker (`Inline`) is not ported: Spool has no wasm build.
 
-#![expect(dead_code)]
-
 use std::sync::Arc;
 use std::time::Instant;
 

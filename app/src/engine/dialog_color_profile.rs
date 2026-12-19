@@ -136,10 +136,15 @@ fn apply<T: ColorProfileHost>(
     cx: &mut Context<T>,
 ) {
     let chosen = state.borrow().chosen;
-    let _ = session
+    // Close only when the engine took it: closing on a failure would look like
+    // the profile changed when nothing did.
+    let applied = session
         .borrow_mut()
-        .execute("file.colorProfile", &params(chosen, how));
-    host.close_color_profile(cx);
+        .execute("file.colorProfile", &params(chosen, how))
+        .is_ok();
+    if applied {
+        host.close_color_profile(cx);
+    }
 }
 
 /// One line of the dialog's words.

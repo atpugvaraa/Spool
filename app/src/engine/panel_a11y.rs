@@ -698,19 +698,19 @@ impl Region {
     }
 
     /// The region's place in F6 order.
+    ///
+    /// Derived from [`Self::ALL`] rather than the enum's discriminant, so
+    /// reordering the variants cannot silently change the order.
     pub fn index(self) -> usize {
-        self as usize
+        Self::ALL
+            .iter()
+            .position(|region| *region == self)
+            .unwrap_or_default()
     }
 
-    /// This region's entry of a per-region array.
+    /// This region's entry of a per-region array, in F6 order.
     fn of<T: Copy>(self, a: &[T; 4]) -> T {
-        let [t, l, c, p] = a;
-        match self {
-            Region::Toolbar => *t,
-            Region::Layers => *l,
-            Region::Canvas => *c,
-            Region::Properties => *p,
-        }
+        a[self.index()]
     }
 }
 
