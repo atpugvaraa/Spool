@@ -54,8 +54,8 @@
 //! lives in [`Inspector::availability`], not in each row.
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FontWeight, IntoElement, Modifiers, MouseButton, Render,
-    SharedString, Stateful, Window, div, prelude::*, px, rgb,
+    div, prelude::*, px, rgb, AnyElement, App, Context, Div, Entity, FontWeight, IntoElement,
+    Modifiers, MouseButton, Render, SharedString, Stateful, Window,
 };
 use serde_json::Value as JsonValue;
 
@@ -64,7 +64,7 @@ use std::rc::Rc;
 
 use crate::engine::canvas::EngineCanvas;
 use crate::engine::dialog_variables::{
-    VariablesDialogHandle, VariablesDialogHost, VariablesDialogState, variables_dialog,
+    variables_dialog, VariablesDialogHandle, VariablesDialogHost, VariablesDialogState,
 };
 use crate::engine::inspector_model as model;
 use crate::engine::panel_a11y::{
@@ -102,7 +102,7 @@ use crate::engine::panel_markdown::{
     self as panel_markdown, MarkdownAction, MarkdownDocument, MarkdownHost, MarkdownPanelState,
 };
 use crate::engine::panel_menu::{
-    Menu, MenuCommand, MenuHost, MenuState, Rect as MenuRect, Size, menu_popup,
+    menu_popup, Menu, MenuCommand, MenuHost, MenuState, Rect as MenuRect, Size,
 };
 use crate::engine::panel_mind_outline::MindOutlinePanel;
 use crate::engine::panel_paints::{
@@ -7139,7 +7139,11 @@ fn field_chrome(label: SharedString, value: SharedString, border: u32, dimmed: b
                 .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(value),
         );
-    if dimmed { field.opacity(0.55) } else { field }
+    if dimmed {
+        field.opacity(0.55)
+    } else {
+        field
+    }
 }
 
 /// A run of text above the controls it labels.
@@ -9524,11 +9528,9 @@ mod tests {
         // A mixed width has no number to seed a limit with.
         let items = Inspector::limit_items(None, Some(20.0), [false; 4]);
         assert_eq!(items.len(), 2);
-        assert!(
-            items.iter().all(
-                |(_, props)| props.get("minWidth").is_none() && props.get("maxWidth").is_none()
-            )
-        );
+        assert!(items
+            .iter()
+            .all(|(_, props)| props.get("minWidth").is_none() && props.get("maxWidth").is_none()));
         // A limit already there is not offered again.
         assert_eq!(
             Inspector::limit_items(Some(10.0), Some(20.0), [true, true, false, true]).len(),

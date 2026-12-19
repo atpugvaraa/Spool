@@ -21,14 +21,14 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use figcraft_engine::keymap::{display, Platform};
 use figcraft_engine::ToolId;
-use figcraft_engine::keymap::{Platform, display};
 use gpui::{
-    ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Svg, Window, div, prelude::FluentBuilder as _, px, rgb,
-    svg,
+    div, prelude::FluentBuilder as _, px, rgb, svg, ClickEvent, Context, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Svg,
+    Window,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::widget_board_picker::{self, BoardChoice, BoardPickerHost, BoardPickerState};
 
@@ -1174,7 +1174,7 @@ impl BoardPickerHost for Toolbar {
 mod tests {
     use super::*;
 
-    use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, size};
+    use gpui::{point, size, Entity, Modifiers, TestAppContext, VisualTestContext};
 
     fn keys(groups: &[Group]) -> Vec<&'static str> {
         groups.iter().map(|g| g.key).collect()
