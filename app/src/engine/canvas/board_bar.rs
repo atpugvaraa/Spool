@@ -454,7 +454,7 @@ pub fn layout(entries: &[Entry], at: GPoint<Pixels>) -> Vec<Hit> {
 }
 
 /// The entry under `at`, if any.
-pub fn hit<'a>(hits: &'a [Hit], at: GPoint<Pixels>) -> Option<&'a Hit> {
+pub fn hit(hits: &[Hit], at: GPoint<Pixels>) -> Option<&Hit> {
     hits.iter().find(|h| h.rect.contains(&at))
 }
 
@@ -1020,14 +1020,22 @@ fn paint(
 }
 
 /// The bar's and menus' painter: window coordinates in, GPUI primitives out.
-struct BarPainter<'a> {
+///
+/// Shared with the board's other overlays (the connect handles and picker), so
+/// a glyph is drawn the same way wherever it appears.
+pub(crate) struct BarPainter<'a> {
     window: &'a mut Window,
     app: &'a mut App,
 }
 
-impl BarPainter<'_> {
+impl<'a> BarPainter<'a> {
+    /// A painter over the window, for the text it shapes.
+    pub(crate) fn new(window: &'a mut Window, app: &'a mut App) -> Self {
+        Self { window, app }
+    }
+
     /// A rounded rectangle in `fill`.
-    fn fill(&mut self, bounds: Bounds<Pixels>, radius: f32, fill: Hsla) {
+    pub(crate) fn fill(&mut self, bounds: Bounds<Pixels>, radius: f32, fill: Hsla) {
         if bounds.size.width <= px(0.0) || bounds.size.height <= px(0.0) {
             return;
         }
@@ -1042,7 +1050,7 @@ impl BarPainter<'_> {
     }
 
     /// A rounded rectangle's outline.
-    fn stroke(&mut self, bounds: Bounds<Pixels>, radius: f32, colour: Hsla) {
+    pub(crate) fn stroke(&mut self, bounds: Bounds<Pixels>, radius: f32, colour: Hsla) {
         if bounds.size.width <= px(0.0) || bounds.size.height <= px(0.0) {
             return;
         }
@@ -1057,7 +1065,7 @@ impl BarPainter<'_> {
     }
 
     /// A line through two window points.
-    fn line(&mut self, a: GPoint<f32>, b: GPoint<f32>, width: f32, colour: Hsla) {
+    pub(crate) fn line(&mut self, a: GPoint<f32>, b: GPoint<f32>, width: f32, colour: Hsla) {
         let mut path = PathBuilder::stroke(px(width));
         path.move_to(px_point(a));
         path.line_to(px_point(b));
@@ -1067,7 +1075,7 @@ impl BarPainter<'_> {
     }
 
     /// A filled circle.
-    fn circle(&mut self, c: GPoint<f32>, radius: f32, fill: Hsla) {
+    pub(crate) fn circle(&mut self, c: GPoint<f32>, radius: f32, fill: Hsla) {
         self.fill(
             Bounds::new(
                 point(px(c.x - radius), px(c.y - radius)),
@@ -1157,7 +1165,7 @@ impl BarPainter<'_> {
     }
 
     /// A small shape glyph.
-    fn shape_art(&mut self, rect: Bounds<Pixels>, shape: BoardShape, ink: Hsla) {
+    pub(crate) fn shape_art(&mut self, rect: Bounds<Pixels>, shape: BoardShape, ink: Hsla) {
         let c = centre(rect);
         let half = 7.0;
         let (l, r, t, b) = (c.x - half, c.x + half, c.y - half, c.y + half);
@@ -1188,7 +1196,7 @@ impl BarPainter<'_> {
     }
 
     /// A routing glyph: straight, elbow or a curve.
-    fn routing_art(&mut self, rect: Bounds<Pixels>, routing: Routing, ink: Hsla) {
+    pub(crate) fn routing_art(&mut self, rect: Bounds<Pixels>, routing: Routing, ink: Hsla) {
         let c = centre(rect);
         let (x0, x1, y) = (c.x - 7.0, c.x + 7.0, c.y);
         match routing {
