@@ -414,10 +414,13 @@ impl HomeEngine for crate::shell::AppShell {
         params: serde_json::Value,
         cx: &mut Context<Self>,
     ) -> Option<serde_json::Value> {
-        // The shell's root answers the engine's command ids as GPUI actions
-        // (`RunCommand`), the same route the keymap, menus and palette take, so
-        // its handler -- which owns the engine -- is what runs it.
-        cx.dispatch_action(&crate::engine::keymap::RunCommand::new(id, params));
+        // Run straight on the shell's engine. A dispatched `RunCommand` action
+        // goes nowhere here: on Home no focused element routes to the shell's
+        // handler, so New board, Open files and the templates did nothing.
+        // Every command Home runs shows a document (doc.switch, file.newBoard,
+        // file.newFromTemplate), and the reference leaves Home after each.
+        self.leave_home();
+        self.run_engine_command(id, params, cx);
         None
     }
 }
@@ -832,7 +835,7 @@ where
                 }
             }
             Section::Templates => {
-                out = out.child(templates_page());
+                out = out.child(templates_page(cx));
             }
             _ => {
                 out = out.child(home_projects::section(
@@ -1159,108 +1162,52 @@ where
         .child(tips)
 }
 
-/// What a template is for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TemplateKind {
-    App,
-    Website,
-    Kit,
-    Media,
-}
+pub use figcraft_engine::templates::{Template, TEMPLATES};
 
-impl TemplateKind {
-    /// The card's word for this kind.
-    pub fn label(self) -> &'static str {
-        match self {
-            TemplateKind::App => "Apps",
-            TemplateKind::Website => "Websites",
-            TemplateKind::Kit => "Kits",
-            TemplateKind::Media => "Social and slides",
-        }
+/// A card's picture: the top of the template's first page, built and rendered once per theme
+/// (the page colour follows it); `None` when there is nothing to show. figcraft's `thumbnail`.
+fn template_thumbnail(template: &'static Template) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    use std::collections::HashMap;
+    thread_local! {
+        static THUMBS: RefCell<HashMap<(&'static str, bool), Option<std::sync::Arc<gpui::RenderImage>>>> =
+            RefCell::new(HashMap::new());
     }
+    let dark = theme::appearance() == theme::Appearance::Dark;
+    THUMBS.with(|thumbs| {
+        thumbs
+            .borrow_mut()
+            .entry((template.id, dark))
+            .or_insert_with(|| {
+                let background = if dark {
+                    figcraft_doc::color::Color::DARK_PAGE
+                } else {
+                    figcraft_doc::color::Color::DEFAULT_PAGE
+                };
+                let doc = template.build(background).ok()?;
+                let frames = doc.node(doc.first_page()?)?.children.clone();
+                let bounds = frames
+                    .iter()
+                    .filter_map(|id| figcraft_render::export_bounds(&doc, *id))
+                    .reduce(|a, b| a.union(b))?;
+                if !(bounds.width() > 0.0 && bounds.height() > 0.0) {
+                    return None;
+                }
+                // A page much taller than a card shows its top, as wide as the card.
+                let (w, h) = (f64::from(CARD_W - 22.0), f64::from(THUMB_H - 22.0));
+                let area = figcraft_geom::Rect::new(
+                    bounds.x0,
+                    bounds.y0,
+                    bounds.x1,
+                    bounds.y1.min(bounds.y0 + bounds.width() * h / w * 1.5),
+                );
+                // ponytail: 2x device pixels fixed; follow the window's scale if 1x screens matter.
+                let scale = (w / area.width()).min(h / area.height()) * 2.0;
+                let pix = figcraft_render::render_area(&doc, &frames, area, scale.min(1.0))?;
+                crate::canvas_render::to_render_image(&pix)
+            })
+            .clone()
+    })
 }
-
-/// A starter template: a document to begin from.
-pub struct Template {
-    pub id: &'static str,
-    pub name: &'static str,
-    /// One line about what is in it.
-    pub description: &'static str,
-    pub kind: TemplateKind,
-    /// The size of its frames, as a tag ("390 × 844").
-    pub size: &'static str,
-}
-
-/// The starter templates, ported from figcraft's
-/// `crates/engine/src/content/templates.rs`: all nine of them.
-///
-/// The reference can build each one into a document; that, and the card
-/// thumbnails rendered from it, wait for the engine command to be wired.
-pub static TEMPLATES: &[Template] = &[
-    Template {
-        id: "mobile-app",
-        name: "Mobile app",
-        description: "Four screens of a trail app with components and a prototype flow",
-        kind: TemplateKind::App,
-        size: "390 × 844",
-    },
-    Template {
-        id: "landing-page",
-        name: "Landing page",
-        description: "A responsive product page: hero, features, figures, a quote and a footer",
-        kind: TemplateKind::Website,
-        size: "1440 wide",
-    },
-    Template {
-        id: "dashboard",
-        name: "Dashboard",
-        description: "An analytics screen on a grid: figures, charts drawn from vectors and a table",
-        kind: TemplateKind::App,
-        size: "1440 × 960",
-    },
-    Template {
-        id: "design-system",
-        name: "Design system starter",
-        description: "Colour and text styles, Light and Dark variables, buttons, inputs and cards",
-        kind: TemplateKind::Kit,
-        size: "2 pages",
-    },
-    Template {
-        id: "wireframe-kit",
-        name: "Wireframe kit",
-        description: "Greyscale components and two example screens to sketch a flow with",
-        kind: TemplateKind::Kit,
-        size: "390 and 1280 wide",
-    },
-    Template {
-        id: "social-posts",
-        name: "Social post sizes",
-        description: "One announcement in five common sizes: square, portrait, story, link and banner",
-        kind: TemplateKind::Media,
-        size: "5 sizes",
-    },
-    Template {
-        id: "slides",
-        name: "Presentation slides",
-        description: "A title, an agenda, a big figure, a chart and a closing slide",
-        kind: TemplateKind::Media,
-        size: "1920 × 1080",
-    },
-    Template {
-        id: "icon-set",
-        name: "Icon set starter",
-        description: "Icon components on a 24 px grid with keylines and a size preview",
-        kind: TemplateKind::Kit,
-        size: "24 × 24",
-    },
-    Template {
-        id: "watch-face",
-        name: "Watch face",
-        description: "A 466 x 466 round smartwatch face: fumé dial, applied indices, hands at the 10:08:36 preview time, complications row, plus a dim AOD twin",
-        kind: TemplateKind::App,
-        size: "466 × 466",
-    },
-];
 
 /// The first-run offer on the Recents page: a heading, the first few
 /// templates, and a button to the Templates section.
@@ -1284,12 +1231,12 @@ where
                 .text_color(rgb(theme::tokens_now().text_secondary))
                 .child("Start from a template"),
         )
-        .child(template_grid(TEMPLATES.iter().take(FIRST_RUN)))
+        .child(template_grid(TEMPLATES.iter().take(FIRST_RUN), cx))
         .child(see_all_templates(cx))
 }
 
 /// The Templates section: every template's card in a wrapping grid.
-fn templates_page() -> Stateful<Div> {
+fn templates_page<T: HomeHost>(cx: &mut Context<T>) -> Stateful<Div> {
     div()
         .id("home-templates")
         .debug_selector(|| "home-templates".to_owned())
@@ -1297,25 +1244,60 @@ fn templates_page() -> Stateful<Div> {
         .flex_col()
         .gap(px(GAP))
         .child(heading("Templates"))
-        .child(template_grid(TEMPLATES.iter()))
+        .child(template_grid(TEMPLATES.iter(), cx))
 }
 
 /// Template cards in as many columns as fit.
-fn template_grid<'a>(list: impl IntoIterator<Item = &'a Template>) -> Div {
+fn template_grid<T: HomeHost>(
+    list: impl IntoIterator<Item = &'static Template>,
+    cx: &mut Context<T>,
+) -> Div {
     let mut out = div().flex().flex_wrap().gap(px(GAP));
     for template in list {
-        out = out.child(template_card(template));
+        out = out.child(template_card(template, cx));
     }
     out
 }
 
-/// One template's card: a placeholder picture, its name, what it makes and
-/// its size.
-///
-/// The card is inert: the engine has `file.newFromTemplate`, but the home
-/// screen's host has no command surface to run it through, so a click has
-/// nothing to ask for yet.
-fn template_card(template: &Template) -> Stateful<Div> {
+/// One template's card: its picture, name, what it makes and its size. Choosing it makes a new
+/// file from it (`file.newFromTemplate`).
+fn template_card<T: HomeHost>(template: &'static Template, cx: &mut Context<T>) -> Stateful<Div> {
+    let picture = match template_thumbnail(template) {
+        Some(image) => div()
+            .h(px(THUMB_H))
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(10.0))
+            .bg(rgb(if theme::appearance() == theme::Appearance::Dark {
+                0x1e1e1e
+            } else {
+                0xf5f5f5
+            }))
+            .border_b_1()
+            .border_color(rgb(theme::tokens_now().border))
+            .child(
+                gpui::img(gpui::ImageSource::Render(image))
+                    .size_full()
+                    .object_fit(gpui::ObjectFit::Contain),
+            ),
+        None => div()
+            .h(px(THUMB_H))
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgb(theme::tokens_now().field))
+            .border_b_1()
+            .border_color(rgb(theme::tokens_now().border))
+            .child(icons::icon(
+                Icon::Frame,
+                20.0,
+                rgb(theme::tokens_now().icon_secondary).into(),
+            )),
+    };
+    let (id, name) = (template.id, template.name);
     let debug = format!("home-template-card-{}", template.id);
     div()
         .id(SharedString::from(debug.clone()))
@@ -1329,21 +1311,17 @@ fn template_card(template: &Template) -> Stateful<Div> {
         .border_1()
         .border_color(rgb(theme::tokens_now().border))
         .bg(rgb(theme::tokens_now().panel))
-        .child(
-            // The thumbnail is a later slice: a plain placeholder for now.
-            div()
-                .h(px(THUMB_H))
-                .w_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(rgb(theme::tokens_now().field))
-                .child(icons::icon(
-                    Icon::Frame,
-                    20.0,
-                    rgb(theme::tokens_now().text_tertiary).into(),
-                )),
-        )
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
+        .on_click(cx.listener(move |host, _, _, cx| {
+            host.run_home_command(
+                "file.newFromTemplate",
+                serde_json::json!({ "template": id, "name": name }),
+                cx,
+            );
+            cx.notify();
+        }))
+        .child(picture)
         .child(
             div()
                 .flex()

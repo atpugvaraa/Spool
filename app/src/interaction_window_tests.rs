@@ -3588,3 +3588,36 @@ fn the_rail_variables_item_opens_the_variables_window(cx: &mut TestAppContext) {
         "Variables opens the window, as the reference's rail does"
     );
 }
+
+#[gpui::test]
+fn a_template_card_makes_a_file_from_it_and_leaves_home(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    let docs = |window: &mut VisualTestContext| {
+        window.update(|_, cx| {
+            shell.read_with(cx, |shell, cx| {
+                shell
+                    .engine_canvas()
+                    .read(cx)
+                    .with_session(|session| session.docs.len())
+            })
+        })
+    };
+    let before = docs(window);
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.test_control(r#"{"id":1,"method":"ui.set","params":{"home":true}}"#, cx)
+        })
+    });
+    redraw(&shell, window);
+    let card = window
+        .debug_bounds("home-template-card-mobile-app")
+        .expect("the first run offers the Mobile app template");
+    window.simulate_click(card.center(), Modifiers::none());
+    window.run_until_parked();
+    redraw(&shell, window);
+    assert!(docs(window) > before, "the template became a new document");
+    assert!(
+        window.debug_bounds("home").is_none(),
+        "the editor shows the new file, as the reference leaves Home"
+    );
+}

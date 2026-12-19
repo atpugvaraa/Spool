@@ -1987,7 +1987,12 @@ impl AppShell {
     /// item, the command palette, the CLI and a future agent all dispatch
     /// command ids, so an edit made by a key and an edit made by a click are
     /// the same edit and land in the same history.
-    fn run_engine_command(&mut self, id: &str, params: serde_json::Value, cx: &mut Context<Self>) {
+    pub(crate) fn run_engine_command(
+        &mut self,
+        id: &str,
+        params: serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
         self.engine_canvas
             .update(cx, |canvas, cx| canvas.run_engine_command(id, params, cx));
         self.drain_ui_requests(cx);
@@ -3162,6 +3167,11 @@ impl AppShell {
             .w(px(crate::engine::layers::RAIL_W + self.left_width))
             .h_full()
             .child(self.engine_layers.clone())
+    }
+
+    /// Show the editor instead of the Home screen.
+    pub(crate) fn leave_home(&mut self) {
+        self.home_open = false;
     }
 
     fn shows_home(&self) -> bool {
