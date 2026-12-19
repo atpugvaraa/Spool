@@ -148,6 +148,9 @@ pub enum ColorTarget {
     /// The text's colour.
     TextColor,
     /// A variable's colour in one mode: the Variables table's picker.
+    /// The page's background: the right panel's page section with nothing
+    /// selected, written with `page.setBackground`.
+    PageBackground,
     Variable {
         /// The variable.
         id: String,
@@ -164,6 +167,7 @@ impl ColorTarget {
             Self::Stroke => "Stroke",
             Self::TextColor => "Text colour",
             Self::Variable { .. } => "Variable",
+            Self::PageBackground => "Page",
         }
     }
 
@@ -174,6 +178,7 @@ impl ColorTarget {
             Self::Stroke => "stroke",
             Self::TextColor => "text-color",
             Self::Variable { .. } => "variable",
+            Self::PageBackground => "page-background",
         }
     }
 
@@ -189,6 +194,7 @@ impl ColorTarget {
             Self::TextColor => "textFills",
             // A variable is written by its own command, not node.set.
             Self::Variable { .. } => "color",
+            Self::PageBackground => "color",
         }
     }
 }
@@ -682,6 +688,13 @@ impl ColorPickerModel {
                     _ => None,
                 }]
             }
+            // The page's background, from the page the picker was opened on.
+            ColorTarget::PageBackground => {
+                vec![page.and_then(|page| match doc.node(page).map(|n| &n.kind) {
+                    Some(figcraft_doc::NodeKind::Page { background, .. }) => Some(*background),
+                    _ => None,
+                })]
+            }
             _ => selection
                 .iter()
                 .filter_map(|id| doc.node(*id))
@@ -756,7 +769,7 @@ fn color_of(node: &Node, target: &ColorTarget) -> Option<EngineColor> {
             .and_then(|paints| top_color(paints))
             .or_else(|| top_color(&node.fills)),
         // A variable is no layer's paint: its colour is read from the document's variables.
-        ColorTarget::Variable { .. } => None,
+        ColorTarget::Variable { .. } | ColorTarget::PageBackground => None,
     }
 }
 
@@ -793,7 +806,9 @@ fn paint_target(
         ColorTarget::Stroke => PaintSlot::Stroke,
         // A text's fills and a variable's colour are not a paint list that
         // `fill.set` / `stroke.set` writes.
-        ColorTarget::TextColor | ColorTarget::Variable { .. } => return (None, None),
+        ColorTarget::TextColor | ColorTarget::Variable { .. } | ColorTarget::PageBackground => {
+            return (None, None)
+        }
     };
     let readings = selection
         .iter()
@@ -868,20 +883,24 @@ pub fn color_command(
     ids: &[NodeId],
 ) -> (String, JsonValue) {
     let hex = color.to_css_hex();
-    // A variable's colour is its own command, not a node property.
-    if let ColorTarget::Variable { id, mode } = &target {
-        return (
-            "variable.set".to_owned(),
-            serde_json::json!({ "variable": id, "mode": mode, "value": hex }),
-        );
-    }
     let value = match target {
+        // A variable's colour is its own command, not a node property.
+        ColorTarget::Variable { id, mode } => {
+            return (
+                "variable.set".to_owned(),
+                serde_json::json!({ "variable": id, "mode": mode, "value": hex }),
+            );
+        }
+        ColorTarget::PageBackground => {
+            return (
+                "page.setBackground".to_owned(),
+                serde_json::json!({ "color": hex }),
+            );
+        }
         // `fill` and `stroke` take a colour; `textFills` takes a list of
         // paints, and a plain colour is one paint.
         ColorTarget::Fill | ColorTarget::Stroke => JsonValue::String(hex),
         ColorTarget::TextColor => JsonValue::Array(vec![JsonValue::String(hex)]),
-        // Answered above.
-        ColorTarget::Variable { .. } => JsonValue::Null,
     };
     let mut props = serde_json::Map::new();
     props.insert(target.prop_key().to_owned(), value);
@@ -1085,8 +1104,8 @@ impl ColorPickerState {
     }
 
     /// Whether the picker is open for a property.
-    pub fn is_open(&self, target: ColorTarget) -> bool {
-        self.open == Some(target)
+    pub fn is_open(&self, target: &ColorTarget) -> bool {
+        self.open.as_ref() == Some(target)
     }
 
     /// Open the picker for a property, or close it if it is already open.
@@ -1095,18 +1114,13 @@ impl ColorPickerState {
     /// at once would be two places to change the same document, and only one
     /// of them would be the one the user is looking at.
     pub fn toggle(&mut self, target: ColorTarget) {
-        if self.is_open(target.clone()) {
+        if self.is_open(&target) {
             self.close();
         } else {
+            // Whatever was open is given up first, then this one opens: the
+            // list of what a picker holds lives in `close` alone.
+            self.close();
             self.open = Some(target);
-            self.menu = false;
-            self.draft = None;
-            self.image_menu = None;
-            self.blend_menu = false;
-            self.preset = None;
-            self.drag = None;
-            self.gradient_stop = 0;
-            self.gradient_drag = None;
         }
     }
 
@@ -1499,7 +1513,7 @@ pub fn picker<T: ColorHost>(
     state: Rc<RefCell<ColorPickerState>>,
     cx: &mut Context<T>,
 ) -> Option<AnyElement> {
-    if !state.borrow().is_open(target.clone()) {
+    if !state.borrow().is_open(&target) {
         return None;
     }
     let recent = state.borrow().recent.clone();
@@ -1636,7 +1650,15 @@ fn square<T: ColorHost>(
                     from: color,
                     current: color,
                 });
-                apply(host, target.clone(), color, &ids, &dragging, true, cx);
+                apply(
+                    host,
+                    target.clone(),
+                    color,
+                    &ids,
+                    &dragging,
+                    Live::Dragging,
+                    cx,
+                );
             }),
         )
 }
@@ -1733,7 +1755,15 @@ fn hue_slider<T: ColorHost>(
                     from: color,
                     current: color,
                 });
-                apply(host, target.clone(), color, &ids, &dragging, true, cx);
+                apply(
+                    host,
+                    target.clone(),
+                    color,
+                    &ids,
+                    &dragging,
+                    Live::Dragging,
+                    cx,
+                );
             }),
         )
 }
@@ -1788,7 +1818,15 @@ fn alpha_slider<T: ColorHost>(
                     from: color,
                     current: color,
                 });
-                apply(host, target.clone(), color, &ids, &dragging, true, cx);
+                apply(
+                    host,
+                    target.clone(),
+                    color,
+                    &ids,
+                    &dragging,
+                    Live::Dragging,
+                    cx,
+                );
             }),
         )
 }
@@ -1929,7 +1967,6 @@ fn field_box<T: ColorHost>(
     });
     let selector = format!("color-picker-field-{}", field.slug());
     let drafting = state.clone();
-    let text = text.clone();
     div()
         .id(SharedString::from(selector.clone()))
         .debug_selector(move || selector.clone())
@@ -1987,7 +2024,15 @@ fn swatch_row<T: ColorHost>(
                 .cursor_pointer()
                 .hover(|style| style.opacity(0.8))
                 .on_click(cx.listener(move |host, _event, _window, cx| {
-                    apply(host, target.clone(), color, &ids, &picking, false, cx);
+                    apply(
+                        host,
+                        target.clone(),
+                        color,
+                        &ids,
+                        &picking,
+                        Live::Finished,
+                        cx,
+                    );
                 })),
         );
     }
@@ -2107,8 +2152,7 @@ pub fn hue_segments(bounds: Bounds<Pixels>) -> Vec<HueSegment> {
 
 /// The engine's colour, as the panel draws it.
 fn gpui_color(color: EngineColor) -> Hsla {
-    let [r, g, b, a] = color.to_rgba8();
-    rgba(rgba_u32(EngineColor::from_rgba8(r, g, b, a))).into()
+    rgba(rgba_u32(color)).into()
 }
 
 /// The engine's colour as the eight-bit value GPUI's `rgba` takes.
@@ -2207,7 +2251,17 @@ fn drag_moved<T: ColorHost>(
         from: drag.from,
         current: color,
     });
-    apply(host, target, color, ids, state, true, cx);
+    apply(host, target, color, ids, state, Live::Dragging, cx);
+}
+
+/// Whether a colour being written is still moving under the pointer or is the
+/// final one. Named so a call site cannot read as a bare `true`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Live {
+    /// The pointer is still moving: the colour is a preview.
+    Dragging,
+    /// The colour is final: it joins the recent colours.
+    Finished,
 }
 
 /// Remember a colour, unless the change was a preview.
@@ -2215,8 +2269,8 @@ fn drag_moved<T: ColorHost>(
 /// A drag's moves are previews, not choices: only the colour the drag ended
 /// on joins the recent colours, which is why a drag does not fill the list
 /// with every colour it passed through.
-fn remember_if_finished(state: &Rc<RefCell<ColorPickerState>>, color: EngineColor, live: bool) {
-    if !live {
+fn remember_if_finished(state: &Rc<RefCell<ColorPickerState>>, color: EngineColor, live: Live) {
+    if live == Live::Finished {
         state.borrow_mut().remember(color);
     }
 }
@@ -2228,7 +2282,7 @@ fn apply<T: ColorHost>(
     color: EngineColor,
     ids: &[NodeId],
     state: &Rc<RefCell<ColorPickerState>>,
-    live: bool,
+    live: Live,
     cx: &mut Context<T>,
 ) {
     remember_if_finished(state, color, live);
@@ -2562,6 +2616,14 @@ fn scale_slug(mode: ImageScaleMode) -> &'static str {
     }
 }
 
+/// Every scale mode, in the order the menu offers them.
+const SCALE_MODES: [ImageScaleMode; 4] = [
+    ImageScaleMode::Fill,
+    ImageScaleMode::Fit,
+    ImageScaleMode::Crop,
+    ImageScaleMode::Tile,
+];
+
 /// One entry of an image menu: a label, whether it is the current value, and
 /// what choosing it does.
 fn image_menu_item<T: ColorHost>(
@@ -2670,12 +2732,7 @@ fn scale_row<T: ColorHost>(
             .bg(rgb(theme::tokens_now().bg))
             .border_1()
             .border_color(rgb(theme::tokens_now().border));
-        for mode in [
-            ImageScaleMode::Fill,
-            ImageScaleMode::Fit,
-            ImageScaleMode::Crop,
-            ImageScaleMode::Tile,
-        ] {
+        for mode in SCALE_MODES {
             let choosing = state.clone();
             let target = target.clone();
             let ids = model.ids.clone();
@@ -2841,6 +2898,7 @@ fn presets_row<T: ColorHost>(
             let target = target.clone();
             let ids = model.ids.clone();
             let image = image.clone();
+            let chosen = filters.in_model(image.filters.model) == image.filters;
             let deleting = name.clone();
             let item_id = format!("color-picker-image-preset-saved-{name}");
             let delete_id = format!("{item_id}-delete");
@@ -2853,7 +2911,7 @@ fn presets_row<T: ColorHost>(
                     .child(image_menu_item::<T>(
                         item_id,
                         name,
-                        false,
+                        chosen,
                         move |host, cx| {
                             choosing.borrow_mut().image_menu = None;
                             let mut next = image.clone();
@@ -2964,13 +3022,20 @@ fn preset_name_row<T: ColorHost>(
                 .cursor_pointer()
                 .child("Save")
                 .on_click(cx.listener(move |host, _event, _window, cx| {
-                    let Some(draft) = saving.borrow_mut().preset.take() else {
-                        return;
-                    };
-                    let name = draft.text.trim().to_owned();
+                    // Read the name before taking the draft: an empty name must
+                    // leave the field open so it can be corrected.
+                    let name = saving
+                        .borrow()
+                        .preset
+                        .as_ref()
+                        .map(|draft| draft.text.trim().to_owned())
+                        .unwrap_or_default();
                     if name.is_empty() {
                         return;
                     }
+                    let Some(draft) = saving.borrow_mut().preset.take() else {
+                        return;
+                    };
                     host.run_color_action(
                         ColorAction::SaveImagePreset {
                             name,
@@ -3660,6 +3725,10 @@ fn pattern_tile_row<T: ColorHost>(
 
 /// One of the pattern's numbers: its label, a track a click sets, and its
 /// value.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the field's parts are independent inputs of one widget"
+)]
 fn pattern_field<T: ColorHost>(
     target: &PaintTarget,
     ids: &[NodeId],
@@ -4184,6 +4253,14 @@ mod tests {
     }
 
     #[test]
+    fn the_page_background_is_written_with_its_own_command() {
+        let color = EngineColor::from_rgb8_const(0x1E, 0x1E, 0x1E);
+        let (command, params) = color_command(ColorTarget::PageBackground, color, &[]);
+        assert_eq!(command, "page.setBackground");
+        assert_eq!(params, serde_json::json!({ "color": "#1E1E1E" }));
+    }
+
+    #[test]
     fn a_command_for_a_colour_carries_the_engines_own_prop_name_and_spelling() {
         let color = EngineColor::from_rgb8_const(0x33, 0x66, 0x99);
         let (command, params) = color_command(ColorTarget::Fill, color, &[NodeId(3)]);
@@ -4416,8 +4493,8 @@ mod tests {
         let previews = Rc::new(RefCell::new(ColorPickerState::new()));
         let choices = Rc::new(RefCell::new(ColorPickerState::new()));
         // The moves along the way are previews: they do not join the list.
-        remember_if_finished(&previews, preview, true);
-        remember_if_finished(&choices, chosen, false);
+        remember_if_finished(&previews, preview, Live::Dragging);
+        remember_if_finished(&choices, chosen, Live::Finished);
         assert!(
             previews.borrow().recent.is_empty(),
             "a preview is not a choice: {:?}",

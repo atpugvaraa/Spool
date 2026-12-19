@@ -4576,6 +4576,30 @@ impl Inspector {
         panel_frame_presets::section(&model, &self.frame_presets_state, cx)
     }
 
+    /// The page background's picker, under its row while open.
+    fn page_picker(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let open = matches!(
+            self.color_state.borrow().open,
+            Some(panel_colorpicker::ColorTarget::PageBackground)
+        );
+        if !open {
+            return None;
+        }
+        let engine = self.engine.clone()?;
+        let canvas = engine.read(cx);
+        let doc = canvas.doc_arc()?;
+        let (selection, page) =
+            canvas.with_session(|session| (session.selection(), session.page().ok()));
+        panel_colorpicker::picker(
+            &doc,
+            &selection,
+            page,
+            panel_colorpicker::ColorTarget::PageBackground,
+            self.color_state.clone(),
+            cx,
+        )
+    }
+
     /// The reference's page section (`right::page_section`), shown with
     /// nothing selected: the page's background, the colour profile, local
     /// variables and styles, and Check designs.
@@ -4674,16 +4698,26 @@ impl Inspector {
                         .text_color(rgb(t.text))
                         .child(
                             div()
+                                .id("page-background-swatch")
+                                .debug_selector(|| "page-background-swatch".to_owned())
                                 .size(px(14.0))
                                 .rounded(px(2.0))
                                 .border_1()
                                 .border_color(rgb(t.border))
-                                .bg(rgb(swatch)),
+                                .bg(rgb(swatch))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.color_state
+                                        .borrow_mut()
+                                        .toggle(panel_colorpicker::ColorTarget::PageBackground);
+                                    cx.notify();
+                                })),
                         )
                         .child(div().flex_1().child(bg.to_hex()))
                         .child(format!("{}%", (bg.a * 100.0).round())),
                 ),
             )
+            .children(self.page_picker(cx))
             .child(separator())
             .child(header("Color profile", false))
             .child(
