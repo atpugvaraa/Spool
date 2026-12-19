@@ -1268,6 +1268,21 @@ fn a_control_ui_set_home_opens_and_leaves_home(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn home_lists_the_open_documents(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.test_control(r#"{"id":1,"method":"ui.set","params":{"home":true}}"#, cx)
+        })
+    });
+    window.run_until_parked();
+    assert!(
+        window.debug_bounds("home-open-doc-0").is_some(),
+        "the session's document is listed under Open files"
+    );
+}
+
+#[gpui::test]
 fn a_control_input_batch_is_queued(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     let reply = window.update(|_, cx| {

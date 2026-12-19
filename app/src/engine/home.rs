@@ -403,6 +403,8 @@ pub struct OpenDocument {
     pub name: String,
     /// Where it was read from, when it has a path.
     pub path: Option<String>,
+    /// Whether it is a board (its mark is the board's, else the design file's pen nib).
+    pub board: bool,
 }
 
 impl HomeEngine for crate::shell::AppShell {
@@ -625,10 +627,8 @@ where
             .debug_selector(|| "home-favorites-head".to_owned())
             .flex()
             .items_center()
-            .gap(px(6.0))
             .h(px(28.0))
-            .px(px(6.0))
-            .rounded_md()
+            .rounded(px(5.0))
             .text_size(px(11.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(rgb(theme::tokens_now().text_secondary))
@@ -640,8 +640,26 @@ where
                 drop(state);
                 cx.notify();
             }))
-            .child(if closed { "▸" } else { "▾" })
-            .child("Favorites"),
+            // The chevron's 10pt mark centred 14pt in, the label at 26pt.
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(28.0))
+                    .h_full()
+                    .ml(px(-1.0))
+                    .child(icons::icon(
+                        if closed {
+                            Icon::ChevronRight
+                        } else {
+                            Icon::Chevron
+                        },
+                        10.0,
+                        rgb(theme::tokens_now().icon_secondary).into(),
+                    )),
+            )
+            .child(div().ml(px(-3.0)).child("Favorites")),
     );
     if closed {
         return out;
@@ -800,16 +818,17 @@ where
                 if let Some(open) = open_files(model, cx) {
                     out = out.child(open);
                 }
-                out = out.child(home_recents::section(
-                    &model.recents,
-                    &model.recents_state,
-                    model.now,
-                    cx,
-                ));
                 if model.recents.files.is_empty() {
                     // A first run: nothing to reopen yet, so offer something
-                    // to start from.
+                    // to start from instead of the recents (the reference returns here).
                     out = out.child(first_run_templates(cx));
+                } else {
+                    out = out.child(home_recents::section(
+                        &model.recents,
+                        &model.recents_state,
+                        model.now,
+                        cx,
+                    ));
                 }
             }
             Section::Templates => {
@@ -861,7 +880,11 @@ where
                 .cursor_pointer()
                 .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .child(icons::icon(
-                    Icon::Page,
+                    if document.board {
+                        Icon::Board
+                    } else {
+                        Icon::PenNib
+                    },
                     16.0,
                     rgb(theme::tokens_now().accent).into(),
                 ))
@@ -1045,7 +1068,7 @@ where
                     .items_center()
                     .justify_center()
                     .rounded_full()
-                    .bg(rgb(theme::tokens_now().field))
+                    .bg(rgb(theme::tokens_now().panel))
                     .text_size(px(10.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(theme::tokens_now().text_secondary))
@@ -1095,10 +1118,9 @@ where
         .w_full()
         .max_w(px(784.0))
         .p(px(16.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().panel))
-        .border_1()
-        .border_color(rgb(theme::tokens_now().border))
+        // The reference's card: a `field` fill, radius 8, no outline.
+        .rounded(px(8.0))
+        .bg(rgb(theme::tokens_now().field))
         .child(
             div()
                 .flex()
@@ -1754,6 +1776,7 @@ mod tests {
                 index: 3,
                 name: "Brand.spool".to_owned(),
                 path: Some("/p/brand.spool".to_owned()),
+                board: false,
             }];
             host
         });

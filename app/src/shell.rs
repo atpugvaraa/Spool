@@ -4131,6 +4131,20 @@ impl Render for AppShell {
             // project is, the editor is exactly what it was, so nothing in it
             // moves.
             .child(if home {
+                // The Open files list reads the session's documents as they are now.
+                self.home.open = self
+                    .session
+                    .borrow()
+                    .docs
+                    .iter()
+                    .enumerate()
+                    .map(|(index, d)| crate::engine::home::OpenDocument {
+                        index,
+                        name: d.doc.name.clone(),
+                        path: d.path.clone(),
+                        board: d.doc.kind == figcraft_doc::FileKind::Board,
+                    })
+                    .collect();
                 crate::engine::home::home(&self.home, cx).into_any_element()
             } else {
                 self.render_body(cx).into_any_element()
