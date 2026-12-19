@@ -1,6 +1,6 @@
 use gpui::{
-    div, prelude::*, px, rgb, App, Context, Entity, FocusHandle, Modifiers, Render, Role,
-    SharedString, Subscription, Window,
+    App, Context, Entity, FocusHandle, Modifiers, Render, Role, SharedString, Subscription, Window,
+    div, prelude::*, px, rgb,
 };
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -14,7 +14,7 @@ use crate::engine::dialog_batch_rename::{
     BatchRenameHandle, BatchRenameHost, BatchRenameModel, BatchRenameState,
 };
 use crate::engine::dialog_branch::{
-    branch_banner, branch_review_dialog, Banner, BranchHandle, BranchHost, ReviewView,
+    Banner, BranchHandle, BranchHost, ReviewView, branch_banner, branch_review_dialog,
 };
 use crate::engine::dialog_check_designs::{CheckDesignsHandle, CheckDesignsHost, Shown};
 use crate::engine::dialog_color_profile::{
@@ -45,8 +45,8 @@ use crate::engine::menus::{Outcome, UiRequest};
 use crate::engine::palette;
 use crate::engine::panel_shortcuts::ShortcutsState;
 use crate::engine::panel_variables::VariablesModel;
-use crate::engine::pending_open::{beside, ImportTarget, PendingOpen, PendingOpens};
-use crate::engine::present::{present_element, Host, Presenter};
+use crate::engine::pending_open::{ImportTarget, PendingOpen, PendingOpens, beside};
+use crate::engine::present::{Host, Presenter, present_element};
 use crate::engine::tabs::{TabCommand, TabsHost, TabsModel, TabsState};
 use crate::engine::toolbar::{Mode, Toolbar, ToolbarContext, ToolbarHost};
 use crate::{commands, inspector, project_open, theme, tools};
@@ -1085,25 +1085,27 @@ impl AppShell {
             // requests while it draws: an idle window would leave a client waiting
             // until something else repainted it. Poll the queue on the UI thread.
             // ponytail: a 16 ms poll; a channel waker if the idle cost ever shows up.
-            cx.spawn(async move |this, cx| loop {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(16))
-                    .await;
-                let Ok(batch) = this.update(cx, |shell, cx| shell.poll_control(cx)) else {
-                    break;
-                };
-                if let Some((handle, events, held, canvas)) = batch {
-                    let held = cx
-                        .update_window(handle, |_, window, cx| {
-                            dispatch_control_input(events.iter(), held, &canvas, window, cx)
-                        })
-                        .unwrap_or(held);
-                    let played = events.len();
-                    if this
-                        .update(cx, |shell, cx| shell.finish_control_input(held, played, cx))
-                        .is_err()
-                    {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(16))
+                        .await;
+                    let Ok(batch) = this.update(cx, |shell, cx| shell.poll_control(cx)) else {
                         break;
+                    };
+                    if let Some((handle, events, held, canvas)) = batch {
+                        let held = cx
+                            .update_window(handle, |_, window, cx| {
+                                dispatch_control_input(events.iter(), held, &canvas, window, cx)
+                            })
+                            .unwrap_or(held);
+                        let played = events.len();
+                        if this
+                            .update(cx, |shell, cx| shell.finish_control_input(held, played, cx))
+                            .is_err()
+                        {
+                            break;
+                        }
                     }
                 }
             })
@@ -2146,6 +2148,10 @@ impl AppShell {
         let mut unanswered = Vec::new();
         for request in requests {
             match request.kind.as_str() {
+                // The rail's Variables item.
+                "variables.open" => self
+                    .inspector
+                    .update(cx, |inspector, cx| inspector.open_variables_window(cx)),
                 "panel.design" => {
                     self.inspector
                         .update(cx, |inspector, cx| inspector.open_tab(0, cx));
@@ -4343,7 +4349,7 @@ pub(crate) fn agent_suggestion(icon: &'static str, label: &'static str) -> impl 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{point, size, TestAppContext, VisualTestContext};
+    use gpui::{TestAppContext, VisualTestContext, point, size};
 
     fn path(value: &str) -> PathBuf {
         PathBuf::from(value)

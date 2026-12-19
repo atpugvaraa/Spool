@@ -14,7 +14,7 @@
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 use std::fmt::Write as _;
 
-use gpui::{px, svg, Hsla, IntoElement, Styled};
+use gpui::{Hsla, IntoElement, Styled, px, svg};
 
 /// The grid every glyph is drawn on, in units: the native icon size.
 pub const NATIVE_SIZE: f32 = 16.0;
@@ -145,6 +145,9 @@ icons! {
     Styles,
     Menu,
     Play,
+    /// The right panel's play button: right.rs strokes this triangle (1.4 px) instead of
+    /// painting an icon.
+    PlayOutline,
     Home,
     Bell,
     Panels,
@@ -1183,6 +1186,7 @@ fn draw(p: &mut P, icon: Icon) {
             }
         }
         Play => p.fill(&[(4.5, 2.5), (13.5, 8.0), (4.5, 13.5)]),
+        PlayOutline => p.stroke(&[(3.0, 1.0), (15.0, 8.0), (3.0, 15.0)], true, 1.4),
         Home => {
             // The roof's peak stays centred; the floor stops at the door.
             p.path(

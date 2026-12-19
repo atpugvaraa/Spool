@@ -31,8 +31,8 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use gpui::{
-    point, px, size, AppContext, Entity, IntoElement, Modifiers, ParentElement, Styled,
-    TestAppContext, VisualTestContext,
+    AppContext, Entity, IntoElement, Modifiers, ParentElement, Styled, TestAppContext,
+    VisualTestContext, point, px, size,
 };
 
 use crate::shell::AppShell;
@@ -3530,5 +3530,22 @@ fn a_queued_file_shows_the_card_and_opens_after_two_frames(cx: &mut TestAppConte
     assert!(
         engine_nodes(&shell, window).len() > before,
         "the queued command ran on the session"
+    );
+}
+
+#[gpui::test]
+fn the_rail_variables_item_opens_the_variables_window(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    redraw(&shell, window);
+    let item = window
+        .debug_bounds("rail-Variables")
+        .expect("the rail has Variables");
+    window.simulate_click(item.center(), Modifiers::none());
+    window.run_until_parked();
+    redraw(&shell, window);
+    redraw(&shell, window);
+    assert!(
+        window.debug_bounds("variables-dialog").is_some(),
+        "Variables opens the window, as the reference's rail does"
     );
 }

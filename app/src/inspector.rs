@@ -54,8 +54,8 @@
 //! lives in [`Inspector::availability`], not in each row.
 
 use gpui::{
-    div, prelude::*, px, rgb, AnyElement, App, Context, Div, Entity, FontWeight, IntoElement,
-    Modifiers, MouseButton, Render, SharedString, Stateful, Window,
+    AnyElement, App, Context, Div, Entity, FontWeight, IntoElement, Modifiers, MouseButton, Render,
+    SharedString, Stateful, Window, div, prelude::*, px, rgb,
 };
 use serde_json::Value as JsonValue;
 
@@ -64,7 +64,7 @@ use std::rc::Rc;
 
 use crate::engine::canvas::EngineCanvas;
 use crate::engine::dialog_variables::{
-    variables_dialog, VariablesDialogHandle, VariablesDialogHost, VariablesDialogState,
+    VariablesDialogHandle, VariablesDialogHost, VariablesDialogState, variables_dialog,
 };
 use crate::engine::inspector_model as model;
 use crate::engine::panel_a11y::{
@@ -102,7 +102,7 @@ use crate::engine::panel_markdown::{
     self as panel_markdown, MarkdownAction, MarkdownDocument, MarkdownHost, MarkdownPanelState,
 };
 use crate::engine::panel_menu::{
-    menu_popup, Menu, MenuCommand, MenuHost, MenuState, Rect as MenuRect, Size,
+    Menu, MenuCommand, MenuHost, MenuState, Rect as MenuRect, Size, menu_popup,
 };
 use crate::engine::panel_mind_outline::MindOutlinePanel;
 use crate::engine::panel_paints::{
@@ -2038,6 +2038,14 @@ impl Inspector {
     /// The shell owns the wiring and calls this once it has built the engine
     /// canvas, which it builds after the Inspector.
     #[allow(dead_code)]
+    /// Open the Variables window (the rail's Variables item).
+    pub fn open_variables_window(&mut self, cx: &mut Context<Self>) {
+        if self.variables_dialog.is_none() {
+            self.variables_dialog = Some(Rc::new(RefCell::new(VariablesDialogState::default())));
+        }
+        cx.notify();
+    }
+
     pub fn set_engine_canvas(&mut self, engine: Entity<EngineCanvas>, cx: &mut Context<Self>) {
         let observation = cx.observe(&engine, |_, _, cx| cx.notify());
         self.observations.push(observation);
@@ -4394,7 +4402,7 @@ impl Inspector {
                     .hover(|style| style.bg(rgb(t.hover)))
                     .on_click(open_menu(play_menu))
                     .child(crate::engine::icons::icon(
-                        crate::engine::icons::Icon::Play,
+                        crate::engine::icons::Icon::PlayOutline,
                         16.0,
                         rgb(t.icon).into(),
                     ))
@@ -7073,11 +7081,7 @@ fn field_chrome(label: SharedString, value: SharedString, border: u32, dimmed: b
                 .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(value),
         );
-    if dimmed {
-        field.opacity(0.55)
-    } else {
-        field
-    }
+    if dimmed { field.opacity(0.55) } else { field }
 }
 
 /// A run of text above the controls it labels.
@@ -9462,9 +9466,11 @@ mod tests {
         // A mixed width has no number to seed a limit with.
         let items = Inspector::limit_items(None, Some(20.0), [false; 4]);
         assert_eq!(items.len(), 2);
-        assert!(items
-            .iter()
-            .all(|(_, props)| props.get("minWidth").is_none() && props.get("maxWidth").is_none()));
+        assert!(
+            items.iter().all(
+                |(_, props)| props.get("minWidth").is_none() && props.get("maxWidth").is_none()
+            )
+        );
         // A limit already there is not offered again.
         assert_eq!(
             Inspector::limit_items(Some(10.0), Some(20.0), [true, true, false, true]).len(),

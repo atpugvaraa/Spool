@@ -27,14 +27,14 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use figcraft_doc::{BoolOp, Document, LayoutMode, NodeId, NodeKind};
-use figcraft_engine::{booleans, components, Session};
+use figcraft_engine::{Session, booleans, components};
 use gpui::{
-    canvas, div, prelude::FluentBuilder as _, px, rgb, svg, AnyElement, ClickEvent, Context,
-    FocusHandle, FontWeight, InteractiveElement, IntoElement, Keystroke, Modifiers, MouseButton,
-    ParentElement, Render, ScrollDelta, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, Svg, Window,
+    AnyElement, ClickEvent, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement,
+    Keystroke, Modifiers, MouseButton, ParentElement, Render, ScrollDelta, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, Svg, Window, canvas, div,
+    prelude::FluentBuilder as _, px, rgb, svg,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::theme;
 
@@ -1119,11 +1119,7 @@ impl Viewport {
             return None;
         }
         let i = (rel / PITCH) as usize;
-        if i < len {
-            Some(i)
-        } else {
-            None
-        }
+        if i < len { Some(i) } else { None }
     }
 
     /// Where in its row a pointer at window `y` is, as 0 at the row's top edge and 1 at its bottom.
@@ -1152,6 +1148,8 @@ pub struct PanelState {
     pub left_tab: Option<LeftTab>,
     pub pages_open: bool,
     pub layer_search: bool,
+    /// The Pages header's search: the search box then filters the pages, not the layers.
+    pub page_search: bool,
     pub expanded: BTreeSet<NodeId>,
     /// The page whose top-level layers were last opened, so a new document
     /// opens open.
@@ -1241,6 +1239,11 @@ enum Field {
     Filter,
     FileRename,
 }
+/// Whether a page row survives the Pages search (lowercase `filter`): dividers never do.
+fn page_matches(row: &PageRow, filter: &str) -> bool {
+    filter.is_empty() || (!row.divider && row.name.to_lowercase().contains(filter))
+}
+
 /// What a context menu is for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ContextTarget {
@@ -1587,8 +1590,24 @@ impl LayersPanel {
         self.cache.rows(&doc, page, &self.state.expanded, &filter)
     }
 
-    /// The lowercased search text.
+    /// The lowercased search text, when it filters the layers.
     fn filter(&self) -> String {
+        if self.state.page_search {
+            return String::new();
+        }
+        self.search_text()
+    }
+
+    /// The lowercased search text, when it filters the pages.
+    fn page_filter(&self) -> String {
+        if self.state.page_search {
+            self.search_text()
+        } else {
+            String::new()
+        }
+    }
+
+    fn search_text(&self) -> String {
         self.state
             .filter_field
             .as_ref()
@@ -1623,7 +1642,7 @@ impl LayersPanel {
     /// with no height at all and its rows are clipped away.
     fn chrome_height(&self) -> f32 {
         let pages = self.pages_viewport();
-        let search = if self.state.layer_search {
+        let search = if self.state.layer_search || self.state.page_search {
             SEARCH_H
         } else {
             0.0
@@ -1633,6 +1652,7 @@ impl LayersPanel {
 
     /// The pages as listed: `(id, name, divider)`.
     pub fn pages(&self) -> Vec<PageRow> {
+        let filter = self.page_filter();
         // The one place the borrow is held across a block rather than a statement: every row is
         // read out of the document, so nothing here borrows the session again.
         let session = self.session.borrow();
@@ -1646,6 +1666,7 @@ impl LayersPanel {
                     .map(|n| (*p, n.name.clone(), doc.is_divider(*p)))
             })
             .map(|(id, name, divider)| PageRow { id, name, divider })
+            .filter(|row| page_matches(row, &filter))
             .collect()
     }
 
@@ -1913,6 +1934,10 @@ impl LayersPanel {
             let ids = dragged_layers(Some(row.id), &sel);
             self.state.drag = Some(Dragging::Layers { ids, from: i });
             self.state.pending = None;
+            return;
+        }
+        // A filtered page list is clicked, not reordered, as in the reference.
+        if !self.page_filter().is_empty() {
             return;
         }
         let pov = self.state.pages_viewport.unwrap_or_default();
@@ -2321,6 +2346,7 @@ impl LayersPanel {
             "escape" | "enter" => {
                 self.state.filter_field = None;
                 self.state.layer_search = false;
+                self.state.page_search = false;
                 cx.notify();
                 return true;
             }
@@ -2732,11 +2758,14 @@ impl LayersPanel {
                 .mb(px(11.0))
                 .bg(rgb(theme::tokens_now().border)),
         );
+        use crate::engine::icons::Icon;
+        // The reference's rail (`layers::rail`): Variables has no tab, it opens the window.
+        // ponytail: Agent (LeftTab::Agent) is not ported, so its item is left out.
         let items = [
-            (LayerIcon::Page, "File", Some(LeftTab::File)),
-            (LayerIcon::Assets, "Assets", Some(LeftTab::Assets)),
-            (LayerIcon::Icons, "Icons", Some(LeftTab::Icons)),
-            (LayerIcon::Variables, "Variables", Some(LeftTab::Variables)),
+            (Icon::Page, "File", Some(LeftTab::File)),
+            (Icon::Assets, "Assets", Some(LeftTab::Assets)),
+            (Icon::Star, "Icons", Some(LeftTab::Icons)),
+            (Icon::Styles, "Variables", None),
         ];
         for (icon, label, tab) in items {
             let active = self.state.left_tab == tab;
@@ -2750,7 +2779,12 @@ impl LayersPanel {
                 .h(px(36.0))
                 .rounded(px(6.0))
                 .when(active, |chip| chip.bg(rgb(t.selected_row)))
-                .child(self.icon(icon, 20.0, color));
+                .when(!active, |chip| {
+                    chip.group_hover(SharedString::from(format!("rail-{label}")), |s| {
+                        s.bg(rgb(t.hover))
+                    })
+                })
+                .child(crate::engine::icons::icon(icon, 20.0, rgb(color).into()));
             column = column.child(
                 div()
                     .id(SharedString::from(format!("rail-{label}")))
@@ -2758,13 +2792,24 @@ impl LayersPanel {
                     .group(SharedString::from(format!("rail-{label}")))
                     .w(px(RAIL_W))
                     .h(px(56.0))
+                    // The reference steps 68 per item: a 56 hit area and 12 between.
+                    .mb(px(12.0))
                     .flex()
                     .flex_col()
                     .items_center()
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _e, _w, cx| {
-                        // Leaving the tab collapses it; arriving shows it.
-                        this.state.left_tab = if active { None } else { tab };
+                        match tab {
+                            // Leaving the tab collapses it; arriving shows it.
+                            Some(_) => this.state.left_tab = if active { None } else { tab },
+                            // The shell opens the Variables window, which the Inspector owns.
+                            None => this.session.borrow_mut().ui_requests.push(
+                                figcraft_engine::UiRequest {
+                                    kind: "variables.open".into(),
+                                    data: json!({}),
+                                },
+                            ),
+                        }
                         cx.notify();
                     }))
                     .child(chip)
@@ -2922,6 +2967,8 @@ impl LayersPanel {
         };
 
         let plus = self.icon(LayerIcon::Plus, 14.0, theme::tokens_now().text_secondary);
+        let search_icon = self.icon(LayerIcon::Search, 14.0, theme::tokens_now().text_secondary);
+        let page_search = self.state.page_search;
         let header = div()
             .h(px(HEADER_H))
             .flex_shrink_0()
@@ -2951,6 +2998,34 @@ impl LayersPanel {
             )
             .child(
                 div()
+                    .id("page-search")
+                    .debug_selector(|| "page-search".to_string())
+                    .w(px(24.0))
+                    .h(px(24.0))
+                    .mr(px(4.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(5.0))
+                    .when(page_search, |d| d.bg(rgb(theme::tokens_now().hover)))
+                    .hover(|d| d.bg(rgb(theme::tokens_now().hover)))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _e, _w, cx| {
+                        this.state.page_search = !this.state.page_search;
+                        this.state.layer_search = false;
+                        if this.state.page_search {
+                            this.state.pages_open = true;
+                            this.state
+                                .open_field(Field::Filter, TextField::new("", false));
+                        } else {
+                            this.state.filter_field = None;
+                        }
+                        cx.notify();
+                    }))
+                    .child(search_icon),
+            )
+            .child(
+                div()
                     .id("add-page")
                     .w(px(24.0))
                     .h(px(24.0))
@@ -2974,6 +3049,11 @@ impl LayersPanel {
                 .into_any_element();
         }
 
+        let search = if self.state.page_search {
+            Some(self.render_search(cx))
+        } else {
+            None
+        };
         let probe = self.probe(&self.probe_pages.clone());
         let mut list = div()
             .id("pages-view")
@@ -3093,6 +3173,7 @@ impl LayersPanel {
             .flex_col()
             .flex_shrink_0()
             .child(header)
+            .children(search)
             .child(list)
             .child(div().h(px(1.0)).bg(rgb(theme::tokens_now().border)))
             .into_any_element()
@@ -3134,6 +3215,7 @@ impl LayersPanel {
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _e, _w, cx| {
                         this.state.layer_search = !this.state.layer_search;
+                        this.state.page_search = false;
                         if this.state.layer_search {
                             this.state
                                 .open_field(Field::Filter, TextField::new("", false));
@@ -3626,7 +3708,7 @@ fn scroll_delta_y(delta: &ScrollDelta) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{point, size, TestAppContext, VisualTestContext};
+    use gpui::{TestAppContext, VisualTestContext, point, size};
 
     /// A page with `n` rectangles on it, each named `Layer {i}`.
     fn doc_with(n: usize) -> (Document, NodeId, Vec<NodeId>) {
@@ -4680,10 +4762,12 @@ mod tests {
     fn collapse_all_is_a_ui_request_not_a_mutation() {
         let mut session = Session::new();
         session.execute("layers.collapseAll", &json!({})).unwrap();
-        assert!(session
-            .ui_requests
-            .iter()
-            .any(|r| r.kind == "layers.collapseAll"));
+        assert!(
+            session
+                .ui_requests
+                .iter()
+                .any(|r| r.kind == "layers.collapseAll")
+        );
     }
 
     #[test]
@@ -4767,6 +4851,22 @@ mod tests {
         assert!(
             window.debug_bounds("icon-search").is_some(),
             "the Icons tab draws the panel's search field"
+        );
+    }
+
+    #[test]
+    fn the_page_search_keeps_matching_pages_and_drops_dividers() {
+        let row = |name: &str, divider| PageRow {
+            id: NodeId(1),
+            name: name.into(),
+            divider,
+        };
+        assert!(page_matches(&row("Cover", false), ""));
+        assert!(page_matches(&row("Mobile flows", false), "flow"));
+        assert!(!page_matches(&row("Desktop", false), "flow"));
+        assert!(
+            !page_matches(&row("--- flows ---", true), "flow"),
+            "a divider is no match"
         );
     }
 
