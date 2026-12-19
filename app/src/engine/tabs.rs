@@ -39,7 +39,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use figcraft_engine::Session;
-use gpui::{div, prelude::*, px, rgb, Context, Div, FontWeight, MouseButton, SharedString};
+use gpui::{div, prelude::*, px, rgb, Context, Div, MouseButton, SharedString};
 use serde_json::{json, Value};
 
 use crate::theme;
@@ -68,10 +68,10 @@ pub enum TabKind {
 
 impl TabKind {
     /// The mark drawn before the name, standing in for the reference's icon.
-    pub fn mark(self) -> &'static str {
+    pub fn mark(self) -> crate::engine::icons::Icon {
         match self {
-            Self::Design => "◻",
-            Self::Board => "▦",
+            Self::Design => crate::engine::icons::Icon::PenNib,
+            Self::Board => crate::engine::icons::Icon::Board,
         }
     }
 }
@@ -98,9 +98,9 @@ pub struct Tab {
 impl Tab {
     /// The mark before the name: a branch glyph for a branch tab, else the
     /// file kind's.
-    pub fn mark(&self) -> &'static str {
+    pub fn mark(&self) -> crate::engine::icons::Icon {
         if self.branch {
-            "⑂"
+            crate::engine::icons::Icon::Branch
         } else {
             self.kind.mark()
         }
@@ -308,13 +308,12 @@ impl TabsState {
     }
 
     /// Start dragging the tab with uid `id` from position `from`.
-    pub fn begin_drag(&mut self, id: u64, from: usize) -> bool {
+    pub fn begin_drag(&mut self, id: u64, from: usize) {
         self.drag = Some(TabDrag {
             tab: id,
             from,
             over: Some(from),
         });
-        true
     }
 
     /// Note that a dragged tab is over position `index`; whether that changed.
@@ -417,9 +416,6 @@ pub fn tabs_strip<T: TabsHost>(
         .h(px(TAB_HEIGHT))
         .w_full()
         .overflow_x_scroll()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_b_1()
-        .border_color(rgb(theme::tokens_now().border))
         .on_mouse_up(
             MouseButton::Left,
             cx.listener(move |_host, _event, _window, cx| {
@@ -433,7 +429,12 @@ pub fn tabs_strip<T: TabsHost>(
         bar = bar.child(tab_element(tab, index, state, cx));
     }
     bar = bar.child(new_tab_button(cx));
-    bar = bar.child(overflow_button(state, cx));
+    // ponytail: the reference shows the chevron only when the tabs overflow; the
+    // strip does not measure itself, so it shows once they pass ~1000 pt.
+    let wide: f32 = model.tabs.iter().map(preferred_width).sum();
+    if wide > 1000.0 || state.borrow().overflow_open {
+        bar = bar.child(overflow_button(state, cx));
+    }
 
     let mut strip = div().flex().flex_col().w_full();
     strip = strip.child(bar);
@@ -463,13 +464,15 @@ fn tab_element<T: TabsHost>(
         .map(|rename| rename.draft.clone());
     let label = renaming.unwrap_or_else(|| tab.title.clone());
     let hovered = state.borrow().hovered == Some(id);
+    // The reference's fills: the active tab, else the hovered one, else none.
     let background = if tab.active {
-        theme::tokens_now().selected_row
+        Some(theme::tokens_now().tab_active)
     } else if hovered {
-        theme::tokens_now().hover
+        Some(theme::tokens_now().hover)
     } else {
-        theme::tokens_now().bg
+        None
     };
+    let show_close = tab.active || hovered;
     let down_state = Rc::clone(state);
     let move_state = Rc::clone(state);
     let up_state = Rc::clone(state);
@@ -488,13 +491,11 @@ fn tab_element<T: TabsHost>(
         .w(px(preferred_width(tab)))
         .min_w(px(MIN_TAB_WIDTH))
         .max_w(px(MAX_TAB_WIDTH))
-        .pl(px(10.0))
-        .pr(px(4.0))
-        .gap_1()
+        .pl(px(7.0))
+        .pr(px(6.0))
+        .gap(px(5.0))
         .cursor_pointer()
-        .bg(rgb(background))
-        .border_r_1()
-        .border_color(rgb(theme::tokens_now().border))
+        .when_some(background, |tab, fill| tab.bg(rgb(fill)))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |_host, _event, _window, cx| {
@@ -537,34 +538,27 @@ fn tab_element<T: TabsHost>(
             div()
                 .debug_selector(move || format!("tab-mark-{id}"))
                 .flex_none()
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_secondary))
-                .child(mark),
+                .child(crate::engine::icons::icon(
+                    mark,
+                    20.0,
+                    rgb(theme::ACCENT).into(),
+                )),
         )
         .child(
             div()
                 .flex_1()
                 .min_w(px(0.0))
                 .truncate()
-                .text_xs()
-                .font_weight(if tab.active {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::NORMAL
-                })
-                .text_color(rgb(if tab.active {
-                    theme::tokens_now().text
-                } else {
-                    theme::tokens_now().text_secondary
-                }))
+                .text_size(px(12.0))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(label),
         )
         .child(
             div()
                 .debug_selector(move || format!("tab-dirty-{id}"))
                 .flex_none()
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_secondary))
+                .text_size(px(12.0))
+                .text_color(rgb(theme::tokens_now().text))
                 .child(dirty_mark),
         )
         .child(
@@ -575,12 +569,10 @@ fn tab_element<T: TabsHost>(
                 .flex()
                 .items_center()
                 .justify_center()
-                .size(px(CLOSE_ICON))
-                .rounded_sm()
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_secondary))
+                .size(px(20.0))
+                .rounded(px(4.0))
                 .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
+                .hover(|style| style.bg(rgb(theme::tokens_now().pressed)))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|_host, _event, _window, cx| {
@@ -600,7 +592,13 @@ fn tab_element<T: TabsHost>(
                         host.run_tab_command(TabAction::Close(index).command(), cx);
                     }
                 }))
-                .child("×"),
+                .when(show_close, |close| {
+                    close.child(crate::engine::icons::icon(
+                        crate::engine::icons::Icon::Close,
+                        CLOSE_ICON,
+                        rgb(theme::tokens_now().icon_secondary).into(),
+                    ))
+                }),
         )
 }
 
@@ -614,15 +612,18 @@ fn new_tab_button<T: TabsHost>(cx: &mut Context<T>) -> impl IntoElement {
         .items_center()
         .justify_center()
         .size(px(BAR_BUTTON))
-        .rounded_md()
-        .text_sm()
-        .text_color(rgb(theme::tokens_now().text_secondary))
+        .ml(px(6.0))
+        .rounded(px(5.0))
         .cursor_pointer()
         .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(|host, _event, _window, cx| {
             host.run_tab_command(TabAction::New.command(), cx);
         }))
-        .child("+")
+        .child(crate::engine::icons::icon(
+            crate::engine::icons::Icon::Plus,
+            20.0,
+            rgb(theme::tokens_now().icon).into(),
+        ))
 }
 
 /// The chevron that opens the list of every open tab.
@@ -810,7 +811,7 @@ mod tests {
     #[test]
     fn a_drag_that_lands_elsewhere_asks_for_a_reorder_and_a_click_does_not() {
         let mut state = TabsState::default();
-        assert!(state.begin_drag(5, 1));
+        state.begin_drag(5, 1);
         assert_eq!(
             state.drag,
             Some(TabDrag {

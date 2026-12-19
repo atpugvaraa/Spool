@@ -548,7 +548,7 @@ impl OverlayView {
             arc_hover: o.arc_hover,
             arc: o.arc.clone(),
             shape_hover: o.shape_hover,
-            shape: o.shape.clone(),
+            shape: o.shape,
         }
     }
 
@@ -647,22 +647,10 @@ impl OverlayView {
 
     /// Whether anything at all is to be drawn over the page.
     pub fn is_empty(&self) -> bool {
-        self.marquee.is_none()
-            && self.guides.is_empty()
-            && self.crosshair.is_none()
-            && self.pen.is_empty()
-            && self.attach.is_empty()
-            && self.rubber.is_none()
-            && self.pen_handles.is_empty()
-            && self.lasso.is_empty()
-            && self.face.is_empty()
-            && self.builder_regions.is_empty()
-            && self.measure_box.is_none()
-            && self.insert_line.is_none()
-            && self.drop_cell.is_none()
-            && self.brush.is_none()
-            && self.drop_target.is_none()
-            && self.swap_target.is_none()
+        // Compared against the default rather than listing fields: every field
+        // is `None`/empty/false when there is nothing to draw, so a field added
+        // later cannot be forgotten here.
+        self == &Self::default()
     }
 }
 
@@ -810,7 +798,7 @@ fn json_shape_handle(handle: Option<&Value>) -> Option<ShapeHandle> {
     let v = handle?;
     match v.get("kind")?.as_str()? {
         "radius" => Some(ShapeHandle::Radius {
-            corner: v.get("corner").and_then(Value::as_u64).unwrap_or(0) as usize,
+            corner: json_usize(v, "corner").unwrap_or(0),
         }),
         "ratio" => Some(ShapeHandle::Ratio),
         _ => None,
@@ -1024,7 +1012,7 @@ pub fn hatch_lines(polys: &[Vec<GPoint<f32>>], gap: f32) -> Vec<[GPoint<f32>; 2]
             (0..n).filter_map(move |k| Some((*pts.get(k)?, *pts.get((k + 1) % n)?)))
         })
         .collect();
-    if edges.is_empty() || !(gap > 0.0) || !gap.is_finite() {
+    if edges.is_empty() || !gap.is_finite() || gap <= 0.0 {
         return Vec::new();
     }
     // `f32::min` ignores a NaN, so a non-finite corner would silently drop out of the bounds
@@ -1041,7 +1029,7 @@ pub fn hatch_lines(polys: &[Vec<GPoint<f32>>], gap: f32) -> Vec<[GPoint<f32>; 2]
             (lo.min(a.y).min(b.y), hi.max(a.y).max(b.y))
         });
     let mut out = Vec::new();
-    if !(y0.is_finite() && y1.is_finite()) || !((y1 - y0) / gap).is_finite() {
+    if !(y0.is_finite() && y1.is_finite() && ((y1 - y0) / gap).is_finite()) {
         return out;
     }
     if (y1 - y0) / gap > 4000.0 {
@@ -1194,7 +1182,7 @@ impl TextOnScreen {
 #[derive(Clone, Debug)]
 pub struct Composition {
     /// The document, composition and caret this was built from.
-    key: (u64, Arc<Document>, String, usize),
+    key: (Arc<Document>, String, usize),
     pub doc: Arc<Document>,
     /// The composition's char range, and the IME cursor, in `doc`'s edited text.
     pub range: (usize, usize),
@@ -1207,19 +1195,17 @@ impl Composition {
         let ds = session.ds().ok()?;
         let te = ds.text_edit.as_ref()?;
         let composition = te.preedit.as_ref()?;
-        let uid = Arc::as_ptr(&ds.doc) as u64;
         if let Some(c) = cached {
-            let same = c.key.0 == uid
-                && c.key.2 == composition.text
-                && c.key.3 == te.caret
-                && Arc::ptr_eq(&c.key.1, &ds.doc);
+            let same = Arc::ptr_eq(&c.key.0, &ds.doc)
+                && c.key.1 == composition.text
+                && c.key.2 == te.caret;
             if same {
                 return Some(c.clone());
             }
         }
         let (doc, range, cursor) = textedit::preedit_doc(session)?;
         Some(Self {
-            key: (uid, ds.doc.clone(), composition.text.clone(), te.caret),
+            key: (ds.doc.clone(), composition.text.clone(), te.caret),
             doc: Arc::new(doc),
             range,
             cursor,
@@ -1236,7 +1222,7 @@ impl Composition {
 /// One struct replaces egui's `Painter`. It holds the viewport and the camera so every method
 /// takes *page* coordinates, which is the only coordinate system the engine and the document
 /// speak. Nothing here knows about the document.
-struct Overlays<'a> {
+pub(crate) struct Overlays<'a> {
     window: &'a mut Window,
     app: &'a mut App,
     viewport: Viewport,
@@ -1392,12 +1378,7 @@ impl Overlays<'_> {
             bounds,
             corner_radii: Corners::all(px(0.0)),
             background: self.pal.none.into(),
-            border_widths: Edges {
-                top: w,
-                bottom: w,
-                left: w,
-                right: w,
-            },
+            border_widths: Edges::all(w),
             border_color: color,
             border_style: Default::default(),
         });
@@ -1408,7 +1389,7 @@ impl Overlays<'_> {
     ///
     /// Two arcs rather than a `circle` call, because GPUI's `PathBuilder` has no circle.
     fn dot(&mut self, at: GPoint<f32>, radius: f32, fill: Hsla, ring: Option<Hsla>) {
-        if !(radius > 0.0) || !radius.is_finite() {
+        if !radius.is_finite() || radius <= 0.0 {
             return;
         }
         let (x, y, r) = (px(at.x), px(at.y), px(radius));
@@ -1442,7 +1423,7 @@ impl Overlays<'_> {
     /// caller can lay labels out around each other.
     fn pill(&mut self, text: &str, at: GPoint<f32>, fill: Hsla, ink: Hsla) -> (f32, f32) {
         let (pad_x, pad_y) = (4.0_f32, 2.0_f32);
-        let (w, h) = self.text(&text, ink, at, fill, pad_x, pad_y);
+        let (w, h) = self.text(text, ink, at, fill, pad_x, pad_y);
         (w + pad_x * 2.0, h + pad_y * 2.0)
     }
 
@@ -1467,7 +1448,7 @@ impl Overlays<'_> {
         let run = TextRun {
             len: label.len(),
             font: self.window.text_style().font(),
-            color: ink.into(),
+            color: ink,
             background_color: None,
             underline: None,
             strikethrough: None,
@@ -1668,7 +1649,7 @@ fn text_motion(name: &str, m: Mods) -> (bool, bool) {
 pub fn wheel_pixels(delta: ScrollDelta) -> (f32, f32) {
     match delta {
         ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y)),
-        ScrollDelta::Lines(l) => (f32::from(l.x) * 40.0, f32::from(l.y) * 40.0),
+        ScrollDelta::Lines(l) => (l.x * 40.0, l.y * 40.0),
     }
 }
 
@@ -1681,6 +1662,7 @@ pub fn wheel_pixels(delta: ScrollDelta) -> (f32, f32) {
 ///
 /// None of this belongs in the document or the session. Selection, tool, hover, camera and the text
 /// edit all live in the engine and are read from there.
+#[derive(Default)]
 pub struct CanvasState {
     /// The camera has not been framed onto a newly loaded document.
     ///
@@ -1727,8 +1709,6 @@ pub struct CanvasState {
     /// stale until the next input event — which is what made an undone object
     /// take a click to come back.
     pub drawn: u64,
-    /// The labels the last paint drew, fed back to the engine so a press on one hits its frame.
-
     /// The last error the engine reported, for a diagnostics line.
     pub fault: Option<String>,
     /// How many times the canvas has painted, so the diagnostics can be
@@ -1742,34 +1722,6 @@ pub struct CanvasState {
     pub click_pending_since: Option<Instant>,
     /// Where a right-click opened the context menu (the menu itself is not drawn yet).
     pub context_menu: Option<GPoint<f32>>,
-}
-
-impl Default for CanvasState {
-    fn default() -> Self {
-        Self {
-            pending_fit: false,
-            reported_first_submit: false,
-            render_failed: false,
-            dragging: false,
-            last_pointer: None,
-            hovering: false,
-            placing: None,
-            space_pan: false,
-            space_keep: false,
-            middle_pan: None,
-            zoom_tool: None,
-            zoom_drag: None,
-            composition: None,
-            awaiting: 0,
-            drawn: 0,
-
-            fault: None,
-            paints: 0,
-            uncovered: 0.0,
-            click_pending_since: None,
-            context_menu: None,
-        }
-    }
 }
 
 /// Spool's canvas: the rendered page plus the overlays the engine asks for.
@@ -1833,6 +1785,8 @@ pub struct EngineCanvas {
     crop: Option<CropSession>,
     /// What the board bar remembers between frames.
     board_state: Rc<RefCell<board_bar::BoardBarState>>,
+    /// What the connect handles and their picker remember between frames.
+    connect_state: Rc<RefCell<board_connect::BoardConnectState>>,
     /// What the stamp wheel remembers between frames.
     stamp_state: Rc<RefCell<stamp_wheel::WheelState>>,
     /// What the prototype editor overlay remembers between frames.
@@ -1886,6 +1840,7 @@ impl EngineCanvas {
             variant_add_state: Rc::new(RefCell::new(variant_add::VariantAddState::default())),
             frame_state: Rc::new(RefCell::new(frame_labels::FrameLabelsState::default())),
             board_state: Rc::new(RefCell::new(board_bar::BoardBarState::default())),
+            connect_state: Rc::new(RefCell::new(board_connect::BoardConnectState::default())),
             stamp_state: Rc::new(RefCell::new(stamp_wheel::WheelState::default())),
             proto_state: Rc::new(RefCell::new(
                 crate::engine::panel_proto_editor::ProtoEditorState::default(),
@@ -2068,12 +2023,6 @@ impl EngineCanvas {
         }
     }
 
-    /// Turn Dev Mode on and off.
-    ///
-    /// Dev Mode is a MODE as well as a panel: while it is open the canvas
-    /// draws the annotations' callouts, and the engine measures distances on
-    /// hover without Alt held -- `tool.dev_mode`, which is what
-    /// `figcraft_engine::distance::hover_lines` answers.
     pub fn set_placing(
         &mut self,
         placing: Option<place_queue::PlaceQueue>,
@@ -2182,6 +2131,12 @@ impl EngineCanvas {
         self.state.placing.is_some()
     }
 
+    /// Turn Dev Mode on and off.
+    ///
+    /// Dev Mode is a MODE as well as a panel: while it is open the canvas
+    /// draws the annotations' callouts, and the engine measures distances on
+    /// hover without Alt held -- `tool.dev_mode`, which is what
+    /// `figcraft_engine::distance::hover_lines` answers.
     pub fn set_dev_mode(&mut self, active: bool, cx: &mut gpui::Context<Self>) {
         if self.dev_mode != active {
             self.dev_mode = active;
@@ -2283,7 +2238,6 @@ impl EngineCanvas {
             .and_then(|ds| ds.text_edit.clone())
     }
 
-    /// The camera: what's at the centre of the viewport and how big it is.
     /// The canvas's rectangle in window points (`[x0, y0, x1, y1]`): what
     /// `ui.inspect` reports.
     pub fn inspect_rect(&self) -> [f32; 4] {
@@ -2302,6 +2256,7 @@ impl EngineCanvas {
         self.state.uncovered
     }
 
+    /// The camera: what's at the centre of the viewport and how big it is.
     pub fn view(&self) -> ViewState {
         self.session
             .borrow()
@@ -3191,7 +3146,7 @@ impl EngineCanvas {
     ) {
         if self.state.hovering {
             self.state.hovering = false;
-            let _ = self.session.borrow_mut().vector_pointer_left();
+            self.session.borrow_mut().vector_pointer_left();
             cx.notify();
         }
     }
@@ -3468,7 +3423,7 @@ impl EngineCanvas {
         self.state.paints += 1;
         // The first paint, so a run with the diagnostics on says something even
         // if the app then sits still, and then every so often after that.
-        if self.state.paints == 1 || self.state.paints % DIAGNOSTIC_EVERY_PAINTS == 0 {
+        if self.state.paints == 1 || self.state.paints.is_multiple_of(DIAGNOSTIC_EVERY_PAINTS) {
             self.report_diagnostics();
         }
     }
@@ -4111,6 +4066,10 @@ impl EngineCanvas {
 
     /// The transform box: its outline, `handles` corner squares, and the size label under it when
     /// dimensions are on.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the box's scalars are independent dimensions of one transform"
+    )]
     fn transform_box(
         &self,
         ov: &mut Overlays<'_>,
@@ -4390,7 +4349,7 @@ impl EngineCanvas {
         };
         let [top, bottom] = text.caret(&s.view, ov.viewport, caret, s.view.zoom);
         let phase = self.born.elapsed().as_millis() / CARET_BLINK_MS;
-        if phase % 2 == 0 || a != b {
+        if phase.is_multiple_of(2) || a != b {
             ov.line(top, bottom, LINE_PX, caret_color);
             return true;
         }
@@ -4641,21 +4600,6 @@ impl Render for EngineCanvas {
         }
         // THE RULERS ARE ON, because the ruler-guides layer is mounted.
         //
-        // The engine's `view.rulers` flag is figcraft's VIEW MENU state: in
-        // figcraft the user turns the rulers on from View > Rulers. Spool has
-        // no View menu yet, so there is no way for the user to reach the flag
-        // and the layer would be mounted and invisible.
-        //
-        // So the layer is the switch, and the flag follows it. The moment a
-        // View menu exists this goes away and the flag becomes the user's
-        // choice again -- and the guides layer's own `view.rulers` guard comes
-        // back with it.
-        {
-            let mut session = self.session.borrow_mut();
-            if let Ok(ds) = session.ds_mut() {
-                ds.view.rulers = true;
-            }
-        }
         let hitbox_pre = self.hitbox.clone();
         let hitbox_paint = self.hitbox.clone();
         let entity_pre = cx.entity();
@@ -4803,6 +4747,13 @@ impl Render for EngineCanvas {
                     .element(),
             )
             .child(board_fit::BoardFitLayer::new(self.session.clone()).element())
+            .child(
+                board_connect::BoardConnectLayer::new(
+                    self.session.clone(),
+                    self.connect_state.clone(),
+                )
+                .element(),
+            )
             .child(widget_bar::WidgetBarLayer::new(self.session.clone()).element(window))
             .child(
                 stamp_wheel::StampWheelLayer::new(self.session.clone(), self.stamp_state.clone())
@@ -4986,8 +4937,12 @@ impl EntityInputHandler for EngineCanvas {
         cx: &mut gpui::Context<Self>,
     ) {
         if let Some(range) = range {
-            let (_, len) = self.edited_text().unwrap_or_default();
-            let (a, b) = (range.start.min(len), range.end.min(len));
+            // The range is in UTF-16 code units; the engine indexes chars.
+            // Same conversion as `replace_text_in_range`, whose marked twin
+            // this is.
+            let (characters, len) = self.edited_text().unwrap_or_default();
+            let a = utf16_to_char(&characters, range.start).min(len);
+            let b = utf16_to_char(&characters, range.end).min(len);
             self.select_chars(a, b);
         }
         let owned = new_text.to_owned();

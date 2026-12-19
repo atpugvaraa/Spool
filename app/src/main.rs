@@ -48,8 +48,11 @@ fn main() {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                // The reference's inset title bar on macOS: the window buttons sit
+                // in the tab bar, which leaves 68 pt for them.
                 titlebar: Some(TitlebarOptions {
                     title: Some("Spool".into()),
+                    appears_transparent: true,
                     ..Default::default()
                 }),
                 ..Default::default()

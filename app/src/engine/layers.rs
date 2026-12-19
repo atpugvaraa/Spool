@@ -29,9 +29,10 @@ use std::time::Instant;
 use figcraft_doc::{BoolOp, Document, LayoutMode, NodeId, NodeKind};
 use figcraft_engine::{booleans, components, Session};
 use gpui::{
-    canvas, div, px, rgb, svg, AnyElement, ClickEvent, Context, FocusHandle, FontWeight,
-    InteractiveElement, IntoElement, Keystroke, Modifiers, MouseButton, ParentElement, Render,
-    ScrollDelta, SharedString, StatefulInteractiveElement, Styled, Subscription, Svg, Window,
+    canvas, div, prelude::FluentBuilder as _, px, rgb, svg, AnyElement, ClickEvent, Context,
+    FocusHandle, FontWeight, InteractiveElement, IntoElement, Keystroke, Modifiers, MouseButton,
+    ParentElement, Render, ScrollDelta, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Svg, Window,
 };
 use serde_json::{json, Value};
 
@@ -54,7 +55,7 @@ pub const PITCH: f32 = ROW;
 /// The search box under the Layers header.
 pub const SEARCH_H: f32 = 32.0;
 /// Width of the icon rail.
-pub const RAIL_W: f32 = 48.0;
+pub const RAIL_W: f32 = 56.0;
 /// The pages list takes at most this share of the panel before it scrolls.
 pub const PAGES_MAX_SHARE: f32 = 0.4;
 
@@ -553,7 +554,7 @@ pub fn listed_rows(
     if filter.is_empty() {
         collect(doc, page, 0, false, false, expanded, &mut rows);
     } else {
-        matching(doc, page, filter, &mut rows);
+        matching(doc, page, filter, &mut rows, 0);
     }
     rows
 }
@@ -593,7 +594,11 @@ fn collect(
 }
 
 /// Layers whose name contains `q` (lowercase), top of the stack first, as a flat list.
-fn matching(doc: &Document, id: NodeId, q: &str, out: &mut Vec<Row>) {
+///
+/// `depth` bounds the walk the same way [`collect`] does: an imported file can be
+/// nested far deeper than the panel lists, and the search must not overflow the
+/// stack on it.
+fn matching(doc: &Document, id: NodeId, q: &str, out: &mut Vec<Row>, depth: usize) {
     let Some(n) = doc.node(id) else { return };
     for c in n.children.iter().rev() {
         let Some(cn) = doc.node(*c) else { continue };
@@ -618,8 +623,8 @@ fn matching(doc: &Document, id: NodeId, q: &str, out: &mut Vec<Row>) {
                 locked_above: above.iter().any(|a| a.locked),
             });
         }
-        if out.len() < SEARCH_HIT_CAP {
-            matching(doc, *c, q, out);
+        if depth < MAX_DEPTH && out.len() < SEARCH_HIT_CAP {
+            matching(doc, *c, q, out, depth + 1);
         }
     }
 }
@@ -801,6 +806,10 @@ pub enum NavKey {
 
 /// The list as shown, and where the keyboard is: figcraft's `layers::key_nav`, split from the
 /// `FigApp` it reads.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a navigation step reads independent slices and scalars"
+)]
 pub fn nav_step(
     rows: &[Row],
     selection: &[NodeId],
@@ -1102,11 +1111,11 @@ pub struct Viewport {
 impl Viewport {
     /// The row index under a pointer at window position `(x, y)`, given the list's scroll offset.
     pub fn row_at(&self, x: f32, y: f32, offset: f32, len: usize) -> Option<usize> {
-        if self.width <= 0.0 || x < self.x || x > self.x + self.width {
+        if self.width <= 0.0 || !x.is_finite() || x < self.x || x > self.x + self.width {
             return None;
         }
         let rel = y - self.y + offset;
-        if rel < 0.0 {
+        if !rel.is_finite() || rel < 0.0 {
             return None;
         }
         let i = (rel / PITCH) as usize;
@@ -1201,6 +1210,36 @@ impl PanelState {
             Keyboard::Tree
         }
     }
+
+    /// Open one text buffer, closing every other one.
+    ///
+    /// The panel routes keys by a fixed priority over these fields, so two open
+    /// at once would send a keystroke to a field the user is not looking at.
+    /// Opening one therefore closes the rest, with the targets they belonged
+    /// to.
+    fn open_field(&mut self, field: Field, text: TextField) {
+        self.rename = None;
+        self.rename_field = None;
+        self.rename_page = None;
+        self.page_rename_field = None;
+        self.filter_field = None;
+        self.file_rename = None;
+        match field {
+            Field::Rename => self.rename_field = Some(text),
+            Field::PageRename => self.page_rename_field = Some(text),
+            Field::Filter => self.filter_field = Some(text),
+            Field::FileRename => self.file_rename = Some(text),
+        }
+    }
+}
+
+/// Which of the panel's text buffers [`PanelState::open_field`] opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Field {
+    Rename,
+    PageRename,
+    Filter,
+    FileRename,
 }
 /// What a context menu is for.
 #[derive(Clone, Debug, PartialEq)]
@@ -1367,7 +1406,7 @@ pub struct LayersPanel {
     /// Nothing reads this field; holding it is the point. A dropped
     /// `Subscription` detaches the observer, and the panel's ownership of the
     /// keyboard would go with it.
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "held so the keystroke observer stays subscribed")]
     observer: Subscription,
     /// Where the layers viewport was, written by the probe element during the last frame's paint.
     probe_layers: Rc<Cell<Option<Viewport>>>,
@@ -1543,10 +1582,9 @@ impl LayersPanel {
             }
         }
         let filter = self.filter();
-        let expanded = std::mem::take(&mut self.state.expanded);
-        let rows = self.cache.rows(&doc, page, &expanded, &filter);
-        self.state.expanded = expanded;
-        rows
+        // `cache` and `state` are disjoint fields, so the cache can read the
+        // expanded set directly: no take/restore to lose it on a panic.
+        self.cache.rows(&doc, page, &self.state.expanded, &filter)
     }
 
     /// The lowercased search text.
@@ -1687,8 +1725,9 @@ impl LayersPanel {
         let Some(name) = doc.node(id).map(|n| n.name.clone()) else {
             return;
         };
+        self.state
+            .open_field(Field::Rename, TextField::new(name, true));
         self.state.rename = Some(Rename { id, start: true });
-        self.state.rename_field = Some(TextField::new(name, true));
         if self.session.borrow().selection() != [id] {
             self.run("select.set", json!({"ids": [id]}));
         }
@@ -1707,8 +1746,9 @@ impl LayersPanel {
             .and_then(|d| d.node(id))
             .map(|n| n.name.clone())
             .unwrap_or_default();
+        self.state
+            .open_field(Field::PageRename, TextField::new(name, true));
         self.state.rename_page = Some(id);
-        self.state.page_rename_field = Some(TextField::new(name, true));
     }
 
     // --- selection ----------------------------------------------------------
@@ -2029,6 +2069,13 @@ impl LayersPanel {
         };
         let Some(doc) = self.doc_arc() else { return };
         let Some(node) = doc.node(row.id) else { return };
+        // A layer can't go into itself or its own descendants: the hover
+        // preview refuses it, and the drop has to refuse it too rather than
+        // send the engine a reparent it will reject after the UI said it was
+        // allowed.
+        if ids.contains(&row.id) || doc.ancestors(row.id).iter().any(|a| ids.contains(a)) {
+            return;
+        }
         let rel = vp.row_rel(y, self.state.offset);
         let zone = layer_drop_zone(
             rel,
@@ -2042,7 +2089,9 @@ impl LayersPanel {
             z => {
                 // Above in the list = higher z = after the target among siblings.
                 let Some(parent) = node.parent else { return };
-                let idx = doc.index_in_parent(row.id).unwrap_or(0);
+                let Some(idx) = doc.index_in_parent(row.id) else {
+                    return;
+                };
                 let index = if z < 0 { idx + 1 } else { idx };
                 self.run(
                     "node.reparent",
@@ -2060,7 +2109,9 @@ impl LayersPanel {
             return;
         };
         let n = pages.len();
-        let from = pages.iter().position(|p| p.id == id).unwrap_or(0);
+        let Some(from) = pages.iter().position(|p| p.id == id) else {
+            return;
+        };
         let over = pov.row_rel(y, self.state.pages_offset) >= 0.5;
         if let Some(to) = drop_slot(from, i, over, n) {
             self.run("page.move", json!({"id": id, "index": to}));
@@ -2148,7 +2199,13 @@ impl LayersPanel {
                 let field = self.state.rename_field.take();
                 if key != "escape" {
                     if let Some(field) = field {
-                        self.run("object.rename", json!({"ids": [rn.id], "name": field.text}));
+                        if !self.run("object.rename", json!({"ids": [rn.id], "name": field.text})) {
+                            // The engine refused it: put the row and what was
+                            // typed back, so the name is not silently lost.
+                            self.state.rename = Some(rn);
+                            self.state.rename_field = Some(field);
+                            return true;
+                        }
                     }
                 }
                 // Tab / Shift+Tab commit and go on to the next / previous row.
@@ -2345,21 +2402,21 @@ impl LayersPanel {
         };
         let rows = self.current_rows();
         let filtering = !self.filter().is_empty();
-        let expanded = std::mem::take(&mut self.state.expanded);
         let selection = self.session.borrow().selection();
         let anchor = self.state.anchor;
+        // `nav_step` only reads the expanded set, and the outcome is applied
+        // after it returns: no take/restore needed.
         let outcome = nav_step(
             &rows,
             &selection,
             anchor,
             nav,
             shift,
-            &expanded,
+            &self.state.expanded,
             filtering,
             |id| doc.node(id).and_then(|n| n.parent),
             page,
         );
-        self.state.expanded = expanded;
         match outcome {
             NavOutcome::Select { ids, anchor } => {
                 self.state.anchor = Some(anchor);
@@ -2460,26 +2517,29 @@ impl Render for LayersPanel {
             .hover
             .or_else(|| self.session.borrow().ds().ok().and_then(|ds| ds.hover));
 
-        // Reveal a new selection: expand its ancestors and scroll its row into view, once, so
-        // "Collapse layers" and manual collapsing stick. figcraft's `reveal`.
-        let cached = self
-            .cache
-            .rows(&doc, page, &self.state.expanded, &self.filter());
-        let rows_position = |id: NodeId| cached.iter().position(|r| r.id == id);
-        let reveal = if selection != self.state.seen_sel {
+        // Reveal a new selection: expand its ancestors first, then find its row
+        // in the rows that expansion produced, so the scroll targets the real
+        // position. Done once, so "Collapse layers" and manual collapsing stick.
+        // figcraft's `reveal`.
+        let revealing = selection != self.state.seen_sel;
+        if revealing {
             for a in ancestors_to_expand(&doc, page, &selection) {
                 self.state.expanded.insert(a);
             }
             self.state.seen_sel = selection.clone();
-            selection.first().and_then(|id| rows_position(*id))
-        } else {
-            None
-        };
+        }
 
         let filter = self.filter();
         let rows = self.cache.rows(&doc, page, &self.state.expanded, &filter);
         self.cached_rows = rows.clone();
         let len = rows.len();
+        let reveal = if revealing {
+            selection
+                .first()
+                .and_then(|id| rows.iter().position(|r| r.id == *id))
+        } else {
+            None
+        };
 
         // One repaint when a probe reports a box we had not seen.
         if self.probe_layers.get() != self.state.viewport {
@@ -2556,6 +2616,8 @@ impl Render for LayersPanel {
             .size_full()
             .bg(rgb(theme::tokens_now().panel))
             .text_color(rgb(theme::tokens_now().text))
+            // The reference's panel type: 11 pt throughout.
+            .text_size(px(11.0))
             .track_focus(&self.focus)
             .on_action({
                 // THE PANEL'S OWN ANSWER TO THE ENGINE'S COMMANDS.
@@ -2642,7 +2704,10 @@ impl LayersPanel {
             .w(px(RAIL_W))
             .h_full()
             .flex_shrink_0()
-            .items_center();
+            .items_center()
+            .bg(rgb(theme::tokens_now().panel))
+            .border_r_1()
+            .border_color(rgb(theme::tokens_now().border));
         // Main menu (logo).
         let logo = self.icon(LayerIcon::Logo, 18.0, theme::tokens_now().text);
         column = column.child(
@@ -2656,6 +2721,7 @@ impl LayersPanel {
                 .justify_center()
                 .rounded(px(6.0))
                 .cursor_pointer()
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .child(logo),
         );
         column = column.child(
@@ -2663,7 +2729,7 @@ impl LayersPanel {
                 .w(px(RAIL_W - 36.0))
                 .h(px(1.0))
                 .mt(px(12.0))
-                .mb(px(4.0))
+                .mb(px(11.0))
                 .bg(rgb(theme::tokens_now().border)),
         );
         let items = [
@@ -2674,30 +2740,24 @@ impl LayersPanel {
         ];
         for (icon, label, tab) in items {
             let active = self.state.left_tab == tab;
-            let color = if active {
-                theme::tokens_now().accent
-            } else {
-                theme::tokens_now().text_secondary
-            };
+            let t = theme::tokens_now();
+            let color = if active { t.accent_text } else { t.icon };
             let chip = div()
                 .flex()
                 .items_center()
                 .justify_center()
-                .w(px(36.0))
-                .h(px(28.0))
+                .w(px(40.0))
+                .h(px(36.0))
                 .rounded(px(6.0))
-                .bg(rgb(if active {
-                    theme::tokens_now().selected_row
-                } else {
-                    theme::tokens_now().panel
-                }))
-                .child(self.icon(icon, 16.0, color));
+                .when(active, |chip| chip.bg(rgb(t.selected_row)))
+                .child(self.icon(icon, 20.0, color));
             column = column.child(
                 div()
                     .id(SharedString::from(format!("rail-{label}")))
                     .debug_selector(move || format!("rail-{label}"))
+                    .group(SharedString::from(format!("rail-{label}")))
                     .w(px(RAIL_W))
-                    .h(px(48.0))
+                    .h(px(56.0))
                     .flex()
                     .flex_col()
                     .items_center()
@@ -2710,9 +2770,11 @@ impl LayersPanel {
                     .child(chip)
                     .child(
                         div()
-                            .mt(px(2.0))
-                            .text_xs()
-                            .text_color(rgb(theme::tokens_now().text_secondary))
+                            .h(px(20.0))
+                            .flex()
+                            .items_center()
+                            .text_size(px(10.0))
+                            .text_color(rgb(theme::tokens_now().text))
                             .child(label),
                     ),
             );
@@ -2766,29 +2828,59 @@ impl LayersPanel {
                             .doc()
                             .map(|d| d.name.clone())
                             .unwrap_or_default();
-                        this.state.rename = None;
-                        this.state.rename_field = None;
-                        this.state.filter_field = None;
-                        this.state.file_rename = Some(TextField::new(name, true));
+                        this.state
+                            .open_field(Field::FileRename, TextField::new(name, true));
                         cx.notify();
                     }))
                     .child(
                         div()
-                            .text_sm()
+                            .text_size(px(13.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .truncate()
                             .child(name),
                     ),
             )
-            .child(
-                div()
-                    .absolute()
-                    .left(px(16.0))
-                    .top(px(42.0))
-                    .text_sm()
-                    .text_color(rgb(theme::tokens_now().text_secondary))
-                    .child("Drafts"),
-            )
+            // The reference's branch pill (`branch_header`): Main, with the
+            // branches and version history behind it.
+            .when(!assets && !icons, |head| {
+                let t = theme::tokens_now();
+                head.child(
+                    div()
+                        .id("branch-menu-button")
+                        .debug_selector(|| "branch-menu-button".to_owned())
+                        .absolute()
+                        .left(px(10.0))
+                        .top(px(35.0))
+                        .h(px(24.0))
+                        .px(px(6.0))
+                        .gap(px(4.0))
+                        .flex()
+                        .items_center()
+                        .rounded(px(5.0))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgb(t.hover)))
+                        .text_size(px(11.0))
+                        .text_color(rgb(t.text_secondary))
+                        .child(crate::engine::icons::icon(
+                            crate::engine::icons::Icon::Branch,
+                            12.0,
+                            rgb(t.icon_secondary).into(),
+                        ))
+                        .child("Main")
+                        .child(crate::engine::icons::icon(
+                            crate::engine::icons::Icon::Chevron,
+                            10.0,
+                            rgb(t.icon_secondary).into(),
+                        ))
+                        .on_click(cx.listener(|this, _e, _w, cx| {
+                            let _ = this
+                                .session
+                                .borrow_mut()
+                                .execute("file.versionHistory", &serde_json::json!({}));
+                            cx.notify();
+                        })),
+                )
+            })
             .child(
                 div()
                     .id("hide-ui")
@@ -2852,7 +2944,7 @@ impl LayersPanel {
                     }))
                     .child(
                         div()
-                            .text_sm()
+                            .text_size(px(11.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Pages"),
                     ),
@@ -3020,7 +3112,7 @@ impl LayersPanel {
             .pr(px(8.0))
             .child(
                 div()
-                    .text_sm()
+                    .text_size(px(11.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Layers"),
             )
@@ -3042,11 +3134,12 @@ impl LayersPanel {
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _e, _w, cx| {
                         this.state.layer_search = !this.state.layer_search;
-                        this.state.filter_field = if this.state.layer_search {
-                            Some(TextField::new("", false))
+                        if this.state.layer_search {
+                            this.state
+                                .open_field(Field::Filter, TextField::new("", false));
                         } else {
-                            None
-                        };
+                            this.state.filter_field = None;
+                        }
                         cx.notify();
                     }))
                     .child(icon),
@@ -3100,6 +3193,10 @@ impl LayersPanel {
     }
 
     /// The layer rows, windowed against the measured viewport.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the layer renderer reads independent pieces of panel state"
+    )]
     fn render_layers(
         &mut self,
         doc: &Document,
@@ -3196,7 +3293,10 @@ impl LayersPanel {
     }
 
     /// One row: disclosure, icon, name, eye, padlock.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a row reads independent pieces of panel state"
+    )]
     fn render_row(
         &mut self,
         doc: &Document,
@@ -3425,8 +3525,8 @@ impl LayersPanel {
         }
 
         // Lock / eye: shown on hover, or when set. A layer in a locked one shows a faint padlock.
-        let show_lock = locked || row.locked_above || self.state.hover == Some(row.id);
-        let show_eye = hidden || self.state.hover == Some(row.id);
+        let show_lock = locked || row.locked_above || hover == Some(row.id);
+        let show_eye = hidden || hover == Some(row.id);
         if show_eye {
             let glyph = self.icon(
                 if hidden {
@@ -4493,7 +4593,7 @@ mod tests {
         let (doc, page, _) = doc_with(3);
         let session = Session::with_document(doc);
         let doc = session.ds().map(|ds| ds.doc.clone());
-        let rows = listed_rows(&doc.as_ref().unwrap(), page, &BTreeSet::new(), "");
+        let rows = listed_rows(doc.as_ref().unwrap(), page, &BTreeSet::new(), "");
         assert_eq!(rows.len(), 3);
     }
 
@@ -4668,5 +4768,22 @@ mod tests {
             window.debug_bounds("icon-search").is_some(),
             "the Icons tab draws the panel's search field"
         );
+    }
+
+    #[test]
+    fn only_one_text_field_is_open_at_a_time() {
+        let mut state = PanelState::default();
+        state.open_field(Field::Rename, TextField::new("layer", true));
+        state.rename = Some(Rename {
+            id: NodeId(1),
+            start: true,
+        });
+        state.open_field(Field::Filter, TextField::new("query", false));
+        assert!(state.filter_field.is_some());
+        assert!(state.rename_field.is_none(), "the other buffer closes");
+        assert!(state.rename.is_none(), "and its target goes with it");
+        state.open_field(Field::PageRename, TextField::new("page", true));
+        assert!(state.filter_field.is_none());
+        assert!(state.page_rename_field.is_some());
     }
 }

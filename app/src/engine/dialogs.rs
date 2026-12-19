@@ -198,6 +198,14 @@ impl DialogRegistry {
         Self::default()
     }
 
+    /// The open dialogs' names, oldest first, for `ui.inspect`.
+    pub fn open_names(&self) -> Vec<String> {
+        self.open
+            .iter()
+            .map(|dialog| format!("{dialog:?}"))
+            .collect()
+    }
+
     /// Whether `dialog` is open.
     pub fn is_open(&self, dialog: Dialog) -> bool {
         self.open.contains(&dialog)
@@ -640,7 +648,7 @@ mod tests {
             let export = {
                 let doc = session.doc().expect("a document");
                 let page = session.page().expect("a page");
-                ExportDialogState::new(ExportDialogModel::from_document(&doc, page, &[]))
+                ExportDialogState::new(ExportDialogModel::from_document(doc, page, &[]))
             };
             Self {
                 registry: DialogRegistry::new(),

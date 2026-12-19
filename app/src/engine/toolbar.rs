@@ -24,8 +24,9 @@ use std::rc::Rc;
 use figcraft_engine::keymap::{display, Platform};
 use figcraft_engine::ToolId;
 use gpui::{
-    div, px, rgb, svg, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Svg, Window,
+    div, prelude::FluentBuilder as _, px, rgb, svg, ClickEvent, Context, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Svg,
+    Window,
 };
 use serde_json::{json, Value};
 
@@ -137,8 +138,7 @@ impl Group {
         self.tools.len() > 1 || self.options != Options::None
     }
 
-    /// The tool shown on the group's button: `active` when it belongs to this group, else the
-    /// first tool.
+    /// The group's first tool, or `Move` when it lists none.
     pub fn first(&self) -> ToolId {
         self.tools.first().copied().unwrap_or(ToolId::Move)
     }
@@ -328,22 +328,16 @@ pub fn tooltip(tool: ToolId) -> String {
 // State
 // ---------------------------------------------------------------------------
 
-/// The toolbar's own state: what is hovered, which flyout is open, and which tool each group last
-/// showed. figcraft keeps the last one in egui temp data; it is a field here, because the toolbar
-/// is a view rather than a stateless `show_*` function.
+/// The toolbar's own state: which flyout is open, and which tool each group last showed.
+/// figcraft keeps the last one in egui temp data; it is a field here, because the toolbar is a
+/// view rather than a stateless `show_*` function.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ToolbarState {
-    pub hover: Option<ToolId>,
     pub open: Option<&'static str>,
     remembered: HashMap<&'static str, ToolId>,
 }
 
 impl ToolbarState {
-    /// The pointer entered (or left) a tool button.
-    pub fn hover_tool(&mut self, tool: Option<ToolId>) {
-        self.hover = tool;
-    }
-
     /// Open `key`'s flyout, or close it when it is already open.
     pub fn toggle_group(&mut self, key: &'static str) {
         self.open = if self.open == Some(key) {
@@ -357,7 +351,7 @@ impl ToolbarState {
         self.open = None;
     }
 
-    pub fn is_open(&self, key: &'static str) -> bool {
+    pub fn is_open(&self, key: &str) -> bool {
         self.open == Some(key)
     }
 
@@ -742,36 +736,39 @@ impl Toolbar {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let enabled = tool_enabled(tool, context);
+        // The reference's `tool_cell`: the chosen tool filled with the accent.
         let icon = if active {
-            theme::tokens_now().accent
+            theme::tokens_now().accent_on
         } else {
-            theme::tokens_now().text_secondary
+            theme::tokens_now().icon
         };
+        let selector = format!("toolbar-tool-{}", tool.id());
         let mut button = div()
-            .id(SharedString::from(format!("toolbar-tool-{}", tool.id())))
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
             .flex()
             .items_center()
             .justify_center()
             .w(px(TOOL_CELL))
             .h(px(TOOL_CELL))
-            .rounded_md()
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
-                this.state.hover_tool(hovered.then_some(tool));
-                cx.notify();
-            }))
-            .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
-                this.host.set_tool(tool);
-                this.state.close_group();
-                cx.notify();
-            }))
+            .rounded(px(5.0))
             .child(Self::mark(ToolMark::of(tool), GLYPH, icon));
-        if active {
-            button = button.bg(rgb(theme::tokens_now().selected_row));
-        }
-        if !enabled {
+        if enabled {
+            button = button
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
+                .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                    this.host.set_tool(tool);
+                    this.state.close_group();
+                    cx.notify();
+                }));
+        } else {
+            // A tool the current file kind doesn't offer is shown dimmed and is
+            // not clickable: running it would set a tool that cannot act here.
             button = button.opacity(0.4);
+        }
+        if active {
+            button = button.bg(rgb(theme::tokens_now().accent));
         }
         button
     }
@@ -1085,16 +1082,19 @@ impl Render for Toolbar {
         pill = pill.child(div().w(px(DIVIDER)));
         pill = pill.child(self.actions_button(actions_open, cx));
         pill = pill.child(self.mode_switcher(mode, cx));
+        // The templates picker is a board's (the reference draws it on boards only).
         div()
             .flex()
             .flex_col()
             .items_start()
             .gap_1()
             .child(pill)
-            .child(widget_board_picker::picker(
-                Rc::clone(&self.board_picker),
-                cx,
-            ))
+            .when(context.board, |column| {
+                column.child(widget_board_picker::picker(
+                    Rc::clone(&self.board_picker),
+                    cx,
+                ))
+            })
     }
 }
 
@@ -1399,10 +1399,28 @@ mod tests {
         window.run_until_parked();
     }
 
+    /// A design file has no templates picker under the pill, as in the reference.
+    #[gpui::test]
+    fn a_design_file_has_no_templates_picker(cx: &mut TestAppContext) {
+        let host = TestHost {
+            context: ToolbarContext::DESIGN,
+            active: ToolId::Move,
+            chosen: Vec::new(),
+            mode: Mode::Design,
+            actions: false,
+        };
+        let (view, window) = cx.add_window_view(|_, _| Toolbar::new(Box::new(host)));
+        draw(window, &view);
+        assert!(window.debug_bounds("board-picker-trigger").is_none());
+    }
+
     #[gpui::test]
     fn the_toolbar_mounts_the_templates_picker(cx: &mut TestAppContext) {
         let host = TestHost {
-            context: ToolbarContext::DESIGN,
+            context: ToolbarContext {
+                board: true,
+                ..ToolbarContext::DESIGN
+            },
             active: ToolId::Move,
             chosen: Vec::new(),
             mode: Mode::Design,

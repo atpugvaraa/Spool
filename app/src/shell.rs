@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::engine::channel::{ControlChannel, ViewportId};
-use crate::engine::clock::{ToastClock, TOAST_SECS};
+use crate::engine::clock::ToastClock;
 use crate::engine::control::{Inspect, PanelsInspect};
 use crate::engine::dialog_batch_rename::{
     BatchRenameHandle, BatchRenameHost, BatchRenameModel, BatchRenameState,
@@ -41,7 +41,6 @@ use crate::engine::framework::{InputBatch, Reply, Request};
 use crate::engine::home::{HomeHost, HomeModel, Section};
 use crate::engine::home_projects::{Favorite, Page, ProjectsHost, Toggle, View};
 use crate::engine::home_recents::{RecentsHost, Sort};
-use crate::engine::i18n;
 use crate::engine::menus::{Outcome, UiRequest};
 use crate::engine::palette;
 use crate::engine::panel_shortcuts::ShortcutsState;
@@ -58,17 +57,6 @@ use std::cell::RefCell;
 ///
 /// `pub(crate)` so the window-level interaction tests can enumerate exactly what
 /// the toolbar renders rather than keeping a second list that could drift.
-pub(crate) const TOOLS: [(&str, &str, &str, tools::Tool); 7] = [
-    ("↖", "Select", "V", tools::Tool::Select),
-    ("▱", "Frame", "F", tools::Tool::Frame),
-    ("□", "Rectangle", "R", tools::Tool::Rectangle),
-    ("○", "Ellipse", "O", tools::Tool::Ellipse),
-    ("⌁", "Pen", "P", tools::Tool::Pen),
-    ("T", "Text", "T", tools::Tool::Text),
-    ("◌", "Comment", "C", tools::Tool::Comment),
-];
-
-const PAGES: [&str; 4] = ["Landing", "App", "Components", "Explorations"];
 
 /// The engine's name for one of Spool's tools.
 ///
@@ -210,6 +198,9 @@ fn load_requested_project(
 struct NewProjectPrompt {
     buffer: String,
     select_all: bool,
+    /// Why the last Enter could not create the project, shown under the path
+    /// until the path is edited.
+    error: Option<String>,
 }
 
 /// What a key did to an open New Project prompt.
@@ -228,6 +219,7 @@ impl NewProjectPrompt {
         Self {
             buffer: String::new(),
             select_all: true,
+            error: None,
         }
     }
 
@@ -244,11 +236,13 @@ impl NewProjectPrompt {
     fn apply_key(&mut self, key: &str, typed: Option<&str>) -> PromptEffect {
         match key {
             "enter" | "return" => {
-                let path = self.buffer.trim().to_owned();
-                if path.is_empty() {
-                    return PromptEffect::Continue;
-                }
-                let path = PathBuf::from(shellexpand_home(&path));
+                // Nothing typed means the path the prompt shows: Enter creates it.
+                let typed = self.buffer.trim().to_owned();
+                let path = if typed.is_empty() {
+                    default_project_path(&home_directory_prefix(), Path::exists)
+                } else {
+                    with_project_extension(PathBuf::from(shellexpand_home(&typed)))
+                };
                 self.buffer.clear();
                 self.select_all = true;
                 PromptEffect::Commit(path)
@@ -259,6 +253,7 @@ impl NewProjectPrompt {
                 PromptEffect::Abandon
             }
             "backspace" => {
+                self.error = None;
                 if self.select_all {
                     self.buffer.clear();
                     self.select_all = false;
@@ -291,6 +286,7 @@ impl NewProjectPrompt {
                     self.buffer.clear();
                     self.select_all = false;
                 }
+                self.error = None;
                 self.buffer.push_str(text);
                 PromptEffect::Continue
             }
@@ -299,6 +295,31 @@ impl NewProjectPrompt {
 }
 
 /// The home directory with a trailing separator, for the prompt's placeholder.
+/// The project Enter creates when nothing was typed: `MyProject.spool` in the
+/// home folder, or the first `MyProject N.spool` that is not `taken`.
+fn default_project_path(home: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
+    (1..)
+        .map(|n| match n {
+            1 => PathBuf::from(format!("{home}MyProject.spool")),
+            n => PathBuf::from(format!("{home}MyProject {n}.spool")),
+        })
+        .find(|candidate| !taken(candidate))
+        .unwrap_or_else(|| PathBuf::from(format!("{home}MyProject.spool")))
+}
+
+/// `path` as a project directory: a name without the `.spool` extension gets it.
+fn with_project_extension(mut path: PathBuf) -> PathBuf {
+    if path.extension().and_then(|ext| ext.to_str()) != Some("spool") {
+        if let Some(name) = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+        {
+            path.set_file_name(format!("{name}.spool"));
+        }
+    }
+    path
+}
+
 fn home_directory_prefix() -> String {
     match std::env::var("HOME") {
         Ok(home) => format!("{home}/"),
@@ -409,13 +430,164 @@ fn control_modifiers(modifiers: crate::engine::framework::Modifiers) -> gpui::Mo
     }
 }
 
-/// The canvas's modifiers a control event's modifiers are.
-fn control_mods(modifiers: crate::engine::framework::Modifiers) -> crate::engine::canvas::Mods {
-    crate::engine::canvas::Mods {
-        shift: modifiers.shift,
-        alt: modifiers.alt,
-        cmd: modifiers.cmd,
-        ctrl: modifiers.ctrl,
+/// Play control events through the window, as the platform's input; returns the
+/// button still held when the batch ends.
+fn dispatch_control_input<'a>(
+    events: impl Iterator<Item = &'a crate::engine::framework::InputEvent>,
+    mut held: Option<gpui::MouseButton>,
+    canvas: &Entity<crate::engine::canvas::EngineCanvas>,
+    window: &mut gpui::Window,
+    cx: &mut App,
+) -> Option<gpui::MouseButton> {
+    use crate::engine::framework::{InputEvent, PointerButton};
+    use gpui::{
+        MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, PlatformInput,
+        ScrollDelta, ScrollWheelEvent, TouchPhase,
+    };
+    let button = |button: PointerButton| match button {
+        PointerButton::Primary => MouseButton::Left,
+        PointerButton::Secondary => MouseButton::Right,
+    };
+    let at = |x: f64, y: f64| gpui::point(px(x as f32), px(y as f32));
+    for event in events {
+        let modifiers = window.modifiers();
+        match event.clone() {
+            InputEvent::Move { x, y } => {
+                window.dispatch_event(
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position: at(x, y),
+                        pressed_button: held,
+                        modifiers,
+                    }),
+                    cx,
+                );
+            }
+            InputEvent::ButtonDown {
+                x,
+                y,
+                button: pressed,
+            } => {
+                let pressed = button(pressed);
+                held = Some(pressed);
+                window.dispatch_event(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        button: pressed,
+                        position: at(x, y),
+                        modifiers,
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                    cx,
+                );
+            }
+            InputEvent::ButtonUp {
+                x,
+                y,
+                button: released,
+            } => {
+                held = None;
+                window.dispatch_event(
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        button: button(released),
+                        position: at(x, y),
+                        modifiers,
+                        click_count: 1,
+                    }),
+                    cx,
+                );
+            }
+            InputEvent::KeyPress { key, modifiers } => {
+                window.dispatch_keystroke(control_keystroke(&key, modifiers), cx);
+            }
+            InputEvent::KeyRelease { key, modifiers } => {
+                // The canvas is the one surface that tracks a held key (Space).
+                let modifiers = control_modifiers(modifiers);
+                let key = control_key_name(&key);
+                canvas.update(cx, |canvas, cx| canvas.control_key_up(&key, modifiers, cx));
+            }
+            InputEvent::Text { text } => {
+                // Typed as the keyboard would type it, a character at a time: the
+                // focused element's key handler, then the window's input handler (a
+                // canvas text session), exactly as a platform key press goes.
+                for ch in text.chars() {
+                    let typed = ch.to_string();
+                    let keystroke = gpui::Keystroke {
+                        modifiers: gpui::Modifiers {
+                            shift: ch.is_uppercase(),
+                            ..gpui::Modifiers::default()
+                        },
+                        key: if ch == ' ' {
+                            "space".to_owned()
+                        } else {
+                            ch.to_lowercase().to_string()
+                        },
+                        key_char: Some(typed.clone()),
+                    };
+                    window.dispatch_keystroke(keystroke, cx);
+                }
+            }
+            InputEvent::Scroll { dx, dy, modifiers } => {
+                window.dispatch_event(
+                    PlatformInput::ScrollWheel(ScrollWheelEvent {
+                        position: window.mouse_position(),
+                        delta: ScrollDelta::Pixels(gpui::point(px(dx as f32), px(dy as f32))),
+                        modifiers: control_modifiers(modifiers),
+                        touch_phase: TouchPhase::Moved,
+                    }),
+                    cx,
+                );
+            }
+            InputEvent::Leave => {
+                window.dispatch_event(
+                    PlatformInput::MouseExited(MouseExitEvent {
+                        position: window.mouse_position(),
+                        pressed_button: held,
+                        modifiers,
+                    }),
+                    cx,
+                );
+            }
+            // Touches, held modifiers and controllers wait for their own units.
+            _ => {}
+        }
+    }
+    held
+}
+
+/// A control key's name as GPUI spells it: the reference's names (`Enter`,
+/// `ArrowLeft`) and GPUI's own (`enter`, `left`) both work.
+fn control_key_name(key: &str) -> String {
+    let lower = key.to_ascii_lowercase();
+    match lower.as_str() {
+        "return" => "enter".to_owned(),
+        "esc" => "escape".to_owned(),
+        "del" => "delete".to_owned(),
+        "arrowleft" => "left".to_owned(),
+        "arrowright" => "right".to_owned(),
+        "arrowup" => "up".to_owned(),
+        "arrowdown" => "down".to_owned(),
+        " " => "space".to_owned(),
+        _ => lower,
+    }
+}
+
+/// The keystroke a control key press is. A single character with no command
+/// modifier also types itself, as the platform reports a typed key.
+fn control_keystroke(key: &str, modifiers: crate::engine::framework::Modifiers) -> gpui::Keystroke {
+    let modifiers = control_modifiers(modifiers);
+    let name = control_key_name(key);
+    let key_char =
+        (name.chars().count() == 1 && !modifiers.platform && !modifiers.control).then(|| {
+            if modifiers.shift {
+                name.to_uppercase()
+            } else {
+                name.clone()
+            }
+        });
+    gpui::Keystroke {
+        modifiers,
+        key: name,
+        key_char,
     }
 }
 
@@ -598,17 +770,10 @@ pub struct AppShell {
     /// The engine's layers panel, sharing the one session with `engine_canvas`.
     engine_layers: Entity<crate::engine::layers::LayersPanel>,
     inspector: Entity<inspector::Inspector>,
-    selected_page: usize,
-    ai_open: bool,
-    share_open: bool,
-    export_open: bool,
-    zoom_open: bool,
     /// Whether the command palette is open.
     palette_open: bool,
     /// What has been typed into the command palette.
     palette_query: String,
-    /// Whether the language menu is open.
-    language_open: bool,
     shortcuts: Rc<RefCell<ShortcutsState>>,
     /// The dialogs base: which dialogs are open.
     dialogs: DialogRegistry,
@@ -694,6 +859,16 @@ pub struct AppShell {
     /// Requests whose reply comes from a later frame's outbox: the id, and the
     /// gate the reply line goes through.
     control_waiting: Vec<(serde_json::Value, crate::engine::control_server::Gate)>,
+    /// The button a control batch is holding down, so the moves between its
+    /// press and release arrive as a drag, the way the platform reports them.
+    control_held: Option<gpui::MouseButton>,
+    /// Home shown over an open project (the tab bar's Home).
+    home_open: bool,
+    /// `proto.present` asked for the presenter; the next frame opens it.
+    present_pending: bool,
+    /// This shell's window, recorded at its first frame, so control input can be
+    /// played between frames: macOS draws no frames for a covered window.
+    window_handle: Option<gpui::AnyWindowHandle>,
     /// Every message the window showed, for the session.
     notices: crate::engine::notices::Notices,
     /// The menu bar's popup: which menu is open and where it is anchored.
@@ -905,6 +1080,35 @@ impl AppShell {
             // A client reads the token from there: only this user's processes can.
             let _ = crate::engine::control_server::write_token(&path, server.token());
         }
+        if control_server.is_some() {
+            // The socket thread cannot wake GPUI, and the shell otherwise only takes
+            // requests while it draws: an idle window would leave a client waiting
+            // until something else repainted it. Poll the queue on the UI thread.
+            // ponytail: a 16 ms poll; a channel waker if the idle cost ever shows up.
+            cx.spawn(async move |this, cx| loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(16))
+                    .await;
+                let Ok(batch) = this.update(cx, |shell, cx| shell.poll_control(cx)) else {
+                    break;
+                };
+                if let Some((handle, events, held, canvas)) = batch {
+                    let held = cx
+                        .update_window(handle, |_, window, cx| {
+                            dispatch_control_input(events.iter(), held, &canvas, window, cx)
+                        })
+                        .unwrap_or(held);
+                    let played = events.len();
+                    if this
+                        .update(cx, |shell, cx| shell.finish_control_input(held, played, cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         let engine_canvas = cx.new(|cx| crate::engine::canvas::EngineCanvas::new(session, cx));
         // Frame the content, deferred to the first paint that knows the canvas's
         // size. Without this the camera sits at the default origin looking at
@@ -1011,15 +1215,9 @@ impl AppShell {
             engine_layers,
             inspector,
             observations,
-            selected_page: 0,
             new_project: None,
-            ai_open: false,
-            share_open: false,
-            export_open: false,
-            zoom_open: false,
             palette_open: false,
             palette_query: String::new(),
-            language_open: false,
             shortcuts: Rc::new(RefCell::new(ShortcutsState::new(
                 figcraft_engine::keymap::Platform::current(),
             ))),
@@ -1065,6 +1263,10 @@ impl AppShell {
             control: ControlChannel::new(),
             control_server,
             control_waiting: Vec::new(),
+            control_held: None,
+            home_open: false,
+            present_pending: false,
+            window_handle: None,
             notices: crate::engine::notices::Notices::new(),
             menu_state: Rc::new(RefCell::new(crate::engine::panel_menu::MenuState::default())),
             menu: None,
@@ -1203,12 +1405,7 @@ impl AppShell {
         };
         let state = commands::EscapeState {
             panel: self.branch_review.borrow().review.is_some()
-                || self.ai_open
-                || self.share_open
-                || self.export_open
-                || self.zoom_open
                 || self.palette_open
-                || self.language_open
                 || self.dialogs.is_open(Dialog::Find)
                 || self.dialogs.is_open(Dialog::Credits)
                 || self.shortcuts.borrow().is_open(),
@@ -1229,12 +1426,7 @@ impl AppShell {
                     return true;
                 }
                 self.shortcuts.borrow_mut().hide();
-                self.ai_open = false;
-                self.share_open = false;
-                self.export_open = false;
-                self.zoom_open = false;
                 self.palette_open = false;
-                self.language_open = false;
                 self.dialogs.close(Dialog::Find);
                 self.find_toast = None;
                 self.dialogs.close(Dialog::Credits);
@@ -1325,7 +1517,16 @@ impl AppShell {
             PromptEffect::Abandon => self.new_project = None,
             PromptEffect::Commit(path) => {
                 self.new_project = None;
-                self.create_project(path, cx);
+                if let Err(error) = self.create_project(path.clone(), cx) {
+                    // Kept open with the path, so it can be corrected: on the home
+                    // screen there is no toast to carry the reason.
+                    self.new_project = Some(NewProjectPrompt {
+                        buffer: path.display().to_string(),
+                        select_all: false,
+                        error: Some(error),
+                    });
+                }
+                cx.notify();
             }
         }
     }
@@ -1340,7 +1541,7 @@ impl AppShell {
     /// A failure is reported and nothing is loaded. Leaving the previous document
     /// on screen after a failed create would present it as though it were the
     /// project that was just asked for.
-    fn create_project(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    fn create_project(&mut self, path: PathBuf, cx: &mut Context<Self>) -> Result<(), String> {
         let project = match crate::spool_project::create(&path) {
             Ok(project) => project,
             Err(error) => {
@@ -1348,23 +1549,21 @@ impl AppShell {
                     "spool_project_create failed path={}: {error}",
                     path.display()
                 );
-                self.save_status = Some((
-                    format!("Could not create {}: {error}", path.display()).into(),
-                    true,
-                ));
-                return;
+                return Err(format!("Could not create it: {error}"));
             }
         };
         eprintln!("spool_project_create ok root={}", project.root().display());
         let request = ProjectRequest::Project(path.clone());
         let (message, engine, root) = load_requested_project(Some(&request));
         self.project_root = root;
+        self.home_open = false;
         if let Some(message) = message {
             self.save_status = Some((message, true));
         }
         if let Some(engine) = engine {
             self.load_engine_document(engine.document, cx);
         }
+        Ok(())
     }
 
     /// Open the project at `path` through the one path a project reaches the
@@ -1377,6 +1576,7 @@ impl AppShell {
         let request = ProjectRequest::Project(PathBuf::from(path));
         let (message, engine, root) = load_requested_project(Some(&request));
         self.project_root = root;
+        self.home_open = false;
         if let Some(message) = message {
             self.save_status = Some((message, true));
         }
@@ -1579,6 +1779,7 @@ impl AppShell {
     ///
     /// The engine's answer, read from the engine, so the highlighted tool in the
     /// toolbar cannot drift from the tool the canvas is actually using.
+    #[cfg(test)]
     fn engine_tool_is_highlighted(&self, tool: &str, cx: &App) -> bool {
         self.engine_canvas.read(cx).active_tool() == tool
     }
@@ -1666,6 +1867,14 @@ impl AppShell {
             .map(|prompt| prompt.buffer.as_str())
     }
 
+    /// Why the open New Project prompt's last Enter failed, for the window tests.
+    #[cfg(test)]
+    pub fn test_new_project_error(&self) -> Option<&str> {
+        self.new_project
+            .as_ref()
+            .and_then(|prompt| prompt.error.as_deref())
+    }
+
     /// The palette's query, for the window tests.
     #[cfg(test)]
     pub fn test_palette_query(&self) -> &str {
@@ -1698,7 +1907,8 @@ impl AppShell {
 
     #[cfg(test)]
     pub fn test_age_status(&mut self) {
-        self.status_clock = ToastClock::Since(now_seconds() - TOAST_SECS - 1.0);
+        self.status_clock =
+            ToastClock::Since(now_seconds() - crate::engine::clock::TOAST_SECS - 1.0);
     }
 
     /// Carry out one editor-wide command.
@@ -1741,13 +1951,8 @@ impl AppShell {
                 // children, out to the parent. One command per rung, so the
                 // ladder is the engine's and not a second list here.
                 let id = match step {
-                    tools::Traversal::Sibling(next) => {
-                        if next {
-                            "select.next"
-                        } else {
-                            "select.previous"
-                        }
-                    }
+                    tools::Traversal::NextSibling => "select.next",
+                    tools::Traversal::PreviousSibling => "select.previous",
                     tools::Traversal::Descend => "select.children",
                     tools::Traversal::Ascend => "select.parent",
                 };
@@ -1836,7 +2041,7 @@ impl AppShell {
                                 .iter()
                                 .filter_map(|(kind, stat)| Some((*kind, stat.counter?)))
                                 .collect();
-                            causes.sort_by(|a, b| b.1.cmp(&a.1));
+                            causes.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
                             causes.truncate(12);
                             crate::engine::control::FrameStatsInspect {
                                 frames: render.and_then(|stat| stat.counter).unwrap_or(0),
@@ -1850,6 +2055,29 @@ impl AppShell {
                     }
                     .json()
                 };
+                let mut answer = answer;
+                // The surface a harness needs to know it is on, under the reference's
+                // keys where it has one (`home`, `mainMenu`, `palette`).
+                if let Some(object) = answer.as_object_mut() {
+                    object.insert("home".into(), self.shows_home().into());
+                    object.insert(
+                        "project".into(),
+                        self.project_root
+                            .as_ref()
+                            .map(|root| root.display().to_string())
+                            .into(),
+                    );
+                    object.insert(
+                        "newProject".into(),
+                        self.new_project
+                            .as_ref()
+                            .map(|prompt| prompt.buffer.clone())
+                            .into(),
+                    );
+                    object.insert("dialogs".into(), self.dialogs.open_names().into());
+                    object.insert("mainMenu".into(), self.menu.is_some().into());
+                    object.insert("palette".into(), self.palette_shown.get().into());
+                }
                 Some(Reply::ok(request.id.clone(), answer).to_json())
             }
             // The one write the inspection has: clearing the frame statistics.
@@ -1933,6 +2161,8 @@ impl AppShell {
                 "panel.devMode" => self
                     .inspector
                     .update(cx, |inspector, cx| inspector.toggle_dev_mode(cx)),
+                // The play button and the prototype panel's Present.
+                "present" => self.present_pending = true,
                 "panel.shortcuts" => {
                     self.shortcuts.borrow_mut().show();
                     cx.notify();
@@ -2045,7 +2275,7 @@ impl AppShell {
 
     /// Stop waiting for command `id`: its answer is dropped when it arrives.
     // No caller yet, for the same reason as [`Self::run_background`].
-    #[cfg_attr(not(test), expect(dead_code))]
+    #[expect(dead_code, reason = "no caller yet; pairs with run_background")]
     fn cancel_background(&mut self, id: &str) {
         self.session.borrow_mut().cancel_background(id);
         self.background_waiting.retain(|(command, _)| command != id);
@@ -2093,66 +2323,75 @@ impl AppShell {
         cx.notify();
     }
 
-    /// Play the pointer events the control channel queued, and answer the batch once a frame
-    /// has fed them to the engine. Keys, text, touches and scrolls are queued but not played yet.
+    /// Play the events the control channel queued, as the window's own input, and answer the
+    /// batch once they have been dispatched.
+    ///
+    /// Pointer and key events go through [`Window::dispatch_event`], the path the platform's
+    /// events take, so a batch reaches whatever is under the pointer or holds the focus: the
+    /// home screen, a panel, a menu or a dialog, not only the canvas. Dispatching re-enters
+    /// the window, which is being drawn here, so it is deferred to the end of the frame.
     fn play_control_input(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
         let events = self.control.take_input();
         if events.is_empty() {
             return;
         }
-        let queued = events.len();
-        for event in events {
-            match event {
-                crate::engine::framework::InputEvent::Move { x, y } => {
-                    self.control_pointer(figcraft_engine::tools::PointerKind::Move, x, y, cx);
-                }
-                crate::engine::framework::InputEvent::ButtonDown {
-                    x,
-                    y,
-                    button: crate::engine::framework::PointerButton::Primary,
-                } => self.control_pointer(figcraft_engine::tools::PointerKind::Down, x, y, cx),
-                crate::engine::framework::InputEvent::ButtonUp {
-                    x,
-                    y,
-                    button: crate::engine::framework::PointerButton::Primary,
-                } => self.control_pointer(figcraft_engine::tools::PointerKind::Up, x, y, cx),
-                crate::engine::framework::InputEvent::KeyPress { key, modifiers } => {
-                    let modifiers = control_modifiers(modifiers);
-                    self.engine_canvas
-                        .update(cx, |canvas, cx| canvas.control_key(&key, modifiers, cx));
-                }
-                crate::engine::framework::InputEvent::KeyRelease { key, modifiers } => {
-                    let modifiers = control_modifiers(modifiers);
-                    self.engine_canvas
-                        .update(cx, |canvas, cx| canvas.control_key_up(&key, modifiers, cx));
-                }
-                crate::engine::framework::InputEvent::Text { text } => {
-                    self.engine_canvas
-                        .update(cx, |canvas, cx| canvas.control_text(&text, window, cx));
-                }
-                crate::engine::framework::InputEvent::Scroll { dx, dy, modifiers } => {
-                    // A control scroll carries no position: it acts at the canvas origin
-                    // (a pan does not care, a zoom anchors there).
-                    self.engine_canvas.update(cx, |canvas, cx| {
-                        canvas.control_scroll(
-                            dx,
-                            dy,
-                            gpui::point(0.0, 0.0),
-                            control_mods(modifiers),
-                            cx,
-                        )
-                    });
-                }
-                _ => {}
-            }
-        }
-        // The frame took the batch: its acknowledgement goes out.
+        // Dispatched with no entity leased: a listener on the shell's own elements
+        // updates the shell, which a dispatch from inside `shell.update` would make
+        // a double lease.
+        let shell = cx.entity();
+        let canvas = self.engine_canvas.clone();
+        let held = self.control_held;
+        window.defer(cx, move |window, cx| {
+            let held = dispatch_control_input(events.iter(), held, &canvas, window, cx);
+            shell.update(cx, |shell, cx| {
+                shell.finish_control_input(held, events.len(), cx)
+            });
+        });
+    }
+
+    /// Serve the control queue between frames: answer what can be answered now, and
+    /// hand back a queued input batch, with what playing it needs, once the window is known.
+    #[allow(clippy::type_complexity)]
+    fn poll_control(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<(
+        gpui::AnyWindowHandle,
+        Vec<crate::engine::framework::InputEvent>,
+        Option<gpui::MouseButton>,
+        Entity<crate::engine::canvas::EngineCanvas>,
+    )> {
+        self.serve_control(cx);
+        self.drain_control_replies();
+        let handle = self.window_handle?;
+        let events = self.control.take_input();
+        (!events.is_empty()).then(|| {
+            (
+                handle,
+                events,
+                self.control_held,
+                self.engine_canvas.clone(),
+            )
+        })
+    }
+
+    /// After a batch was dispatched: keep the held button, acknowledge the batch and
+    /// send the replies it was waiting for.
+    fn finish_control_input(
+        &mut self,
+        held: Option<gpui::MouseButton>,
+        played: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.control_held = held;
         for ack in self.control.take_input_acks(ViewportId(0)) {
             self.control.push_reply(crate::engine::framework::Reply::ok(
                 ack.id.clone(),
-                serde_json::json!({ "queued": queued }),
+                serde_json::json!({ "queued": played }),
             ));
         }
+        self.drain_control_replies();
+        cx.notify();
     }
 
     /// Take the socket's lines into the control channel, and keep the ones whose
@@ -2208,20 +2447,6 @@ impl AppShell {
         }
     }
 
-    /// One injected pointer event, at a window point.
-    fn control_pointer(
-        &mut self,
-        kind: figcraft_engine::tools::PointerKind,
-        x: f64,
-        y: f64,
-        cx: &mut Context<Self>,
-    ) {
-        let at = gpui::point(x as f32, y as f32);
-        self.engine_canvas.update(cx, |canvas, cx| {
-            canvas.control_pointer(kind, at, crate::engine::canvas::Mods::default(), cx)
-        });
-    }
-
     /// The control server to serve, for the window-level tests.
     #[cfg(test)]
     pub fn test_set_control_server(
@@ -2258,12 +2483,6 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.run_background(id, params, done, cx);
-    }
-
-    /// Cancel a background command, for the window-level tests.
-    #[cfg(test)]
-    pub(crate) fn test_cancel_background(&mut self, id: &str) {
-        self.cancel_background(id);
     }
 
     /// Whether command `id` is waiting for a server, for the window-level tests.
@@ -2425,45 +2644,6 @@ impl AppShell {
         cx.notify();
     }
 
-    /// The New Project affordance, and the prompt when one is open.
-    ///
-    /// Deliberately a button and a typed path. GPUI has no file dialog, and this
-    /// milestone is not the place to add a platform dependency and a second way
-    /// to choose a directory; the project's location is one string and is typed.
-    fn new_project_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let button = div()
-            .id("new-project-button")
-            // GPUI's hook for locating an element from a test; a no-op in release builds.
-            .debug_selector(|| "new-project-button".to_owned())
-            .flex()
-            .items_center()
-            .gap_1()
-            .px(px(9.0))
-            .py(px(5.0))
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_secondary))
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.new_project = match this.new_project.take() {
-                    Some(_) => None,
-                    None => Some(NewProjectPrompt::opening()),
-                };
-                cx.notify();
-            }))
-            .child("+");
-        let button = div().relative().child(button);
-        if self.new_project.is_none() {
-            return button;
-        }
-        div()
-            .relative()
-            .child(button)
-            .child(self.new_project_prompt())
-    }
-
     /// The open prompt: the path being typed, and what Enter will do with it.
     fn new_project_prompt(&self) -> impl IntoElement {
         let buffer = self
@@ -2471,8 +2651,14 @@ impl AppShell {
             .as_ref()
             .map(|prompt| prompt.buffer.as_str())
             .unwrap_or_default();
+        let error = self
+            .new_project
+            .as_ref()
+            .and_then(|prompt| prompt.error.clone());
         let shown = if buffer.is_empty() {
-            format!("{}MyProject.spool", home_directory_prefix())
+            default_project_path(&home_directory_prefix(), Path::exists)
+                .display()
+                .to_string()
         } else {
             buffer.to_owned()
         };
@@ -2514,279 +2700,88 @@ impl AppShell {
                     })
                     .child(shown),
             )
+            .children(error.map(|error| {
+                div()
+                    .text_xs()
+                    .text_color(rgb(theme::tokens_now().danger))
+                    .child(error)
+            }))
             .child(div().text_xs().text_color(rgb(theme::tokens_now().text_tertiary)).child(
                 "The directory name is the project name. Enter creates and opens it; Esc cancels.",
             ))
     }
 
-    /// The menu bar: the engine's catalog, each top-level menu a title that opens the
-    /// ported popup.
-    fn menu_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        // Read where it draws: the appearance can change at runtime.
+    /// The reference's tab bar (`tabs::tab_bar`): room for the window
+    /// buttons, Home, the document tabs and the new-tab button, then the bell
+    /// and the theme toggle at its end.
+    fn tab_bar(&self, tabs: gpui::Div, home: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme::tokens_now();
+        // The window buttons sit in the bar (the window has no title bar).
+        let inset = if cfg!(target_os = "macos") { 68.0 } else { 0.0 };
+        let theme_icon = if t.dark {
+            crate::engine::icons::Icon::Sun
+        } else {
+            crate::engine::icons::Icon::Moon
+        };
         div()
+            .id("tab-bar")
+            .debug_selector(|| "tab-bar".to_owned())
             .flex()
+            .flex_none()
             .items_center()
-            .gap_1()
-            .px(px(8.0))
-            .h(px(26.0))
-            .bg(rgb(t.panel))
-            .border_b_1()
-            .border_color(rgb(theme::BORDER_SOFT))
-            .children({
-                let mut titles = Vec::new();
-                for (index, node) in crate::engine::menus::tree().iter().enumerate() {
-                    let Some(title) = node.title() else { continue };
-                    let items = node.items().to_vec();
-                    let title = title.to_owned();
-                    titles.push(
-                        div()
-                            .id(SharedString::from(format!("menu-{index}")))
-                            .debug_selector(move || format!("menu-{index}"))
-                            .px(px(8.0))
-                            .py(px(2.0))
-                            .rounded_md()
-                            .text_xs()
-                            .text_color(rgb(t.text_secondary))
-                            .hover(|style| style.bg(rgb(t.hover)))
-                            .cursor_pointer()
-                            .child(SharedString::from(title))
-                            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                                let at = event.position();
-                                this.menu = Some(menu_of(&items));
-                                this.menu_state.borrow_mut().toggle(
-                                    "shell-menu",
-                                    crate::engine::panel_menu::Rect::new(
-                                        f32::from(at.x),
-                                        f32::from(at.y),
-                                        0.0,
-                                        0.0,
-                                    ),
-                                );
-                                if !this.menu_state.borrow().is_open("shell-menu") {
-                                    this.menu = None;
-                                }
-                                cx.notify();
-                            })),
-                    );
-                }
-                titles
-            })
-    }
-
-    fn top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        // Read where it draws: the appearance can change at runtime.
-        let t = theme::tokens_now();
-        let left = div()
-            .flex()
-            .items_center()
-            .gap_3()
+            .h(px(crate::engine::tabs::TAB_HEIGHT))
+            .bg(rgb(t.tab_bar))
+            .pl(px(inset + 8.0))
             .child(
                 div()
+                    .id("home-tab")
+                    .debug_selector(|| "home-tab".to_owned())
                     .flex()
+                    .flex_none()
                     .items_center()
                     .justify_center()
-                    .size(px(28.0))
-                    .rounded_md()
-                    .bg(rgb(t.selected_row))
-                    .text_color(rgb(t.accent))
-                    .text_sm()
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .child("S"),
-            )
-            .child(
-                // The wordmark opens About until the app menu is ported.
-                div()
-                    .id("about-spool")
-                    .text_size(px(15.0))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(rgb(t.text))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _event, _window, cx| {
-                        this.dialogs.open(Dialog::Credits);
+                    .w(px(44.0))
+                    .h_full()
+                    .when(home, |tab| tab.bg(rgb(t.tab_active)))
+                    .when(!home, |tab| tab.hover(|style| style.bg(rgb(t.hover))))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.home_open = true;
                         cx.notify();
                     }))
-                    .child("Spool"),
+                    .child(crate::engine::icons::icon(
+                        crate::engine::icons::Icon::Home,
+                        20.0,
+                        rgb(t.icon).into(),
+                    )),
             )
-            .child(div().w(px(1.0)).h(px(22.0)).bg(rgb(t.border)))
+            .child(div().w(px(1.0)).h_full().bg(rgb(t.border)))
+            .child(div().flex_1().min_w_0().h_full().child(tabs))
+            .child(self.notices_button(cx))
             .child(
                 div()
+                    .id("theme-toggle")
+                    .debug_selector(|| "theme-toggle".to_owned())
                     .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(div().text_sm().text_color(rgb(t.text)).child("Fieldnotes"))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(t.text_tertiary))
-                            .child(format!("Website  /  {}", PAGES[self.selected_page])),
-                    ),
-            )
-            .child(self.new_project_button(cx));
-
-        let mut tools = div()
-            .flex()
-            .items_center()
-            .gap(px(3.0))
-            .p(px(4.0))
-            .rounded_lg()
-            .bg(rgb(t.panel))
-            .border_1()
-            .border_color(rgb(t.border));
-        for (index, (icon, label, _shortcut, tool)) in TOOLS.iter().enumerate() {
-            let selected = self.engine_tool_is_highlighted(engine_tool_name(*tool), cx);
-            let background = if selected { t.hover } else { t.panel };
-            let foreground = if selected { t.text } else { t.text_secondary };
-            let tool = engine_tool_name(*tool);
-            tools = tools.child(
-                div()
-                    .id(SharedString::from(format!("top-tool-{index}")))
-                    // GPUI's hook for locating an element from a test; a
-                    // no-op in release builds. Lets the interaction tests click
-                    // the actual toolbar button instead of calling the command
-                    // the button is bound to.
-                    .debug_selector(|| format!("tool-{label}"))
-                    .flex()
+                    .flex_none()
                     .items_center()
-                    .gap_2()
-                    .px(px(9.0))
-                    .py(px(7.0))
-                    .rounded_md()
-                    .bg(rgb(background))
+                    .justify_center()
+                    .size(px(32.0))
+                    .mx(px(10.0))
+                    .rounded(px(5.0))
                     .hover(|style| style.bg(rgb(t.hover)))
-                    .active(|style| style.opacity(0.78))
-                    .text_sm()
-                    .text_color(rgb(foreground))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.select_engine_tool(tool, cx);
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        theme::set_appearance(if theme::tokens_now().dark {
+                            theme::Appearance::Light
+                        } else {
+                            theme::Appearance::Dark
+                        });
+                        cx.notify();
                     }))
-                    .child(*icon)
-                    .child(div().text_xs().child(*label)),
-            );
-        }
-
-        let present = div()
-            .id("present-button")
-            .flex()
-            .items_center()
-            .gap_2()
-            .px(px(12.0))
-            .py(px(8.0))
-            .rounded_md()
-            .bg(rgb(t.selected_row))
-            .hover(|style| style.bg(rgb(0x343954)))
-            .active(|style| style.opacity(0.78))
-            .text_sm()
-            .text_color(rgb(t.accent))
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.start_presentation(window, cx);
-            }))
-            .child("▶")
-            .child("Present");
-
-        let mut share = div().relative().child(
-            div()
-                .id("share-button")
-                .flex()
-                .items_center()
-                .gap_2()
-                .px(px(12.0))
-                .py(px(8.0))
-                .rounded_md()
-                .bg(rgb(t.field))
-                .border_1()
-                .border_color(rgb(t.border))
-                .hover(|style| style.bg(rgb(t.hover)))
-                .active(|style| style.opacity(0.78))
-                .text_sm()
-                .text_color(rgb(t.text))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.share_open = !this.share_open;
-                    this.export_open = false;
-                    cx.notify();
-                }))
-                .child("↗")
-                .child("Share"),
-        );
-        if self.share_open {
-            share = share.child(share_popover());
-        }
-
-        let mut export = div().relative().child(
-            div()
-                .id("export-button")
-                .flex()
-                .items_center()
-                .gap_2()
-                .px(px(12.0))
-                .py(px(8.0))
-                .rounded_md()
-                .bg(rgb(t.field))
-                .border_1()
-                .border_color(rgb(t.border))
-                .hover(|style| style.bg(rgb(t.hover)))
-                .active(|style| style.opacity(0.78))
-                .text_sm()
-                .text_color(rgb(t.text))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.export_open = !this.export_open;
-                    this.share_open = false;
-                    cx.notify();
-                }))
-                .child("⇧")
-                .child("Export"),
-        );
-        if self.export_open {
-            export = export.child(export_popover());
-        }
-
-        let agent = div()
-            .id("agent-toggle")
-            .flex()
-            .items_center()
-            .gap_2()
-            .px(px(12.0))
-            .py(px(8.0))
-            .rounded_md()
-            .bg(rgb(t.selected_row))
-            .hover(|style| style.bg(rgb(0x343954)))
-            .active(|style| style.opacity(0.78))
-            .text_sm()
-            .text_color(rgb(t.text))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.ai_open = !this.ai_open;
-                cx.notify();
-            }))
-            .child("✦")
-            .child(if self.ai_open {
-                "Hide agent"
-            } else {
-                "Ask Spool"
-            });
-
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .h(px(62.0))
-            .px(px(14.0))
-            .bg(rgb(t.bg))
-            .border_b_1()
-            .border_color(rgb(theme::BORDER_SOFT))
-            .child(left)
-            .child(tools)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(self.zoom_control(cx))
-                    .child(present)
-                    .child(share)
-                    .child(export)
-                    .child(agent)
-                    .child(self.language_control(cx))
-                    .child(self.notices_button(cx)),
+                    .child(crate::engine::icons::icon(
+                        theme_icon,
+                        20.0,
+                        rgb(t.icon).into(),
+                    )),
             )
     }
 
@@ -2797,6 +2792,7 @@ impl AppShell {
         let open = self.notices.is_open();
         let mut bell = div().relative().child(
             div()
+                .relative()
                 .id("alerts-button")
                 .debug_selector(|| "alerts-button".to_owned())
                 // The bell is the list's menu button: a button carrying the
@@ -2811,31 +2807,29 @@ impl AppShell {
                 .aria_expanded(open)
                 .flex()
                 .items_center()
-                .gap_2()
-                .px(px(10.0))
-                .py(px(8.0))
-                .rounded_md()
+                .justify_center()
+                .size(px(32.0))
+                .rounded(px(5.0))
                 .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_secondary))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.notices.set_open(!this.notices.is_open());
                     cx.notify();
                 }))
-                .child("Alerts")
+                .child(crate::engine::icons::icon(
+                    crate::engine::icons::Icon::Bell,
+                    20.0,
+                    rgb(theme::tokens_now().icon).into(),
+                ))
+                // The reference's unread dot at the bell's top right.
                 .when(unread > 0, |button| {
                     button.child(
                         div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .min_w(px(14.0))
-                            .h(px(14.0))
+                            .absolute()
+                            .top(px(7.0))
+                            .right(px(7.0))
+                            .size(px(7.0))
                             .rounded_full()
-                            .bg(rgb(theme::tokens_now().accent))
-                            .text_color(rgb(theme::tokens_now().bg))
-                            .text_size(px(9.0))
-                            .child(unread.to_string()),
+                            .bg(rgb(theme::tokens_now().accent)),
                     )
                 }),
         );
@@ -2963,99 +2957,6 @@ impl AppShell {
         bell
     }
 
-    fn zoom_control(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        // The engine's own camera, so the readout cannot drift from what the
-        // canvas is actually showing.
-        let label = format!(
-            "{}%",
-            (self.engine_canvas.read(cx).view().zoom * 100.0).round() as i64
-        );
-        let mut control = div().relative().child(
-            div()
-                .id("zoom-control")
-                .flex()
-                .items_center()
-                .gap_2()
-                .px(px(10.0))
-                .py(px(8.0))
-                .rounded_md()
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_secondary))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.zoom_open = !this.zoom_open;
-                    this.share_open = false;
-                    this.export_open = false;
-                    cx.notify();
-                }))
-                .child(label)
-                .child("⌄"),
-        );
-        if self.zoom_open {
-            control = control.child(self.zoom_menu(cx));
-        }
-        control
-    }
-
-    fn zoom_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .absolute()
-            .top(px(38.0))
-            .right(px(0.0))
-            .flex()
-            .flex_col()
-            .gap_1()
-            .w(px(116.0))
-            .p(px(6.0))
-            .rounded_lg()
-            .bg(rgb(theme::tokens_now().field))
-            .border_1()
-            .border_color(rgb(theme::tokens_now().border))
-            .shadow_lg()
-            .child(self.zoom_option("25%", Some(25), cx))
-            .child(self.zoom_option("50%", Some(50), cx))
-            .child(self.zoom_option("100%", Some(100), cx))
-            .child(self.zoom_option("200%", Some(200), cx))
-            .child(div().h(px(1.0)).my(px(3.0)).bg(rgb(theme::BORDER_SOFT)))
-            .child(self.zoom_option("Fit", None, cx))
-    }
-
-    fn zoom_option(
-        &self,
-        label: &'static str,
-        zoom_percent: Option<u32>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        div()
-            .id(SharedString::from(format!("zoom-option-{label}")))
-            .px(px(9.0))
-            .py(px(8.0))
-            .rounded_md()
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_secondary))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                // The engine's own camera commands, so the zoom a menu item
-                // asks for is the zoom the engine's keymap and the CLI ask
-                // for.
-                match zoom_percent {
-                    Some(percent) => {
-                        this.run_engine_command(
-                            "view.set",
-                            serde_json::json!({ "zoom": f64::from(percent) / 100.0 }),
-                            cx,
-                        );
-                    }
-                    None => {
-                        this.run_engine_command("view.zoomFit", serde_json::json!({}), cx);
-                    }
-                }
-                this.zoom_open = false;
-                cx.notify();
-            }))
-            .child(label)
-    }
-
     /// The command palette, over everything while it is open: the query row and the
     /// matching commands, each with its shortcut. Clicking a row runs it, exactly as
     /// Enter on the first match does.
@@ -3132,299 +3033,6 @@ impl AppShell {
             )
     }
 
-    /// The language menu's button: the current language's code, and a caret.
-    ///
-    /// Choosing a language is [`i18n::set`] and a repaint. Nothing re-renders
-    /// itself: every string is looked up through `tr` while it is drawn, so the
-    /// next frame is the switch.
-    fn language_control(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut control = div().relative().child(
-            div()
-                .id("language-control")
-                .debug_selector(|| "language-control".to_owned())
-                .flex()
-                .items_center()
-                .gap_2()
-                .px(px(10.0))
-                .py(px(8.0))
-                .rounded_md()
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_secondary))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.language_open = !this.language_open;
-                    this.share_open = false;
-                    this.export_open = false;
-                    this.zoom_open = false;
-                    cx.notify();
-                }))
-                .child(i18n::current_code().to_uppercase())
-                .child("⌄"),
-        );
-        if self.language_open {
-            control = control.child(self.language_menu(cx));
-        }
-        control
-    }
-
-    /// Every catalog by its own name, the current one marked.
-    fn language_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let current = i18n::current_code();
-        let mut menu = div()
-            .id("language-menu")
-            .debug_selector(|| "language-menu".to_owned())
-            .absolute()
-            .top(px(38.0))
-            .right(px(0.0))
-            .flex()
-            .flex_col()
-            .gap_1()
-            .w(px(200.0))
-            .max_h(px(360.0))
-            .overflow_y_scroll()
-            .p(px(6.0))
-            .rounded_lg()
-            .bg(rgb(theme::tokens_now().field))
-            .border_1()
-            .border_color(rgb(theme::tokens_now().border))
-            .shadow_lg()
-            .child(
-                div()
-                    .px(px(9.0))
-                    .py(px(6.0))
-                    .text_xs()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(rgb(theme::tokens_now().text_tertiary))
-                    .child(i18n::tr("Language")),
-            );
-        for lang in i18n::languages() {
-            let selected = lang.code == current;
-            menu = menu.child(
-                div()
-                    .id(SharedString::from(format!("language-option-{}", lang.code)))
-                    .debug_selector(move || format!("language-option-{}", lang.code))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px(px(9.0))
-                    .py(px(8.0))
-                    .rounded_md()
-                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                    .text_xs()
-                    .text_color(rgb(if selected {
-                        theme::tokens_now().text
-                    } else {
-                        theme::tokens_now().text_secondary
-                    }))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        i18n::set(lang.code, None);
-                        this.language_open = false;
-                        cx.notify();
-                    }))
-                    .child(lang.name)
-                    .when(selected, |row| row.child("✓")),
-            );
-        }
-        menu
-    }
-
-    fn left_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut pages = div().flex().flex_col().gap_1().px(px(10.0)).pb(px(14.0));
-        for (index, page) in PAGES.iter().enumerate() {
-            let selected = self.selected_page == index;
-            let background = if selected {
-                theme::tokens_now().hover
-            } else {
-                theme::tokens_now().panel
-            };
-            let foreground = if selected {
-                theme::tokens_now().text
-            } else {
-                theme::tokens_now().text_secondary
-            };
-            pages = pages.child(
-                div()
-                    .id(SharedString::from(format!("page-{index}")))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .h(px(30.0))
-                    .px(px(9.0))
-                    .rounded_md()
-                    .bg(rgb(background))
-                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                    .text_sm()
-                    .text_color(rgb(foreground))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.selected_page = index;
-                        cx.notify();
-                    }))
-                    .child(if selected { "◉" } else { "○" })
-                    .child(*page),
-            );
-        }
-
-        // Not `.cached(..)`: the engine panel paints its own rows, and caching
-        // it inside a `cached_style` element has nothing to cache.
-        let tree = self.engine_layers.clone();
-
-        div()
-            .id("left-sidebar")
-            .debug_selector(|| "left-sidebar".to_owned())
-            .flex()
-            .flex_col()
-            .w(px(self.left_width))
-            .flex_shrink_0()
-            .bg(rgb(theme::tokens_now().panel))
-            .border_r_1()
-            .border_color(rgb(theme::BORDER_SOFT))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px(px(14.0))
-                    .pt(px(15.0))
-                    .pb(px(9.0))
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(theme::tokens_now().text_secondary))
-                            .child("PAGES"),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(theme::tokens_now().text_tertiary))
-                            .child("+"),
-                    ),
-            )
-            .child(pages)
-            .child(div().h(px(1.0)).bg(rgb(theme::BORDER_SOFT)))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px(px(14.0))
-                    .pt(px(14.0))
-                    .pb(px(8.0))
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(theme::tokens_now().text_secondary))
-                            .child("LAYERS"),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(theme::tokens_now().text_tertiary))
-                            .child("+"),
-                    ),
-            )
-            .child(tree)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .justify_end()
-                    .p(px(12.0))
-                    .child(
-                        div()
-                            .id("prototype-workspace")
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .px(px(9.0))
-                            .py(px(8.0))
-                            .rounded_md()
-                            .bg(rgb(theme::tokens_now().bg))
-                            .border_1()
-                            .border_color(rgb(theme::BORDER_SOFT))
-                            .cursor_pointer()
-                            // The Prototype workspace opens the Prototype tab,
-                            // which is a MODE as well as a panel: the canvas
-                            // draws the prototype's connections while it is
-                            // open.
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.inspector.update(cx, |inspector, cx| {
-                                    inspector.open_tab(1, cx);
-                                });
-                            }))
-                            .child(
-                                div()
-                                    .size(px(7.0))
-                                    .rounded_full()
-                                    .bg(rgb(theme::tokens_now().text_tertiary)),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(theme::tokens_now().text_secondary))
-                                    .child("Prototype workspace"),
-                            ),
-                    ),
-            )
-    }
-
-    fn tool_palette(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut palette = div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_1()
-            .w(px(58.0))
-            .p(px(5.0))
-            .rounded_lg()
-            .bg(rgb(theme::tokens_now().panel))
-            .border_1()
-            .border_color(rgb(theme::tokens_now().border));
-        for (index, (icon, label, _shortcut, tool)) in TOOLS.iter().enumerate() {
-            let selected = self.engine_tool_is_highlighted(engine_tool_name(*tool), cx);
-            let background = if selected {
-                theme::tokens_now().selected_row
-            } else {
-                theme::tokens_now().panel
-            };
-            let foreground = if selected {
-                theme::tokens_now().accent
-            } else {
-                theme::tokens_now().text_secondary
-            };
-            let tool = engine_tool_name(*tool);
-            palette = palette.child(
-                div()
-                    .id(SharedString::from(format!("palette-tool-{index}")))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(2.0))
-                    .w(px(46.0))
-                    .h(px(43.0))
-                    .rounded_md()
-                    .bg(rgb(background))
-                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                    .active(|style| style.opacity(0.78))
-                    .text_color(rgb(foreground))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.select_engine_tool(tool, cx);
-                    }))
-                    .child(div().text_sm().child(*icon))
-                    .child(
-                        div()
-                            .text_size(px(9.0))
-                            .text_color(rgb(theme::tokens_now().text_tertiary))
-                            .child(*label),
-                    ),
-            );
-        }
-        palette
-    }
-
     fn canvas_area(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut content = div()
             .flex()
@@ -3480,141 +3088,61 @@ impl AppShell {
             }
         }
 
-        if self.ai_open {
-            content = content.child(self.agent_panel(cx));
-        }
-
-        div()
-            .flex()
-            .flex_1()
-            .gap_3()
-            .p(px(12.0))
-            .overflow_hidden()
-            .bg(rgb(theme::tokens_now().canvas))
-            .child(self.tool_palette(cx))
-            .child(content)
+        // The reference's help button at the canvas's bottom right.
+        content.child(
+            div()
+                .id("help-button")
+                .debug_selector(|| "help-button".to_owned())
+                .absolute()
+                .right(px(16.0))
+                .bottom(px(16.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(32.0))
+                .rounded_full()
+                .bg(rgb(theme::tokens_now().panel))
+                .shadow_sm()
+                .text_size(px(15.0))
+                .text_color(rgb(theme::tokens_now().text))
+                .child("?")
+                .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                    use crate::engine::panel_menu::{Menu, MenuCommand, Rect as MenuRect};
+                    let mut menu = Menu::new();
+                    for (label, id) in [
+                        ("Getting started", "help.gettingStarted"),
+                        ("Keyboard shortcuts", "help.shortcuts"),
+                        ("Help page", "help.page"),
+                        ("Check for updates…", "help.checkForUpdates"),
+                        ("About", "help.about"),
+                    ] {
+                        menu = menu.item(label, MenuCommand::new(id, serde_json::json!({})));
+                    }
+                    let at = event.position();
+                    this.menu = Some(menu);
+                    this.menu_state.borrow_mut().toggle(
+                        "shell-menu",
+                        MenuRect::new(f32::from(at.x), f32::from(at.y), 0.0, 0.0),
+                    );
+                    cx.notify();
+                })),
+        )
     }
 
-    fn agent_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The reference's rail and left panel, both the ported Layers view.
+    fn left_panel(&self) -> impl IntoElement {
         div()
-            .absolute()
-            .right(px(22.0))
-            .bottom(px(20.0))
+            .id("left-sidebar")
+            .debug_selector(|| "left-sidebar".to_owned())
             .flex()
-            .flex_col()
-            .gap_3()
-            .w(px(340.0))
-            .p(px(16.0))
-            .rounded_lg()
-            .bg(rgb(0x1b1e24))
-            .border_1()
-            .border_color(rgb(0x343944))
-            .shadow_lg()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .size(px(27.0))
-                                    .rounded_full()
-                                    .bg(rgb(theme::tokens_now().selected_row))
-                                    .text_color(rgb(theme::tokens_now().accent))
-                                    .child("✦"),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(2.0))
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(rgb(theme::tokens_now().text))
-                                            .child("Spool Agent"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(rgb(theme::tokens_now().text_tertiary))
-                                            .child("Local model · not connected"),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("close-agent")
-                            .px(px(5.0))
-                            .text_color(rgb(theme::tokens_now().text_tertiary))
-                            .hover(|style| style.text_color(rgb(theme::tokens_now().text)))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.ai_open = false;
-                                cx.notify();
-                            }))
-                            .child("×"),
-                    ),
-            )
-            .child(
-                div()
-                    .text_size(px(17.0))
-                    .line_height(px(22.0))
-                    .text_color(rgb(theme::tokens_now().text))
-                    .child("What should we make better?"),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(agent_suggestion("✳", "Improve the selected section"))
-                    .child(agent_suggestion("↗", "Create a responsive version"))
-                    .child(agent_suggestion("◇", "Explore a visual direction")),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px(px(11.0))
-                    .py(px(9.0))
-                    .rounded_md()
-                    .bg(rgb(theme::tokens_now().bg))
-                    .border_1()
-                    .border_color(rgb(theme::tokens_now().border))
-                    .text_sm()
-                    .text_color(rgb(theme::tokens_now().text_tertiary))
-                    .child("Ask about this design…")
-                    .child(
-                        div()
-                            .size(px(24.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_md()
-                            .bg(rgb(theme::tokens_now().selected_row))
-                            .text_color(rgb(theme::tokens_now().accent))
-                            .child("↑"),
-                    ),
-            )
+            .flex_none()
+            .w(px(crate::engine::layers::RAIL_W + self.left_width))
+            .h_full()
+            .child(self.engine_layers.clone())
     }
 
-    /// Whether the home screen takes the editor's place: no project is open.
-    ///
-    /// The window-level field tests drive the editor through a shell built with
-    /// no project, so in a test build they keep the editor they were written
-    /// against; a person with no project open gets the home screen.
     fn shows_home(&self) -> bool {
-        self.project_root.is_none() && !cfg!(test)
+        self.home_open || (self.project_root.is_none() && !cfg!(test))
     }
 
     fn render_body(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3623,7 +3151,7 @@ impl AppShell {
             // One panel at a time, opened from the strip of buttons.
             body = body.child(self.mobile_panel_buttons(cx));
             if self.mobile_panel == Some(crate::engine::state::MobilePanel::Left) {
-                body = body.child(self.left_sidebar(cx));
+                body = body.child(self.left_panel());
             }
             body = body.child(self.canvas_area(cx));
             if self.mobile_panel == Some(crate::engine::state::MobilePanel::Right) {
@@ -3631,7 +3159,7 @@ impl AppShell {
             }
             return body;
         }
-        body.child(self.left_sidebar(cx))
+        body.child(self.left_panel())
             .child(self.canvas_area(cx))
             // The Inspector is its own view: it reads the canvas, holds its own
             // interaction state, and repaints itself when the document changes.
@@ -3693,30 +3221,6 @@ impl AppShell {
     }
 }
 
-/// The popup menu for one catalog section: its items, submenus and separators.
-fn menu_of(nodes: &[crate::engine::menus::Node]) -> crate::engine::panel_menu::Menu {
-    use crate::engine::menus::Node;
-    use crate::engine::panel_menu::{Menu, MenuCommand};
-    let mut menu = Menu::new();
-    for node in nodes {
-        match node {
-            Node::Item(item) if item.id.is_empty() => menu = menu.separator(),
-            Node::Item(item) => {
-                let command = MenuCommand::new(item.id, serde_json::json!({}));
-                menu = match item.shortcut(figcraft_engine::keymap::Platform::current()) {
-                    Some(shortcut) => menu.item_with_shortcut(item.label, &shortcut, command),
-                    None => menu.item(item.label, command),
-                };
-            }
-            Node::Submenu { title, items } => {
-                menu = menu.submenu(title.clone(), menu_of(items));
-            }
-            Node::Separator => menu = menu.separator(),
-        }
-    }
-    menu
-}
-
 impl crate::engine::panel_menu::MenuHost for AppShell {
     fn run_menu_command(
         &mut self,
@@ -3726,7 +3230,16 @@ impl crate::engine::panel_menu::MenuHost for AppShell {
         // The menu closes as its command runs, as the reference's does.
         self.menu = None;
         self.menu_state.borrow_mut().close();
-        self.run_engine_command(&command.id, command.params, cx);
+        // The help menu's items are the shell's surfaces, as `menus::invoke` routes them.
+        match command.id.as_ref() {
+            "help.gettingStarted" => self.home_open = true,
+            "help.shortcuts" => self.shortcuts.borrow_mut().show(),
+            "help.page" => cx.open_url("https://github.com/storytold/figcraft"),
+            "help.checkForUpdates" => self.dialogs.open(crate::engine::dialogs::Dialog::Updates),
+            "help.about" => self.dialogs.open(Dialog::Credits),
+            _ => self.run_engine_command(&command.id, command.params, cx),
+        }
+        cx.notify();
     }
 }
 
@@ -3990,6 +3503,7 @@ impl FindHost for AppShell {
 impl TabsHost for AppShell {
     /// Run a tab change through the engine.
     fn run_tab_command(&mut self, command: TabCommand, cx: &mut Context<Self>) {
+        self.home_open = false;
         self.run_engine_command(command.id, command.params, cx);
     }
 }
@@ -4166,6 +3680,11 @@ impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::diagnostics::count("shell_render", 1);
         let render_start = crate::diagnostics::start();
+        // A panel's command may have asked for the presenter, which needs the window.
+        self.drain_ui_requests(cx);
+        if std::mem::take(&mut self.present_pending) {
+            self.start_presentation(window, cx);
+        }
         // The window's title follows the front document, with the unsaved mark.
         {
             let session = self.session.borrow();
@@ -4233,6 +3752,7 @@ impl Render for AppShell {
             }
         }
         self.open_pending(cx);
+        self.window_handle = Some(window.window_handle());
         self.serve_control(cx);
         self.play_control_input(window, cx);
         self.drain_control_replies();
@@ -4267,7 +3787,13 @@ impl Render for AppShell {
         // What the layout settled on is what the next run opens with.
         self.save_preferences(cx);
         // The open documents, in the strip under the top bar.
-        let tabs_model = self.engine_canvas.read(cx).with_session(TabsModel::read);
+        let mut tabs_model = self.engine_canvas.read(cx).with_session(TabsModel::read);
+        // On Home no document tab is the active one (the reference's `!app.ui.home`).
+        if self.shows_home() {
+            for tab in &mut tabs_model.tabs {
+                tab.active = false;
+            }
+        }
         let tabs = crate::engine::tabs::tabs_strip(&tabs_model, &self.tabs, cx);
         // The home screen is the whole surface: the editor's chrome belongs to a
         // document, not to it.
@@ -4575,9 +4101,9 @@ impl Render for AppShell {
                     cx,
                 );
             }))
-            .children((!home).then(|| self.top_bar(cx)))
-            .children((!home).then(|| self.menu_bar(cx)))
-            .children((!home).then_some(tabs))
+            // The reference's tab bar, on the home screen too: Home, the
+            // documents, the new-tab button, the bell and the theme toggle.
+            .child(self.tab_bar(tabs, home, cx))
             // With no project open the home screen IS the surface; once a
             // project is, the editor is exactly what it was, so nothing in it
             // moves.
@@ -4814,88 +4340,6 @@ pub(crate) fn agent_suggestion(icon: &'static str, label: &'static str) -> impl 
         .child(label)
 }
 
-fn share_popover() -> impl IntoElement {
-    div()
-        .absolute()
-        .top(px(40.0))
-        .right(px(0.0))
-        .flex()
-        .flex_col()
-        .gap_2()
-        .w(px(240.0))
-        .p(px(14.0))
-        .rounded_lg()
-        .bg(rgb(theme::tokens_now().field))
-        .border_1()
-        .border_color(rgb(theme::tokens_now().border))
-        .shadow_lg()
-        .child(
-            div()
-                .text_sm()
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rgb(theme::tokens_now().text))
-                .child("Share this project"),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_secondary))
-                .child("Invites and shared links will be available here."),
-        )
-        .child(
-            div()
-                .mt(px(4.0))
-                .px(px(10.0))
-                .py(px(8.0))
-                .rounded_md()
-                .bg(rgb(theme::tokens_now().selected_row))
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().accent))
-                .child("Sharing not connected"),
-        )
-}
-
-fn export_popover() -> impl IntoElement {
-    div()
-        .absolute()
-        .top(px(40.0))
-        .right(px(0.0))
-        .flex()
-        .flex_col()
-        .gap_1()
-        .w(px(205.0))
-        .p(px(7.0))
-        .rounded_lg()
-        .bg(rgb(theme::tokens_now().field))
-        .border_1()
-        .border_color(rgb(theme::tokens_now().border))
-        .shadow_lg()
-        .child(popover_row("Export selection…", "⇧ E"))
-        .child(popover_row("Export page…", ""))
-        .child(div().h(px(1.0)).my(px(4.0)).bg(rgb(theme::BORDER_SOFT)))
-        .child(popover_row("Copy as SVG", ""))
-        .child(popover_row("Copy properties", ""))
-}
-
-fn popover_row(label: &'static str, shortcut: &'static str) -> impl IntoElement {
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .px(px(9.0))
-        .py(px(8.0))
-        .rounded_md()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .child(label)
-        .child(
-            div()
-                .text_color(rgb(theme::tokens_now().text_tertiary))
-                .child(shortcut),
-        )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5021,7 +4465,7 @@ mod tests {
         }
         assert_eq!(
             prompt.apply_key("enter", Some("\n")),
-            PromptEffect::Commit(path("/m")),
+            PromptEffect::Commit(path("/m.spool")),
         );
     }
 
@@ -5037,6 +4481,48 @@ mod tests {
             PromptEffect::Continue,
         );
         assert_eq!(prompt.buffer, "a");
+    }
+
+    /// The prompt shows `~/MyProject.spool` before anything is typed, so Enter on
+    /// it creates that project. It used to do nothing, which read as a broken
+    /// button.
+    #[test]
+    fn enter_on_an_empty_prompt_creates_the_shown_project() {
+        let mut prompt = NewProjectPrompt::opening();
+        match prompt.apply_key("enter", Some("\n")) {
+            PromptEffect::Commit(path) => assert_eq!(
+                path.extension().and_then(|ext| ext.to_str()),
+                Some("spool"),
+                "{path:?}"
+            ),
+            other => panic!("Enter on the shown default did nothing: {other:?}"),
+        }
+    }
+
+    /// A taken default is not refused: the next free name is chosen, as a file
+    /// manager names a second new folder.
+    #[test]
+    fn the_default_project_skips_names_already_taken() {
+        let taken = [path("/h/MyProject.spool"), path("/h/MyProject 2.spool")];
+        assert_eq!(
+            default_project_path("/h/", |candidate| taken.iter().any(|t| t == candidate)),
+            path("/h/MyProject 3.spool"),
+        );
+    }
+
+    /// A project is a `*.spool` directory. A name typed without the extension
+    /// gets it, rather than failing on a rule the prompt never showed.
+    #[test]
+    fn a_name_without_the_extension_gets_it() {
+        let mut prompt = NewProjectPrompt::opening();
+        for ch in "/m/Test".chars() {
+            let typed = ch.to_string();
+            prompt.apply_key(&typed, Some(&typed));
+        }
+        assert_eq!(
+            prompt.apply_key("enter", Some("\n")),
+            PromptEffect::Commit(path("/m/Test.spool")),
+        );
     }
 
     /// Tab is a named key that reports a control character on some platforms.
@@ -5141,35 +4627,6 @@ mod tests {
             |_, _| shell.clone().into_any_element(),
         );
         window.run_until_parked();
-    }
-
-    /// The language menu opens from the top bar and choosing a language
-    /// switches the UI language.
-    ///
-    /// The language is global, so it is put back before the assertion: another
-    /// test running in parallel must not inherit a French UI.
-    #[gpui::test]
-    fn choosing_a_language_in_the_menu_switches_the_ui_language(cx: &mut TestAppContext) {
-        let (shell, window) = cx.add_window_view(|_, cx| AppShell::new_with_project(None, cx));
-        draw(&shell, window);
-        let button = window
-            .debug_bounds("language-control")
-            .expect("the language control is in the top bar");
-        window.simulate_click(button.center(), Modifiers::none());
-        window.run_until_parked();
-        draw(&shell, window);
-        assert!(
-            window.debug_bounds("language-menu").is_some(),
-            "the control opens the language menu"
-        );
-        let french = window
-            .debug_bounds("language-option-fr")
-            .expect("French is listed");
-        window.simulate_click(french.center(), Modifiers::none());
-        window.run_until_parked();
-        let code = i18n::current_code();
-        i18n::set("en", None);
-        assert_eq!(code, "fr");
     }
 
     /// ⌘K opens the command palette, typing narrows its rows, and Escape closes

@@ -114,7 +114,7 @@ fn engine_node_centre(
             let Ok(doc) = session.doc() else {
                 panic!("the engine should have a document");
             };
-            let quad = crate::engine::canvas::node_quad(&doc, id)
+            let quad = crate::engine::canvas::node_quad(doc, id)
                 .unwrap_or_else(|| panic!("node {id:?} should have a quad"));
             let centre = quad
                 .iter()
@@ -1607,24 +1607,27 @@ fn the_open_palette_takes_the_letters(cx: &mut TestAppContext) {
     assert_eq!(query, "r", "it went to the palette's query instead");
 }
 
+/// Go Home from the tab bar and choose New design file, as a person does.
+fn open_new_project_prompt(shell: &Entity<AppShell>, window: &mut VisualTestContext) {
+    let home = window
+        .debug_bounds("home-tab")
+        .expect("the tab bar has Home");
+    window.simulate_click(home.center(), Modifiers::none());
+    window.run_until_parked();
+    redraw(shell, window);
+    let card = window
+        .debug_bounds("home-new-project")
+        .expect("Home offers New design file");
+    window.simulate_click(card.center(), Modifiers::none());
+    window.run_until_parked();
+    redraw(shell, window);
+}
+
 #[gpui::test]
 fn the_new_project_prompt_takes_the_letters(cx: &mut TestAppContext) {
     // `r` is bound to the rectangle tool, but the prompt is a text field.
     let (shell, window) = open_shell(cx);
-    let button = window
-        .debug_bounds("new-project-button")
-        .expect("the button draws");
-    window.simulate_click(button.center(), Modifiers::none());
-    window.run_until_parked();
-    redraw(&shell, window);
-    // The keys go to whatever has the keyboard: the canvas takes it, as after
-    // any click on it.
-    let at = window
-        .debug_bounds("engine-canvas")
-        .expect("the canvas is laid out")
-        .center();
-    window.simulate_click(at, Modifiers::none());
-    window.run_until_parked();
+    open_new_project_prompt(&shell, window);
     window.simulate_keystrokes("r");
     window.run_until_parked();
     let (tool, text) = window.update(|_, cx| {
@@ -1637,6 +1640,39 @@ fn the_new_project_prompt_takes_the_letters(cx: &mut TestAppContext) {
     });
     assert_eq!(tool, "move", "the letter did not reach the tool");
     assert_eq!(text.as_deref(), Some("r"), "it went to the prompt");
+}
+
+/// A create that fails leaves the prompt open with the path and the reason.
+/// It used to close the prompt and put the reason in a toast the home screen
+/// never draws, so a failed New design file looked like nothing happening.
+#[gpui::test]
+fn a_failed_create_keeps_the_prompt_open_and_says_why(cx: &mut TestAppContext) {
+    let taken = std::env::temp_dir().join(format!("spool-taken-{}.spool", std::process::id()));
+    std::fs::create_dir_all(&taken).expect("the folder is made");
+    std::fs::write(taken.join("keep.txt"), "x").expect("the folder is not empty");
+    let (shell, window) = open_shell(cx);
+    open_new_project_prompt(&shell, window);
+    window.simulate_input(&taken.display().to_string());
+    window.simulate_keystrokes("enter");
+    redraw(&shell, window);
+    let (text, error) = window.update(|_, cx| {
+        shell.read_with(cx, |shell, _| {
+            (
+                shell.test_new_project_text().map(str::to_owned),
+                shell.test_new_project_error().map(str::to_owned),
+            )
+        })
+    });
+    let _ = std::fs::remove_dir_all(&taken);
+    assert_eq!(
+        text.as_deref(),
+        Some(taken.display().to_string().as_str()),
+        "the prompt stays open with the path"
+    );
+    assert!(
+        error.is_some_and(|error| error.contains("already")),
+        "and says why it could not create it"
+    );
 }
 
 #[gpui::test]
@@ -1769,25 +1805,6 @@ fn escape_closes_the_inspectors_popover(cx: &mut TestAppContext) {
     assert!(
         window.debug_bounds("popover-card").is_none(),
         "escape closed it"
-    );
-}
-
-#[gpui::test]
-fn the_menu_bar_opens_a_menu(cx: &mut TestAppContext) {
-    let (shell, window) = open_shell(cx);
-    let title = window
-        .debug_bounds("menu-0")
-        .expect("the menu bar draws its first menu");
-    assert!(
-        window.debug_bounds("shell-menu-0").is_none(),
-        "nothing is open yet"
-    );
-    window.simulate_click(title.center(), Modifiers::none());
-    window.run_until_parked();
-    redraw(&shell, window);
-    assert!(
-        window.debug_bounds("shell-menu-0").is_some(),
-        "the menu's first row is drawn"
     );
 }
 
@@ -2194,16 +2211,26 @@ fn undo_and_redo_restore_and_reapply_a_keyboard_deletion(cx: &mut TestAppContext
 fn toolbar_tools() -> &'static [(&'static str, crate::tools::Tool, &'static str)] {
     static TOOLS: OnceLock<Vec<(&'static str, crate::tools::Tool, &'static str)>> = OnceLock::new();
     TOOLS.get_or_init(|| {
-        crate::shell::TOOLS
-            .iter()
-            .map(|(_, label, _, tool)| {
-                (
-                    *label,
-                    *tool,
-                    Box::leak(format!("tool-{label}").into_boxed_str()) as &'static str,
-                )
-            })
-            .collect()
+        use crate::tools::Tool;
+        // The ported toolbar's buttons shown before any group is opened.
+        [
+            ("Select", Tool::Select),
+            ("Frame", Tool::Frame),
+            ("Rectangle", Tool::Rectangle),
+            ("Pen", Tool::Pen),
+            ("Text", Tool::Text),
+            ("Comment", Tool::Comment),
+        ]
+        .into_iter()
+        .map(|(label, tool)| {
+            let selector = format!("toolbar-tool-{}", crate::shell::engine_tool_name(tool));
+            (
+                label,
+                tool,
+                Box::leak(selector.into_boxed_str()) as &'static str,
+            )
+        })
+        .collect()
     })
 }
 
@@ -2479,7 +2506,7 @@ fn a_successful_creation_returns_the_toolbar_to_selection(cx: &mut TestAppContex
     // Stale toolbar state is the failure this guards: the click ends a creation,
     // the canvas changes tool, and if the toolbar were reading anything else the
     // button would still be lit for a tool the user is no longer holding.
-    for label in ["Frame", "Rectangle", "Ellipse"] {
+    for label in ["Frame", "Rectangle"] {
         let (shell, window) = open_shell(cx);
         choose_tool(window, label);
 
@@ -2539,6 +2566,16 @@ fn escape_walks_back_through_the_rungs_to_the_tool(cx: &mut TestAppContext) {
     create_engine_rectangle(&shell, window, 40.0, 40.0);
     click_engine_node(&shell, window, 1, Modifiers::none());
     choose_tool(window, "Rectangle");
+    // Choosing a tool drops the selection (the engine's `tool.set`, as in the
+    // reference), so the object is selected again with the tool held.
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.engine_canvas().update(cx, |canvas, cx| {
+                canvas.run_engine_command("select.all", serde_json::json!({}), cx)
+            });
+        })
+    });
+    window.run_until_parked();
 
     assert!(
         engine_canvas_holds_focus(&shell, window),

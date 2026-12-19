@@ -216,6 +216,12 @@ impl SectionSlot {
     pub const ARRANGE: Self = Self(11);
 
     fn index(self) -> usize {
+        debug_assert!(
+            self.0 < SECTION_COUNT,
+            "section slot {} is past the {} sections",
+            self.0,
+            SECTION_COUNT
+        );
         self.0
     }
 }
@@ -228,6 +234,12 @@ impl SectionSlot {
 #[derive(Clone, Copy, Debug)]
 pub struct Sections {
     collapsed: [bool; SECTION_COUNT],
+}
+
+impl Default for Sections {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Sections {
@@ -433,9 +445,10 @@ fn bare_number(display: f32, spec: NumberSpec) -> String {
 /// different rows.
 pub fn format_number(value: f32, spec: NumberSpec) -> String {
     let display = spec.clamp_display(spec.display(value));
-    match spec.suffix.is_empty() {
-        true => bare_number(display, spec),
-        false => format!("{}{}", bare_number(display, spec), spec.suffix),
+    if spec.suffix.is_empty() {
+        bare_number(display, spec)
+    } else {
+        format!("{}{}", bare_number(display, spec), spec.suffix)
     }
 }
 
@@ -527,7 +540,7 @@ impl NumberEdit {
     pub fn editing(focus: Focus, current: String) -> Self {
         Self {
             focus,
-            draft: TextDraft::new(current, true),
+            draft: TextDraft::selected(current),
         }
     }
 
@@ -562,6 +575,11 @@ impl NumberEdit {
         let Ok(current) = self.draft.text().trim().parse::<f32>() else {
             return false;
         };
+        // `"NaN"` and `"inf"` parse but are not values the field can hold: the
+        // commit path rejects them, and a nudge must agree rather than write one.
+        if !current.is_finite() {
+            return false;
+        }
         // The buffer already holds what the user reads, so the step is added in
         // those units and no scale conversion happens here.
         let spec = self.focus.property.spec();
@@ -664,12 +682,28 @@ pub enum Property {
     /// The padding at the top and the bottom of an auto layout.
     PaddingVertical,
     /// The padding at the top of an auto layout.
+    #[allow(
+        dead_code,
+        reason = "the inspector surfaces padding as H/V today; the per-side edit already exists in the model"
+    )]
     PaddingTop,
     /// The padding on the right of an auto layout.
+    #[allow(
+        dead_code,
+        reason = "the inspector surfaces padding as H/V today; the per-side edit already exists in the model"
+    )]
     PaddingRight,
     /// The padding at the bottom of an auto layout.
+    #[allow(
+        dead_code,
+        reason = "the inspector surfaces padding as H/V today; the per-side edit already exists in the model"
+    )]
     PaddingBottom,
     /// The padding on the left of an auto layout.
+    #[allow(
+        dead_code,
+        reason = "the inspector surfaces padding as H/V today; the per-side edit already exists in the model"
+    )]
     PaddingLeft,
     /// The number of columns in a grid auto layout.
     GridColumns,
@@ -850,7 +884,7 @@ impl Property {
 
     /// Whether this property lives in the object's box rather than in its paint.
     pub fn is_geometry(self) -> bool {
-        matches!(self, Self::X | Self::Y | Self::Width | Self::Height)
+        self.box_property().is_some()
     }
 
     /// The box property this is, when it is one.
@@ -1698,34 +1732,6 @@ impl RenameSession {
 // The Inspector
 // ═══════════════════════════════════════════════════════════════════════════
 
-/// The tabs across the top of the Inspector.
-///
-/// Labels only; the chrome is [`segmented`], which is also what a paint's
-/// on/off uses, so the two cannot drift into two looks for one gesture.
-const TABS: [(&str, bool); 4] = [
-    ("Design", true),
-    ("Prototype", true),
-    ("Dev Mode", true),
-    ("AI", true),
-];
-
-/// Swatches offered by every colour control.
-///
-/// A fixed palette rather than a colour wheel, because a wheel is a second
-/// editing model and a picker the document model cannot round-trip is worse
-/// than a small set of values it can definitely express.
-const PALETTE: [(&str, u32); 9] = [
-    ("Ink", theme::INK),
-    ("Paper", theme::PAPER),
-    ("Gray", 0x777d84),
-    ("Red", 0xc45d5d),
-    ("Orange", 0xd2844d),
-    ("Yellow", 0xd5b957),
-    ("Green", theme::SAGE),
-    ("Blue", 0x6689c7),
-    ("Purple", 0x9576b8),
-];
-
 /// The Inspector.
 ///
 /// Owns interaction state — which section is collapsed, which field the keyboard
@@ -1852,7 +1858,6 @@ pub struct Inspector {
     /// The Inspector is a view of the document: an engine edit has to repaint it
     /// or a field shows a value the engine has already moved past. Held, not
     /// dropped, because a GPUI subscription detaches its observer when it goes.
-    #[allow(dead_code)]
     observations: Vec<gpui::Subscription>,
 }
 
@@ -2045,7 +2050,8 @@ impl Inspector {
         let highlight: Rc<RefCell<Option<usize>>> = Rc::new(RefCell::new(None));
         let shown = Rc::clone(&highlight);
         let me = cx.entity().downgrade();
-        let on_highlight: Rc<dyn Fn(usize, &mut gpui::App)> = Rc::new(move |index, cx| {
+        type HighlightAction = Rc<dyn Fn(usize, &mut gpui::App)>;
+        let on_highlight: HighlightAction = Rc::new(move |index, cx| {
             *shown.borrow_mut() = Some(index);
             if let Some(me) = me.upgrade() {
                 me.update(cx, |inspector, cx| inspector.highlight_effect(index, cx));
@@ -2137,12 +2143,24 @@ impl Inspector {
     /// it. Two separate questions, so the ladder can be decided from state
     /// rather than from whatever happened to be cancelled first.
     pub fn is_busy(&self) -> bool {
+        self.field_is_open()
+            || self.scrub.is_some()
+            // The Arrange menu's entries are not text fields, but a menu being
+            // worked in still owns the Escape ladder.
+            || self.arrange_state.borrow().is_busy()
+            // Its dropdowns and popovers.
+            || self.menu.is_some()
+            || self.layout_menu.is_some()
+            || self.layout_settings.is_some()
+    }
+
+    /// The panels whose open field is a text buffer.
+    ///
+    /// The one list [`Self::is_busy`] and [`Self::has_text_field`] share, so a
+    /// panel with a field cannot be counted by one and forgotten by the other.
+    fn field_is_open(&self) -> bool {
         self.edit.is_some()
             || self.rename.is_some()
-            || self.scrub.is_some()
-            // The Export section's own fields: a size, a suffix or a bleed
-            // being typed. It is a text buffer like any other, and the editor's
-            // Escape ladder has to know it is open.
             || self.export_state.borrow().is_busy()
             || self.styles_state.borrow().is_busy()
             || self.typography_state.borrow().is_busy()
@@ -2150,23 +2168,12 @@ impl Inspector {
             || self.assets_state.borrow().is_busy()
             || self.devmode_state.borrow().is_busy()
             || self.a11y_state.borrow().is_busy()
-            || self.arrange_state.borrow().is_busy()
-            // The paint lists' opacity fields and the stroke panel's number
-            // fields. They are text buffers like any other, and the ladder has
-            // to know.
             || self.paints_state.borrow().is_busy()
             || self.stroke_paints_state.borrow().is_busy()
             || self.stroke_state.borrow().is_busy()
-            // The Variables section's field and the Prototype tab's. They are
-            // text buffers like any other, and the ladder has to know.
             || self.variables_state.borrow().is_busy()
             || self.prototyping_state.borrow().is_busy()
-            // The Scale tool's factor draft.
             || self.scale_state.borrow().is_editing()
-            // Its dropdowns and popovers.
-            || self.menu.is_some()
-            || self.layout_menu.is_some()
-            || self.layout_settings.is_some()
     }
 
     /// Whether a text field is open somewhere in the Inspector.
@@ -2182,21 +2189,7 @@ impl Inspector {
     /// open" means. A panel with a field of its own — the Effects section, the
     /// Comments search — answers through the surface that holds it.
     pub fn has_text_field(&self, window: &Window, cx: &App) -> bool {
-        self.edit.is_some()
-            || self.rename.is_some()
-            || self.export_state.borrow().is_busy()
-            || self.styles_state.borrow().is_busy()
-            || self.typography_state.borrow().is_busy()
-            || self.color_state.borrow().is_busy()
-            || self.assets_state.borrow().is_busy()
-            || self.devmode_state.borrow().is_busy()
-            || self.a11y_state.borrow().is_busy()
-            || self.paints_state.borrow().is_busy()
-            || self.stroke_paints_state.borrow().is_busy()
-            || self.stroke_state.borrow().is_busy()
-            || self.variables_state.borrow().is_busy()
-            || self.prototyping_state.borrow().is_busy()
-            || self.scale_state.borrow().is_editing()
+        self.field_is_open()
             || self.comments_state.borrow().is_searching(window)
             || self
                 .effects
@@ -3359,17 +3352,17 @@ impl Inspector {
         }
         let state = self.typography_state.clone();
         // The family menu is the ported picker: its catalog follows the document
-        // and its recent list the panel's own.
-        let doc = engine
-            .read(cx)
-            .with_session(|session| session.doc().ok().cloned());
+        // and its recent list the panel's own. Built inside the session borrow so
+        // the document is not cloned every frame.
         let current = model.font_family.clone().value();
         let recent = state.borrow().recent_families.clone();
-        let mut picker = crate::engine::typography_picker::FontPickerModel::load(
-            doc.as_ref(),
-            current.as_deref(),
-            recent,
-        );
+        let mut picker = engine.read(cx).with_session(|session| {
+            crate::engine::typography_picker::FontPickerModel::load(
+                session.doc().ok(),
+                current.as_deref(),
+                recent,
+            )
+        });
         let picker_state = self.typography_picker_state.clone();
         // The family row is what opens the picker: while it is open the picker
         // is mounted, and when it closes the picker goes with it. Only the edge
@@ -3538,10 +3531,9 @@ impl Inspector {
     /// simply closes.
     fn commit_text(&mut self, focus: Focus, text: &str, cx: &mut Context<Self>) {
         let spec = focus.property.spec();
-        // A relative edit (`+10`, `*2`, `50%`) applies to the value the field shows now.
-        // A relative edit (`+10`, `*2`) starts from the value the field shows:
-        // one object's, or the selection's when the field names none - a gap or
-        // a padding belongs to the selection, not to one layer.
+        // A relative edit (`+10`, `*2`, `50%`) starts from the value the field
+        // shows: one object's, or the selection's when the field names none - a
+        // gap or a padding belongs to the selection, not to one layer.
         let current = {
             let selected = self.selected(cx);
             match focus.object {
@@ -3573,7 +3565,13 @@ impl Inspector {
         if !typed.is_finite() {
             return;
         }
-        self.commit_number(focus, spec.clamp_display(typed as f32), cx);
+        // A finite f64 can be wider than f32: `as f32` would make it an
+        // infinity, which a spec with no maximum would then pass on.
+        let typed = typed as f32;
+        if !typed.is_finite() {
+            return;
+        }
+        self.commit_number(focus, spec.clamp_display(typed), cx);
     }
 
     /// Commit a style change, which is always one operation across the
@@ -3844,8 +3842,12 @@ impl AssetsHost for Inspector {
 impl FramePresetsHost for Inspector {
     /// Run one preset click through the engine.
     fn run_frame_preset_action(&mut self, action: FramePresetAction, cx: &mut Context<Self>) {
+        // The panel's contract: the commands after the first run only when it
+        // succeeded - a failed framing keeps the Frame tool so its error shows.
         for (command, params) in action.commands() {
-            self.run(&command, params, cx);
+            if self.run(&command, params, cx).is_none() {
+                break;
+            }
         }
     }
 }
@@ -4058,18 +4060,21 @@ impl SelectionColorsHost for Inspector {
 impl PaintsHost for Inspector {
     /// Run one paint change through the engine.
     fn run_paint_action(&mut self, action: PaintAction, cx: &mut Context<Self>) {
-        // The panel's per-row state follows the list before it changes.
-        let state = match action.slot() {
-            PaintSlot::Fill => Rc::clone(&self.paints_state),
-            PaintSlot::Stroke => Rc::clone(&self.stroke_paints_state),
-        };
-        match &action {
-            PaintAction::Remove { index, .. } => state.borrow_mut().removed(*index),
-            PaintAction::Move { from, to, .. } => state.borrow_mut().moved(*from, *to),
-            _ => {}
-        }
         let (command, params) = action.command();
-        self.run(&command, params, cx);
+        // The row state follows the list only when the engine took the change:
+        // remapping it for a command that failed would point it at rows that
+        // did not move.
+        if self.run(&command, params, cx).is_some() {
+            let state = match action.slot() {
+                PaintSlot::Fill => Rc::clone(&self.paints_state),
+                PaintSlot::Stroke => Rc::clone(&self.stroke_paints_state),
+            };
+            match &action {
+                PaintAction::Remove { index, .. } => state.borrow_mut().removed(*index),
+                PaintAction::Move { from, to, .. } => state.borrow_mut().moved(*from, *to),
+                _ => {}
+            }
+        }
     }
 
     /// Open the Inspector's colour picker for the list the swatch belongs to.
@@ -4187,10 +4192,14 @@ impl Render for Inspector {
             if let Some(markdown) = markdown {
                 column = column.child(markdown);
             }
-            column
-                .child(self.color_profile_row(cx))
-                .child(self.check_designs_section(cx))
-                .into_any_element()
+            if selected.is_empty() {
+                column.into_any_element()
+            } else {
+                column
+                    .child(self.color_profile_row(cx))
+                    .child(self.check_designs_section(cx))
+                    .into_any_element()
+            }
         } else {
             body
         };
@@ -4259,20 +4268,222 @@ impl MenuHost for Inspector {
 impl Inspector {
     // ── Chrome ──────────────────────────────────────────────────────────────
 
-    /// The tab strip, drawn by the same segmented control as a paint's on/off.
+    /// The reference's top of the right panel (`right::right_panel`): you,
+    /// Play and Share in a 48 pt bar, then the Design and Prototype tabs with
+    /// the zoom menu in a 40 pt row.
     fn tabs(&self, cx: &mut Context<Self>) -> Div {
-        segmented(
-            "inspector-tab",
-            &TABS,
-            Some(self.tab),
-            None,
-            true,
-            |index, this: &mut Inspector, cx: &mut Context<Inspector>| {
-                this.open_tab(index, cx);
-                cx.notify();
-            },
-            cx,
-        )
+        let t = theme::tokens_now();
+        let zoom = self
+            .engine
+            .as_ref()
+            .and_then(|engine| {
+                engine
+                    .read(cx)
+                    .with_session(|s| s.ds().ok().map(|d| d.view.zoom))
+            })
+            .unwrap_or(1.0);
+        let me = self
+            .engine
+            .as_ref()
+            .map(|engine| {
+                engine
+                    .read(cx)
+                    .with_session(|s| figcraft_engine::cmd::comment::user_name(s))
+            })
+            .unwrap_or_default();
+        let open_menu = |menu: Menu| {
+            cx.listener(
+                move |this: &mut Inspector, event: &gpui::ClickEvent, _, cx| {
+                    let at = event.position();
+                    this.menu = Some(menu.clone());
+                    this.menu_state.borrow_mut().toggle(
+                        "inspector-menu",
+                        MenuRect::new(f32::from(at.x), f32::from(at.y), 0.0, 0.0),
+                    );
+                    if !this.menu_state.borrow().is_open("inspector-menu") {
+                        this.menu = None;
+                    }
+                    cx.notify();
+                },
+            )
+        };
+        let play_menu = Menu::new()
+            .item(
+                "Present",
+                MenuCommand::new("proto.present", serde_json::json!({})),
+            )
+            .item(
+                "Preview",
+                MenuCommand::new("proto.preview", serde_json::json!({})),
+            );
+        let mut zoom_menu = Menu::new();
+        for (label, cmd) in [
+            ("Zoom in", "view.zoomIn"),
+            ("Zoom out", "view.zoomOut"),
+            ("Zoom to fit", "view.zoomFit"),
+            ("Zoom to 50%", "view.zoom50"),
+            ("Zoom to 100%", "view.zoom100"),
+            ("Zoom to 200%", "view.zoom200"),
+            ("Zoom to selection", "view.zoomSelection"),
+        ] {
+            zoom_menu = zoom_menu.item(label, MenuCommand::new(cmd, serde_json::json!({})));
+        }
+        let view = self.engine.as_ref().and_then(|engine| {
+            engine
+                .read(cx)
+                .with_session(|s| s.ds().ok().map(|d| d.view.clone()))
+        });
+        if let Some(v) = view {
+            zoom_menu = zoom_menu.separator();
+            for (label, scale) in [("Pixel preview 1x", 1u8), ("Pixel preview 2x", 2)] {
+                let on = v.pixel_preview && v.pixel_scale == scale;
+                zoom_menu = zoom_menu.check(
+                    on,
+                    label,
+                    "",
+                    MenuCommand::new(
+                        "view.pixelPreview",
+                        serde_json::json!({"on": !on, "scale": scale}),
+                    ),
+                );
+            }
+            for (label, cmd, on) in [
+                ("Pixel grid", "view.pixelGrid", v.pixel_grid),
+                ("Snap to pixel grid", "view.snapPixel", v.snap_pixel),
+                ("Layout grids", "view.layoutGrids", v.layout_grids),
+                ("Rulers", "view.rulers", v.rulers),
+                ("Outlines", "view.outlines", v.outlines),
+            ] {
+                zoom_menu =
+                    zoom_menu.check(on, label, "", MenuCommand::new(cmd, serde_json::json!({})));
+            }
+        }
+        let top = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(48.0))
+            .px(px(12.0))
+            .gap(px(8.0))
+            .child(
+                // Your avatar: the reference's people bar with no one else in it.
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(24.0))
+                    .rounded_full()
+                    .bg(rgb(t.success))
+                    .text_size(px(10.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(0xffffff))
+                    .child(figcraft_engine::live::initials(&me)),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .id("inspector-play")
+                    .debug_selector(|| "inspector-play".to_owned())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(2.0))
+                    .w(px(42.0))
+                    .h(px(28.0))
+                    .rounded(px(5.0))
+                    .hover(|style| style.bg(rgb(t.hover)))
+                    .on_click(open_menu(play_menu))
+                    .child(crate::engine::icons::icon(
+                        crate::engine::icons::Icon::Play,
+                        16.0,
+                        rgb(t.icon).into(),
+                    ))
+                    .child(crate::engine::icons::icon(
+                        crate::engine::icons::Icon::Chevron,
+                        10.0,
+                        rgb(t.icon_secondary).into(),
+                    )),
+            )
+            .child(
+                div()
+                    .id("inspector-share")
+                    .debug_selector(|| "inspector-share".to_owned())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .min_w(px(56.0))
+                    .h(px(32.0))
+                    .px(px(12.0))
+                    .mr(px(2.0))
+                    .rounded(px(6.0))
+                    .bg(rgb(t.accent))
+                    .hover(|style| style.bg(rgb(t.accent_hover)))
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(t.accent_on))
+                    .on_click(open_menu(Menu::new().item(
+                        "Export…",
+                        MenuCommand::new("file.export", serde_json::json!({})),
+                    )))
+                    .child("Share"),
+            );
+        let mut tabs = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(40.0))
+            .px(px(8.0))
+            .gap(px(2.0))
+            .border_t_1()
+            .border_b_1()
+            .border_color(rgb(t.border));
+        for (index, label) in [(0usize, "Design"), (1, "Prototype")] {
+            let active = self.tab == index;
+            let selector = format!("inspector-tab-{index}");
+            tabs = tabs.child(
+                div()
+                    .id(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector.clone())
+                    .flex()
+                    .items_center()
+                    .h(px(24.0))
+                    .px(px(8.0))
+                    .rounded(px(5.0))
+                    .when(active, |tab| tab.bg(rgb(t.hover)))
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(if active { t.text } else { t.text_secondary }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_tab(index, cx);
+                        cx.notify();
+                    }))
+                    .child(label),
+            );
+        }
+        tabs = tabs.child(div().flex_1()).child(
+            div()
+                .id("inspector-zoom")
+                .debug_selector(|| "inspector-zoom".to_owned())
+                .flex()
+                .items_center()
+                .justify_between()
+                .w(px(56.0))
+                .h(px(24.0))
+                .pl(px(6.0))
+                .pr(px(4.0))
+                .rounded(px(5.0))
+                .hover(|style| style.bg(rgb(t.hover)))
+                .text_size(px(11.0))
+                .text_color(rgb(t.text))
+                .on_click(open_menu(zoom_menu))
+                .child(format!("{}%", (zoom * 100.0).round()))
+                .child(crate::engine::icons::icon(
+                    crate::engine::icons::Icon::Chevron,
+                    10.0,
+                    rgb(t.icon_secondary).into(),
+                )),
+        );
+        div().flex().flex_col().flex_none().child(top).child(tabs)
     }
 
     /// A collapsible section, its header always drawn and its body only when
@@ -4365,24 +4576,180 @@ impl Inspector {
         panel_frame_presets::section(&model, &self.frame_presets_state, cx)
     }
 
+    /// The reference's page section (`right::page_section`), shown with
+    /// nothing selected: the page's background, the colour profile, local
+    /// variables and styles, and Check designs.
+    fn page_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = theme::tokens_now();
+        let Some(engine) = self.engine.clone() else {
+            return div().into_any_element();
+        };
+        let (bg, profile, vars, styles) = engine.read(cx).with_session(|session| {
+            let Ok(doc) = session.doc() else {
+                return (None, None, 0, false);
+            };
+            let bg = session
+                .page()
+                .ok()
+                .and_then(|page| match doc.node(page).map(|n| &n.kind) {
+                    Some(figcraft_doc::NodeKind::Page { background, .. }) => Some(*background),
+                    _ => None,
+                });
+            let vars = doc
+                .variables
+                .variables
+                .iter()
+                .filter(|v| !figcraft_engine::library::is_remote_variable(doc, &v.id))
+                .count();
+            let styles = figcraft_engine::library::local_styles(doc).next().is_some();
+            (bg, Some(doc.color_profile), vars, styles)
+        });
+        let bg = bg.unwrap_or(figcraft_doc::color::Color::DEFAULT_PAGE);
+        let header = |label: &'static str, dim: bool| {
+            div()
+                .flex()
+                .items_center()
+                .h(px(40.0))
+                .px(px(12.0))
+                .text_size(px(11.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(if dim { t.text_secondary } else { t.text }))
+                .child(label)
+        };
+        let separator = || div().h(px(1.0)).bg(rgb(t.border));
+        let row = || {
+            div()
+                .flex()
+                .items_center()
+                .h(px(32.0))
+                .px(px(12.0))
+                .mb(px(8.0))
+        };
+        let dropdown = |id: &'static str,
+                        label: String,
+                        width: f32,
+                        icon: Option<crate::engine::icons::Icon>| {
+            div()
+                .id(id)
+                .debug_selector(move || id.to_owned())
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .w(px(width))
+                .h(px(24.0))
+                .px(px(6.0))
+                .rounded(px(5.0))
+                .bg(rgb(t.field))
+                .hover(|style| style.bg(rgb(t.hover)))
+                .text_size(px(11.0))
+                .text_color(rgb(t.text))
+                .when_some(icon, |d, icon| {
+                    d.child(crate::engine::icons::icon(icon, 12.0, rgb(t.icon).into()))
+                })
+                .child(div().flex_1().child(label))
+                .child(crate::engine::icons::icon(
+                    crate::engine::icons::Icon::Chevron,
+                    10.0,
+                    rgb(t.icon_secondary).into(),
+                ))
+        };
+        let [r, g, b, _] = bg.to_rgba8();
+        let swatch = (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b);
+        column()
+            .child(header("Page", false))
+            .child(
+                row().child(
+                    div()
+                        .id("page-background")
+                        .debug_selector(|| "page-background".to_owned())
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .w_full()
+                        .h(px(24.0))
+                        .px(px(6.0))
+                        .rounded(px(5.0))
+                        .bg(rgb(t.field))
+                        .text_size(px(11.0))
+                        .text_color(rgb(t.text))
+                        .child(
+                            div()
+                                .size(px(14.0))
+                                .rounded(px(2.0))
+                                .border_1()
+                                .border_color(rgb(t.border))
+                                .bg(rgb(swatch)),
+                        )
+                        .child(div().flex_1().child(bg.to_hex()))
+                        .child(format!("{}%", (bg.a * 100.0).round())),
+                ),
+            )
+            .child(separator())
+            .child(header("Color profile", false))
+            .child(
+                row().child(
+                    dropdown(
+                        "color-profile-button",
+                        profile.map(|p| p.label().to_owned()).unwrap_or_default(),
+                        140.0,
+                        None,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.color_profile_asked = true;
+                        cx.notify();
+                    })),
+                ),
+            )
+            .child(separator())
+            .child(header("Local variables", vars == 0))
+            .child(
+                row().child(
+                    dropdown(
+                        "variables-open-window",
+                        format!("Open variables ({vars})"),
+                        200.0,
+                        Some(crate::engine::icons::Icon::Styles),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.variables_dialog =
+                            Some(Rc::new(RefCell::new(VariablesDialogState::default())));
+                        cx.notify();
+                    })),
+                ),
+            )
+            .child(separator())
+            .child(header("Local styles", !styles))
+            .child(separator())
+            .child(header("Check designs", false))
+            .child(
+                row().child(
+                    div()
+                        .id("check-designs-button")
+                        .debug_selector(|| "check-designs-button".to_owned())
+                        .flex()
+                        .items_center()
+                        .h(px(24.0))
+                        .px(px(10.0))
+                        .rounded(px(5.0))
+                        .border_1()
+                        .border_color(rgb(t.border))
+                        .hover(|style| style.bg(rgb(t.hover)))
+                        .text_size(px(11.0))
+                        .text_color(rgb(t.text))
+                        .child("Find hard-coded values")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.check_designs_asked = true;
+                            cx.notify();
+                        })),
+                ),
+            )
+            .child(separator())
+            .into_any_element()
+    }
+
     fn design_body(&self, selected: &[model::DesignObject], cx: &mut Context<Self>) -> AnyElement {
         match selected {
-            [] => section_body()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(theme::tokens_now().text))
-                        .child("No selection"),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(theme::tokens_now().text_tertiary))
-                        .child("Select an object on the canvas or in Layers."),
-                )
-                .child(self.variables_section(cx))
-                .into_any_element(),
+            [] => self.page_section(cx),
             [object] => {
                 let selection = std::slice::from_ref(object);
                 // Typography appears only when the object has text, and the
@@ -4779,6 +5146,10 @@ impl Inspector {
     }
 
     /// The layout rows: the direction, the alignment, the spacing, and clip.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the layout row's inputs are independent"
+    )]
     fn layout_body(
         &self,
         state: &LayoutState,
@@ -5026,7 +5397,6 @@ impl Inspector {
                     )))
                     .child(self.grid_auto(anchored, enabled, cx)),
             );
-            let ids: Vec<model::EngineObjectId> = selected.iter().map(|object| object.id).collect();
         }
         // The tracks are the grid's own: they show while the layer is one, not
         // while its parent is.
@@ -5047,7 +5417,12 @@ impl Inspector {
                     state.grid_rows,
                 ),
             ] {
-                let n = (count_of.value().unwrap_or(0.0) as usize).max(tracks.len());
+                // The count is document data: a huge one would build that many
+                // UI rows and freeze the window. The cap is a drawing limit,
+                // not a document limit; every existing track is still shown.
+                const MAX_GRID_TRACKS: usize = 256;
+                let authored = count_of.value().unwrap_or(0.0) as usize;
+                let n = authored.min(MAX_GRID_TRACKS).max(tracks.len());
                 for index in 0..n {
                     let track = tracks.get(index).copied().unwrap_or_default();
                     let letter = if axis == model::TrackAxis::Columns {
@@ -5189,6 +5564,10 @@ impl Inspector {
     }
 
     /// One axis's alignment in a grid cell: its letter, the setting, and a click for the next.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the axis cell's inputs are independent"
+    )]
     fn align_axis(
         &self,
         axis: &'static str,
@@ -5283,6 +5662,10 @@ impl Inspector {
     }
 
     /// One axis's sizing: its letter, the mode it is in, and a click for the next.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the axis cell's inputs are independent"
+    )]
     fn sizing_axis(
         &self,
         axis: &'static str,
@@ -5571,8 +5954,6 @@ impl Inspector {
         let ids: Vec<u64> = selected.iter().map(|object| object.id.0).collect();
         // A mixed size has no number to seed a limit with: nothing is offered
         // for it rather than a limit of zero, which would collapse the layers.
-        let width = state.width.value();
-        let height = state.height.value();
         let has = |limit: Fold<f32>| limit.value().is_some();
         let (min_w, max_w) = (has(state.min_w), has(state.max_w));
         let (min_h, max_h) = (has(state.min_h), has(state.max_h));
@@ -5621,7 +6002,6 @@ impl Inspector {
             .text_color(rgb(theme::tokens_now().text_secondary))
             .child("Limits");
         if enabled && !menu.is_empty() {
-            let menu = menu.clone();
             chip = chip.cursor_pointer().on_click(cx.listener(
                 move |this, event: &gpui::ClickEvent, _, cx| {
                     let at = event.position();
@@ -5813,12 +6193,8 @@ impl Inspector {
         let mut picker = column().gap_1();
         for row in 0..3 {
             let mut line = div().flex().gap_1();
-            for column in 0..3 {
-                let (main_i, cross_i) = if horizontal {
-                    (column, row)
-                } else {
-                    (row, column)
-                };
+            for col in 0..3 {
+                let (main_i, cross_i) = if horizontal { (col, row) } else { (row, col) };
                 let on =
                     (main == main_i || main == SPREAD) && (cross == cross_i || cross == SPREAD);
                 line = line.child(self.alignment_cell(
@@ -6570,9 +6946,7 @@ impl Inspector {
 
     /// The engine's colour picker for one paint, if it is open.
     fn color_picker(&self, property: StyleProperty, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let Some(engine) = self.engine.clone() else {
-            return None;
-        };
+        let engine = self.engine.clone()?;
         let target = match property {
             StyleProperty::Fill => panel_colorpicker::ColorTarget::Fill,
             StyleProperty::Stroke => panel_colorpicker::ColorTarget::Stroke,
@@ -8795,7 +9169,7 @@ mod tests {
         let (left, right) = {
             let mut session = session.borrow_mut();
             let page = session.page().expect("a page");
-            let mut make = |session: &mut figcraft_engine::Session, x: f64| {
+            let make = |session: &mut figcraft_engine::Session, x: f64| {
                 session
                     .execute(
                         "node.create",
@@ -8858,7 +9232,7 @@ mod tests {
         let (cancelled, still_open) = window.update(|_, cx| {
             inspector.update(cx, |inspector, cx| {
                 inspector.scale_state.borrow_mut().factor =
-                    Some(crate::inspector::draft::TextDraft::new("2", true));
+                    Some(crate::inspector::draft::TextDraft::selected("2"));
                 let cancelled = inspector.cancel_in_flight(cx);
                 (cancelled, inspector.scale_state.borrow().factor.is_some())
             })
@@ -8886,7 +9260,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_padding_command_writes(cx: &mut gpui::TestAppContext) {
+    fn the_padding_command_writes(_cx: &mut gpui::TestAppContext) {
         let (session, id) = session_with_a_selected_frame();
         session
             .borrow_mut()
