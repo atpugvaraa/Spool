@@ -14,7 +14,7 @@
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 use std::fmt::Write as _;
 
-use gpui::{Hsla, IntoElement, Styled, px, svg};
+use gpui::{px, svg, Hsla, IntoElement, Styled};
 
 /// The grid every glyph is drawn on, in units: the native icon size.
 pub const NATIVE_SIZE: f32 = 16.0;

@@ -6,7 +6,7 @@
 
 use super::*;
 
-use gpui::{Entity, Render, VisualTestContext, point, size};
+use gpui::{point, size, Entity, Render, VisualTestContext};
 
 // ── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -73,9 +73,7 @@ fn presets_are_every_format_at_the_size_it_means_something_at() {
     let labels: Vec<String> = model.presets.iter().map(|p| p.label()).collect();
     assert_eq!(
         labels,
-        vec![
-            "PNG @1x", "PNG @2x", "PNG @3x", "JPG @2x", "WebP @2x", "SVG", "PDF", "XML",
-        ],
+        vec!["PNG @1x", "PNG @2x", "PNG @3x", "JPG @2x", "WebP @2x", "SVG", "PDF", "XML",],
         "a raster row says its size; a vector row does not"
     );
 

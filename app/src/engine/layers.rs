@@ -27,14 +27,14 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use figcraft_doc::{BoolOp, Document, LayoutMode, NodeId, NodeKind};
-use figcraft_engine::{Session, booleans, components};
+use figcraft_engine::{booleans, components, Session};
 use gpui::{
-    AnyElement, ClickEvent, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    Keystroke, Modifiers, MouseButton, ParentElement, Render, ScrollDelta, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Svg, Window, canvas, div,
-    prelude::FluentBuilder as _, px, rgb, svg,
+    canvas, div, prelude::FluentBuilder as _, px, rgb, svg, AnyElement, ClickEvent, Context,
+    FocusHandle, FontWeight, InteractiveElement, IntoElement, Keystroke, Modifiers, MouseButton,
+    ParentElement, Render, ScrollDelta, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Svg, Window,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::theme;
 
@@ -1119,7 +1119,11 @@ impl Viewport {
             return None;
         }
         let i = (rel / PITCH) as usize;
-        if i < len { Some(i) } else { None }
+        if i < len {
+            Some(i)
+        } else {
+            None
+        }
     }
 
     /// Where in its row a pointer at window `y` is, as 0 at the row's top edge and 1 at its bottom.
@@ -3714,7 +3718,7 @@ fn scroll_delta_y(delta: &ScrollDelta) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{TestAppContext, VisualTestContext, point, size};
+    use gpui::{point, size, TestAppContext, VisualTestContext};
 
     /// A page with `n` rectangles on it, each named `Layer {i}`.
     fn doc_with(n: usize) -> (Document, NodeId, Vec<NodeId>) {
@@ -4768,12 +4772,10 @@ mod tests {
     fn collapse_all_is_a_ui_request_not_a_mutation() {
         let mut session = Session::new();
         session.execute("layers.collapseAll", &json!({})).unwrap();
-        assert!(
-            session
-                .ui_requests
-                .iter()
-                .any(|r| r.kind == "layers.collapseAll")
-        );
+        assert!(session
+            .ui_requests
+            .iter()
+            .any(|r| r.kind == "layers.collapseAll"));
     }
 
     #[test]

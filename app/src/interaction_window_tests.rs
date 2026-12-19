@@ -31,8 +31,8 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use gpui::{
-    AppContext, Entity, IntoElement, Modifiers, ParentElement, Styled, TestAppContext,
-    VisualTestContext, point, px, size,
+    point, px, size, AppContext, Entity, IntoElement, Modifiers, ParentElement, Styled,
+    TestAppContext, VisualTestContext,
 };
 
 use crate::shell::AppShell;
