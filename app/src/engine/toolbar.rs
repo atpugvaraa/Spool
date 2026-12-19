@@ -21,14 +21,14 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use figcraft_engine::keymap::{display, Platform};
 use figcraft_engine::ToolId;
+use figcraft_engine::keymap::{Platform, display};
 use gpui::{
-    div, prelude::FluentBuilder as _, px, rgb, svg, ClickEvent, Context, InteractiveElement,
-    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Svg,
-    Window,
+    ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, Svg, Window, div, prelude::FluentBuilder as _, px, rgb,
+    svg,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::widget_board_picker::{self, BoardChoice, BoardPickerHost, BoardPickerState};
 
@@ -658,6 +658,54 @@ impl ToolMark {
         }
     }
 
+    /// The ported figcraft icon this mark stands for, the one the reference's toolbar paints.
+    /// `None` only for Blank (and a mark the icon set lacks), which falls back to `svg`.
+    pub fn icon(self) -> Option<crate::engine::icons::Icon> {
+        use crate::engine::icons::Icon;
+        Some(match self {
+            ToolMark::Blank => return None,
+            ToolMark::Move => Icon::Move,
+            ToolMark::Hand => Icon::Hand,
+            ToolMark::Scale => Icon::Scale,
+            ToolMark::Frame => Icon::Frame,
+            ToolMark::Section => Icon::Section,
+            ToolMark::Slice => Icon::Slice,
+            ToolMark::Rectangle => Icon::Rectangle,
+            ToolMark::Line => Icon::Line,
+            ToolMark::Arrow => Icon::Arrow,
+            ToolMark::Ellipse => Icon::Ellipse,
+            ToolMark::Polygon => Icon::Polygon,
+            ToolMark::Star => Icon::Star,
+            ToolMark::Pen => Icon::Pen,
+            ToolMark::Pencil => Icon::Pencil,
+            ToolMark::ShapeBuilder => Icon::ShapeBuilder,
+            ToolMark::Text => Icon::Text,
+            ToolMark::TextOnPath => Icon::TextOnPath,
+            ToolMark::Comment => Icon::Comment,
+            ToolMark::Annotation => Icon::Annotate,
+            ToolMark::Eyedropper => Icon::Eyedropper,
+            // toolbar.rs: (ToolId::Sticky, Icon::Board).
+            ToolMark::Sticky => Icon::Board,
+            ToolMark::Shapes => Icon::Shapes,
+            ToolMark::Connector => Icon::Connector,
+            ToolMark::Marker => Icon::Marker,
+            ToolMark::Highlighter => Icon::Highlighter,
+            ToolMark::Eraser => Icon::Eraser,
+            ToolMark::Lasso => Icon::Lasso,
+            ToolMark::Stamp => Icon::Stamp,
+            ToolMark::MindMap => Icon::MindMap,
+            ToolMark::Code => Icon::Code,
+            ToolMark::Tape => Icon::Tape,
+            ToolMark::Page => Icon::Page,
+            ToolMark::Chevron => Icon::Chevron,
+            ToolMark::Check => Icon::Check,
+            ToolMark::Actions => Icon::Actions,
+            ToolMark::Prototype => Icon::Prototype,
+            ToolMark::Panels => Icon::Panels,
+            ToolMark::Timer => Icon::Timer,
+        })
+    }
+
     /// The mark as a standalone SVG document on a 16×16 viewBox.
     pub fn svg(self) -> String {
         format!(
@@ -718,8 +766,13 @@ impl Toolbar {
 
     /// An icon element, rendered from the SVG bytes of `mark`.
     fn mark(mark: ToolMark, size_px: f32, color: u32) -> Svg {
+        // The ported icon set's drawing, so the toolbar paints figcraft's glyphs.
+        let data = match mark.icon() {
+            Some(icon) => icon.svg_document(),
+            None => mark.svg(),
+        };
         svg()
-            .data(mark.svg().as_bytes())
+            .data(data.as_bytes())
             .w(px(size_px))
             .h(px(size_px))
             .text_color(rgb(color))
@@ -1111,7 +1164,7 @@ impl BoardPickerHost for Toolbar {
 mod tests {
     use super::*;
 
-    use gpui::{point, size, Entity, Modifiers, TestAppContext, VisualTestContext};
+    use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, size};
 
     fn keys(groups: &[Group]) -> Vec<&'static str> {
         groups.iter().map(|g| g.key).collect()
@@ -1278,6 +1331,24 @@ mod tests {
         assert_eq!(sticky.tools.len(), 1);
         assert_eq!(sticky.options, Options::Colors);
         assert!(sticky.has_flyout());
+    }
+
+    #[test]
+    fn the_toolbar_paints_the_reference_icons() {
+        use crate::engine::icons::Icon;
+        // toolbar.rs's tool table: Move draws Icon::Move (the cursor), Sticky Icon::Board.
+        assert_eq!(ToolMark::of(ToolId::Move).icon(), Some(Icon::Move));
+        assert_eq!(ToolMark::of(ToolId::Sticky).icon(), Some(Icon::Board));
+        assert_eq!(
+            ToolMark::of(ToolId::Annotation).icon(),
+            Some(Icon::Annotate)
+        );
+        for tool in ToolId::ALL {
+            assert!(
+                ToolMark::of(tool).icon().is_some(),
+                "{tool:?} has a ported icon"
+            );
+        }
     }
 
     #[test]

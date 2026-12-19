@@ -3108,8 +3108,14 @@ impl LayersPanel {
             if dragging_this {
                 inner = inner.opacity(0.5);
             }
+            // The reference fills the current page's row, and a hovered one, with `hover`.
+            if current && !is_drop_target {
+                inner = inner.bg(rgb(theme::tokens_now().hover));
+            }
             if !divider {
-                inner = inner.cursor_default();
+                inner = inner
+                    .hover(|d| d.bg(rgb(theme::tokens_now().hover)))
+                    .cursor_default();
             }
             inner = inner.child(if renaming {
                 div().text_xs().font_weight(weight).truncate().child(
