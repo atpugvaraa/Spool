@@ -68,13 +68,13 @@ pub enum Section {
 }
 
 impl Section {
-    /// The sidebar, top to bottom.
-    pub const ALL: [(Section, &'static str); 5] = [
-        (Section::Recents, "Recents"),
-        (Section::Templates, "Templates"),
-        (Section::Projects, "All projects"),
-        (Section::Folders, "All folders"),
-        (Section::Favorites, "Favorites"),
+    /// The sidebar, top to bottom: each entry's section, icon and word.
+    pub const ALL: [(Section, Icon, &'static str); 5] = [
+        (Section::Recents, Icon::Home, "Recents"),
+        (Section::Templates, Icon::Assets, "Templates"),
+        (Section::Projects, Icon::Page, "All projects"),
+        (Section::Folders, Icon::Folder, "All folders"),
+        (Section::Favorites, Icon::Star, "Favorites"),
     ];
 
     /// The id `ui.set {homeSection}` and `ui.inspect` use.
@@ -92,7 +92,7 @@ impl Section {
     pub fn parse(id: &str) -> Option<Section> {
         Section::ALL
             .into_iter()
-            .map(|(section, _)| section)
+            .map(|(section, _, _)| section)
             .chain([Section::Folder])
             .find(|section| section.id() == id)
     }
@@ -365,15 +365,29 @@ where
         .border_color(rgb(theme::tokens_now().border));
     out = out.child(top_bar(model, cx));
     out = out.child(div().h(px(12.0)));
-    for (section, label) in Section::ALL {
-        out = out.child(sidebar_entry(model, section, label, cx));
+    for (i, (section, icon, label)) in Section::ALL.into_iter().enumerate() {
+        // The project library sits apart from the files and templates, as the
+        // reference separates them.
+        if i == 3 {
+            out = out.child(
+                div()
+                    .my(px(6.0))
+                    .mx(px(8.0))
+                    .h(px(1.0))
+                    .bg(rgb(theme::tokens_now().border)),
+            );
+        }
+        out = out.child(sidebar_entry(model, section, icon, label, cx));
     }
     out = out.child(div().flex_1());
     out = out.child(preferences_entry(cx));
     out
 }
 
-/// The wordmark and the search field.
+/// The search field, at the top of the sidebar.
+///
+/// The reference draws the app icon and wordmark above it; Spool keeps no
+/// branding in the home screen, so the field is the top bar's whole content.
 fn top_bar<T>(model: &HomeModel, cx: &mut Context<T>) -> Stateful<Div>
 where
     T: HomeHost,
@@ -386,15 +400,6 @@ where
         .gap(px(12.0))
         .px(px(4.0))
         .py(px(8.0))
-        .child(
-            div().flex().items_center().h(px(32.0)).child(
-                div()
-                    .text_size(px(16.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(theme::tokens_now().text))
-                    .child("Spool"),
-            ),
-        )
         .child(search_field(model, cx))
 }
 
@@ -464,10 +469,12 @@ where
         })
 }
 
-/// One sidebar entry: the section it shows, highlighted while it is in front.
+/// One sidebar entry: the section it shows, its icon, highlighted while it is
+/// in front.
 fn sidebar_entry<T>(
     model: &HomeModel,
     section: Section,
+    icon: Icon,
     label: &'static str,
     cx: &mut Context<T>,
 ) -> Stateful<Div>
@@ -482,6 +489,7 @@ where
         .h(px(32.0))
         .flex()
         .items_center()
+        .gap(px(8.0))
         .px(px(10.0))
         .rounded_md()
         .text_size(px(12.0))
@@ -493,6 +501,11 @@ where
             Action::ShowSection(section).apply(host, cx);
             cx.notify();
         }))
+        .child(icons::icon(
+            icon,
+            16.0,
+            rgb(theme::tokens_now().text_secondary).into(),
+        ))
         .child(label)
 }
 
@@ -501,12 +514,14 @@ fn preferences_entry<T>(cx: &mut Context<T>) -> Stateful<Div>
 where
     T: HomeHost,
 {
+    let key = shortcut("app.preferences");
     div()
         .id("home-preferences")
         .debug_selector(|| "home-preferences".to_owned())
         .h(px(32.0))
         .flex()
         .items_center()
+        .gap(px(8.0))
         .px(px(10.0))
         .rounded_md()
         .text_size(px(12.0))
@@ -517,7 +532,19 @@ where
             Action::Preferences.apply(host, cx);
             cx.notify();
         }))
+        .child(icons::icon(
+            Icon::Adjust,
+            16.0,
+            rgb(theme::tokens_now().text_secondary).into(),
+        ))
         .child("Preferences")
+        .children(key.map(|key| {
+            div()
+                .flex_1()
+                .text_size(px(11.0))
+                .text_color(rgb(theme::tokens_now().text_secondary))
+                .child(key)
+        }))
 }
 
 /// The main area: the search results while searching, the section in front
