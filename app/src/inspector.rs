@@ -4374,18 +4374,40 @@ impl Inspector {
             .px(px(12.0))
             .gap(px(8.0))
             .child(
-                // Your avatar: the reference's people bar with no one else in it.
+                // Your avatar and the people chevron: the reference's people bar with no one
+                // else in it (2pt in, the chevron's 16x24 cell 2pt past the avatar).
+                // ponytail: the chevron's people menu waits on live sessions (deferred server).
                 div()
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .size(px(24.0))
-                    .rounded_full()
-                    .bg(rgb(t.success))
-                    .text_size(px(10.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(0xffffff))
-                    .child(figcraft_engine::live::initials(&me)),
+                    .ml(px(2.0))
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(24.0))
+                            .rounded_full()
+                            .bg(rgb(t.success))
+                            .text_size(px(10.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(0xffffff))
+                            .child(figcraft_engine::live::initials(&me)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w(px(16.0))
+                            .h(px(24.0))
+                            .child(crate::engine::icons::icon(
+                                crate::engine::icons::Icon::Chevron,
+                                10.0,
+                                rgb(t.icon_secondary).into(),
+                            )),
+                    ),
             )
             .child(div().flex_1())
             .child(

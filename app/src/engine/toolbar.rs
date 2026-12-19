@@ -1068,16 +1068,23 @@ impl Toolbar {
         button
     }
 
-    /// The mode switcher: Draw · Design · Prototype · Animation · Inspect (code).
+    /// figcraft's `mode_switcher`: a `field` segment; the current mode lifts with a plain
+    /// `panel` inset (2px in, radius 3), the others hover-fill the whole cell.
     fn mode_switcher(&self, active: Mode, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme::tokens_now();
         let mut switcher = div()
             .flex()
             .items_center()
             .h(px(TOOL_CELL))
-            .rounded_md()
-            .bg(rgb(theme::tokens_now().bg));
+            .rounded(px(5.0))
+            .bg(rgb(t.field));
         for mode in Mode::ALL {
             let on = mode == active;
+            let mark = Self::mark(
+                mode_mark(mode),
+                MODE_GLYPH,
+                if on { t.accent_text } else { t.icon_secondary },
+            );
             let mut segment = div()
                 .id(SharedString::from(format!("toolbar-mode-{}", mode.label())))
                 .flex()
@@ -1085,25 +1092,28 @@ impl Toolbar {
                 .justify_center()
                 .w(px(TOOL_CELL))
                 .h(px(TOOL_CELL))
-                .rounded_sm()
+                .rounded(px(5.0))
                 .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
                     this.host.set_mode(mode);
                     cx.notify();
-                }))
-                .child(Self::mark(
-                    mode_mark(mode),
-                    MODE_GLYPH,
-                    if on {
-                        theme::tokens_now().accent
-                    } else {
-                        theme::tokens_now().text_tertiary
-                    },
-                ));
-            if on {
-                segment = segment.bg(rgb(theme::tokens_now().panel));
-            }
+                }));
+            segment = if on {
+                segment.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(TOOL_CELL - 4.0))
+                        .rounded(px(3.0))
+                        .bg(rgb(t.panel))
+                        .child(mark),
+                )
+            } else {
+                segment
+                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
+                    .child(mark)
+            };
             switcher = switcher.child(segment);
         }
         switcher
