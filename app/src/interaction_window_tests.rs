@@ -1244,6 +1244,30 @@ fn a_control_inspect_answers_from_the_shell(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_control_ui_set_home_opens_and_leaves_home(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    let inspect = |window: &mut gpui::VisualTestContext, line: &str| {
+        window.update(|_, cx| shell.update(cx, |shell, cx| shell.test_control(line, cx)))
+    };
+    let home = |reply: Option<serde_json::Value>| reply.expect("answers")["result"]["home"].clone();
+    let mut window = window;
+    let before = home(inspect(&mut window, r#"{"id":1,"method":"ui.inspect"}"#));
+    inspect(
+        &mut window,
+        r#"{"id":2,"method":"ui.set","params":{"home":true}}"#,
+    );
+    let open = home(inspect(&mut window, r#"{"id":3,"method":"ui.inspect"}"#));
+    inspect(
+        &mut window,
+        r#"{"id":4,"method":"ui.set","params":{"home":false}}"#,
+    );
+    let closed = home(inspect(&mut window, r#"{"id":5,"method":"ui.inspect"}"#));
+    assert_eq!(before, serde_json::json!(false));
+    assert_eq!(open, serde_json::json!(true));
+    assert_eq!(closed, serde_json::json!(false));
+}
+
+#[gpui::test]
 fn a_control_input_batch_is_queued(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     let reply = window.update(|_, cx| {

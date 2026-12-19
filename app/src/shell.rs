@@ -2090,6 +2090,15 @@ impl AppShell {
                 {
                     crate::diagnostics::reset();
                 }
+                // figcraft's `ui.set {home}`: show or leave the Home screen.
+                if let Some(home) = request
+                    .params
+                    .get("home")
+                    .and_then(serde_json::Value::as_bool)
+                {
+                    self.home_open = home;
+                    cx.notify();
+                }
                 Some(Reply::ok(request.id.clone(), serde_json::json!({})).to_json())
             }
             "ui.input" => {
