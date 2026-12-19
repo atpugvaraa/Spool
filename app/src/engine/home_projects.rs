@@ -2148,6 +2148,11 @@ fn dialog<T: ProjectsHost>(
     };
     let focus = dialog_focus_of(state, cx);
     let problem = dialog_problem(model, &open);
+    let folders: Vec<(String, String)> = model
+        .folders
+        .iter()
+        .map(|folder| (folder.id.clone(), folder.name.clone()))
+        .collect();
     let mut card = div()
         .id("home-projects-dialog")
         .debug_selector(|| "home-projects-dialog".to_owned())
@@ -2173,9 +2178,12 @@ fn dialog<T: ProjectsHost>(
     let (primary, cancel) = match &open {
         Dialog::NewFolder { name, files } => {
             if !files.is_empty() {
-                card = card.child(label(format!("{} go in it", counted(files.len(), "file"))));
+                card = card.child(label(format!(
+                    "{} will go in it",
+                    counted(files.len(), "file")
+                )));
             }
-            card = card.child(dialog_name_field(state, &focus, cx));
+            card = card.child(dialog_name_field(state, &focus, folders.clone(), cx));
             if model.folders.iter().any(|f| {
                 f.name.to_lowercase() == name.trim().to_lowercase() && !name.trim().is_empty()
             }) {
@@ -2186,7 +2194,7 @@ fn dialog<T: ProjectsHost>(
             ("Create", "Cancel")
         }
         Dialog::Rename { .. } => {
-            card = card.child(dialog_name_field(state, &focus, cx));
+            card = card.child(dialog_name_field(state, &focus, folders, cx));
             if let Some(why) = &problem {
                 card = card.child(
                     div()
@@ -2203,7 +2211,7 @@ fn dialog<T: ProjectsHost>(
             card = card
                 .child(label(format!("Delete the folder {name}?")))
                 .child(label(format!(
-                    "Its {files} stay in All projects, in no folder."
+                    "Its contents ({files}) stay in All projects, in no folder."
                 )))
                 .child(label("No file is deleted from your disk."));
             ("Delete folder", "Cancel")
@@ -2262,6 +2270,7 @@ fn dialog<T: ProjectsHost>(
 fn dialog_name_field<T: ProjectsHost>(
     state: &Rc<RefCell<ProjectsState>>,
     focus: &FocusHandle,
+    folders: Vec<(String, String)>,
     cx: &mut Context<T>,
 ) -> Stateful<Div> {
     let text = match &state.borrow().dialog {
@@ -2295,7 +2304,23 @@ fn dialog_name_field<T: ProjectsHost>(
                 return;
             }
             if key == "enter" {
-                confirm_dialog(host, &shared, cx);
+                // The primary button is disabled while the dialog has a problem;
+                // Enter in the field has to respect the same rule rather than
+                // dispatching a blank or duplicate rename. Read the live name:
+                // the field's edits land in `shared` before this runs.
+                let blocked = match &shared.borrow().dialog {
+                    Some(Dialog::NewFolder { name, .. }) => name.trim().is_empty(),
+                    Some(Dialog::Rename { id, name }) => {
+                        name.trim().is_empty()
+                            || folders.iter().any(|(fid, fname)| {
+                                fid != id && fname.eq_ignore_ascii_case(name.trim())
+                            })
+                    }
+                    _ => true,
+                };
+                if !blocked {
+                    confirm_dialog(host, &shared, cx);
+                }
                 cx.stop_propagation();
                 return;
             }
@@ -2626,8 +2651,10 @@ mod tests {
         assert_eq!(all.title, "No projects yet");
         assert!(!all.filtered, "no filter hid anything");
 
-        let mut model = ProjectsModel::default();
-        model.page = Page::Folders;
+        let mut model = ProjectsModel {
+            page: Page::Folders,
+            ..ProjectsModel::default()
+        };
         assert_eq!(
             model
                 .empty_state(&state(KindFilter::All, "", name))
