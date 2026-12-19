@@ -42,7 +42,7 @@ use gpui::{
 };
 
 use crate::engine::home_projects::{
-    self, KindFilter, Page, ProjectsHost, ProjectsModel, ProjectsState,
+    self, Favorite, KindFilter, Page, ProjectsHost, ProjectsModel, ProjectsState,
 };
 use crate::engine::home_recents::{self, RecentsHost, RecentsModel, RecentsState};
 use crate::engine::i18n::{tr, tr_noop};
@@ -179,6 +179,11 @@ pub struct HomeModel {
     pub folder: Option<String>,
     /// The search text, shared by both sections.
     pub file_query: String,
+    /// The documents open in the session, as the Open files list shows them.
+    ///
+    /// Filled by the surface that owns the session; the list draws nothing
+    /// while it is empty.
+    pub open: Vec<OpenDocument>,
     /// The recent files: what is known about each, and the selection.
     pub recents: RecentsModel,
     pub recents_state: Rc<RefCell<RecentsState>>,
@@ -285,12 +290,22 @@ impl HomeModel {
 pub enum Action {
     /// Make a new project file and show it.
     NewProject,
+    /// Make a new board and show it (`file.newBoard`).
+    NewBoard,
+    /// Open a file or project from the system's picker.
+    OpenFile,
     /// Show a section of the home screen.
     ShowSection(Section),
+    /// Show folder `id`'s page of the project library.
+    ShowFolder(String),
+    /// Open the project or document at `path`.
+    OpenProject(String),
     /// Replace the search text.
     Search(String),
     /// Open the preferences.
     Preferences,
+    /// Bring open document `index` to the front (`doc.switch`).
+    SwitchDocument(usize),
 }
 
 impl Action {
@@ -298,9 +313,16 @@ impl Action {
     pub fn apply<T: HomeHost>(self, host: &mut T, cx: &mut Context<T>) {
         match self {
             Action::NewProject => host.new_project(cx),
+            Action::NewBoard => host.new_board(cx),
+            Action::OpenFile => host.open_file(cx),
             Action::ShowSection(section) => host.show_section(section, cx),
+            Action::ShowFolder(id) => host.show_page(Page::Folder(id), cx),
+            Action::OpenProject(path) => host.open_project(&path, cx),
             Action::Search(query) => host.search(&query, cx),
             Action::Preferences => host.preferences(cx),
+            Action::SwitchDocument(index) => {
+                host.run_home_command("doc.switch", serde_json::json!({ "index": index }), cx);
+            }
         }
     }
 }
@@ -311,8 +333,9 @@ impl Action {
 /// and the preferences. Opening a project is
 /// [`ProjectsHost::open_project`] and opening a recent file is
 /// [`RecentsHost::open_recent`]; this trait adds what only the home screen
-/// itself asks.
-pub trait HomeHost: RecentsHost + ProjectsHost + Sized + 'static {
+/// itself asks, and [`HomeEngine`] is the engine behind the few requests that
+/// are commands.
+pub trait HomeHost: RecentsHost + ProjectsHost + HomeEngine + Sized + 'static {
     /// Make a new project file and show it.
     fn new_project(&mut self, cx: &mut Context<Self>);
     /// Show `section` (a sidebar entry, a folder's page).
@@ -322,6 +345,79 @@ pub trait HomeHost: RecentsHost + ProjectsHost + Sized + 'static {
     fn search(&mut self, query: &str, cx: &mut Context<Self>);
     /// Open the preferences.
     fn preferences(&mut self, cx: &mut Context<Self>);
+
+    /// Make a new board and show it: the engine's own `file.newBoard`.
+    fn new_board(&mut self, cx: &mut Context<Self>) {
+        self.run_home_command("file.newBoard", serde_json::json!({}), cx);
+    }
+
+    /// Open what the system's picker returns: each path through the host's
+    /// project path, which reads a project folder or a document file.
+    fn open_file(&mut self, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: true,
+            multiple: true,
+            prompt: Some("Open a file or project".into()),
+        });
+        cx.spawn(
+            async move |this: gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
+                let Ok(Ok(Some(paths))) = paths.await else {
+                    return;
+                };
+                this.update(cx, |host, cx| {
+                    for path in paths {
+                        host.open_project(&path.to_string_lossy(), cx);
+                    }
+                })
+                .ok();
+            },
+        )
+        .detach();
+    }
+}
+
+/// The engine behind the home screen: the commands it runs and the documents
+/// it lists.
+///
+/// The drawing never touches the session; a surface that owns the engine
+/// answers. The shell's implementation is here rather than in `shell.rs`
+/// because the home screen is its only reader, and the shell exposes its canvas
+/// ([`crate::shell::AppShell::engine_canvas`]).
+pub trait HomeEngine: Sized + 'static {
+    /// Run one engine command, giving back its answer (`None` when it failed).
+    fn run_home_command(
+        &mut self,
+        id: &str,
+        params: serde_json::Value,
+        cx: &mut Context<Self>,
+    ) -> Option<serde_json::Value>;
+}
+
+/// One open document, as the home screen's Open files list shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenDocument {
+    /// Its place in the session, for `doc.switch`.
+    pub index: usize,
+    /// Its name.
+    pub name: String,
+    /// Where it was read from, when it has a path.
+    pub path: Option<String>,
+}
+
+impl HomeEngine for crate::shell::AppShell {
+    fn run_home_command(
+        &mut self,
+        id: &str,
+        params: serde_json::Value,
+        cx: &mut Context<Self>,
+    ) -> Option<serde_json::Value> {
+        // The shell's root answers the engine's command ids as GPUI actions
+        // (`RunCommand`), the same route the keymap, menus and palette take, so
+        // its handler -- which owns the engine -- is what runs it.
+        cx.dispatch_action(&crate::engine::keymap::RunCommand::new(id, params));
+        None
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -379,6 +475,7 @@ where
         }
         out = out.child(sidebar_entry(model, section, icon, label, cx));
     }
+    out = out.child(favorites(model, cx));
     out = out.child(div().flex_1());
     out = out.child(preferences_entry(cx));
     out
@@ -509,6 +606,111 @@ where
         .child(label)
 }
 
+/// The favourites under the sections: the head that folds them, then a row
+/// each for the folders and files in them.
+///
+/// The reference draws this from the project library's sidebar
+/// (`home_projects::sidebar`); the list here reads the library model the home
+/// screen already holds.
+fn favorites<T>(model: &HomeModel, cx: &mut Context<T>) -> Div
+where
+    T: HomeHost,
+{
+    let mut out = div().flex().flex_col().gap(px(2.0)).px(px(4.0)).pt(px(8.0));
+    let closed = model.projects_state.borrow().favorites_closed;
+    let head_state = Rc::clone(&model.projects_state);
+    out = out.child(
+        div()
+            .id("home-favorites-head")
+            .debug_selector(|| "home-favorites-head".to_owned())
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .h(px(28.0))
+            .px(px(6.0))
+            .rounded_md()
+            .text_size(px(11.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(theme::tokens_now().text_secondary))
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
+            .on_click(cx.listener(move |_host, _, _, cx| {
+                let mut state = head_state.borrow_mut();
+                state.favorites_closed = !state.favorites_closed;
+                drop(state);
+                cx.notify();
+            }))
+            .child(if closed { "▸" } else { "▾" })
+            .child("Favorites"),
+    );
+    if closed {
+        return out;
+    }
+    if model.projects.favorites.is_empty() {
+        return out.child(
+            div()
+                .px(px(8.0))
+                .py(px(4.0))
+                .text_size(px(11.0))
+                .text_color(rgb(theme::tokens_now().text_tertiary))
+                .child("Add folders and files here from their menus"),
+        );
+    }
+    for favorite in &model.projects.favorites {
+        let (icon, name, action) = match favorite {
+            Favorite::Folder(id) => (
+                Icon::Folder,
+                model
+                    .projects
+                    .folder(id)
+                    .map(|folder| folder.name.clone())
+                    .unwrap_or_else(|| id.clone()),
+                Action::ShowFolder(id.clone()),
+            ),
+            Favorite::File(path) => (
+                Icon::Page,
+                file_stem(path),
+                Action::OpenProject(path.clone()),
+            ),
+        };
+        let debug = format!("home-favorite-{name}");
+        out = out.child(
+            div()
+                .id(SharedString::from(debug.clone()))
+                .debug_selector(move || debug.clone())
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .h(px(30.0))
+                .px(px(8.0))
+                .rounded_md()
+                .text_size(px(12.0))
+                .text_color(rgb(theme::tokens_now().text))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
+                .on_click(cx.listener(move |host, _, _, cx| {
+                    action.clone().apply(host, cx);
+                    cx.notify();
+                }))
+                .child(icons::icon(
+                    icon,
+                    16.0,
+                    rgb(theme::tokens_now().text_secondary).into(),
+                ))
+                .child(div().flex_1().truncate().child(name)),
+        );
+    }
+    out
+}
+
+/// A path's file name without its folder or extension.
+fn file_stem(path: &str) -> String {
+    let path = std::path::Path::new(path);
+    path.file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
 /// Preferences, at the sidebar's bottom.
 fn preferences_entry<T>(cx: &mut Context<T>) -> Stateful<Div>
 where
@@ -566,6 +768,9 @@ where
         .gap(px(GAP));
     if model.searching() {
         out = out.child(heading("Search results"));
+        if let Some(open) = open_files(model, cx) {
+            out = out.child(open);
+        }
         out = out.child(home_recents::section(
             &model.recents,
             &model.recents_state,
@@ -591,6 +796,9 @@ where
                 let tips = !model.state.borrow().getting_started_dismissed;
                 if tips {
                     out = out.child(getting_started(model, cx));
+                }
+                if let Some(open) = open_files(model, cx) {
+                    out = out.child(open);
                 }
                 out = out.child(home_recents::section(
                     &model.recents,
@@ -620,23 +828,99 @@ where
     out
 }
 
+/// The Open files list: the documents already open, a row each; choosing one
+/// shows its tab (the reference's `open_files`). `None` while nothing is open,
+/// so the section draws no heading then.
+fn open_files<T>(model: &HomeModel, cx: &mut Context<T>) -> Option<Div>
+where
+    T: HomeHost,
+{
+    if model.open.is_empty() {
+        return None;
+    }
+    let mut out = div()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .child(subheading("Open files"));
+    for document in &model.open {
+        let index = document.index;
+        let debug = format!("home-open-doc-{index}");
+        out = out.child(
+            div()
+                .id(SharedString::from(debug.clone()))
+                .debug_selector(move || debug.clone())
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .h(px(36.0))
+                .px(px(8.0))
+                .rounded_md()
+                .text_size(px(12.0))
+                .text_color(rgb(theme::tokens_now().text))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
+                .child(icons::icon(
+                    Icon::Page,
+                    16.0,
+                    rgb(theme::tokens_now().accent).into(),
+                ))
+                .child(div().flex_1().truncate().child(document.name.clone()))
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(rgb(theme::tokens_now().text_secondary))
+                        .child(document.path.clone().unwrap_or_default()),
+                )
+                .on_click(cx.listener(move |host, _, _, cx| {
+                    Action::SwitchDocument(index).apply(host, cx);
+                    cx.notify();
+                })),
+        );
+    }
+    Some(out)
+}
+
 /// The home page's actions.
 fn actions<T>(cx: &mut Context<T>) -> Div
 where
     T: HomeHost,
 {
-    div().flex().flex_wrap().gap(px(12.0)).child(action_card(
-        "home-new-project",
-        "New design file",
-        "Start from a blank canvas",
-        Action::NewProject,
-        cx,
-    ))
+    div()
+        .flex()
+        .flex_wrap()
+        .gap(px(12.0))
+        .child(action_card(
+            "home-new-project",
+            Icon::PenNib,
+            "New design file",
+            "Start from a blank canvas",
+            Action::NewProject,
+            cx,
+        ))
+        .child(action_card(
+            "home-new-board",
+            Icon::Board,
+            "New board",
+            "Sticky notes, shapes and connectors",
+            Action::NewBoard,
+            cx,
+        ))
+        .child(action_card(
+            "home-open-file",
+            Icon::Page,
+            "Open file",
+            "Open a project, an .svg or an image",
+            Action::OpenFile,
+            cx,
+        ))
 }
 
-/// A card with a title and a line under it; choosing it does `action`.
+/// A card with an icon, a title and a line under it; choosing it does
+/// `action`.
 fn action_card<T>(
     id: &'static str,
+    icon: Icon,
     title: &'static str,
     sub: &'static str,
     action: Action,
@@ -649,9 +933,8 @@ where
         .id(id)
         .debug_selector(move || id.to_owned())
         .flex()
-        .flex_col()
-        .justify_center()
-        .gap(px(3.0))
+        .items_center()
+        .gap(px(12.0))
         .w(px(260.0))
         .h(px(72.0))
         .px(px(16.0))
@@ -667,16 +950,38 @@ where
         }))
         .child(
             div()
-                .text_size(px(12.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(theme::tokens_now().text))
-                .child(title),
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_shrink_0()
+                .w(px(32.0))
+                .h(px(32.0))
+                .rounded(px(6.0))
+                .bg(rgb(theme::tokens_now().accent))
+                .child(icons::icon(
+                    icon,
+                    16.0,
+                    rgb(theme::tokens_now().accent_on).into(),
+                )),
         )
         .child(
             div()
-                .text_size(px(11.0))
-                .text_color(rgb(theme::tokens_now().text_secondary))
-                .child(sub),
+                .flex()
+                .flex_col()
+                .gap(px(3.0))
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(theme::tokens_now().text))
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(rgb(theme::tokens_now().text_secondary))
+                        .child(sub),
+                ),
         )
 }
 
@@ -1134,6 +1439,16 @@ fn heading(text: &str) -> Div {
         .child(text.to_owned())
 }
 
+/// A sub-heading over a list inside a section.
+fn subheading(text: &str) -> Div {
+    div()
+        .pt(px(4.0))
+        .text_size(px(12.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(theme::tokens_now().text_secondary))
+        .child(text.to_owned())
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -1141,7 +1456,7 @@ fn heading(text: &str) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::home_projects::{Favorite, FileEntry, Toggle, View};
+    use crate::engine::home_projects::{Favorite, FileEntry, FolderEntry, Toggle, View};
     use crate::engine::home_recents::{Shown, Sort};
     use gpui::{Modifiers, Render, VisualTestContext};
 
@@ -1206,6 +1521,18 @@ mod tests {
         fn add_file(&mut self, _folder: Option<&str>, _cx: &mut Context<Self>) {}
 
         fn locate_file(&mut self, _path: &str, _cx: &mut Context<Self>) {}
+    }
+
+    impl HomeEngine for TestHost {
+        fn run_home_command(
+            &mut self,
+            id: &str,
+            _params: serde_json::Value,
+            _cx: &mut Context<Self>,
+        ) -> Option<serde_json::Value> {
+            self.calls.push(format!("command:{id}"));
+            Some(serde_json::json!({ "id": 1 }))
+        }
     }
 
     impl HomeHost for TestHost {
@@ -1415,6 +1742,129 @@ mod tests {
                 "search:alpha".to_owned(),
                 "preferences".to_owned(),
             ]
+        );
+    }
+
+    #[gpui::test]
+    fn an_open_file_row_switches_the_document(cx: &mut gpui::TestAppContext) {
+        let (host, window) = cx.add_window_view(|_, _| {
+            let mut host = TestHost::default();
+            host.model.state.borrow_mut().getting_started_dismissed = true;
+            host.model.open = vec![OpenDocument {
+                index: 3,
+                name: "Brand.spool".to_owned(),
+                path: Some("/p/brand.spool".to_owned()),
+            }];
+            host
+        });
+        draw_home(&host, window);
+        let at = window
+            .debug_bounds("home-open-doc-3")
+            .expect("the open document is listed")
+            .center();
+        window.simulate_click(at, Modifiers::none());
+        window.run_until_parked();
+        let calls = window.update(|_, cx| host.read(cx).calls.clone());
+        assert_eq!(
+            calls,
+            vec!["command:doc.switch".to_owned()],
+            "a row brings its document to the front"
+        );
+    }
+
+    #[gpui::test]
+    fn a_favorite_opens_its_folder_and_the_head_folds_it(cx: &mut gpui::TestAppContext) {
+        let (host, window) = cx.add_window_view(|_, _| {
+            let mut host = TestHost::default();
+            host.model.projects.favorites = vec![Favorite::Folder("work".to_owned())];
+            host.model.projects.folders = vec![FolderEntry {
+                id: "work".to_owned(),
+                name: "Work".to_owned(),
+                created: 0,
+            }];
+            host
+        });
+        draw_home(&host, window);
+        let at = window
+            .debug_bounds("home-favorite-Work")
+            .expect("the favorite is listed by its folder's name")
+            .center();
+        window.simulate_click(at, Modifiers::none());
+        window.run_until_parked();
+        let calls = window.update(|_, cx| host.read(cx).calls.clone());
+        assert_eq!(
+            calls,
+            vec!["page:folder".to_owned()],
+            "a folder favorite shows its page"
+        );
+
+        draw_home(&host, window);
+        let head = window
+            .debug_bounds("home-favorites-head")
+            .expect("the head draws")
+            .center();
+        window.simulate_click(head, Modifiers::none());
+        window.run_until_parked();
+        draw_home(&host, window);
+        assert!(
+            window.debug_bounds("home-favorite-Work").is_none(),
+            "the head folds the list"
+        );
+        assert!(
+            window.update(|_, cx| host.read(cx).model.projects_state.borrow().favorites_closed),
+            "and the fold is the library's state"
+        );
+    }
+
+    #[gpui::test]
+    fn a_new_board_runs_the_engines_command(cx: &mut gpui::TestAppContext) {
+        let (host, window) = cx.add_window_view(|_, _| {
+            let host = TestHost::default();
+            // The tips card is another test's: put it away so the cards fit.
+            host.model.state.borrow_mut().getting_started_dismissed = true;
+            host
+        });
+        draw_home(&host, window);
+        let at = window
+            .debug_bounds("home-new-board")
+            .expect("the Recents page offers a new board")
+            .center();
+        window.simulate_click(at, Modifiers::none());
+        window.run_until_parked();
+        let calls = window.update(|_, cx| host.read(cx).calls.clone());
+        assert!(
+            calls.contains(&"command:file.newBoard".to_owned()),
+            "the board card runs the engine's own command: {calls:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn an_open_file_card_opens_what_the_picker_returns(cx: &mut gpui::TestAppContext) {
+        let (host, window) = cx.add_window_view(|_, _| {
+            let host = TestHost::default();
+            host.model.state.borrow_mut().getting_started_dismissed = true;
+            host
+        });
+        draw_home(&host, window);
+        let at = window
+            .debug_bounds("home-open-file")
+            .expect("the Recents page offers opening a file")
+            .center();
+        window.simulate_click(at, Modifiers::none());
+        window.run_until_parked();
+        assert!(
+            window.did_prompt_for_paths(),
+            "the card asks the system picker"
+        );
+        window.simulate_path_prompt_response(|_| {
+            Some(vec![std::path::PathBuf::from("/p/one.spool")])
+        });
+        window.run_until_parked();
+        let calls = window.update(|_, cx| host.read(cx).calls.clone());
+        assert_eq!(
+            calls,
+            vec!["open:/p/one.spool".to_owned()],
+            "each picked path goes through the project path"
         );
     }
 }
