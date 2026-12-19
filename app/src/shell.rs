@@ -53,11 +53,6 @@ use crate::{commands, inspector, project_open, theme, tools};
 use figcraft_doc::{Document, NodeId};
 use std::cell::RefCell;
 
-/// The tools the toolbar offers, in the order it shows them.
-///
-/// `pub(crate)` so the window-level interaction tests can enumerate exactly what
-/// the toolbar renders rather than keeping a second list that could drift.
-
 /// The engine's name for one of Spool's tools.
 ///
 /// The toolbar is written in Spool's tool names because that is what the

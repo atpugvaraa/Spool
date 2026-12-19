@@ -1250,18 +1250,17 @@ fn a_control_ui_set_home_opens_and_leaves_home(cx: &mut TestAppContext) {
         window.update(|_, cx| shell.update(cx, |shell, cx| shell.test_control(line, cx)))
     };
     let home = |reply: Option<serde_json::Value>| reply.expect("answers")["result"]["home"].clone();
-    let mut window = window;
-    let before = home(inspect(&mut window, r#"{"id":1,"method":"ui.inspect"}"#));
+    let before = home(inspect(window, r#"{"id":1,"method":"ui.inspect"}"#));
     inspect(
-        &mut window,
+        window,
         r#"{"id":2,"method":"ui.set","params":{"home":true}}"#,
     );
-    let open = home(inspect(&mut window, r#"{"id":3,"method":"ui.inspect"}"#));
+    let open = home(inspect(window, r#"{"id":3,"method":"ui.inspect"}"#));
     inspect(
-        &mut window,
+        window,
         r#"{"id":4,"method":"ui.set","params":{"home":false}}"#,
     );
-    let closed = home(inspect(&mut window, r#"{"id":5,"method":"ui.inspect"}"#));
+    let closed = home(inspect(window, r#"{"id":5,"method":"ui.inspect"}"#));
     assert_eq!(before, serde_json::json!(false));
     assert_eq!(open, serde_json::json!(true));
     assert_eq!(closed, serde_json::json!(false));

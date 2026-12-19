@@ -1164,13 +1164,15 @@ where
 
 pub use figcraft_engine::templates::{Template, TEMPLATES};
 
+/// A rendered template picture, or `None` when there is nothing to show.
+type Thumb = Option<std::sync::Arc<gpui::RenderImage>>;
+
 /// A card's picture: the top of the template's first page, built and rendered once per theme
 /// (the page colour follows it); `None` when there is nothing to show. figcraft's `thumbnail`.
-fn template_thumbnail(template: &'static Template) -> Option<std::sync::Arc<gpui::RenderImage>> {
+fn template_thumbnail(template: &'static Template) -> Thumb {
     use std::collections::HashMap;
     thread_local! {
-        static THUMBS: RefCell<HashMap<(&'static str, bool), Option<std::sync::Arc<gpui::RenderImage>>>> =
-            RefCell::new(HashMap::new());
+        static THUMBS: RefCell<HashMap<(&'static str, bool), Thumb>> = RefCell::new(HashMap::new());
     }
     let dark = theme::appearance() == theme::Appearance::Dark;
     THUMBS.with(|thumbs| {

@@ -4296,7 +4296,7 @@ impl Inspector {
             .map(|engine| {
                 engine
                     .read(cx)
-                    .with_session(|s| figcraft_engine::cmd::comment::user_name(s))
+                    .with_session(figcraft_engine::cmd::comment::user_name)
             })
             .unwrap_or_default();
         let open_menu = |menu: Menu| {
