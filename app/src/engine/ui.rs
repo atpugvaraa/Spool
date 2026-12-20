@@ -154,11 +154,12 @@ pub fn dropdown<T: 'static>(
     options: Vec<MenuOption<T>>,
     cx: &mut gpui::Context<T>,
 ) -> impl gpui::IntoElement {
-    let trigger = button(id, label, Tone::Quiet, true)
+    let id = id.into();
+    let trigger = button(id.clone(), label, Tone::Quiet, true)
         .dropdown_caret(true)
         .w_full()
         .justify_between();
-    menu(trigger, options, cx)
+    measured(id.clone(), popup(trigger, options, None, Some(id), cx))
 }
 
 /// A [`dropdown`] that also runs `on_open` on the host each time its menu opens.
@@ -169,11 +170,15 @@ pub fn dropdown_with_open<T: 'static>(
     on_open: impl Fn(&mut T, &mut gpui::Context<T>) + 'static,
     cx: &mut gpui::Context<T>,
 ) -> impl gpui::IntoElement {
-    let trigger = button(id, label, Tone::Quiet, true)
+    let id = id.into();
+    let trigger = button(id.clone(), label, Tone::Quiet, true)
         .dropdown_caret(true)
         .w_full()
         .justify_between();
-    popup(trigger, options, Some(Rc::new(on_open)), cx)
+    measured(
+        id.clone(),
+        popup(trigger, options, Some(Rc::new(on_open)), Some(id), cx),
+    )
 }
 
 /// `trigger` opening `options` in gpui-component's PopupMenu, as [`dropdown`] does.
@@ -182,7 +187,32 @@ pub fn menu<T: 'static>(
     options: Vec<MenuOption<T>>,
     cx: &mut gpui::Context<T>,
 ) -> impl gpui::IntoElement {
-    popup(trigger, options, None, cx)
+    popup(trigger, options, None, None, cx)
+}
+
+thread_local! {
+    /// Each full-width drop-down's last painted width, by trigger id.
+    static WIDTHS: std::cell::RefCell<std::collections::HashMap<SharedString, gpui::Pixels>> =
+        Default::default();
+}
+
+/// A full-width drop-down whose menu is never narrower than the button.
+///
+/// The menu is built during the frame that opens it, before that frame paints,
+/// so the width comes from the frame before, kept by trigger id.
+// ponytail: one entry per drop-down id ever drawn; ids are a fixed set.
+fn measured(id: SharedString, trigger: gpui::AnyElement) -> gpui::Div {
+    use gpui::{canvas, div, ParentElement};
+    div().relative().w_full().child(trigger).child(
+        canvas(
+            move |bounds, _, _| {
+                WIDTHS.with(|widths| widths.borrow_mut().insert(id, bounds.size.width));
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0(),
+    )
 }
 
 /// What a menu runs on the host when it opens.
@@ -193,15 +223,22 @@ fn popup<T: 'static>(
     trigger: Button,
     options: Vec<MenuOption<T>>,
     on_open: Option<OnOpen<T>>,
+    width_of: Option<SharedString>,
     cx: &mut gpui::Context<T>,
-) -> impl gpui::IntoElement {
-    use gpui::{div, ParentElement};
+) -> gpui::AnyElement {
+    use gpui::{div, IntoElement, ParentElement};
     use gpui_component::menu::{DropdownMenu, PopupMenuItem};
     let host = cx.entity().downgrade();
     let opener = host.clone();
     let options = Rc::new(options);
     trigger
         .dropdown_menu(move |mut menu, _window, _cx| {
+            let width = width_of
+                .as_ref()
+                .and_then(|id| WIDTHS.with(|widths| widths.borrow().get(id).copied()));
+            if let Some(width) = width {
+                menu = menu.min_w(width);
+            }
             for option in options.iter() {
                 match option.kind {
                     RowKind::Heading => {
@@ -223,6 +260,7 @@ fn popup<T: 'static>(
                         let selector = selector.clone();
                         div()
                             .debug_selector(move || selector.to_string())
+                            .flex_1()
                             .text_xs()
                             .child(label.clone())
                     })
@@ -247,6 +285,7 @@ fn popup<T: 'static>(
                 });
             }
         })
+        .into_any_element()
 }
 
 /// Install the prebuilt components' globals once per app: their theme, root and key contexts.
@@ -495,7 +534,7 @@ mod tests {
                 .collect();
             div().size_full().child(
                 div()
-                    .w(gpui::px(160.0))
+                    .w(gpui::px(300.0))
                     .child(super::dropdown("pick", "Pick", options, cx)),
             )
         }
@@ -521,5 +560,26 @@ mod tests {
         window.run_until_parked();
         assert_eq!(host.read_with(window, |host, _| host.picked), Some("b"));
         assert!(window.debug_bounds("pick-b").is_none(), "picking closes it");
+    }
+
+    /// The menu opens at least as wide as its button. It used to open at
+    /// gpui-component's 8rem default, narrower than an Inspector-wide button.
+    #[gpui::test]
+    fn a_dropdown_menu_is_as_wide_as_its_button(cx: &mut TestAppContext) {
+        use gpui::Modifiers;
+        let (_, window) = super::test_window(cx, |_, _| Picker { picked: None });
+        window.run_until_parked();
+        let button = window.debug_bounds("pick").expect("the button draws");
+        window.simulate_click(button.center(), Modifiers::none());
+        window.run_until_parked();
+        let row = window
+            .debug_bounds("pick-a")
+            .expect("a click opens the menu");
+        assert!(
+            row.size.width >= button.size.width - gpui::px(48.0),
+            "row {:?} in a menu narrower than the {:?} button",
+            row.size.width,
+            button.size.width
+        );
     }
 }
