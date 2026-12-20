@@ -37,8 +37,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, rgb, Context, Div, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
-    SharedString, Stateful,
+    div, prelude::*, px, rgb, Context, Div, FontWeight, IntoElement, SharedString, Stateful,
 };
 
 use crate::engine::home_projects::{
@@ -48,6 +47,7 @@ use crate::engine::home_recents::{self, RecentsHost, RecentsModel, RecentsState}
 use crate::engine::i18n::{tr, tr_noop};
 use crate::engine::icons::{self, Icon};
 use crate::engine::keymap;
+use crate::engine::ui::{self, TextField};
 use crate::theme;
 
 /// The section the home screen shows.
@@ -129,8 +129,6 @@ pub enum Route {
 
 /// The sidebar's width.
 const SIDEBAR: f32 = 240.0;
-/// A field's height.
-const FIELD_H: f32 = 28.0;
 /// The gap between the main area's blocks.
 const GAP: f32 = 20.0;
 /// A template card's width and its placeholder picture's height.
@@ -143,7 +141,6 @@ const FIRST_RUN: usize = 4;
 #[derive(Default)]
 pub struct HomeState {
     /// The search field's keyboard focus.
-    search_focus: Option<FocusHandle>,
     /// Whether the Getting started card was put away this session.
     ///
     /// The reference persists this in preferences (and offers the card again
@@ -156,17 +153,6 @@ impl HomeState {
     /// The state a home screen starts in.
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// The search field's focus, made once: a focus handle belongs to the
-    /// window it was made in.
-    fn search_focus<T>(state: &Rc<RefCell<HomeState>>, cx: &mut Context<T>) -> FocusHandle {
-        if let Some(focus) = state.borrow().search_focus.clone() {
-            return focus;
-        }
-        let focus = cx.focus_handle();
-        state.borrow_mut().search_focus = Some(focus.clone());
-        focus
     }
 }
 
@@ -506,69 +492,20 @@ where
 }
 
 /// The search field: Escape clears it, as the reference's does.
-fn search_field<T>(model: &HomeModel, cx: &mut Context<T>) -> Stateful<Div>
+fn search_field<T>(model: &HomeModel, cx: &mut Context<T>) -> TextField<T>
 where
     T: HomeHost,
 {
-    let focus = HomeState::search_focus(&model.state, cx);
-    let click_focus = focus.clone();
-    let before = model.file_query.clone();
-    let empty = before.is_empty();
-    let text = before.clone();
-    div()
-        .id("home-search")
-        .debug_selector(|| "home-search".to_owned())
-        .flex()
-        .items_center()
-        .h(px(FIELD_H))
-        .w_full()
-        .px(px(8.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
-        .text_size(px(12.0))
-        .text_color(rgb(if empty {
-            theme::tokens_now().text_tertiary
-        } else {
-            theme::tokens_now().text
-        }))
-        .cursor_text()
-        .track_focus(&focus)
-        .on_key_down(cx.listener(move |host, event: &KeyDownEvent, _window, cx| {
-            let key = event.keystroke.key.as_str();
-            let typed = if event.keystroke.modifiers.control || event.keystroke.modifiers.platform {
-                None
-            } else {
-                event
-                    .keystroke
-                    .key_char
-                    .clone()
-                    .or_else(|| (key.chars().count() == 1).then(|| key.to_owned()))
-            };
-            let mut text = before.clone();
-            match (key, typed) {
-                ("escape", _) => text.clear(),
-                ("backspace", _) => {
-                    text.pop();
-                }
-                ("space", _) => text.push(' '),
-                (_, Some(typed)) => text.push_str(&typed),
-                _ => return,
-            }
-            host.search(&text, cx);
-            cx.stop_propagation();
+    ui::text_field(
+        "home-search",
+        &model.file_query,
+        "Search files and projects",
+        |host: &mut T, text: &str, cx: &mut Context<T>| {
+            host.search(text, cx);
             cx.notify();
-        }))
-        .on_click(cx.listener(move |_host, _, window, cx| {
-            click_focus.focus(window, cx);
-            cx.notify();
-        }))
-        .child(if empty {
-            "Search files and projects".to_string()
-        } else {
-            text
-        })
+        },
+        cx,
+    )
 }
 
 /// One sidebar entry: the section it shows, its icon, highlighted while it is

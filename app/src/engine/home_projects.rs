@@ -41,7 +41,10 @@ use gpui::{
 };
 
 use crate::engine::home_recents::{self, FileMark, Shown, Sort, SortKey, Stat};
+use crate::engine::ui::{self, TextField, Tone};
 use crate::theme;
+use gpui_component::button::Button;
+use gpui_component::Selectable;
 
 /// The preferences key for the library pages' grid or list (one for all of
 /// them).
@@ -467,10 +470,6 @@ pub struct ProjectsState {
     pub dialog: Option<Dialog>,
     /// The keyboard focus the list takes; made once, when first drawn.
     focus: Option<FocusHandle>,
-    /// The filter field's focus; made once.
-    filter_focus: Option<FocusHandle>,
-    /// The dialog's name field's focus; made once.
-    dialog_focus: Option<FocusHandle>,
 }
 
 impl Default for ProjectsState {
@@ -485,8 +484,6 @@ impl Default for ProjectsState {
             menu: None,
             dialog: None,
             focus: None,
-            filter_focus: None,
-            dialog_focus: None,
         }
     }
 }
@@ -820,35 +817,19 @@ fn button<T: ProjectsHost>(
     enabled: bool,
     cx: &mut Context<T>,
     on_click: impl Fn(&mut T, &mut Context<T>) + 'static,
-) -> Stateful<Div> {
-    let (ink, fill) = if !enabled {
-        (theme::tokens_now().text_tertiary, theme::tokens_now().field)
-    } else {
-        match emphasis {
-            Emphasis::Quiet => (theme::tokens_now().text, theme::tokens_now().field),
-            Emphasis::Primary => (theme::tokens_now().bg, theme::tokens_now().accent),
-            Emphasis::Chosen => (theme::tokens_now().text, theme::tokens_now().hover),
-        }
+) -> Button {
+    let tone = match emphasis {
+        Emphasis::Primary => Tone::Primary,
+        Emphasis::Quiet | Emphasis::Chosen => Tone::Quiet,
     };
-    let mut out = div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
+    let button = ui::button(id, text, tone, enabled)
         .h(px(26.0))
-        .px(px(10.0))
-        .rounded_md()
-        .flex()
-        .items_center()
-        .text_size(px(12.0))
-        .text_color(rgb(ink))
-        .bg(rgb(fill))
-        .child(text);
+        .selected(emphasis == Emphasis::Chosen);
     if enabled {
-        out = out
-            .cursor_pointer()
-            .hover(|style| style.opacity(0.85))
-            .on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)));
+        button.on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)))
+    } else {
+        button
     }
-    out
 }
 
 /// One row of a menu: a check mark when it is the choice, its label, and what
@@ -963,34 +944,6 @@ fn focus_of<T: ProjectsHost>(
     }
     let focus = cx.focus_handle();
     state.borrow_mut().focus = Some(focus.clone());
-    focus
-}
-
-/// The filter field's focus, made once.
-fn filter_focus_of<T: ProjectsHost>(
-    state: &Rc<RefCell<ProjectsState>>,
-    cx: &mut Context<T>,
-) -> FocusHandle {
-    let existing = state.borrow().filter_focus.clone();
-    if let Some(focus) = existing {
-        return focus;
-    }
-    let focus = cx.focus_handle();
-    state.borrow_mut().filter_focus = Some(focus.clone());
-    focus
-}
-
-/// The dialog name field's focus, made once.
-fn dialog_focus_of<T: ProjectsHost>(
-    state: &Rc<RefCell<ProjectsState>>,
-    cx: &mut Context<T>,
-) -> FocusHandle {
-    let existing = state.borrow().dialog_focus.clone();
-    if let Some(focus) = existing {
-        return focus;
-    }
-    let focus = cx.focus_handle();
-    state.borrow_mut().dialog_focus = Some(focus.clone());
     focus
 }
 
@@ -1231,69 +1184,19 @@ fn toolbar<T: ProjectsHost>(
 fn filter_field<T: ProjectsHost>(
     state: &Rc<RefCell<ProjectsState>>,
     cx: &mut Context<T>,
-) -> Stateful<Div> {
-    let focus = filter_focus_of(state, cx);
-    let click_focus = focus.clone();
+) -> impl IntoElement {
     let text = state.borrow().filter.clone();
-    let empty = text.is_empty();
     let shared = Rc::clone(state);
-    div()
-        .id("home-projects-filter")
-        .debug_selector(|| "home-projects-filter".to_owned())
-        .flex()
-        .items_center()
-        .h(px(FIELD_H))
-        .w(px(180.0))
-        .px(px(8.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
-        .text_size(px(12.0))
-        .text_color(rgb(if empty {
-            theme::tokens_now().text_tertiary
-        } else {
-            theme::tokens_now().text
-        }))
-        .cursor_text()
-        .track_focus(&focus)
-        .on_key_down(
-            cx.listener(move |_host, event: &KeyDownEvent, _window, cx| {
-                let key = event.keystroke.key.as_str();
-                let typed =
-                    if event.keystroke.modifiers.control || event.keystroke.modifiers.platform {
-                        None
-                    } else {
-                        event
-                            .keystroke
-                            .key_char
-                            .clone()
-                            .or_else(|| (key.chars().count() == 1).then(|| key.to_owned()))
-                    };
-                let mut st = shared.borrow_mut();
-                match (key, typed) {
-                    ("escape", _) => st.filter.clear(),
-                    ("backspace", _) => {
-                        st.filter.pop();
-                    }
-                    ("space", _) => st.filter.push(' '),
-                    (_, Some(text)) => st.filter.push_str(&text),
-                    _ => return,
-                }
-                drop(st);
-                cx.stop_propagation();
-                cx.notify();
-            }),
-        )
-        .on_click(cx.listener(move |_host, _, window, cx| {
-            click_focus.focus(window, cx);
+    div().w(px(180.0)).child(ui::text_field(
+        "home-projects-filter",
+        &text,
+        "Filter this page",
+        move |_: &mut T, text: &str, cx: &mut Context<T>| {
+            shared.borrow_mut().filter = text.to_owned();
             cx.notify();
-        }))
-        .child(if empty {
-            "Filter this page".to_string()
-        } else {
-            text
-        })
+        },
+        cx,
+    ))
 }
 
 /// The open menu, as a panel over the page.
@@ -2146,7 +2049,6 @@ fn dialog<T: ProjectsHost>(
     let Some(open) = state.borrow().dialog.clone() else {
         return div().into_any_element();
     };
-    let focus = dialog_focus_of(state, cx);
     let problem = dialog_problem(model, &open);
     let folders: Vec<(String, String)> = model
         .folders
@@ -2183,7 +2085,7 @@ fn dialog<T: ProjectsHost>(
                     counted(files.len(), "file")
                 )));
             }
-            card = card.child(dialog_name_field(state, &focus, folders.clone(), cx));
+            card = card.child(dialog_name_field(state, folders.clone(), cx));
             if model.folders.iter().any(|f| {
                 f.name.to_lowercase() == name.trim().to_lowercase() && !name.trim().is_empty()
             }) {
@@ -2194,7 +2096,7 @@ fn dialog<T: ProjectsHost>(
             ("Create", "Cancel")
         }
         Dialog::Rename { .. } => {
-            card = card.child(dialog_name_field(state, &focus, folders, cx));
+            card = card.child(dialog_name_field(state, folders, cx));
             if let Some(why) = &problem {
                 card = card.child(
                     div()
@@ -2269,97 +2171,62 @@ fn dialog<T: ProjectsHost>(
 /// The name field of New folder and Rename.
 fn dialog_name_field<T: ProjectsHost>(
     state: &Rc<RefCell<ProjectsState>>,
-    focus: &FocusHandle,
     folders: Vec<(String, String)>,
     cx: &mut Context<T>,
-) -> Stateful<Div> {
+) -> TextField<T> {
     let text = match &state.borrow().dialog {
         Some(Dialog::NewFolder { name, .. }) | Some(Dialog::Rename { name, .. }) => name.clone(),
         _ => String::new(),
     };
-    let click_focus = focus.clone();
-    let shared = Rc::clone(state);
-    let empty = text.is_empty();
-    div()
-        .id("home-projects-dialog-name")
-        .debug_selector(|| "home-projects-dialog-name".to_owned())
-        .flex()
-        .items_center()
-        .h(px(26.0))
-        .px(px(8.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().panel))
-        .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
-        .text_size(px(12.0))
-        .text_color(rgb(theme::tokens_now().text))
-        .cursor_text()
-        .track_focus(focus)
-        .on_key_down(cx.listener(move |host, event: &KeyDownEvent, _window, cx| {
-            let key = event.keystroke.key.as_str();
-            if key == "escape" {
-                shared.borrow_mut().dialog = None;
-                cx.stop_propagation();
-                cx.notify();
-                return;
+    let changed = {
+        let shared = Rc::clone(state);
+        move |_: &mut T, text: &str, cx: &mut Context<T>| {
+            if let Some(Dialog::NewFolder { name, .. } | Dialog::Rename { name, .. }) =
+                shared.borrow_mut().dialog.as_mut()
+            {
+                *name = text.to_owned();
             }
-            if key == "enter" {
-                // The primary button is disabled while the dialog has a problem;
-                // Enter in the field has to respect the same rule rather than
-                // dispatching a blank or duplicate rename. Read the live name:
-                // the field's edits land in `shared` before this runs.
-                let blocked = match &shared.borrow().dialog {
-                    Some(Dialog::NewFolder { name, .. }) => name.trim().is_empty(),
-                    Some(Dialog::Rename { id, name }) => {
-                        name.trim().is_empty()
-                            || folders.iter().any(|(fid, fname)| {
-                                fid != id && fname.eq_ignore_ascii_case(name.trim())
-                            })
-                    }
-                    _ => true,
-                };
-                if !blocked {
-                    confirm_dialog(host, &shared, cx);
+            cx.notify();
+        }
+    };
+    let entered = {
+        let shared = Rc::clone(state);
+        move |host: &mut T, cx: &mut Context<T>| {
+            // The primary button is disabled while the dialog has a problem;
+            // Enter in the field has to respect the same rule rather than
+            // dispatching a blank or duplicate rename.
+            let blocked = match &shared.borrow().dialog {
+                Some(Dialog::NewFolder { name, .. }) => name.trim().is_empty(),
+                Some(Dialog::Rename { id, name }) => {
+                    name.trim().is_empty()
+                        || folders.iter().any(|(fid, fname)| {
+                            fid != id && fname.eq_ignore_ascii_case(name.trim())
+                        })
                 }
-                cx.stop_propagation();
-                return;
-            }
-            let typed = if event.keystroke.modifiers.control || event.keystroke.modifiers.platform {
-                None
-            } else {
-                event
-                    .keystroke
-                    .key_char
-                    .clone()
-                    .or_else(|| (key.chars().count() == 1).then(|| key.to_owned()))
+                _ => true,
             };
-            let mut st = shared.borrow_mut();
-            if let Some(open) = st.dialog.as_mut() {
-                let name = match open {
-                    Dialog::NewFolder { name, .. } | Dialog::Rename { name, .. } => Some(name),
-                    _ => None,
-                };
-                if let Some(name) = name {
-                    match (key, typed) {
-                        ("backspace", _) => {
-                            name.pop();
-                        }
-                        ("space", _) => name.push(' '),
-                        (_, Some(text)) => name.push_str(&text),
-                        _ => {}
-                    }
-                }
+            if !blocked {
+                confirm_dialog(host, &shared, cx);
             }
-            drop(st);
-            cx.stop_propagation();
+        }
+    };
+    let escaped = {
+        let shared = Rc::clone(state);
+        move |_: &mut T, cx: &mut Context<T>| {
+            shared.borrow_mut().dialog = None;
             cx.notify();
-        }))
-        .on_click(cx.listener(move |_host, _, window, cx| {
-            click_focus.focus(window, cx);
-            cx.notify();
-        }))
-        .child(text)
-        .when(empty, |d| d.child("Folder name"))
+        }
+    };
+    ui::text_field(
+        "home-projects-dialog-name",
+        &text,
+        "Folder name",
+        changed,
+        cx,
+    )
+    .on_enter(entered)
+    .on_escape(escaped)
+    .autofocus()
 }
 
 /// Why the dialog's primary button is disabled, if it is.
