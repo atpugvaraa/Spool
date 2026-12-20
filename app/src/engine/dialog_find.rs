@@ -1430,7 +1430,7 @@ mod tests {
 
     /// Press one key.
     fn press(window: &mut VisualTestContext, keystroke: &str) {
-        let keystroke = gpui::Keystroke::parse(keystroke).expect("a keystroke");
+        let keystroke = crate::engine::keymap::parse_keystroke(keystroke).expect("a keystroke");
         window.update(|window, cx| window.dispatch_keystroke(keystroke, cx));
         window.run_until_parked();
     }

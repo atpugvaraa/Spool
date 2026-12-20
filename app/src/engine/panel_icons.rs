@@ -937,7 +937,7 @@ mod tests {
 
     /// One keystroke at whatever has the focus.
     fn press(window: &mut VisualTestContext, key: &str) {
-        let keystroke = gpui::Keystroke::parse(key).expect("a keystroke");
+        let keystroke = crate::engine::keymap::parse_keystroke(key).expect("a keystroke");
         window.update(|window, cx| window.dispatch_keystroke(keystroke, cx));
         window.run_until_parked();
     }

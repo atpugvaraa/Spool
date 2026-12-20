@@ -34,7 +34,7 @@
 use std::borrow::Cow;
 
 use figcraft_engine::keymap::{self, Binding, Context, Group, Mods, Platform, KEYS};
-use gpui::{Action, DummyKeyboardMapper, KeyBinding, Keystroke};
+use gpui::{Action, KeyBinding, Keystroke, OperatingSystem};
 use serde_json::Value;
 
 /// The action a menu item, a shortcut or the Actions palette dispatches.
@@ -319,17 +319,7 @@ pub fn bindings(platform: Platform) -> Vec<KeyBinding> {
                 // A CHORD THE SHELL OWNS IS NOT INSTALLED, for the same reason:
                 // two owners of one chord is the defect.
                 .filter(|_| !SHELL_OWNS.contains(&b.id))
-                .filter_map(|chord| {
-                    KeyBinding::load(
-                        &chord,
-                        Box::new(RunCommand::new(b.id, Value::Object(Default::default()))),
-                        None,
-                        false,
-                        None,
-                        &DummyKeyboardMapper,
-                    )
-                    .ok()
-                })
+                .filter_map(|chord| binding_for(&chord, b.id))
                 .collect::<Vec<_>>()
         })
         .collect()
@@ -377,11 +367,40 @@ pub fn unresolvable(platform: Platform) -> Vec<(&'static str, &'static str)> {
 /// [`gpui::Keystroke::unparse`] writes the platform modifier as this OS names it — `cmd-`,
 /// `super-` or `win-` — while figcraft's table always writes `Cmd`. Rewriting that prefix is the
 /// whole difference between a comparison that works on one platform and one that works on three.
+/// Parses a keystroke spelled with explicit modifiers.
+///
+/// The OS only resolves the `secondary-` alias, which Spool's tables never use, so any OS
+/// gives the same keystroke; Mac is named so the result does not depend on the host.
+pub fn parse_keystroke(spec: &str) -> Result<Keystroke, gpui::InvalidKeystrokeError> {
+    Keystroke::parse_with_os(spec, OperatingSystem::Mac)
+}
+
+/// The GPUI binding that runs command `id` on `chord`, or `None` if GPUI rejects the chord.
+///
+/// GPUI 0.3 loads a runtime chord only through an `App`; a chord with explicit modifiers can
+/// take the static path instead, which keeps the keymap a pure table.
+pub fn binding_for(chord: &str, id: &str) -> Option<KeyBinding> {
+    // ponytail: leaks one short string per chord per call; bindings() runs once at startup.
+    let chord: &'static str = Box::leak(chord.to_owned().into_boxed_str());
+    // `KeyBinding::new` panics on a bad chord; the table is data, so a bad one is skipped.
+    if !chord
+        .split_whitespace()
+        .all(|k| Keystroke::parse(k).is_ok())
+    {
+        return None;
+    }
+    Some(KeyBinding::new(
+        chord,
+        RunCommand::new(id, Value::Object(Default::default())),
+        None,
+    ))
+}
+
 pub fn normalized(binding: &KeyBinding) -> String {
     let key = binding
         .keystrokes()
         .first()
-        .map(|k| k.unparse())
+        .map(|k| k.unparse(OperatingSystem::Mac))
         .unwrap_or_default();
     ["win-", "super-"]
         .iter()
@@ -462,7 +481,7 @@ mod tests {
     const PLATFORMS: [Platform; 2] = [Platform::Mac, Platform::Other];
 
     fn parse(spec: &str) -> Keystroke {
-        Keystroke::parse(spec).unwrap_or_else(|_| panic!("`{spec}` doesn't parse"))
+        parse_keystroke(spec).unwrap_or_else(|_| panic!("`{spec}` doesn't parse"))
     }
 
     fn mods_of(spec: &str) -> (Mods, String) {
@@ -867,7 +886,7 @@ mod tests {
         for platform in PLATFORMS {
             for b in KEYS {
                 for spec in b.keys(platform) {
-                    let Some(ks) = keystroke(spec).and_then(|k| Keystroke::parse(&k).ok()) else {
+                    let Some(ks) = keystroke(spec).and_then(|k| parse_keystroke(&k).ok()) else {
                         continue;
                     };
                     let (mods, key) = mods_of(spec);
@@ -890,7 +909,7 @@ mod tests {
         for platform in PLATFORMS {
             for binding in bindings(platform) {
                 let spelling = normalized(&binding);
-                let Some(ks) = Keystroke::parse(&spelling).ok() else {
+                let Some(ks) = parse_keystroke(&spelling).ok() else {
                     panic!("`{spelling}` is not a keystroke");
                 };
                 let Some(id) = from_keystroke(platform, Context::Canvas, &ks) else {

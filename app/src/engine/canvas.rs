@@ -85,7 +85,7 @@ use gpui::{
     ElementInputHandler, EntityInputHandler, FocusHandle, Hitbox, HitboxBehavior, Hsla,
     InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton,
     MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, ParentElement,
-    PathBuilder, PinchEvent, Pixels, Point as GPoint, Render, ScrollDelta, ScrollWheelEvent,
+    PathBuilder, PinchEvent, Pixels, Point as GPoint, Render, ScrollDelta, ScrollEvent,
     SharedString, StatefulInteractiveElement, Styled, TextRun, UTF16Selection, Window,
 };
 use serde_json::Value;
@@ -3188,7 +3188,7 @@ impl EngineCanvas {
 
     fn on_scroll_wheel(
         &mut self,
-        event: &ScrollWheelEvent,
+        event: &ScrollEvent,
         _window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -4628,7 +4628,7 @@ impl Render for EngineCanvas {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::on_mouse_up))
             .on_mouse_exit(cx.listener(Self::on_mouse_exit))
-            .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
+            .on_scroll(cx.listener(Self::on_scroll_wheel))
             .on_pinch(cx.listener(Self::on_pinch))
             .child(
                 canvas(

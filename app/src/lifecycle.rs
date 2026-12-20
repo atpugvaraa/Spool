@@ -124,7 +124,7 @@ mod tests {
     /// `unparse` spells the platform modifier per OS (`cmd-`, `win-`, `super-`).
     /// The binding is `cmd-*` everywhere, so compare on the neutral spelling.
     fn keystroke(binding: &KeyBinding) -> String {
-        let key = binding.keystrokes()[0].unparse();
+        let key = binding.keystrokes()[0].unparse(gpui::OperatingSystem::Mac);
         ["win-", "super-"]
             .iter()
             .find_map(|prefix| key.strip_prefix(prefix))

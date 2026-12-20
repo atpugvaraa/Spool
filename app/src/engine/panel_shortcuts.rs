@@ -121,10 +121,8 @@ use std::rc::Rc;
 
 use figcraft_engine::keymap::{Binding, Context as KeyContext, Platform, GESTURES, KEYS};
 use gpui::{
-    div, prelude::*, px, rgb, AnyElement, Context, Div, DummyKeyboardMapper, FocusHandle,
-    KeyBinding, SharedString, Stateful, Window,
+    div, prelude::*, px, rgb, AnyElement, Context, Div, FocusHandle, SharedString, Stateful, Window,
 };
-use serde_json::Value;
 
 use crate::engine::keymap::{self, RunCommand};
 use crate::theme;
@@ -393,15 +391,7 @@ fn keys_of(binding: &Binding, platform: Platform) -> Vec<String> {
 /// and an upstream key this mapping has never seen must not take the sheet
 /// down.
 fn normalised(chord: &str, id: &str) -> Option<String> {
-    let binding = KeyBinding::load(
-        chord,
-        Box::new(RunCommand::new(id, Value::Object(Default::default()))),
-        None,
-        false,
-        None,
-        &DummyKeyboardMapper,
-    )
-    .ok()?;
+    let binding = keymap::binding_for(chord, id)?;
     Some(keymap::normalized(&binding))
 }
 
@@ -1396,7 +1386,8 @@ mod tests {
     /// Type into the search field, the way a user does.
     fn type_text(window: &mut VisualTestContext, text: &str) {
         for character in text.chars() {
-            let keystroke = gpui::Keystroke::parse(&character.to_string()).expect("a keystroke");
+            let keystroke = crate::engine::keymap::parse_keystroke(&character.to_string())
+                .expect("a keystroke");
             window.update(|window, cx| window.dispatch_keystroke(keystroke, cx));
         }
         window.run_until_parked();

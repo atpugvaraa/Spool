@@ -3065,7 +3065,7 @@ impl LayersPanel {
             .h(px(pov.height))
             .flex_shrink_0()
             .overflow_hidden()
-            .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _w, cx| {
+            .on_scroll(cx.listener(|this, e: &gpui::ScrollEvent, _w, cx| {
                 let dy = scroll_delta_y(&e.delta);
                 let vp = this.state.pages_viewport.unwrap_or_default();
                 let total = this.pages().len() as f32 * ROW;
@@ -3314,7 +3314,7 @@ impl LayersPanel {
             .bottom(px(0.0))
             .min_h(px(0.0))
             .overflow_hidden()
-            .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _w, cx| {
+            .on_scroll(cx.listener(|this, e: &gpui::ScrollEvent, _w, cx| {
                 this.scroll_by(scroll_delta_y(&e.delta));
                 cx.notify();
             }))

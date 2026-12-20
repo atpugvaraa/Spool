@@ -258,7 +258,7 @@ fn overlaps(a: Rect, b: Rect) -> bool {
 /// not come back between them. The reference also fades the band's outside over a `feather`
 /// width; a GPUI path carries one flat colour for the whole path, so that fade is approximated
 /// by the rasteriser's antialiasing along the path's outline instead.
-pub(super) fn band_path(pieces: &[Vec<GPoint<f32>>]) -> Option<Path<Pixels>> {
+pub(super) fn band_path(pieces: &[Vec<GPoint<f32>>]) -> Option<Path> {
     let mut path: Option<PathBuilder> = None;
     for p in pieces {
         // Pieces with no area fill nothing and would only add edges beside their neighbours.

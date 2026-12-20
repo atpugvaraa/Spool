@@ -575,6 +575,8 @@ fn open(
 
 /// Draw the dialog in the window and settle.
 fn draw(root: &Entity<Host>, window: &mut VisualTestContext) {
+    // GPUI 0.3 hit-tests only inside the window, so the window must hold the whole area drawn.
+    window.simulate_resize(size(px(700.0), px(1600.0)));
     window.draw(
         point(px(0.0), px(0.0)),
         size(px(700.0), px(1600.0)),
@@ -604,7 +606,7 @@ fn click(window: &mut VisualTestContext, selector: &'static str) {
 
 /// Press one key.
 fn press(window: &mut VisualTestContext, keystroke: &str) {
-    let keystroke = gpui::Keystroke::parse(keystroke).expect("a keystroke");
+    let keystroke = crate::engine::keymap::parse_keystroke(keystroke).expect("a keystroke");
     window.update(|window, cx| window.dispatch_keystroke(keystroke, cx));
     window.run_until_parked();
 }

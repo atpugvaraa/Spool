@@ -45,7 +45,7 @@ fn main() {
         // rather than at startup.
         figcraft_text::scan_system_fonts_on_demand();
         let bounds = Bounds::centered(None, size(px(1480.0), px(960.0)), cx);
-        cx.open_window(
+        let open = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 // The reference's inset title bar on macOS: the window buttons sit
@@ -58,8 +58,11 @@ fn main() {
                 ..Default::default()
             },
             move |_, cx| cx.new(|cx| shell::AppShell::new_with_project(requested.clone(), cx)),
-        )
-        .expect("failed to open Spool window");
+        );
+        // GPUI 0.3 opens the window asynchronously; a Spool with no window is useless, so a
+        // failure is still fatal, as it was when `open_window` returned the handle directly.
+        cx.spawn(async move |_| open.await.expect("failed to open Spool window"))
+            .detach();
         cx.activate(true);
     });
 }

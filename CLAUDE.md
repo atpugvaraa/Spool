@@ -29,8 +29,9 @@ git diff --check
 app/scripts/package-macos.sh                         # release build -> dist/Spool.app + zip
 ```
 
-- Use `--offline` once deps are cached. Never `cargo update`: GPUI is pinned by `rev` in
-  `app/Cargo.toml` on purpose, and an update would move the whole Zed tree.
+- Use `--offline` once deps are cached. Never `cargo update`: GPUI is pinned to an exact crates.io
+  version (`=0.3.0`) in `app/Cargo.toml` on purpose. The component libraries in
+  `docs/09-ui-adoption-plan.md` build on it, so moving it is a deliberate change made for all of them.
 - Engine command catalog (the data behind every edit):
   `cargo run -q -p spool-cli -- list-commands --filter <substr> --json`.
 - `app/mutate_*.sh` / `mutate_*.py` are mutation harnesses: each breaks one invariant and requires a

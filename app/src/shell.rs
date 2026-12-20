@@ -437,7 +437,7 @@ fn dispatch_control_input<'a>(
     use crate::engine::framework::{InputEvent, PointerButton};
     use gpui::{
         MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, PlatformInput,
-        ScrollDelta, ScrollWheelEvent, TouchPhase,
+        ScrollDelta, ScrollEvent, TouchPhase,
     };
     let button = |button: PointerButton| match button {
         PointerButton::Primary => MouseButton::Left,
@@ -523,11 +523,12 @@ fn dispatch_control_input<'a>(
             }
             InputEvent::Scroll { dx, dy, modifiers } => {
                 window.dispatch_event(
-                    PlatformInput::ScrollWheel(ScrollWheelEvent {
+                    PlatformInput::Scroll(ScrollEvent {
                         position: window.mouse_position(),
                         delta: ScrollDelta::Pixels(gpui::point(px(dx as f32), px(dy as f32))),
                         modifiers: control_modifiers(modifiers),
                         touch_phase: TouchPhase::Moved,
+                        source: gpui::ScrollSource::Pointer,
                     }),
                     cx,
                 );

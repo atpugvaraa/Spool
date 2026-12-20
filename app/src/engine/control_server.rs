@@ -437,7 +437,7 @@ fn read_line_by<'a>(
             _ => (buf.len().min(room), false),
         };
         if budget
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
                 used.checked_add(take)
                     .filter(|total| *total <= MAX_IN_FLIGHT)
             })

@@ -371,11 +371,12 @@ fn wheel(
     dy: f32,
     modifiers: Modifiers,
 ) {
-    window.simulate_event(gpui::ScrollWheelEvent {
+    window.simulate_event(gpui::ScrollEvent {
         position: at,
         delta: gpui::ScrollDelta::Lines(gpui::point(0.0, dy)),
         modifiers,
         touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
     });
     window.run_until_parked();
 }

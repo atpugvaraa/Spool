@@ -1788,7 +1788,8 @@ mod tests {
     /// Type text into whatever has the focus.
     fn type_text(window: &mut VisualTestContext, text: &str) {
         for character in text.chars() {
-            let keystroke = gpui::Keystroke::parse(&character.to_string()).expect("a keystroke");
+            let keystroke = crate::engine::keymap::parse_keystroke(&character.to_string())
+                .expect("a keystroke");
             window.update(|window, cx| window.dispatch_keystroke(keystroke, cx));
         }
         window.run_until_parked();
