@@ -4,6 +4,8 @@
 //! instead of as a private copy in each surface. Its colours come from Spool's palette through
 //! [`crate::theme::sync_components`].
 
+use std::rc::Rc;
+
 use gpui::{px, InteractiveElement, SharedString, Styled};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
@@ -76,6 +78,90 @@ pub fn row(id: impl Into<SharedString>, selected: bool) -> gpui_component::list:
         .rounded_md()
         .text_size(px(12.0))
         .debug_selector(move || selector.to_string())
+}
+
+/// One row of a [`dropdown`]: its debug selector, label, check mark and what it does.
+pub struct MenuOption<T> {
+    id: SharedString,
+    label: SharedString,
+    checked: bool,
+    run: Rc<dyn Fn(&mut T, &mut gpui::Context<T>)>,
+}
+
+/// A row of a [`dropdown`] that runs `run` on the host when picked.
+pub fn option<T>(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    run: impl Fn(&mut T, &mut gpui::Context<T>) + 'static,
+) -> MenuOption<T> {
+    MenuOption {
+        id: id.into(),
+        label: label.into(),
+        checked: false,
+        run: Rc::new(run),
+    }
+}
+
+impl<T> MenuOption<T> {
+    /// Show the row's check mark.
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.checked = checked;
+        self
+    }
+}
+
+/// A drop-down on gpui-component's Button and PopupMenu: the button shows `label` and opens
+/// `options` under it; picking one closes the menu and runs it on the host. The menu owns its
+/// open state. `id` is the button's debug selector and each option's id is its row's.
+pub fn dropdown<T: 'static>(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    options: Vec<MenuOption<T>>,
+    cx: &mut gpui::Context<T>,
+) -> impl gpui::IntoElement {
+    let trigger = button(id, label, Tone::Quiet, true)
+        .dropdown_caret(true)
+        .w_full()
+        .justify_between();
+    menu(trigger, options, cx)
+}
+
+/// `trigger` opening `options` in gpui-component's PopupMenu, as [`dropdown`] does.
+pub fn menu<T: 'static>(
+    trigger: Button,
+    options: Vec<MenuOption<T>>,
+    cx: &mut gpui::Context<T>,
+) -> impl gpui::IntoElement {
+    use gpui::{div, ParentElement};
+    use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+    let host = cx.entity().downgrade();
+    let options = Rc::new(options);
+    trigger.dropdown_menu(move |mut menu, _window, _cx| {
+        for option in options.iter() {
+            let selector = option.id.clone();
+            let label = option.label.clone();
+            let run = Rc::clone(&option.run);
+            let host = host.clone();
+            menu = menu.item(
+                PopupMenuItem::element(move |_, _| {
+                    let selector = selector.clone();
+                    div()
+                        .debug_selector(move || selector.to_string())
+                        .text_xs()
+                        .child(label.clone())
+                })
+                .checked(option.checked)
+                .on_click(move |_, _window, cx| {
+                    let run = Rc::clone(&run);
+                    let _ = host.update(cx, |host, cx| {
+                        run(host, cx);
+                        cx.notify();
+                    });
+                }),
+            );
+        }
+        menu
+    })
 }
 
 /// Install the prebuilt components' globals once per app: their theme, root and key contexts.
@@ -303,5 +389,50 @@ mod tests {
         window.run_until_parked();
         assert!(host.read_with(window, |h, _| h.escaped));
         assert_eq!(host.read_with(window, |h, _| h.text.clone()), "c");
+    }
+
+    struct Picker {
+        picked: Option<&'static str>,
+    }
+
+    impl Render for Picker {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let options = ["a", "b"]
+                .into_iter()
+                .map(|name| {
+                    super::option(format!("pick-{name}"), name, move |host: &mut Picker, _| {
+                        host.picked = Some(name)
+                    })
+                    .checked(self.picked == Some(name))
+                })
+                .collect();
+            div().size_full().child(
+                div()
+                    .w(gpui::px(160.0))
+                    .child(super::dropdown("pick", "Pick", options, cx)),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn a_dropdown_opens_and_runs_the_option_picked(cx: &mut TestAppContext) {
+        use gpui::Modifiers;
+        let (host, window) = super::test_window(cx, |_, _| Picker { picked: None });
+        window.run_until_parked();
+        assert!(window.debug_bounds("pick-b").is_none(), "closed at first");
+        let at = window
+            .debug_bounds("pick")
+            .expect("the button draws")
+            .center();
+        window.simulate_click(at, Modifiers::none());
+        window.run_until_parked();
+        let row = window
+            .debug_bounds("pick-b")
+            .expect("a click opens the menu")
+            .center();
+        window.simulate_click(row, Modifiers::none());
+        window.run_until_parked();
+        assert_eq!(host.read_with(window, |host, _| host.picked), Some("b"));
+        assert!(window.debug_bounds("pick-b").is_none(), "picking closes it");
     }
 }

@@ -84,11 +84,12 @@ use figcraft_engine::ViewState;
 use gpui::{
     div, prelude::*, px, rgb, rgba, AnyElement, App, Bounds, Context, Corners, Div, Edges, Hsla,
     InteractiveElement, PaintQuad, PathBuilder, Pixels, Point as GPoint, ShapedLine, SharedString,
-    Stateful, TextAlign, TextRun, Window,
+    TextAlign, TextRun, Window,
 };
 use serde_json::{json, Value};
 
 use crate::engine::canvas::{Palette, Viewport};
+use crate::engine::ui;
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
@@ -925,23 +926,6 @@ pub enum DevPanelChange {
     CategoryFilter(CategoryFilter),
 }
 
-/// Which menu of the panel is open.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DevMenu {
-    /// The ready-for-dev status filter.
-    ReadyFilter,
-    /// The annotation category filter.
-    CategoryFilter,
-    /// The handoff status of the selection.
-    Status,
-    /// One annotation's category.
-    AnnotationCategory(usize),
-    /// The properties one annotation pins.
-    PinProperties(usize),
-    /// One category's colour.
-    CategoryColor(String),
-}
-
 /// Which field is being typed into.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DevField {
@@ -1001,8 +985,6 @@ pub struct DevPanelState {
     pub filter: Option<DevStatus>,
     /// Which annotations the canvas shows.
     pub categories: CategoryFilter,
-    /// Which menu is open, if any.
-    pub open: Option<DevMenu>,
     /// The colour format the inspected properties are shown in.
     pub color_format: ColorFormat,
     /// The text being typed, if any.
@@ -1014,7 +996,6 @@ impl Default for DevPanelState {
         Self {
             filter: Some(DevStatus::ReadyForDev),
             categories: CategoryFilter::All,
-            open: None,
             color_format: ColorFormat::Hex,
             draft: None,
         }
@@ -1037,7 +1018,6 @@ impl DevPanelState {
     /// Returns whether anything was given up, so a caller knows whether the
     /// key was consumed.
     pub fn cancel(&mut self) -> bool {
-        self.open = None;
         self.draft.take().is_some()
     }
 
@@ -1170,7 +1150,7 @@ pub fn dev_mode_panel<T: DevHost>(
     // The handoff status, for the layers that can carry one.
     if model.status.can_have_status {
         column = column.child(separator());
-        column = column.child(status_section(model, state, cx));
+        column = column.child(status_section(model, cx));
     }
 
     column = column.child(separator());
@@ -1244,47 +1224,24 @@ fn focus_section<T: DevHost>(focus: &DevFocus, cx: &mut Context<T>) -> impl Into
 }
 
 /// The handoff status of the selection.
-fn status_section<T: DevHost>(
-    model: &DevModeModel,
-    state: &Rc<RefCell<DevPanelState>>,
-    cx: &mut Context<T>,
-) -> impl IntoElement {
-    let open = state.borrow().open == Some(DevMenu::Status);
-    let label = model.status.label();
+fn status_section<T: DevHost>(model: &DevModeModel, cx: &mut Context<T>) -> impl IntoElement {
+    let label = model.status.label().to_string();
     let mut section = section_header("Status", Vec::new(), false, cx);
     section = section.child(sublabel("Status"));
-    let shared = Rc::clone(state);
-    let control = dropdown(&label, "devmode-status".to_owned(), open).on_click(cx.listener(
-        move |_host, _event, _window, cx| {
-            {
-                let mut state = shared.borrow_mut();
-                state.open = if state.open == Some(DevMenu::Status) {
-                    None
-                } else {
-                    Some(DevMenu::Status)
-                };
-                state.draft = None;
-            }
-            cx.notify();
-        },
-    ));
-    section = section.child(control);
-    if open {
-        let ids = model.ids.clone();
-        let mut menu = menu_box();
-        for status in DevStatus::ALL {
-            menu = menu.child(menu_item(
-                status.label(),
-                &format!("devmode-status-option-{}", status.id()),
-                DevAction::SetStatus {
-                    ids: ids.clone(),
+    let options = DevStatus::ALL
+        .into_iter()
+        .map(|status| {
+            ui::option(
+                format!("devmode-status-option-{}", status.id()),
+                status.label().to_string(),
+                run(DevAction::SetStatus {
+                    ids: model.ids.clone(),
                     status,
-                },
-                cx,
-            ));
-        }
-        section = section.child(menu);
-    }
+                }),
+            )
+        })
+        .collect();
+    section = section.child(ui::dropdown("devmode-status", label, options, cx));
     // A frame marked ready for dev that has been edited since says so, and
     // offers the way back.
     if model.status.changed {
@@ -1314,85 +1271,46 @@ fn annotations_section<T: DevHost>(
         let index = annotation.index;
         section = section.child(annotation_row(model, annotation, state, cx));
         // The category it is in.
-        let open = state.borrow().open == Some(DevMenu::AnnotationCategory(index));
         let label = annotation
             .category
             .as_ref()
             .map(|c| c.name.clone())
             .unwrap_or_else(|| "No category".to_owned());
-        let shared = Rc::clone(state);
-        let control = dropdown(&label, format!("devmode-annotation-category-{index}"), open)
-            .on_click(cx.listener(move |_host, _event, _window, cx| {
-                {
-                    let mut state = shared.borrow_mut();
-                    state.open = if state.open == Some(DevMenu::AnnotationCategory(index)) {
-                        None
-                    } else {
-                        Some(DevMenu::AnnotationCategory(index))
-                    };
-                    state.draft = None;
-                }
-                cx.notify();
-            }));
-        section = section.child(control);
-        if open {
-            let mut menu = menu_box();
-            menu = menu.child(menu_item(
-                "No category",
-                &format!("devmode-annotation-category-{index}-none"),
-                DevAction::EditAnnotation {
-                    id,
-                    index,
-                    label: None,
-                    properties: None,
-                    category: Some(None),
-                },
-                cx,
+        let category = |category: Option<String>| {
+            run(DevAction::EditAnnotation {
+                id,
+                index,
+                label: None,
+                properties: None,
+                category: Some(category),
+            })
+        };
+        let mut options = vec![ui::option(
+            format!("devmode-annotation-category-{index}-none"),
+            "No category",
+            category(None),
+        )];
+        for item in &model.categories {
+            options.push(ui::option(
+                format!("devmode-annotation-category-{index}-{}", item.id),
+                item.name.clone(),
+                category(Some(item.id.clone())),
             ));
-            for category in &model.categories {
-                menu = menu.child(menu_item(
-                    &category.name,
-                    &format!("devmode-annotation-category-{index}-{}", category.id),
-                    DevAction::EditAnnotation {
-                        id,
-                        index,
-                        label: None,
-                        properties: None,
-                        category: Some(Some(category.id.clone())),
-                    },
-                    cx,
-                ));
-            }
-            section = section.child(menu);
         }
+        section = section.child(ui::dropdown(
+            format!("devmode-annotation-category-{index}"),
+            label,
+            options,
+            cx,
+        ));
         // The pinned properties, with their values.
         for pinned in &annotation.pinned {
             section = section.child(pinned_row(pinned));
         }
         // The menu of properties to pin.
-        let open = state.borrow().open == Some(DevMenu::PinProperties(index));
-        let shared = Rc::clone(state);
-        let control = dropdown(
-            "Pin a property",
-            format!("devmode-annotation-pin-{index}"),
-            open,
-        )
-        .on_click(cx.listener(move |_host, _event, _window, cx| {
-            {
-                let mut state = shared.borrow_mut();
-                state.open = if state.open == Some(DevMenu::PinProperties(index)) {
-                    None
-                } else {
-                    Some(DevMenu::PinProperties(index))
-                };
-                state.draft = None;
-            }
-            cx.notify();
-        }));
-        section = section.child(control);
-        if open {
-            let mut menu = menu_box();
-            for pinnable in figcraft_engine::annotations::PINNABLE {
+        let options = figcraft_engine::annotations::PINNABLE
+            .iter()
+            .map(|pinnable| {
                 let pinned = annotation.pinned.iter().any(|p| p.id == pinnable.id);
                 let mut properties: Vec<String> =
                     annotation.pinned.iter().map(|p| p.id.to_owned()).collect();
@@ -1401,21 +1319,26 @@ fn annotations_section<T: DevHost>(
                 } else {
                     properties.push(pinnable.id.to_owned());
                 }
-                menu = menu.child(menu_item(
+                ui::option(
+                    format!("devmode-annotation-pin-{index}-{}", pinnable.id),
                     pinnable.label,
-                    &format!("devmode-annotation-pin-{index}-{}", pinnable.id),
-                    DevAction::EditAnnotation {
+                    run(DevAction::EditAnnotation {
                         id,
                         index,
                         label: None,
                         properties: Some(properties),
                         category: None,
-                    },
-                    cx,
-                ));
-            }
-            section = section.child(menu);
-        }
+                    }),
+                )
+                .checked(pinned)
+            })
+            .collect();
+        section = section.child(ui::dropdown(
+            format!("devmode-annotation-pin-{index}"),
+            "Pin a property",
+            options,
+            cx,
+        ));
     }
     // A new annotation starts as a note; properties are pinned to it after.
     let editing = state
@@ -1451,7 +1374,6 @@ fn annotations_section<T: DevHost>(
         .on_click(cx.listener(move |_host, _event, _window, cx| {
             {
                 let mut state = shared.borrow_mut();
-                state.open = None;
                 state.draft = Some(DevDraft {
                     field: DevField::NewNote { id },
                     text: String::new(),
@@ -1514,7 +1436,6 @@ fn annotation_row<T: DevHost>(
         .on_click(cx.listener(move |_host, _event, _window, cx| {
             {
                 let mut state = shared.borrow_mut();
-                state.open = None;
                 state.draft = Some(DevDraft {
                     field: DevField::Note { id, index },
                     text: text.clone(),
@@ -1669,7 +1590,6 @@ fn dev_resources_section<T: DevHost>(
         .on_click(cx.listener(move |_host, _event, _window, cx| {
             {
                 let mut state = shared.borrow_mut();
-                state.open = None;
                 state.draft = Some(DevDraft {
                     field: DevField::NewResource { id },
                     text: String::new(),
@@ -1790,50 +1710,32 @@ fn ready_list<T: DevHost>(
     state: &Rc<RefCell<DevPanelState>>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
-    let open = state.borrow().open == Some(DevMenu::ReadyFilter);
     let filter = state.borrow().filter;
     let label = match filter {
         Some(status) => status.label().to_owned(),
         None => "Any status".to_owned(),
     };
     let mut section = section_header("Ready for dev", Vec::new(), model.ready.is_empty(), cx);
-    let shared = Rc::clone(state);
-    let control = dropdown(&label, "devmode-ready-filter".to_owned(), open).on_click(cx.listener(
-        move |_host, _event, _window, cx| {
-            {
-                let mut state = shared.borrow_mut();
-                state.open = if state.open == Some(DevMenu::ReadyFilter) {
-                    None
-                } else {
-                    Some(DevMenu::ReadyFilter)
-                };
-                state.draft = None;
-            }
-            cx.notify();
-        },
-    ));
-    section = section.child(control);
-    if open {
-        let mut menu = menu_box();
-        for status in [
-            Some(DevStatus::ReadyForDev),
-            Some(DevStatus::Completed),
-            None,
-        ] {
-            let name = match status {
-                Some(status) => status.label().to_owned(),
-                None => "Any status".to_owned(),
-            };
-            menu = menu.child(menu_item_state(
-                &name,
-                &format!("devmode-ready-filter-{name}"),
-                Rc::clone(state),
-                DevPanelChange::ReadyFilter(status),
-                cx,
-            ));
-        }
-        section = section.child(menu);
-    }
+    let options = [
+        Some(DevStatus::ReadyForDev),
+        Some(DevStatus::Completed),
+        None,
+    ]
+    .into_iter()
+    .map(|status| {
+        let name = match status {
+            Some(status) => status.label().to_owned(),
+            None => "Any status".to_owned(),
+        };
+        ui::option(
+            format!("devmode-ready-filter-{name}"),
+            name,
+            change(state, DevPanelChange::ReadyFilter(status)),
+        )
+        .checked(status == filter)
+    })
+    .collect();
+    section = section.child(ui::dropdown("devmode-ready-filter", label, options, cx));
     let items = model.ready_with(filter);
     if items.is_empty() {
         section = section.child(note("Nothing here yet. Set a frame's status to list it."));
@@ -1895,77 +1797,70 @@ fn categories_section<T: DevHost>(
     state: &Rc<RefCell<DevPanelState>>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
-    let open = state.borrow().open == Some(DevMenu::CategoryFilter);
     let filter = state.borrow().categories.clone();
     let label = model.category_filter_label(&filter);
     let mut section = section_header("Annotations", Vec::new(), false, cx);
-    let shared = Rc::clone(state);
-    let control = dropdown(&label, "devmode-category-filter".to_owned(), open).on_click(
-        cx.listener(move |_host, _event, _window, cx| {
-            {
-                let mut state = shared.borrow_mut();
-                state.open = if state.open == Some(DevMenu::CategoryFilter) {
-                    None
-                } else {
-                    Some(DevMenu::CategoryFilter)
-                };
-                state.draft = None;
-            }
-            cx.notify();
-        }),
-    );
-    section = section.child(control);
-    if open {
-        let mut menu = menu_box();
-        menu = menu.child(menu_item_state(
-            "All categories",
+    let mut options = vec![
+        ui::option(
             "devmode-category-filter-all",
-            Rc::clone(state),
-            DevPanelChange::CategoryFilter(CategoryFilter::All),
-            cx,
-        ));
-        menu = menu.child(menu_item_state(
-            "No category",
+            "All categories",
+            change(state, DevPanelChange::CategoryFilter(CategoryFilter::All)),
+        ),
+        ui::option(
             "devmode-category-filter-none",
-            Rc::clone(state),
-            DevPanelChange::CategoryFilter(CategoryFilter::Uncategorized),
-            cx,
-        ));
-        for category in &model.categories {
-            menu = menu.child(menu_item_state(
-                &category.name,
-                &format!("devmode-category-filter-{}", category.id),
-                Rc::clone(state),
-                DevPanelChange::CategoryFilter(CategoryFilter::Only(category.id.clone())),
-                cx,
-            ));
-        }
-        section = section.child(menu);
-    }
+            "No category",
+            change(
+                state,
+                DevPanelChange::CategoryFilter(CategoryFilter::Uncategorized),
+            ),
+        ),
+    ];
     for category in &model.categories {
-        let open = state.borrow().open == Some(DevMenu::CategoryColor(category.id.clone()));
-        let shared = Rc::clone(state);
+        options.push(ui::option(
+            format!("devmode-category-filter-{}", category.id),
+            category.name.clone(),
+            change(
+                state,
+                DevPanelChange::CategoryFilter(CategoryFilter::Only(category.id.clone())),
+            ),
+        ));
+    }
+    section = section.child(ui::dropdown("devmode-category-filter", label, options, cx));
+    for category in &model.categories {
         let id = category.id.clone();
-        let for_label = id.clone();
-        let swatch = div()
-            .id(SharedString::from(format!("devmode-category-color-{id}")))
-            .debug_selector(move || format!("devmode-category-color-{for_label}"))
-            .size(px(16.0))
-            .rounded_sm()
-            .bg(rgba(rgba_of_hex(&category.color)))
-            .cursor_pointer()
-            .on_click(cx.listener(move |_host, _event, _window, cx| {
-                {
-                    let mut state = shared.borrow_mut();
-                    state.open = if state.open == Some(DevMenu::CategoryColor(id.clone())) {
-                        None
-                    } else {
-                        Some(DevMenu::CategoryColor(id.clone()))
-                    };
-                    state.draft = None;
-                }
-                cx.notify();
-            }));
+        let options = AnnotationCategory::COLORS
+            .iter()
+            .map(|color| {
+                let hex = color.to_css_hex();
+                ui::option(
+                    format!("devmode-category-color-{id}-{hex}"),
+                    hex.clone(),
+                    run(DevAction::EditCategory {
+                        id: id.clone(),
+                        name: None,
+                        color: Some(hex.clone()),
+                    }),
+                )
+                .checked(hex.eq_ignore_ascii_case(&category.color))
+            })
+            .collect();
+        let swatch = ui::menu(
+            ui::button(
+                format!("devmode-category-color-{id}"),
+                "",
+                ui::Tone::Quiet,
+                true,
+            )
+            .w(px(22.0))
+            .child(
+                div()
+                    .size(px(14.0))
+                    .rounded_sm()
+                    .bg(rgba(rgba_of_hex(&category.color))),
+            ),
+            options,
+            cx,
+        );
         section = section.child(
             div()
                 .flex()
@@ -1990,23 +1885,6 @@ fn categories_section<T: DevHost>(
                     cx,
                 )),
         );
-        if open {
-            let mut menu = menu_box();
-            for color in AnnotationCategory::COLORS {
-                let hex = color.to_css_hex();
-                menu = menu.child(menu_item(
-                    &hex,
-                    &format!("devmode-category-color-{}", category.id),
-                    DevAction::EditCategory {
-                        id: category.id.clone(),
-                        name: None,
-                        color: Some(hex.clone()),
-                    },
-                    cx,
-                ));
-            }
-            section = section.child(menu);
-        }
     }
     section = section.child(action_button(
         "Add a category",
@@ -2090,88 +1968,28 @@ fn action_button<T: DevHost>(
         }))
 }
 
-/// A control that opens a menu.
-fn dropdown(label: &str, selector: String, open: bool) -> Stateful<Div> {
-    div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text))
-        .border_1()
-        .border_color(rgb(if open {
-            theme::tokens_now().accent
-        } else {
-            theme::tokens_now().border
-        }))
-        .rounded_sm()
-        .px(px(6.0))
-        .py(px(4.0))
-        .cursor_pointer()
-        .child(label.to_owned())
-        .child("▾")
+/// What a menu row that runs `action` does.
+fn run<T: DevHost>(action: DevAction) -> impl Fn(&mut T, &mut Context<T>) + 'static {
+    move |host, cx| host.run_dev_action(action.clone(), cx)
 }
 
-/// A menu's box.
-fn menu_box() -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .rounded_sm()
-        .border_1()
-        .border_color(rgb(theme::tokens_now().border))
-        .bg(rgb(theme::tokens_now().field))
-        .px(px(6.0))
-        .py(px(4.0))
-}
-
-/// A menu's row that runs a change.
-fn menu_item<T: DevHost>(
-    label: &str,
-    selector: &str,
-    action: DevAction,
-    cx: &mut Context<T>,
-) -> impl IntoElement {
-    action_button(label, selector, action, cx)
-}
-
-/// A menu's row that changes the panel's own state.
-fn menu_item_state<T: DevHost>(
-    label: &str,
-    selector: &str,
-    state: Rc<RefCell<DevPanelState>>,
+/// What a menu row that changes the panel's own state does.
+fn change<T: DevHost>(
+    state: &Rc<RefCell<DevPanelState>>,
     change: DevPanelChange,
-    cx: &mut Context<T>,
-) -> impl IntoElement {
-    let selector = selector.to_owned();
-    div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .rounded_sm()
-        .px(px(6.0))
-        .py(px(3.0))
-        .cursor_pointer()
-        .child(label.to_owned())
-        .on_click(cx.listener(move |host, _event, _window, cx| {
-            {
-                let mut state = state.borrow_mut();
-                state.apply(change.clone());
-                state.open = None;
-                state.draft = None;
-            }
-            // The canvas draws the callouts the filter selects, so it has to
-            // be told.
-            if let DevPanelChange::CategoryFilter(filter) = &change {
-                host.set_dev_category_filter(filter.clone(), cx);
-            }
-            cx.notify();
-        }))
+) -> impl Fn(&mut T, &mut Context<T>) + 'static {
+    let state = Rc::clone(state);
+    move |host, cx| {
+        {
+            let mut state = state.borrow_mut();
+            state.apply(change.clone());
+            state.draft = None;
+        }
+        // The canvas draws the callouts the filter selects, so it has to be told.
+        if let DevPanelChange::CategoryFilter(filter) = &change {
+            host.set_dev_category_filter(filter.clone(), cx);
+        }
+    }
 }
 
 /// A label above a group of rows.
