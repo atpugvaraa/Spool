@@ -66,6 +66,18 @@ pub fn unlabelled_checkbox(id: impl Into<SharedString>, state: Option<bool>) -> 
         .debug_selector(move || selector.to_string())
 }
 
+/// A row of a list or sidebar on gpui-component's ListItem: highlighted on hover, and filled
+/// when `selected`. `id` is also its debug selector. The caller adds its content and click.
+pub fn row(id: impl Into<SharedString>, selected: bool) -> gpui_component::list::ListItem {
+    let id = id.into();
+    let selector = id.clone();
+    gpui_component::list::ListItem::new(id)
+        .selected(selected)
+        .rounded_md()
+        .text_size(px(12.0))
+        .debug_selector(move || selector.to_string())
+}
+
 /// Install the prebuilt components' globals once per app: their theme, root and key contexts.
 /// The app runs it from `lifecycle::install`; test windows run it through [`test_window`].
 pub fn init(cx: &mut gpui::App) {

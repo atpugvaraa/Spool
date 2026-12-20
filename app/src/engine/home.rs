@@ -49,6 +49,7 @@ use crate::engine::icons::{self, Icon};
 use crate::engine::keymap;
 use crate::engine::ui::{self, TextField};
 use crate::theme;
+use gpui_component::list::ListItem;
 
 /// The section the home screen shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -516,36 +517,33 @@ fn sidebar_entry<T>(
     icon: Icon,
     label: &'static str,
     cx: &mut Context<T>,
-) -> Stateful<Div>
+) -> ListItem
 where
     T: HomeHost,
 {
     let current = !model.searching() && model.section == section;
-    let debug = format!("home-section-{}", section.id());
-    div()
-        .id(SharedString::from(format!("home-section-{}", section.id())))
-        .debug_selector(move || debug.clone())
+    ui::row(format!("home-section-{}", section.id()), current)
         .h(px(32.0))
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .px(px(10.0))
-        .rounded_md()
-        .text_size(px(12.0))
-        .text_color(rgb(theme::tokens_now().text))
-        .cursor_pointer()
-        .when(current, |d| d.bg(rgb(theme::tokens_now().selected_row)))
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(move |host, _, _, cx| {
             Action::ShowSection(section).apply(host, cx);
             cx.notify();
         }))
+        .child(row_content(icon, label))
+}
+
+/// A sidebar row's icon and label.
+fn row_content(icon: Icon, label: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .min_w_0()
         .child(icons::icon(
             icon,
             16.0,
             rgb(theme::tokens_now().text_secondary).into(),
         ))
-        .child(label)
+        .child(div().flex_1().truncate().child(label.into()))
 }
 
 /// The favourites under the sections: the head that folds them, then a row
@@ -562,33 +560,22 @@ where
     let closed = model.projects_state.borrow().favorites_closed;
     let head_state = Rc::clone(&model.projects_state);
     out = out.child(
-        div()
-            .id("home-favorites-head")
-            .debug_selector(|| "home-favorites-head".to_owned())
-            .flex()
-            .items_center()
+        ui::row("home-favorites-head", false)
             .h(px(28.0))
-            .rounded(px(5.0))
-            .text_size(px(11.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(rgb(theme::tokens_now().text_secondary))
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
             .on_click(cx.listener(move |_host, _, _, cx| {
                 let mut state = head_state.borrow_mut();
                 state.favorites_closed = !state.favorites_closed;
                 drop(state);
                 cx.notify();
             }))
-            // The chevron's 10pt mark centred 14pt in, the label at 26pt.
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .w(px(28.0))
-                    .h_full()
-                    .ml(px(-1.0))
+                    .gap(px(6.0))
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(theme::tokens_now().text_secondary))
                     .child(icons::icon(
                         if closed {
                             Icon::ChevronRight
@@ -597,9 +584,9 @@ where
                         },
                         10.0,
                         rgb(theme::tokens_now().icon_secondary).into(),
-                    )),
-            )
-            .child(div().ml(px(-3.0)).child("Favorites")),
+                    ))
+                    .child("Favorites"),
+            ),
     );
     if closed {
         return out;
@@ -631,31 +618,14 @@ where
                 Action::OpenProject(path.clone()),
             ),
         };
-        let debug = format!("home-favorite-{name}");
         out = out.child(
-            div()
-                .id(SharedString::from(debug.clone()))
-                .debug_selector(move || debug.clone())
-                .flex()
-                .items_center()
-                .gap(px(6.0))
+            ui::row(format!("home-favorite-{name}"), false)
                 .h(px(30.0))
-                .px(px(8.0))
-                .rounded_md()
-                .text_size(px(12.0))
-                .text_color(rgb(theme::tokens_now().text))
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .on_click(cx.listener(move |host, _, _, cx| {
                     action.clone().apply(host, cx);
                     cx.notify();
                 }))
-                .child(icons::icon(
-                    icon,
-                    16.0,
-                    rgb(theme::tokens_now().text_secondary).into(),
-                ))
-                .child(div().flex_1().truncate().child(name)),
+                .child(row_content(icon, name)),
         );
     }
     out
@@ -670,41 +640,25 @@ fn file_stem(path: &str) -> String {
 }
 
 /// Preferences, at the sidebar's bottom.
-fn preferences_entry<T>(cx: &mut Context<T>) -> Stateful<Div>
+fn preferences_entry<T>(cx: &mut Context<T>) -> ListItem
 where
     T: HomeHost,
 {
     let key = shortcut("app.preferences");
-    div()
-        .id("home-preferences")
-        .debug_selector(|| "home-preferences".to_owned())
+    ui::row("home-preferences", false)
         .h(px(32.0))
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .px(px(10.0))
-        .rounded_md()
-        .text_size(px(12.0))
-        .text_color(rgb(theme::tokens_now().text))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(|host, _, _, cx| {
             Action::Preferences.apply(host, cx);
             cx.notify();
         }))
-        .child(icons::icon(
-            Icon::Adjust,
-            16.0,
-            rgb(theme::tokens_now().text_secondary).into(),
-        ))
-        .child("Preferences")
-        .children(key.map(|key| {
-            div()
-                .flex_1()
-                .text_size(px(11.0))
-                .text_color(rgb(theme::tokens_now().text_secondary))
-                .child(key)
-        }))
+        .child(
+            row_content(Icon::Adjust, "Preferences").children(key.map(|key| {
+                div()
+                    .text_size(px(11.0))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
+                    .child(key)
+            })),
+        )
 }
 
 /// The main area: the search results while searching, the section in front
