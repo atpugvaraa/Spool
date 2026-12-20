@@ -17,11 +17,12 @@ use std::rc::Rc;
 use figcraft_engine::icons::sketch::SketchError;
 use figcraft_engine::icons::{self, Library};
 use gpui::{
-    div, px, rgb, AnyElement, AppContext, Context, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    div, px, rgb, AnyElement, AppContext, Context, InteractiveElement, IntoElement, ParentElement,
+    SharedString, Stateful, StatefulInteractiveElement, Styled,
 };
 use serde_json::{json, Value};
 
+use crate::engine::ui;
 use crate::theme;
 
 /// The padding around the panel's contents (points).
@@ -346,154 +347,42 @@ pub trait IconsHost: Sized + 'static {
 pub struct IconsPanelState {
     /// The controls above the tiles.
     pub choice: Choice,
-    /// The search field's keyboard focus, made once.
-    focus: Option<FocusHandle>,
-    /// The size field's keyboard focus, made once.
-    size_focus: Option<FocusHandle>,
     /// The text of an open size edit, before it parses back into the model.
     size_text: Option<String>,
-    /// The colour field's keyboard focus, made once.
-    color_focus: Option<FocusHandle>,
 }
 
 /// The shared state a surface holds for the panel.
 pub type IconsHandle = Rc<RefCell<IconsPanelState>>;
 
-/// The search field's focus, made once.
-fn search_focus<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> FocusHandle {
-    let mut state = state.borrow_mut();
-    state.focus.get_or_insert_with(|| cx.focus_handle()).clone()
-}
-
 /// Type into or delete from the search field.
-fn edit_query<T: IconsHost>(
-    state: &IconsHandle,
-    key: &str,
-    typed: Option<&str>,
-    cx: &mut Context<T>,
-) {
-    let mut state = state.borrow_mut();
-    match key {
-        "backspace" => {
-            state.choice.query.pop();
-        }
-        _ => match typed.filter(|typed| typed.chars().count() == 1) {
-            Some(typed) => state.choice.query.push_str(typed),
-            None => return,
-        },
-    }
+fn edit_query<T: IconsHost>(state: &IconsHandle, text: &str, cx: &mut Context<T>) {
+    state.borrow_mut().choice.query = text.to_owned();
     cx.notify();
 }
 
 /// Type into or delete from the size field; a parseable edit writes the size back,
 /// clamped as the reference clamps it.
-fn edit_size<T: IconsHost>(
-    state: &IconsHandle,
-    key: &str,
-    typed: Option<&str>,
-    cx: &mut Context<T>,
-) {
+fn edit_size<T: IconsHost>(state: &IconsHandle, text: &str, cx: &mut Context<T>) {
     let mut state = state.borrow_mut();
-    let mut buffer = state
-        .size_text
-        .clone()
-        .unwrap_or_else(|| format!("{}", state.choice.size));
-    match key {
-        "backspace" => {
-            buffer.pop();
+    // Anything but a size's characters is refused: the field goes back to the last edit.
+    if text.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        if let Ok(value) = text.trim().parse::<f64>() {
+            state.choice.size = value.clamp(1.0, 4096.0);
         }
-        "escape" => {
-            state.size_text = None;
-            cx.notify();
-            return;
-        }
-        _ => match typed.filter(|typed| typed.chars().all(|c| c.is_ascii_digit() || c == '.')) {
-            Some(typed) => buffer.push_str(typed),
-            None => return,
-        },
+        state.size_text = Some(text.to_owned());
     }
-    if let Ok(value) = buffer.trim().parse::<f64>() {
-        state.choice.size = value.clamp(1.0, 4096.0);
-    }
-    state.size_text = Some(buffer);
     cx.notify();
 }
 
 /// Type into or delete from the colour field; text that names a colour sets it, and
 /// unreadable text is kept so it can be finished.
-fn edit_color<T: IconsHost>(
-    state: &IconsHandle,
-    key: &str,
-    typed: Option<&str>,
-    cx: &mut Context<T>,
-) {
+fn edit_color<T: IconsHost>(state: &IconsHandle, text: &str, cx: &mut Context<T>) {
     let mut state = state.borrow_mut();
-    match key {
-        "backspace" => {
-            state.choice.color_text.pop();
-        }
-        "escape" => {
-            state.choice.color_text = state.choice.color.to_hex();
-        }
-        _ => match typed.filter(|typed| typed.chars().count() == 1) {
-            Some(typed) => state.choice.color_text.push_str(typed),
-            None => return,
-        },
-    }
-    if let Some(color) = figcraft_doc::color::Color::from_hex_or_name(&state.choice.color_text) {
+    state.choice.color_text = text.to_owned();
+    if let Some(color) = figcraft_doc::color::Color::from_hex_or_name(text) {
         state.choice.color = color.with_alpha(1.0);
     }
     cx.notify();
-}
-
-/// The search field: its text or its hint, and the keys it takes.
-fn text_field<T: IconsHost>(
-    id: &'static str,
-    focus: &FocusHandle,
-    text: &str,
-    placeholder: &str,
-    on_key: impl Fn(&mut T, &str, Option<&str>, &mut Context<T>) + 'static,
-    cx: &mut Context<T>,
-) -> Stateful<gpui::Div> {
-    let empty = text.is_empty();
-    div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .flex()
-        .items_center()
-        .h(px(24.0))
-        .px(px(8.0))
-        .mx(px(PAD))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
-        .text_xs()
-        .text_color(rgb(if empty {
-            theme::tokens_now().text_tertiary
-        } else {
-            theme::tokens_now().text
-        }))
-        .cursor_text()
-        .track_focus(focus)
-        .child(if empty {
-            placeholder.to_owned()
-        } else {
-            text.to_owned()
-        })
-        .on_key_down(cx.listener(move |host, event: &KeyDownEvent, _window, cx| {
-            let key = event.keystroke.key.as_str();
-            let typed = if event.keystroke.modifiers.control || event.keystroke.modifiers.platform {
-                None
-            } else {
-                event
-                    .keystroke
-                    .key_char
-                    .clone()
-                    .or_else(|| (key.chars().count() == 1).then(|| key.to_owned()))
-            };
-            on_key(host, key, typed.as_deref(), cx);
-        }))
 }
 
 /// The library picker: one button per library, the chosen one lit.
@@ -603,24 +492,15 @@ fn variant_picker<T: IconsHost>(
 /// the download offer are not drawn yet; the tiles are the reference's grid,
 /// glyphs and insert.
 pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> AnyElement {
-    let focus = search_focus(state, cx);
     let query = state.borrow().choice.query.clone();
     let search_state = Rc::clone(state);
-    let search = text_field(
+    let search = ui::text_field(
         "icon-search",
-        &focus,
         &query,
         "Search icons",
-        move |_host, key, typed, cx| edit_query(&search_state, key, typed, cx),
+        move |_: &mut T, text: &str, cx: &mut Context<T>| edit_query(&search_state, text, cx),
         cx,
     );
-    let size_focus = {
-        let mut state = state.borrow_mut();
-        state
-            .size_focus
-            .get_or_insert_with(|| cx.focus_handle())
-            .clone()
-    };
     let size_shown = {
         let state = state.borrow();
         state
@@ -629,32 +509,23 @@ pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
             .unwrap_or_else(|| format!("{}", state.choice.size))
     };
     let size_state = Rc::clone(state);
-    let size_field = text_field(
+    let size_field = ui::text_field(
         "icon-size",
-        &size_focus,
         &size_shown,
         "24",
-        move |_host, key, typed, cx| edit_size(&size_state, key, typed, cx),
+        move |_: &mut T, text: &str, cx: &mut Context<T>| edit_size(&size_state, text, cx),
         cx,
     );
-    let color_focus = {
-        let mut state = state.borrow_mut();
-        state
-            .color_focus
-            .get_or_insert_with(|| cx.focus_handle())
-            .clone()
-    };
     let (color, color_text) = {
         let state = state.borrow();
         (state.choice.color, state.choice.color_text.clone())
     };
     let color_state = Rc::clone(state);
-    let color_field = text_field(
+    let color_field = ui::text_field(
         "icon-color",
-        &color_focus,
         &color_text,
         "#000000",
-        move |_host, key, typed, cx| edit_color(&color_state, key, typed, cx),
+        move |_: &mut T, text: &str, cx: &mut Context<T>| edit_color(&color_state, text, cx),
         cx,
     );
     let color_row = div()

@@ -49,7 +49,7 @@ use std::rc::Rc;
 use figcraft_doc::NodeId;
 use figcraft_engine::Session;
 use gpui::prelude::*;
-use gpui::{div, px, rgb, AnyElement, Context, Div, FocusHandle, SharedString, Stateful};
+use gpui::{div, px, rgb, AnyElement, Context, SharedString};
 use serde_json::{json, Value};
 
 use crate::engine::ui::{self, Tone};
@@ -372,10 +372,6 @@ pub struct FindState {
     pub model: FindModel,
     /// Whether the layer-type menu is open.
     pub kind_menu: bool,
-    /// The keyboard focus of the Find field, made once.
-    find_focus: Option<FocusHandle>,
-    /// The keyboard focus of the Replace field, made once.
-    replace_focus: Option<FocusHandle>,
 }
 
 impl FindState {
@@ -390,36 +386,6 @@ impl FindState {
 
 /// The shared state a surface holds for the dialog.
 pub type FindHandle = Rc<RefCell<FindState>>;
-
-/// Which query field takes the keyboard.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum FindField {
-    /// The Find field.
-    Find,
-    /// The Replace with field.
-    Replace,
-}
-
-/// The keyboard focus of one field.
-///
-/// Made once, when the field is first drawn: a focus handle belongs to the
-/// window it was made in, so a new one on every frame would lose the focus the
-/// user had.
-fn field_focus<T: FindHost>(
-    state: &FindHandle,
-    field: FindField,
-    cx: &mut Context<T>,
-) -> Option<FocusHandle> {
-    let mut state = state.borrow_mut();
-    let slot = match field {
-        FindField::Find => &mut state.find_focus,
-        FindField::Replace => &mut state.replace_focus,
-    };
-    if slot.is_none() {
-        *slot = Some(cx.focus_handle());
-    }
-    slot.clone()
-}
 
 /// Search from the Find field or button, and say how many matches came back.
 fn run_search<T: FindHost>(
@@ -516,66 +482,6 @@ fn checkbox<T: FindHost>(
 ) -> Checkbox {
     ui::checkbox(id, label, Some(checked))
         .on_click(cx.listener(move |host, _: &bool, _, cx| on_toggle(host, cx)))
-}
-
-/// One query field: its text or its hint, and the keys it takes.
-fn text_field<T: FindHost>(
-    id: &'static str,
-    focus: Option<&FocusHandle>,
-    text: &str,
-    placeholder: &str,
-    on_key: impl Fn(&mut T, &str, Option<&str>, &mut Context<T>) + 'static,
-    cx: &mut Context<T>,
-) -> Stateful<Div> {
-    let empty = text.is_empty();
-    let mut field = div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .flex()
-        .items_center()
-        .h(px(24.0))
-        .px(px(8.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
-        .text_xs()
-        .text_color(rgb(if empty {
-            theme::tokens_now().text_tertiary
-        } else {
-            theme::tokens_now().text
-        }))
-        .cursor_text()
-        .child(if empty {
-            placeholder.to_owned()
-        } else {
-            text.to_owned()
-        });
-    if let Some(focus) = focus {
-        field = field.track_focus(focus);
-        field = field.on_key_down(cx.listener(
-            move |host, event: &gpui::KeyDownEvent, _window, cx| {
-                let key = event.keystroke.key.as_str();
-                let typed =
-                    if event.keystroke.modifiers.control || event.keystroke.modifiers.platform {
-                        None
-                    } else {
-                        // The character the key produced, when the platform says which
-                        // one it was. A key that is a single character and carries none
-                        // is that character: the named keys all have longer names.
-                        event.keystroke.key_char.clone().or_else(|| {
-                            if key.chars().count() == 1 {
-                                Some(key.to_owned())
-                            } else {
-                                None
-                            }
-                        })
-                    };
-                on_key(host, key, typed.as_deref(), cx);
-            },
-        ));
-    }
-    field
 }
 
 /// One result: the layer and its page, then the matched text that steps to it.
@@ -697,8 +603,6 @@ pub fn find_dialog<T: FindHost>(
         let scope = session.borrow().ds().ok().map(|ds| (ds.uid, ds.page));
         state.borrow_mut().model.forget_stale(scope);
     }
-    let find_focus = field_focus(state, FindField::Find, cx);
-    let replace_focus = field_focus(state, FindField::Replace, cx);
     let (find, replace, all_pages, text_only, kind, kind_menu, n, current, can_replace) = {
         let state = state.borrow();
         let model = &state.model;
@@ -715,44 +619,23 @@ pub fn find_dialog<T: FindHost>(
         )
     };
 
-    let find_key = {
+    let find_changed = {
         let state = Rc::clone(state);
-        let session = Rc::clone(session);
-        move |host: &mut T, key: &str, typed: Option<&str>, cx: &mut Context<T>| match key {
-            "enter" => run_search(host, &state, &session, cx),
-            "backspace" => {
-                state.borrow_mut().model.find.pop();
-                cx.notify();
-            }
-            "escape" => {
-                state.borrow_mut().model.find.clear();
-                cx.notify();
-            }
-            _ => {
-                if let Some(typed) = typed.filter(|t| t.chars().count() == 1) {
-                    state.borrow_mut().model.find.push_str(typed);
-                    cx.notify();
-                }
-            }
+        move |_: &mut T, text: &str, cx: &mut Context<T>| {
+            state.borrow_mut().model.find = text.to_owned();
+            cx.notify();
         }
     };
-    let replace_key = {
+    let find_entered = {
         let state = Rc::clone(state);
-        move |_host: &mut T, key: &str, typed: Option<&str>, cx: &mut Context<T>| match key {
-            "backspace" => {
-                state.borrow_mut().model.replace.pop();
-                cx.notify();
-            }
-            "escape" => {
-                state.borrow_mut().model.replace.clear();
-                cx.notify();
-            }
-            _ => {
-                if let Some(typed) = typed.filter(|t| t.chars().count() == 1) {
-                    state.borrow_mut().model.replace.push_str(typed);
-                    cx.notify();
-                }
-            }
+        let session = Rc::clone(session);
+        move |host: &mut T, cx: &mut Context<T>| run_search(host, &state, &session, cx)
+    };
+    let replace_changed = {
+        let state = Rc::clone(state);
+        move |_: &mut T, text: &str, cx: &mut Context<T>| {
+            state.borrow_mut().model.replace = text.to_owned();
+            cx.notify();
         }
     };
     let all_pages_toggle = {
@@ -834,20 +717,14 @@ pub fn find_dialog<T: FindHost>(
                     .on_click(cx.listener(|host, _, _, cx| host.close_find(cx))),
             ),
     );
-    card = card.child(text_field(
-        "find-query",
-        find_focus.as_ref(),
-        &find,
-        "Find",
-        find_key,
-        cx,
-    ));
-    card = card.child(text_field(
+    card = card.child(
+        ui::text_field("find-query", &find, "Find", find_changed, cx).on_enter(find_entered),
+    );
+    card = card.child(ui::text_field(
         "find-replace-field",
-        replace_focus.as_ref(),
         &replace,
         "Replace with",
-        replace_key,
+        replace_changed,
         cx,
     ));
     card = card.child(

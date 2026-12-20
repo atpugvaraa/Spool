@@ -84,3 +84,212 @@ pub fn test_window<V: gpui::Render + 'static>(
     cx.update(init);
     cx.add_window_view(build)
 }
+
+type OnChange<T> = std::rc::Rc<dyn Fn(&mut T, &str, &mut gpui::Context<T>)>;
+type OnEnter<T> = std::rc::Rc<dyn Fn(&mut T, &mut gpui::Context<T>)>;
+
+/// A one-line text field on gpui-component's Input. The host's model keeps the text: each
+/// change is handed to `on_change`, and a model the host changed itself is put back in the
+/// field on the next frame. Escape clears it, unless the field has an `on_escape`. `id` is also
+/// its debug selector.
+#[derive(gpui::IntoElement)]
+pub struct TextField<T: 'static> {
+    id: SharedString,
+    text: SharedString,
+    placeholder: SharedString,
+    host: gpui::WeakEntity<T>,
+    on_change: OnChange<T>,
+    on_enter: Option<OnEnter<T>>,
+    on_escape: Option<OnEnter<T>>,
+    autofocus: bool,
+}
+
+/// A [`TextField`] showing `text`, which `on_change` writes back to the host's model.
+pub fn text_field<T: 'static>(
+    id: impl Into<SharedString>,
+    text: &str,
+    placeholder: impl Into<SharedString>,
+    on_change: impl Fn(&mut T, &str, &mut gpui::Context<T>) + 'static,
+    cx: &mut gpui::Context<T>,
+) -> TextField<T> {
+    TextField {
+        id: id.into(),
+        text: SharedString::from(text.to_owned()),
+        placeholder: placeholder.into(),
+        host: cx.weak_entity(),
+        on_change: std::rc::Rc::new(on_change),
+        on_enter: None,
+        on_escape: None,
+        autofocus: false,
+    }
+}
+
+impl<T: 'static> TextField<T> {
+    /// What Enter in the field does.
+    pub fn on_enter(mut self, on_enter: impl Fn(&mut T, &mut gpui::Context<T>) + 'static) -> Self {
+        self.on_enter = Some(std::rc::Rc::new(on_enter));
+        self
+    }
+
+    /// What Escape in the field does, in place of clearing it.
+    pub fn on_escape(
+        mut self,
+        on_escape: impl Fn(&mut T, &mut gpui::Context<T>) + 'static,
+    ) -> Self {
+        self.on_escape = Some(std::rc::Rc::new(on_escape));
+        self
+    }
+
+    /// Take the keyboard when the field first appears, as a window that asks for one value does.
+    pub fn autofocus(mut self) -> Self {
+        self.autofocus = true;
+        self
+    }
+}
+
+/// The field's state across frames: gpui-component's input and the host's handlers, which
+/// each frame refreshes because they close over that frame's state.
+struct FieldState<T: 'static> {
+    input: gpui::Entity<gpui_component::input::InputState>,
+    host: gpui::WeakEntity<T>,
+    on_change: Option<OnChange<T>>,
+    on_enter: Option<OnEnter<T>>,
+    _events: gpui::Subscription,
+}
+
+impl<T: 'static> gpui::RenderOnce for TextField<T> {
+    fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl gpui::IntoElement {
+        use gpui::prelude::FluentBuilder;
+        use gpui::{AppContext, ParentElement};
+        use gpui_component::input::{Input, InputEvent, InputState};
+
+        let key = SharedString::from(format!("{}-state", self.id));
+        let (text, placeholder, autofocus) =
+            (self.text.clone(), self.placeholder.clone(), self.autofocus);
+        let clears = self.on_escape.is_none();
+        let field = window.use_keyed_state(key, cx, move |window, cx| {
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(placeholder)
+                    .default_value(text)
+            });
+            input.update(cx, |state, _| state.set_clean_on_escape(clears));
+            if autofocus {
+                let input = input.clone();
+                window.defer(cx, move |window, cx| {
+                    input.update(cx, |state, cx| state.focus(window, cx));
+                });
+            }
+            let events = cx.subscribe_in(
+                &input,
+                window,
+                |field: &mut FieldState<T>, input, event: &InputEvent, _, cx| match event {
+                    InputEvent::Change => {
+                        if let Some(on_change) = field.on_change.clone() {
+                            let text = input.read(cx).value();
+                            let _ = field.host.update(cx, |host, cx| on_change(host, &text, cx));
+                        }
+                    }
+                    InputEvent::PressEnter { .. } => {
+                        if let Some(on_enter) = field.on_enter.clone() {
+                            let _ = field.host.update(cx, |host, cx| on_enter(host, cx));
+                        }
+                    }
+                    InputEvent::Focus | InputEvent::Blur => {}
+                },
+            );
+            FieldState {
+                input,
+                host: gpui::WeakEntity::new_invalid(),
+                on_change: None,
+                on_enter: None,
+                _events: events,
+            }
+        });
+        let input = field.update(cx, |field, _| {
+            field.host = self.host;
+            field.on_change = Some(self.on_change);
+            field.on_enter = self.on_enter;
+            field.input.clone()
+        });
+        // The model changed under the field (a reset, a clear): show the model's text.
+        if input.read(cx).value() != self.text {
+            input.update(cx, |state, cx| state.set_value(self.text, window, cx));
+        }
+        let selector = self.id.clone();
+        let escape = self.on_escape.map(|on_escape| {
+            let host = field.read(cx).host.clone();
+            // The input passes Escape on when it does not clear: it arrives here.
+            move |_: &gpui_component::input::Escape, _: &mut gpui::Window, cx: &mut gpui::App| {
+                let _ = host.update(cx, |host, cx| on_escape(host, cx));
+            }
+        });
+        gpui::div()
+            .id(self.id)
+            .debug_selector(move || selector.to_string())
+            .w_full()
+            .when_some(escape, |this, escape| this.on_action(escape))
+            .child(Input::new(&input).xsmall())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{div, Context, IntoElement, ParentElement, Render, Styled, TestAppContext, Window};
+
+    struct Host {
+        text: String,
+        escaped: bool,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div().w(gpui::px(300.0)).child(
+                super::text_field(
+                    "field",
+                    &self.text.clone(),
+                    "hint",
+                    |host: &mut Host, text, cx| {
+                        host.text = text.to_owned();
+                        cx.notify();
+                    },
+                    cx,
+                )
+                .on_escape(|host: &mut Host, cx| {
+                    host.escaped = true;
+                    cx.notify();
+                }),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn the_field_follows_its_model_and_hands_escape_on(cx: &mut TestAppContext) {
+        let (host, window) = super::test_window(cx, |_, _| Host {
+            text: String::new(),
+            escaped: false,
+        });
+        window.run_until_parked();
+        let field = window.debug_bounds("field").expect("the field is drawn");
+        window.simulate_click(field.center(), gpui::Modifiers::none());
+        window.simulate_input("ab");
+        window.run_until_parked();
+        assert_eq!(host.read_with(window, |h, _| h.text.clone()), "ab");
+
+        // The host clears its model: the field shows the model, so typing starts over.
+        host.update(window, |h, cx| {
+            h.text.clear();
+            cx.notify();
+        });
+        window.run_until_parked();
+        window.simulate_input("c");
+        window.run_until_parked();
+        assert_eq!(host.read_with(window, |h, _| h.text.clone()), "c");
+
+        // With an on_escape, Escape is the host's and the text stays.
+        window.simulate_keystrokes("escape");
+        window.run_until_parked();
+        assert!(host.read_with(window, |h, _| h.escaped));
+        assert_eq!(host.read_with(window, |h, _| h.text.clone()), "c");
+    }
+}

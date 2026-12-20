@@ -11,9 +11,8 @@ use std::rc::Rc;
 use figcraft_doc::{Document, NodeId};
 use figcraft_engine::Session;
 use gpui::{
-    div, px, rgb, AnyElement, Context, Div, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    Window,
+    div, px, rgb, AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Window,
 };
 use serde_json::{json, Value};
 
@@ -131,10 +130,6 @@ pub struct MenuInputState {
     pub input: MenuInput,
     /// The text of an open number edit, before it parses back into the model.
     number: Option<String>,
-    /// The keyboard focus of the value field, made once.
-    focus: Option<FocusHandle>,
-    /// A focus request waiting for the next frame.
-    focus_requested: bool,
 }
 
 impl MenuInputState {
@@ -143,35 +138,12 @@ impl MenuInputState {
         Self {
             input,
             number: None,
-            focus: None,
-            focus_requested: true,
         }
     }
 }
 
 /// The shared state a surface holds for the window.
 pub type MenuInputHandle = Rc<RefCell<MenuInputState>>;
-
-/// The keyboard focus of the value field, made once.
-fn field_focus<T: MenuInputHost>(state: &MenuInputHandle, cx: &mut Context<T>) -> FocusHandle {
-    let mut state = state.borrow_mut();
-    state.focus.get_or_insert_with(|| cx.focus_handle()).clone()
-}
-
-/// Take a pending focus request, after the frame that made it.
-fn focus_if_asked<T: MenuInputHost>(
-    state: &MenuInputHandle,
-    focus: &FocusHandle,
-    window: &mut Window,
-    cx: &mut Context<T>,
-) {
-    let asked = std::mem::take(&mut state.borrow_mut().focus_requested);
-    if !asked {
-        return;
-    }
-    let focus = focus.clone();
-    window.defer(cx, move |window, cx| window.focus(&focus, cx));
-}
 
 /// One small text button: quiet until hovered, dimmed when it has no action.
 fn button<T: MenuInputHost>(
@@ -190,56 +162,6 @@ fn button<T: MenuInputHost>(
     }
 }
 
-/// One text field: its text or its hint, and the keys it takes.
-fn text_field<T: MenuInputHost>(
-    id: &'static str,
-    focus: &FocusHandle,
-    text: &str,
-    placeholder: &str,
-    on_key: impl Fn(&mut T, &str, Option<&str>, &mut Context<T>) + 'static,
-    cx: &mut Context<T>,
-) -> Stateful<Div> {
-    let empty = text.is_empty();
-    div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .flex()
-        .items_center()
-        .flex_1()
-        .h(px(24.0))
-        .px(px(8.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
-        .text_xs()
-        .text_color(rgb(if empty {
-            theme::tokens_now().text_tertiary
-        } else {
-            theme::tokens_now().text
-        }))
-        .cursor_text()
-        .track_focus(focus)
-        .child(if empty {
-            placeholder.to_owned()
-        } else {
-            text.to_owned()
-        })
-        .on_key_down(cx.listener(move |host, event: &KeyDownEvent, _window, cx| {
-            let key = event.keystroke.key.as_str();
-            let typed = if event.keystroke.modifiers.control || event.keystroke.modifiers.platform {
-                None
-            } else {
-                event
-                    .keystroke
-                    .key_char
-                    .clone()
-                    .or_else(|| (key.chars().count() == 1).then(|| key.to_owned()))
-            };
-            on_key(host, key, typed.as_deref(), cx);
-        }))
-}
-
 /// One line of muted text.
 fn label(text: &str) -> AnyElement {
     div()
@@ -247,29 +169,6 @@ fn label(text: &str) -> AnyElement {
         .text_color(rgb(theme::tokens_now().text_tertiary))
         .child(text.to_owned())
         .into_any_element()
-}
-
-/// Type into or delete from the link field.
-fn edit_link<T: MenuInputHost>(
-    state: &MenuInputHandle,
-    key: &str,
-    typed: Option<&str>,
-    cx: &mut Context<T>,
-) {
-    let mut state = state.borrow_mut();
-    let MenuInput::Link(url) = &mut state.input else {
-        return;
-    };
-    match key {
-        "backspace" => {
-            url.pop();
-        }
-        _ => match typed.filter(|typed| typed.chars().count() == 1) {
-            Some(typed) => url.push_str(typed),
-            None => return,
-        },
-    }
-    cx.notify();
 }
 
 /// The number the number field shows: the edit being typed, else the model's.
@@ -286,36 +185,20 @@ fn number_shown(state: &MenuInputHandle) -> String {
 }
 
 /// Type into the number field; a parseable edit writes back into the model.
-fn edit_number<T: MenuInputHost>(
-    state: &MenuInputHandle,
-    key: &str,
-    typed: Option<&str>,
-    cx: &mut Context<T>,
-) {
+fn edit_number<T: MenuInputHost>(state: &MenuInputHandle, text: &str, cx: &mut Context<T>) {
     let mut state = state.borrow_mut();
-    let current = match &state.input {
-        MenuInput::Offset(value) | MenuInput::Simplify(value) => *value,
-        _ => return,
-    };
-    let mut buffer = state.number.clone().unwrap_or_else(|| format!("{current}"));
-    match key {
-        "backspace" => {
-            buffer.pop();
-        }
-        "escape" => {
-            state.number = None;
-            cx.notify();
-            return;
-        }
-        _ => match typed.filter(|typed| {
-            typed
-                .chars()
-                .all(|c| c.is_ascii_digit() || c == '.' || c == '-')
-        }) {
-            Some(typed) => buffer.push_str(typed),
-            None => return,
-        },
+    if !matches!(state.input, MenuInput::Offset(_) | MenuInput::Simplify(_)) {
+        return;
     }
+    // Anything but a number's characters is refused: the field goes back to the last edit.
+    if !text
+        .chars()
+        .all(|c| c.is_ascii_digit() || c == '.' || c == '-')
+    {
+        cx.notify();
+        return;
+    }
+    let buffer = text.to_owned();
     if let Ok(value) = buffer.trim().parse::<f64>() {
         match &mut state.input {
             MenuInput::Offset(offset) => *offset = value.clamp(-100_000.0, 100_000.0),
@@ -331,6 +214,17 @@ fn edit_number<T: MenuInputHost>(
     }
     state.number = Some(buffer);
     cx.notify();
+}
+
+/// Link the selection to the typed address, when there is one.
+fn run_link<T: MenuInputHost>(host: &mut T, state: &MenuInputHandle, cx: &mut Context<T>) {
+    let url = match &state.borrow().input {
+        MenuInput::Link(url) => url.trim().to_owned(),
+        _ => return,
+    };
+    if !url.is_empty() {
+        run(host, "text.link", json!({ "url": url }), cx);
+    }
 }
 
 /// Run the collected command and close the window.
@@ -359,56 +253,44 @@ fn run_number<T: MenuInputHost>(host: &mut T, state: &MenuInputHandle, cx: &mut 
 pub fn menu_input_dialog<T: MenuInputHost>(
     state: &MenuInputHandle,
     session: &Rc<RefCell<Session>>,
-    window: &mut Window,
+    _window: &mut Window,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let focus = field_focus(state, cx);
-    focus_if_asked(state, &focus, window, cx);
     let input = state.borrow().input.clone();
     let title = input.title();
     let shown = number_shown(state);
 
     let body = match &input {
         MenuInput::Link(url) => {
-            let state_key = Rc::clone(state);
-            let key = move |host: &mut T, key: &str, typed: Option<&str>, cx: &mut Context<T>| {
-                if key == "enter" {
-                    let url = match &state_key.borrow().input {
-                        MenuInput::Link(url) => url.trim().to_owned(),
-                        _ => return,
-                    };
-                    if !url.is_empty() {
-                        run(host, "text.link", json!({ "url": url }), cx);
+            let changed = {
+                let state = Rc::clone(state);
+                move |_: &mut T, text: &str, cx: &mut Context<T>| {
+                    if let MenuInput::Link(url) = &mut state.borrow_mut().input {
+                        *url = text.to_owned();
                     }
-                    return;
+                    cx.notify();
                 }
-                edit_link(&state_key, key, typed, cx);
             };
             let done = {
                 let state = Rc::clone(state);
                 move |host: &mut T, _window: &mut Window, cx: &mut Context<T>| {
-                    let url = match &state.borrow().input {
-                        MenuInput::Link(url) => url.trim().to_owned(),
-                        _ => return,
-                    };
-                    if !url.is_empty() {
-                        run(host, "text.link", json!({ "url": url }), cx);
-                    }
+                    run_link(host, &state, cx)
                 }
+            };
+            let entered = {
+                let state = Rc::clone(state);
+                move |host: &mut T, cx: &mut Context<T>| run_link(host, &state, cx)
             };
             let ready = !url.trim().is_empty();
             div()
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(text_field(
-                    "menu-input-link",
-                    &focus,
-                    url,
-                    "https://",
-                    key,
-                    cx,
-                ))
+                .child(
+                    ui::text_field("menu-input-link", url, "https://", changed, cx)
+                        .on_enter(entered)
+                        .autofocus(),
+                )
                 .child(button(
                     "menu-input-link-done".into(),
                     "Done",
@@ -419,13 +301,13 @@ pub fn menu_input_dialog<T: MenuInputHost>(
                 .into_any_element()
         }
         MenuInput::Offset(_) | MenuInput::Simplify(_) => {
-            let state_key = Rc::clone(state);
-            let key = move |host: &mut T, key: &str, typed: Option<&str>, cx: &mut Context<T>| {
-                if key == "enter" {
-                    run_number(host, &state_key, cx);
-                    return;
-                }
-                edit_number(&state_key, key, typed, cx);
+            let changed = {
+                let state = Rc::clone(state);
+                move |_: &mut T, text: &str, cx: &mut Context<T>| edit_number(&state, text, cx)
+            };
+            let entered = {
+                let state = Rc::clone(state);
+                move |host: &mut T, cx: &mut Context<T>| run_number(host, &state, cx)
             };
             let run_click = {
                 let state = Rc::clone(state);
@@ -441,7 +323,11 @@ pub fn menu_input_dialog<T: MenuInputHost>(
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(text_field(id, &focus, &shown, "0", key, cx))
+                .child(
+                    ui::text_field(id, &shown, "0", changed, cx)
+                        .on_enter(entered)
+                        .autofocus(),
+                )
                 .child(button(
                     SharedString::from(format!("{id}-run")),
                     label,

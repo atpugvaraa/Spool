@@ -42,7 +42,7 @@ use figcraft_engine::cmd::edit::z_sorted;
 use figcraft_engine::rename::BatchRename;
 use figcraft_engine::Session;
 use gpui::prelude::*;
-use gpui::{div, px, rgb, AnyElement, Context, Div, FocusHandle, KeyDownEvent, Stateful, Window};
+use gpui::{div, px, rgb, AnyElement, Context, FocusHandle, KeyDownEvent, Window};
 use serde_json::{json, Value};
 
 use crate::engine::ui::{self, Tone};
@@ -210,10 +210,6 @@ pub trait BatchRenameHost: Sized + 'static {
 pub struct BatchRenameState {
     /// The fields and the layers.
     pub model: BatchRenameModel,
-    /// The keyboard focus of the Match field, made once.
-    find_focus: Option<FocusHandle>,
-    /// The keyboard focus of the Rename to field, made once.
-    to_focus: Option<FocusHandle>,
     /// The keyboard focus of the start number, made once.
     start_focus: Option<FocusHandle>,
 }
@@ -231,73 +227,17 @@ impl BatchRenameState {
 /// The shared state a surface holds for the dialog.
 pub type BatchRenameHandle = Rc<RefCell<BatchRenameState>>;
 
-/// Which field takes the keyboard.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Field {
-    /// The Match field.
-    Find,
-    /// The Rename to field.
-    To,
-    /// The start number.
-    Start,
-}
-
-/// The keyboard focus of one field.
+/// The keyboard focus of the start number.
 ///
 /// Made once, when the field is first drawn: a focus handle belongs to the
 /// window it was made in, so a new one on every frame would lose the focus the
 /// user had.
-fn field_focus<T: BatchRenameHost>(
-    state: &BatchRenameHandle,
-    field: Field,
-    cx: &mut Context<T>,
-) -> Option<FocusHandle> {
+fn start_focus<T: BatchRenameHost>(state: &BatchRenameHandle, cx: &mut Context<T>) -> FocusHandle {
     let mut state = state.borrow_mut();
-    let slot = match field {
-        Field::Find => &mut state.find_focus,
-        Field::To => &mut state.to_focus,
-        Field::Start => &mut state.start_focus,
-    };
-    if slot.is_none() {
-        *slot = Some(cx.focus_handle());
-    }
-    slot.clone()
-}
-
-/// Type into, delete from, or clear one text field.
-fn edit_field<T: BatchRenameHost>(
-    state: &BatchRenameHandle,
-    field: Field,
-    key: &str,
-    typed: Option<&str>,
-    cx: &mut Context<T>,
-) {
-    let mut state = state.borrow_mut();
-    let text = match field {
-        Field::Find => &mut state.model.find,
-        Field::To => &mut state.model.to,
-        Field::Start => return,
-    };
-    match key {
-        "backspace" => {
-            text.pop();
-        }
-        "escape" => text.clear(),
-        _ => match typed.filter(|typed| typed.chars().count() == 1) {
-            Some(typed) => text.push_str(typed),
-            None => return,
-        },
-    }
-    cx.notify();
-}
-
-/// The key handler of one text field.
-fn typing_key<T: BatchRenameHost>(
-    state: &BatchRenameHandle,
-    field: Field,
-) -> impl Fn(&mut T, &str, Option<&str>, &mut Context<T>) + 'static {
-    let state = Rc::clone(state);
-    move |_host, key, typed, cx| edit_field(&state, field, key, typed, cx)
+    state
+        .start_focus
+        .get_or_insert_with(|| cx.focus_handle())
+        .clone()
 }
 
 /// Run the rename the fields describe, then close the dialog.
@@ -333,63 +273,6 @@ fn button<T: BatchRenameHost>(
     }
 }
 
-/// One text field: its text or its hint, and the keys it takes.
-fn text_field<T: BatchRenameHost>(
-    id: &'static str,
-    focus: Option<&FocusHandle>,
-    text: &str,
-    placeholder: &str,
-    on_key: impl Fn(&mut T, &str, Option<&str>, &mut Context<T>) + 'static,
-    cx: &mut Context<T>,
-) -> Stateful<Div> {
-    let empty = text.is_empty();
-    let mut field = div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .flex()
-        .items_center()
-        .h(px(24.0))
-        .px(px(8.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
-        .text_xs()
-        .text_color(rgb(if empty {
-            theme::tokens_now().text_tertiary
-        } else {
-            theme::tokens_now().text
-        }))
-        .cursor_text()
-        .child(if empty {
-            placeholder.to_owned()
-        } else {
-            text.to_owned()
-        });
-    if let Some(focus) = focus {
-        field = field.track_focus(focus);
-        field = field.on_key_down(cx.listener(move |host, event: &KeyDownEvent, _window, cx| {
-            let key = event.keystroke.key.as_str();
-            let typed = if event.keystroke.modifiers.control || event.keystroke.modifiers.platform {
-                None
-            } else {
-                // The character the key produced, when the platform says which
-                // one it was. A key that is a single character and carries none
-                // is that character: the named keys all have longer names.
-                event.keystroke.key_char.clone().or_else(|| {
-                    if key.chars().count() == 1 {
-                        Some(key.to_owned())
-                    } else {
-                        None
-                    }
-                })
-            };
-            on_key(host, key, typed.as_deref(), cx);
-        }));
-    }
-    field
-}
-
 /// Rename layers: Match, Rename to with buttons for the current name and
 /// numbers, where numbers start, a preview of the first new names, then one
 /// `object.batchRename` through the host.
@@ -398,9 +281,7 @@ pub fn batch_rename_dialog<T: BatchRenameHost>(
     session: &Rc<RefCell<Session>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let find_focus = field_focus(state, Field::Find, cx);
-    let to_focus = field_focus(state, Field::To, cx);
-    let start_focus = field_focus(state, Field::Start, cx);
+    let start_focus = start_focus(state, cx);
 
     let preview = {
         let session = session.borrow();
@@ -423,17 +304,24 @@ pub fn batch_rename_dialog<T: BatchRenameHost>(
         )
     };
 
-    let find_key = typing_key(state, Field::Find);
-    let to_key = {
+    let find_changed = {
         let state = Rc::clone(state);
-        move |host: &mut T, key: &str, typed: Option<&str>, cx: &mut Context<T>| {
-            // Enter renames, as figcraft's Rename to field does.
-            if key == "enter" {
-                run_rename(host, &state, cx);
-                return;
-            }
-            edit_field(&state, Field::To, key, typed, cx);
+        move |_: &mut T, text: &str, cx: &mut Context<T>| {
+            state.borrow_mut().model.find = text.to_owned();
+            cx.notify();
         }
+    };
+    let to_changed = {
+        let state = Rc::clone(state);
+        move |_: &mut T, text: &str, cx: &mut Context<T>| {
+            state.borrow_mut().model.to = text.to_owned();
+            cx.notify();
+        }
+    };
+    // Enter renames, as figcraft's Rename to field does.
+    let to_entered = {
+        let state = Rc::clone(state);
+        move |host: &mut T, cx: &mut Context<T>| run_rename(host, &state, cx)
     };
     let start_key = {
         let state = Rc::clone(state);
@@ -451,9 +339,8 @@ pub fn batch_rename_dialog<T: BatchRenameHost>(
     };
     let regex_toggle = {
         let state = Rc::clone(state);
-        move |_: &mut T, _: &gpui::ClickEvent, _window: &mut Window, cx: &mut Context<T>| {
-            let mut state = state.borrow_mut();
-            state.model.regex = !state.model.regex;
+        move |_: &mut T, on: &bool, _window: &mut Window, cx: &mut Context<T>| {
+            state.borrow_mut().model.regex = *on;
             cx.notify();
         }
     };
@@ -493,16 +380,12 @@ pub fn batch_rename_dialog<T: BatchRenameHost>(
         ("batch-rename-number-down", "Number ↓", "$N"),
     ] {
         let state = Rc::clone(state);
-        let to_focus = to_focus.clone();
         codes = codes.child(button(
             id,
             label,
             Tone::Quiet,
-            Some(move |_: &mut T, window: &mut Window, cx: &mut Context<T>| {
+            Some(move |_: &mut T, _: &mut Window, cx: &mut Context<T>| {
                 state.borrow_mut().model.to.push_str(code);
-                if let Some(focus) = &to_focus {
-                    window.focus(focus, cx);
-                }
                 cx.notify();
             }),
             cx,
@@ -526,11 +409,9 @@ pub fn batch_rename_dialog<T: BatchRenameHost>(
         .text_color(rgb(theme::tokens_now().text))
         .cursor_text()
         .child(start.to_string());
-    if let Some(focus) = start_focus.as_ref() {
-        start_field = start_field
-            .track_focus(focus)
-            .on_key_down(cx.listener(start_key));
-    }
+    start_field = start_field
+        .track_focus(&start_focus)
+        .on_key_down(cx.listener(start_key));
 
     let mut card = div()
         .id("batch-rename-dialog")
@@ -577,36 +458,20 @@ pub fn batch_rename_dialog<T: BatchRenameHost>(
             .text_color(rgb(theme::tokens_now().text_secondary))
             .child(layers_label(n)),
     );
-    card = card.child(text_field(
+    card = card.child(ui::text_field(
         "batch-rename-find",
-        find_focus.as_ref(),
         &find,
         "Match (empty: the whole name)",
-        find_key,
+        find_changed,
         cx,
     ));
     card = card.child(
-        div()
-            .id("batch-rename-regex")
-            .debug_selector(|| "batch-rename-regex".to_owned())
-            .flex()
-            .items_center()
-            .gap_1()
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_secondary))
-            .cursor_pointer()
-            .child(if regex { "☑" } else { "☐" })
-            .child("Regular expression")
+        ui::checkbox("batch-rename-regex", "Regular expression", Some(regex))
             .on_click(cx.listener(regex_toggle)),
     );
-    card = card.child(text_field(
-        "batch-rename-to",
-        to_focus.as_ref(),
-        &to,
-        "Rename to",
-        to_key,
-        cx,
-    ));
+    card = card.child(
+        ui::text_field("batch-rename-to", &to, "Rename to", to_changed, cx).on_enter(to_entered),
+    );
     card = card.child(codes);
     card = card.child(
         div()

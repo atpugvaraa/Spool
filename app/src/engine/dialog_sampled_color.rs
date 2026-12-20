@@ -13,9 +13,8 @@ use figcraft_doc::color::Color;
 use figcraft_doc::Document;
 use figcraft_engine::Session;
 use gpui::{
-    div, px, rgb, AnyElement, Context, Div, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    Window,
+    div, px, rgb, AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
 };
 use serde_json::{json, Value};
 
@@ -134,10 +133,6 @@ pub struct SampledColorState {
     pub model: SampledColor,
     /// Whether the collection menu is open.
     collection_open: bool,
-    /// The keyboard focus of the name field, made once.
-    name_focus: Option<FocusHandle>,
-    /// A focus request waiting for the next frame.
-    focus_requested: bool,
 }
 
 impl SampledColorState {
@@ -146,38 +141,12 @@ impl SampledColorState {
         Self {
             model,
             collection_open: false,
-            name_focus: None,
-            focus_requested: true,
         }
     }
 }
 
 /// The shared state a surface holds for the window.
 pub type SampledColorHandle = Rc<RefCell<SampledColorState>>;
-
-/// The keyboard focus of the name field, made once.
-fn name_focus<T: SampledColorHost>(state: &SampledColorHandle, cx: &mut Context<T>) -> FocusHandle {
-    let mut state = state.borrow_mut();
-    state
-        .name_focus
-        .get_or_insert_with(|| cx.focus_handle())
-        .clone()
-}
-
-/// Take a pending focus request, after the frame that made it.
-fn focus_if_asked<T: SampledColorHost>(
-    state: &SampledColorHandle,
-    focus: &FocusHandle,
-    window: &mut Window,
-    cx: &mut Context<T>,
-) {
-    let asked = std::mem::take(&mut state.borrow_mut().focus_requested);
-    if !asked {
-        return;
-    }
-    let focus = focus.clone();
-    window.defer(cx, move |window, cx| window.focus(&focus, cx));
-}
 
 /// One small text button: quiet until hovered, dimmed when it has no action.
 fn button<T: SampledColorHost>(
@@ -232,75 +201,6 @@ fn radio<T: SampledColorHost>(
         )
         .child(label.to_owned())
         .on_click(cx.listener(move |host, _, window, cx| on_click(host, window, cx)))
-}
-
-/// One text field: its text or its hint, and the keys it takes.
-fn text_field<T: SampledColorHost>(
-    id: &'static str,
-    focus: &FocusHandle,
-    text: &str,
-    placeholder: &str,
-    on_key: impl Fn(&mut T, &str, Option<&str>, &mut Context<T>) + 'static,
-    cx: &mut Context<T>,
-) -> Stateful<Div> {
-    let empty = text.is_empty();
-    div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .flex()
-        .items_center()
-        .h(px(24.0))
-        .px(px(8.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
-        .text_xs()
-        .text_color(rgb(if empty {
-            theme::tokens_now().text_tertiary
-        } else {
-            theme::tokens_now().text
-        }))
-        .cursor_text()
-        .track_focus(focus)
-        .child(if empty {
-            placeholder.to_owned()
-        } else {
-            text.to_owned()
-        })
-        .on_key_down(cx.listener(move |host, event: &KeyDownEvent, _window, cx| {
-            let key = event.keystroke.key.as_str();
-            let typed = if event.keystroke.modifiers.control || event.keystroke.modifiers.platform {
-                None
-            } else {
-                event
-                    .keystroke
-                    .key_char
-                    .clone()
-                    .or_else(|| (key.chars().count() == 1).then(|| key.to_owned()))
-            };
-            on_key(host, key, typed.as_deref(), cx);
-        }))
-}
-
-/// Type into or delete from the name field.
-fn edit_name<T: SampledColorHost>(
-    state: &SampledColorHandle,
-    key: &str,
-    typed: Option<&str>,
-    cx: &mut Context<T>,
-) {
-    let mut state = state.borrow_mut();
-    match key {
-        "backspace" => {
-            state.model.name.pop();
-        }
-        _ => match typed.filter(|typed| typed.chars().count() == 1) {
-            Some(typed) => state.model.name.push_str(typed),
-            None => return,
-        },
-    }
-    cx.notify();
 }
 
 /// Run the create the fields describe, then close the window when it was made.
@@ -438,11 +338,9 @@ fn collection_picker<T: SampledColorHost>(
 pub fn sampled_color_dialog<T: SampledColorHost>(
     state: &SampledColorHandle,
     session: &Rc<RefCell<Session>>,
-    window: &mut Window,
+    _window: &mut Window,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let focus = name_focus(state, cx);
-    focus_if_asked(state, &focus, window, cx);
     let collections: Vec<(String, String)> = session
         .borrow()
         .doc()
@@ -480,14 +378,17 @@ pub fn sampled_color_dialog<T: SampledColorHost>(
         }
     };
     let create_click = ready.then_some(create_click);
-    let name_key = {
+    let name_changed = {
+        let state = Rc::clone(state);
+        move |_: &mut T, text: &str, cx: &mut Context<T>| {
+            state.borrow_mut().model.name = text.to_owned();
+            cx.notify();
+        }
+    };
+    let name_entered = {
         let state = Rc::clone(state);
         let session = Rc::clone(session);
-        move |host: &mut T, key: &str, typed: Option<&str>, cx: &mut Context<T>| match key {
-            "escape" => host.close_sampled_color(cx),
-            "enter" => create(host, &state, &session, cx),
-            _ => edit_name(&state, key, typed, cx),
-        }
+        move |host: &mut T, cx: &mut Context<T>| create(host, &state, &session, cx)
     };
 
     let hex = model.color.trim_start_matches('#').to_uppercase();
@@ -545,14 +446,12 @@ pub fn sampled_color_dialog<T: SampledColorHost>(
                     cx,
                 )),
         )
-        .child(text_field(
-            "sampled-name",
-            &focus,
-            &model.name,
-            "Name",
-            name_key,
-            cx,
-        ))
+        .child(
+            ui::text_field("sampled-name", &model.name, "Name", name_changed, cx)
+                .on_enter(name_entered)
+                .on_escape(|host: &mut T, cx| host.close_sampled_color(cx))
+                .autofocus(),
+        )
         .children(
             model
                 .variable
