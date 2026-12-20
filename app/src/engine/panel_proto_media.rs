@@ -413,22 +413,20 @@ fn playback_rows(
         let session = Rc::clone(session);
         let target = target.clone();
         rows = rows.child(
-            div()
-                .id(SharedString::from(format!("proto-media-playback-{i}")))
-                .h(px(28.0))
-                .w_full()
-                .flex()
-                .items_center()
-                .gap_2()
-                .cursor_pointer()
-                .child(checkbox(option))
-                .on_click(move |_, window, _| {
-                    run(
-                        &session,
-                        &ProtoCommand::new("proto.videoPlayback", toggled(&target, option)),
-                    );
-                    window.refresh();
-                }),
+            crate::engine::ui::checkbox(
+                SharedString::from(format!("proto-media-playback-{i}")),
+                option.label,
+                Some(option.on),
+            )
+            .w_full()
+            .py(px(7.0))
+            .on_click(move |_, window, _| {
+                run(
+                    &session,
+                    &ProtoCommand::new("proto.videoPlayback", toggled(&target, option)),
+                );
+                window.refresh();
+            }),
         );
     }
     rows
@@ -441,11 +439,6 @@ fn playback_rows(
 /// The prototype accent: the same colour the wires use.
 fn accent() -> Hsla {
     Hsla::from(rgb(crate::theme::tokens_now().accent))
-}
-
-/// White: the check mark is read on the accent.
-fn white() -> Hsla {
-    Hsla::from(rgb(0xffffff))
 }
 
 /// A separator between sections.
@@ -466,35 +459,4 @@ fn sublabels(label: &str) -> impl IntoElement {
 /// A section's explanatory note.
 fn note(label: &str) -> impl IntoElement {
     div().w_full().py_1().text_xs().child(label.to_owned())
-}
-
-/// A checkbox row's box and label.
-fn checkbox(option: PlaybackOption) -> impl IntoElement {
-    let mark: AnyElement = if option.on {
-        div()
-            .w(px(14.0))
-            .h(px(14.0))
-            .rounded_sm()
-            .bg(accent())
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_color(white())
-            .child("✓")
-            .into_any_element()
-    } else {
-        div()
-            .w(px(14.0))
-            .h(px(14.0))
-            .rounded_sm()
-            .border_1()
-            .border_color(accent())
-            .into_any_element()
-    };
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(mark)
-        .child(option.label)
 }

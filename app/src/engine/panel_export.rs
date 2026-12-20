@@ -1166,65 +1166,33 @@ fn checkbox_row<T: ExportHost>(
 ) -> impl IntoElement {
     // A disagreement has no answer to invert, so turning the option on is the
     // one answer that means something for a selection that disagrees.
-    let on = value.value().unwrap_or(false);
-    let next = !on;
-    let action = ExportAction::Update {
-        ids,
-        index,
-        edit: make_edit(next),
+    let state = match value {
+        Fold::Mixed => None,
+        value => Some(value.value().unwrap_or(false)),
     };
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .id(SharedString::from(format!("export-option-{label}")))
-        .debug_selector(move || format!("export-option-{label}"))
-        .cursor_pointer()
-        .child(checkbox_box(value))
+    // The label is its own element, so its selector names what draws the text.
+    let mut row = crate::engine::ui::unlabelled_checkbox(format!("export-option-{label}"), state)
         .child(
             div()
-                .flex_1()
                 .id(SharedString::from(format!("export-text-{label}")))
                 .debug_selector(move || format!("export-text-{label}"))
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(label),
-        )
-        .child(if value.is_mixed() {
+        );
+    if value.is_mixed() {
+        row = row.child(
             div()
-                .text_xs()
                 .text_color(rgb(theme::tokens_now().text_tertiary))
-                .child(MIXED)
-        } else {
-            div()
-        })
-        .on_click(cx.listener(move |host, _event, _window, cx| {
-            host.run_export_action(action.clone(), cx);
-        }))
-}
-
-/// The box of a checkbox: on, off, or neither.
-fn checkbox_box(value: Fold<bool>) -> Div {
-    let (fill, mark) = match value {
-        Fold::One(true) => (theme::tokens_now().accent, "✓"),
-        Fold::One(false) => (theme::tokens_now().bg, ""),
-        // A disagreement is drawn as neither on nor off, so the eye reads the
-        // word beside it as the answer.
-        Fold::Mixed => (theme::tokens_now().selected_row, "–"),
-        Fold::Unset => (theme::tokens_now().bg, ""),
-    };
-    div()
-        .size(px(13.0))
-        .rounded_sm()
-        .bg(rgb(fill))
-        .border_1()
-        .border_color(rgb(theme::tokens_now().border))
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text))
-        .child(mark)
+                .child(MIXED),
+        );
+    }
+    row.on_click(cx.listener(move |host, next: &bool, _, cx| {
+        let action = ExportAction::Update {
+            ids: ids.clone(),
+            index,
+            edit: make_edit(*next),
+        };
+        host.run_export_action(action, cx);
+    }))
 }
 
 /// The print settings, as one line: "3 mm bleed, crop marks, CMYK".

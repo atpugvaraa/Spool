@@ -5122,42 +5122,10 @@ fn checkbox_row<T: ProtoHost>(
     selector: &str,
     action: ProtoAction,
     cx: &mut Context<T>,
-) -> Stateful<Div> {
-    let selector = selector.to_owned();
-    div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
-        .flex()
-        .items_center()
-        .gap_2()
-        .cursor_pointer()
-        .child(
-            div()
-                .size(px(12.0))
-                .rounded_sm()
-                .border_1()
-                .border_color(rgb(theme::tokens_now().border))
-                .bg(rgb(if value {
-                    theme::tokens_now().accent
-                } else {
-                    theme::tokens_now().bg
-                }))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().bg))
-                .child(if value { "✓" } else { "" }),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_secondary))
-                .child(label.to_owned()),
-        )
-        .on_click(cx.listener(move |host, _event, _window, cx| {
-            host.run_proto_action(action.clone(), cx);
-        }))
+) -> gpui_component::checkbox::Checkbox {
+    crate::engine::ui::checkbox(selector.to_owned(), label.to_owned(), Some(value)).on_click(
+        cx.listener(move |host, _: &bool, _, cx| host.run_proto_action(action.clone(), cx)),
+    )
 }
 
 /// A colour as a swatch.

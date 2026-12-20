@@ -55,6 +55,7 @@ use serde_json::{json, Value};
 use crate::engine::ui::{self, Tone};
 use crate::theme;
 use gpui_component::button::Button;
+use gpui_component::checkbox::Checkbox;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // The words and the types
@@ -512,19 +513,9 @@ fn checkbox<T: FindHost>(
     label: String,
     on_toggle: impl Fn(&mut T, &mut Context<T>) + 'static,
     cx: &mut Context<T>,
-) -> Stateful<Div> {
-    div()
-        .id(SharedString::from(id.clone()))
-        .debug_selector(move || id.clone())
-        .flex()
-        .items_center()
-        .gap_1()
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .cursor_pointer()
-        .child(if checked { "☑" } else { "☐" })
-        .child(label)
-        .on_click(cx.listener(move |host, _, _, cx| on_toggle(host, cx)))
+) -> Checkbox {
+    ui::checkbox(id, label, Some(checked))
+        .on_click(cx.listener(move |host, _: &bool, _, cx| on_toggle(host, cx)))
 }
 
 /// One query field: its text or its hint, and the keys it takes.

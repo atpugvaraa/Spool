@@ -2689,46 +2689,9 @@ fn checkbox<T: TypographyHost>(
     action: impl Fn(bool, &mut T, &mut Context<T>) + 'static,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
-    let marked = on.unwrap_or(false);
-    let mixed = on.is_none();
-    let box_style = div()
-        .size(px(12.0))
-        .rounded_sm()
-        .border_1()
-        .border_color(rgb(theme::tokens_now().border))
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text))
-        .child(if mixed {
-            "–"
-        } else if marked {
-            "✓"
-        } else {
-            ""
-        });
-    let action: ToggleAction<T> = Rc::new(action);
-    let action = Rc::clone(&action);
-    div()
-        .id(SharedString::from(id))
-        .debug_selector(|| id.to_owned())
-        .flex()
-        .items_center()
-        .gap_2()
-        .py(px(4.0))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .child(box_style)
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_secondary))
-                .child(label),
-        )
-        .on_click(cx.listener(move |host, _event, _window, cx| {
-            action(!marked, host, cx);
-        }))
+    // A disagreement turns on, as the box's own click does.
+    crate::engine::ui::checkbox(id, label, on)
+        .on_click(cx.listener(move |host, next: &bool, _, cx| action(*next, host, cx)))
 }
 
 /// One OpenType feature: its name, its tag and whether it is on.

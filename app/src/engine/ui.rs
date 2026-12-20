@@ -6,6 +6,7 @@
 
 use gpui::{px, InteractiveElement, SharedString, Styled};
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::checkbox::Checkbox;
 use gpui_component::{Disableable, Sizable};
 
 /// How loudly a button asks to be pressed.
@@ -40,6 +41,29 @@ pub fn button(
         Tone::Quiet => button.secondary(),
         Tone::Primary => button.primary(),
     }
+}
+
+/// A 12 px checkbox with its label. `state` is `None` when a selection disagrees: the box
+/// draws as mixed, and a click turns it on. `id` is also its debug selector.
+///
+/// The caller attaches `on_click`, which receives the state the click asks for.
+pub fn checkbox(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    state: Option<bool>,
+) -> Checkbox {
+    unlabelled_checkbox(id, state).label(label.into())
+}
+
+/// [`checkbox`] without a label, for a caller that draws its own beside the box as a child.
+pub fn unlabelled_checkbox(id: impl Into<SharedString>, state: Option<bool>) -> Checkbox {
+    let id = id.into();
+    let selector = id.clone();
+    Checkbox::new(id)
+        .xsmall()
+        .checked(state == Some(true))
+        .indeterminate(state.is_none())
+        .debug_selector(move || selector.to_string())
 }
 
 /// Install the prebuilt components' globals once per app: their theme, root and key contexts.

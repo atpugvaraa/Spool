@@ -1822,35 +1822,13 @@ impl EffectsPanel {
         let on = matches!(value.value(), Some(PropertyValue::Flag(true)));
         let mixed = value.is_mixed();
         let selector = format!("effect-{index}-{}", property.slug());
-        let mark = div()
-            .size(px(12.0))
-            .rounded_sm()
-            .border_1()
-            .border_color(rgb(if on || mixed {
-                theme::tokens_now().accent
-            } else {
-                theme::tokens_now().border
-            }))
-            .bg(rgb(if on {
-                theme::tokens_now().accent
-            } else {
-                theme::tokens_now().bg
-            }));
-        let mut row_element = div()
-            .id(SharedString::from(selector.clone()))
-            .debug_selector(move || selector.clone())
-            .flex()
-            .items_center()
-            .gap_2()
-            .px(px(4.0))
-            .py(px(4.0))
-            .rounded_sm()
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_secondary))
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .child(mark)
-            .child(property.label());
+        let mut row_element = crate::engine::ui::checkbox(
+            selector,
+            property.label(),
+            if mixed { None } else { Some(on) },
+        )
+        .px(px(4.0))
+        .py(px(4.0));
         if mixed {
             row_element = row_element.child(
                 div()
@@ -1859,8 +1837,8 @@ impl EffectsPanel {
             );
         }
         row_element
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.set_property(index, property, PropertyValue::Flag(!on), cx);
+            .on_click(cx.listener(move |this, next: &bool, _, cx| {
+                this.set_property(index, property, PropertyValue::Flag(*next), cx);
             }))
             .into_any_element()
     }
