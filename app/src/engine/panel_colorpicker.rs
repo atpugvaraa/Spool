@@ -99,6 +99,7 @@ use std::rc::Rc;
 
 use super::panel_menu::{blend_menu, MenuCommand, MenuEntry, MenuSelection};
 use super::panel_paints::PaintSlot;
+use super::ui;
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
@@ -580,24 +581,6 @@ impl ImageFilter {
     }
 }
 
-/// Which menu of the paint's controls is open.
-///
-/// One at a time, like the model menu: two open menus would be two lists over
-/// the same picker.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ImageMenu {
-    /// The image's scale mode menu.
-    Scale,
-    /// The image's adjustment presets menu.
-    Presets,
-    /// The pattern's source menu.
-    Source,
-    /// The pattern's tile type menu.
-    Tile,
-    /// The pattern's alignment menu.
-    Align,
-}
-
 /// A preset name being typed.
 ///
 /// A buffer, not a saved preset: the name becomes real only when Enter (or the
@@ -1069,14 +1052,8 @@ pub struct ColorPickerState {
     pub open: Option<ColorTarget>,
     /// The colour model the fields show.
     pub model: ColorModel,
-    /// Whether the model menu is open.
-    pub menu: bool,
     /// The field being typed into, if one is.
     pub draft: Option<ColorDraft>,
-    /// Which menu of the image controls is open, if one is.
-    pub image_menu: Option<ImageMenu>,
-    /// Whether the blend menu is open.
-    pub blend_menu: bool,
     /// The preset name being typed, if one is.
     pub preset: Option<PresetDraft>,
     /// The drag in progress, if one is.
@@ -1127,10 +1104,7 @@ impl ColorPickerState {
     /// Close the picker and give up whatever it was part-way through.
     pub fn close(&mut self) {
         self.open = None;
-        self.menu = false;
         self.draft = None;
-        self.image_menu = None;
-        self.blend_menu = false;
         self.preset = None;
         self.drag = None;
         self.gradient_stop = 0;
@@ -1453,7 +1427,7 @@ pub fn panel<T: ColorHost>(
     column = column.child(header(model, state.clone(), cx));
     // The paint's kind and blend come before whatever edits it, as the
     // reference orders them.
-    column = column.child(paint_rows(model, state.clone(), cx));
+    column = column.child(paint_rows(model, cx));
     // An image paint has no colour to pick: its own controls take the place
     // of the square, the sliders and the colour fields. A gradient's stops are
     // its own bar, for the same reason.
@@ -1472,7 +1446,7 @@ pub fn panel<T: ColorHost>(
     } else if let Some(PaintKind::Pattern(pattern)) =
         model.paint.as_ref().map(|target| &target.paint.kind)
     {
-        column = column.child(pattern_controls(model, pattern, state.clone(), cx));
+        column = column.child(pattern_controls(model, pattern, cx));
     } else {
         column = column.child(square(model, &areas, state.clone(), cx));
         column = column.child(hue_slider(model, &areas, state.clone(), cx));
@@ -1861,84 +1835,23 @@ fn model_menu<T: ColorHost>(
     state: Rc<RefCell<ColorPickerState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let open = state.borrow().menu;
-    let toggling = state.clone();
-    let trigger = div()
-        .id("color-picker-model")
-        .debug_selector(|| "color-picker-model".to_owned())
-        .min_w(px(46.0))
-        .px(px(6.0))
-        .py(px(5.0))
-        .rounded_sm()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .child(current.label())
-        .on_click(cx.listener(move |_host, _event, _window, cx| {
-            let mut state = toggling.borrow_mut();
-            state.menu = !state.menu;
-            drop(state);
-            cx.notify();
-        }));
-    if !open {
-        return trigger.into_any_element();
-    }
-    let choosing = state.clone();
-    let mut menu = div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .p(px(5.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::tokens_now().border));
-    for model in ColorModel::ALL {
-        let chosen = model == current;
-        let choosing = choosing.clone();
-        menu = menu.child(
-            div()
-                .id(SharedString::from(format!(
-                    "color-picker-model-{}",
-                    model.label()
-                )))
-                .debug_selector({
-                    let label = model.label();
-                    move || format!("color-picker-model-{label}")
-                })
-                .px(px(6.0))
-                .py(px(4.0))
-                .rounded_sm()
-                .text_xs()
-                .text_color(rgb(if chosen {
-                    theme::tokens_now().accent
-                } else {
-                    theme::tokens_now().text_secondary
-                }))
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .cursor_pointer()
-                .child(model.label())
-                .on_click(cx.listener(move |_host, _event, _window, cx| {
-                    let mut state = choosing.borrow_mut();
+    let options = ColorModel::ALL
+        .into_iter()
+        .map(|model| {
+            let state = state.clone();
+            ui::option(
+                format!("color-picker-model-{}", model.label()),
+                model.label(),
+                move |_: &mut T, _| {
+                    let mut state = state.borrow_mut();
                     state.model = model;
-                    state.menu = false;
                     state.draft = None;
-                    drop(state);
-                    cx.notify();
-                })),
-        );
-    }
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(trigger)
-        .child(menu)
-        .into_any_element()
+                },
+            )
+            .checked(model == current)
+        })
+        .collect();
+    picker_menu("color-picker-model", current.label(), 64.0, options, cx)
 }
 
 /// One field of the colour model row.
@@ -2304,11 +2217,7 @@ fn apply<T: ColorHost>(
 ///
 /// Drawn for whatever paint the picker edits; a picker with no paint (a
 /// variable's colour) draws neither.
-fn paint_rows<T: ColorHost>(
-    model: &ColorPickerModel,
-    state: Rc<RefCell<ColorPickerState>>,
-    cx: &mut Context<T>,
-) -> AnyElement {
+fn paint_rows<T: ColorHost>(model: &ColorPickerModel, cx: &mut Context<T>) -> AnyElement {
     let Some(target) = model.paint.clone() else {
         return div().into_any_element();
     };
@@ -2317,7 +2226,7 @@ fn paint_rows<T: ColorHost>(
         .flex_col()
         .gap_2()
         .child(kind_row(model, &target, cx))
-        .child(blend_row(model, &target, state, cx))
+        .child(blend_row(model, &target, cx))
         .into_any_element()
 }
 
@@ -2413,85 +2322,51 @@ fn kind_row<T: ColorHost>(
 fn blend_row<T: ColorHost>(
     model: &ColorPickerModel,
     target: &PaintTarget,
-    state: Rc<RefCell<ColorPickerState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let open = state.borrow().blend_menu;
-    let toggling = state.clone();
-    let trigger = div()
-        .id("color-picker-blend")
-        .debug_selector(|| "color-picker-blend".to_owned())
-        .min_w(px(96.0))
-        .px(px(6.0))
-        .py(px(5.0))
-        .rounded_sm()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .child(target.paint.blend.label())
-        .on_click(cx.listener(move |_host, _event, _window, cx| {
-            let mut state = toggling.borrow_mut();
-            state.blend_menu = !state.blend_menu;
-            drop(state);
-            cx.notify();
-        }));
-    let mut column = div().flex().flex_col().gap_1().child(trigger);
-    if open {
-        let menu = blend_menu(
-            &MenuSelection {
-                count: 1,
-                pass_through: false,
-            },
-            |blend| MenuCommand::bare(blend.label()),
-        );
-        let mut rows = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .p(px(5.0))
-            .rounded_md()
-            .bg(rgb(theme::tokens_now().bg))
-            .border_1()
-            .border_color(rgb(theme::tokens_now().border));
-        for entry in menu.entries() {
-            match entry {
-                MenuEntry::Item(item) => {
-                    // The blend menu's rows carry the mode they preview.
-                    let Some(blend) = item.preview else {
-                        continue;
-                    };
-                    let choosing = state.clone();
-                    let target = target.clone();
-                    let ids = model.ids.clone();
-                    let chosen = target.paint.blend == blend;
-                    rows = rows.child(image_menu_item::<T>(
+    let menu = blend_menu(
+        &MenuSelection {
+            count: 1,
+            pass_through: false,
+        },
+        |blend| MenuCommand::bare(blend.label()),
+    );
+    let mut options = Vec::new();
+    for entry in menu.entries() {
+        match entry {
+            MenuEntry::Item(item) => {
+                // The blend menu's rows carry the mode they preview.
+                let Some(blend) = item.preview else {
+                    continue;
+                };
+                let target = target.clone();
+                let ids = model.ids.clone();
+                let chosen = target.paint.blend == blend;
+                options.push(
+                    ui::option(
                         format!("color-picker-blend-{}", blend_slug(blend)),
                         item.label.to_string(),
-                        chosen,
-                        move |host, cx| {
-                            choosing.borrow_mut().blend_menu = false;
+                        move |host: &mut T, cx| {
                             let mut paint = target.paint.clone();
                             paint.blend = blend;
                             write_paint(host, &target, paint, &ids, cx);
-                            cx.notify();
                         },
-                        cx,
-                    ));
-                }
-                MenuEntry::Separator => {
-                    rows = rows.child(div().h(px(1.0)).bg(rgb(theme::BORDER_SOFT)));
-                }
-                // The blend menu has no submenus.
-                MenuEntry::Submenu { .. } => {}
+                    )
+                    .checked(chosen),
+                );
             }
+            MenuEntry::Separator => options.push(ui::separator()),
+            // The blend menu has no submenus.
+            MenuEntry::Submenu { .. } => {}
         }
-        column = column.child(rows);
     }
-    column.into_any_element()
+    picker_menu(
+        "color-picker-blend",
+        target.paint.blend.label(),
+        120.0,
+        options,
+        cx,
+    )
 }
 
 /// A short stable name for a blend mode, used for element ids.
@@ -2533,7 +2408,7 @@ fn image_controls<T: ColorHost>(
         .flex()
         .flex_col()
         .gap_2()
-        .child(scale_row(model, &target, &image, state.clone(), cx))
+        .child(scale_row(model, &target, &image, cx))
         .child(profile_row(&settings))
         .child(presets_row(
             model,
@@ -2624,32 +2499,18 @@ const SCALE_MODES: [ImageScaleMode; 4] = [
     ImageScaleMode::Tile,
 ];
 
-/// One entry of an image menu: a label, whether it is the current value, and
-/// what choosing it does.
-fn image_menu_item<T: ColorHost>(
-    id: String,
-    label: String,
-    chosen: bool,
-    on_click: impl Fn(&mut T, &mut Context<T>) + 'static,
+/// A drop-down of the picker's: `width` wide, the current value on its button.
+fn picker_menu<T: ColorHost>(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    width: f32,
+    options: Vec<ui::MenuOption<T>>,
     cx: &mut Context<T>,
-) -> impl IntoElement {
-    let selector = id.clone();
+) -> AnyElement {
     div()
-        .id(SharedString::from(id))
-        .debug_selector(move || selector.clone())
-        .px(px(6.0))
-        .py(px(4.0))
-        .rounded_sm()
-        .text_xs()
-        .text_color(rgb(if chosen {
-            theme::tokens_now().accent
-        } else {
-            theme::tokens_now().text_secondary
-        }))
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .cursor_pointer()
-        .child(label)
-        .on_click(cx.listener(move |host, _event, _window, cx| on_click(host, cx)))
+        .w(px(width))
+        .child(ui::dropdown(id, label, options, cx))
+        .into_any_element()
 }
 
 /// The image's scale mode, and the button that turns it by a quarter.
@@ -2657,36 +2518,34 @@ fn scale_row<T: ColorHost>(
     model: &ColorPickerModel,
     target: &PaintTarget,
     image: &ImagePaint,
-    state: Rc<RefCell<ColorPickerState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let open = state.borrow().image_menu == Some(ImageMenu::Scale);
-    let toggling = state.clone();
-    let trigger = div()
-        .id("color-picker-image-scale")
-        .debug_selector(|| "color-picker-image-scale".to_owned())
-        .min_w(px(64.0))
-        .px(px(6.0))
-        .py(px(5.0))
-        .rounded_sm()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .child(scale_label(image.scale_mode))
-        .on_click(cx.listener(move |_host, _event, _window, cx| {
-            let mut state = toggling.borrow_mut();
-            state.image_menu = if state.image_menu == Some(ImageMenu::Scale) {
-                None
-            } else {
-                Some(ImageMenu::Scale)
-            };
-            drop(state);
-            cx.notify();
-        }));
+    let options = SCALE_MODES
+        .into_iter()
+        .map(|mode| {
+            let target = target.clone();
+            let ids = model.ids.clone();
+            let image = image.clone();
+            let chosen = image.scale_mode == mode;
+            ui::option(
+                format!("color-picker-image-scale-{}", scale_slug(mode)),
+                scale_label(mode),
+                move |host: &mut T, cx| {
+                    let mut next = image.clone();
+                    next.scale_mode = mode;
+                    write_image(host, &target, next, &ids, cx);
+                },
+            )
+            .checked(chosen)
+        })
+        .collect();
+    let trigger = picker_menu(
+        "color-picker-image-scale",
+        scale_label(image.scale_mode),
+        80.0,
+        options,
+        cx,
+    );
     let rotating = {
         let target = target.clone();
         let ids = model.ids.clone();
@@ -2714,47 +2573,13 @@ fn scale_row<T: ColorHost>(
                 write_image(host, &target, image, &ids, cx);
             }))
     };
-    let mut column = div().flex().flex_col().gap_1().child(
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(trigger)
-            .child(rotating),
-    );
-    if open {
-        let mut menu = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .p(px(5.0))
-            .rounded_md()
-            .bg(rgb(theme::tokens_now().bg))
-            .border_1()
-            .border_color(rgb(theme::tokens_now().border));
-        for mode in SCALE_MODES {
-            let choosing = state.clone();
-            let target = target.clone();
-            let ids = model.ids.clone();
-            let image = image.clone();
-            let chosen = image.scale_mode == mode;
-            menu = menu.child(image_menu_item::<T>(
-                format!("color-picker-image-scale-{}", scale_slug(mode)),
-                scale_label(mode).to_owned(),
-                chosen,
-                move |host, cx| {
-                    choosing.borrow_mut().image_menu = None;
-                    let mut next = image.clone();
-                    next.scale_mode = mode;
-                    write_image(host, &target, next, &ids, cx);
-                    cx.notify();
-                },
-                cx,
-            ));
-        }
-        column = column.child(menu);
-    }
-    column.into_any_element()
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(trigger)
+        .child(rotating)
+        .into_any_element()
 }
 
 /// The image's own colour profile: where its colours came from.
@@ -2802,33 +2627,86 @@ fn presets_row<T: ColorHost>(
     state: Rc<RefCell<ColorPickerState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let open = state.borrow().image_menu == Some(ImageMenu::Presets);
-    let toggling = state.clone();
-    let trigger = div()
-        .id("color-picker-image-preset")
-        .debug_selector(|| "color-picker-image-preset".to_owned())
-        .min_w(px(80.0))
-        .px(px(6.0))
-        .py(px(5.0))
-        .rounded_sm()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .child(preset_name(&image.filters, &settings.presets))
-        .on_click(cx.listener(move |_host, _event, _window, cx| {
-            let mut state = toggling.borrow_mut();
-            state.image_menu = if state.image_menu == Some(ImageMenu::Presets) {
-                None
-            } else {
-                Some(ImageMenu::Presets)
-            };
-            drop(state);
-            cx.notify();
-        }));
+    let mut options = Vec::new();
+    for (id, label, filters) in ImageFilters::PRESETS.iter() {
+        // Reset is the button beside the menu, not an entry in it.
+        if *id == "reset" {
+            continue;
+        }
+        let target = target.clone();
+        let ids = model.ids.clone();
+        let image = image.clone();
+        let filters = *filters;
+        let chosen = filters.in_model(image.filters.model) == image.filters;
+        options.push(
+            ui::option(
+                format!("color-picker-image-preset-{id}"),
+                *label,
+                move |host: &mut T, cx| {
+                    let mut next = image.clone();
+                    next.filters = filters.in_model(next.filters.model);
+                    write_image(host, &target, next, &ids, cx);
+                },
+            )
+            .checked(chosen),
+        );
+    }
+    for (name, filters) in settings.presets.clone() {
+        let target = target.clone();
+        let ids = model.ids.clone();
+        let image = image.clone();
+        let chosen = filters.in_model(image.filters.model) == image.filters;
+        options.push(
+            ui::option(
+                format!("color-picker-image-preset-saved-{name}"),
+                name,
+                move |host: &mut T, cx| {
+                    let mut next = image.clone();
+                    next.filters = filters.in_model(next.filters.model);
+                    write_image(host, &target, next, &ids, cx);
+                },
+            )
+            .checked(chosen),
+        );
+    }
+    options.push(ui::separator());
+    let naming = state.clone();
+    let filters = image.filters;
+    let saved = settings.presets.len();
+    options.push(ui::option(
+        "color-picker-image-preset-save",
+        "Save as preset…",
+        move |_: &mut T, _| {
+            naming.borrow_mut().preset = Some(PresetDraft {
+                text: format!("Preset {}", saved + 1),
+                select_all: true,
+                filters,
+            });
+        },
+    ));
+    // A menu row is one press, so a saved preset's delete is a row of its own.
+    for (name, _) in settings.presets.clone() {
+        let deleting = name.clone();
+        options.push(ui::option(
+            format!("color-picker-image-preset-saved-{name}-delete"),
+            format!("Delete \u{201c}{name}\u{201d}"),
+            move |host: &mut T, cx| {
+                host.run_color_action(
+                    ColorAction::DeleteImagePreset {
+                        name: deleting.clone(),
+                    },
+                    cx,
+                );
+            },
+        ));
+    }
+    let trigger = picker_menu(
+        "color-picker-image-preset",
+        preset_name(&image.filters, &settings.presets),
+        120.0,
+        options,
+        cx,
+    );
     let resetting = {
         let target = target.clone();
         let ids = model.ids.clone();
@@ -2858,113 +2736,6 @@ fn presets_row<T: ColorHost>(
             .child(trigger)
             .child(resetting),
     );
-    if open {
-        let mut menu = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .p(px(5.0))
-            .rounded_md()
-            .bg(rgb(theme::tokens_now().bg))
-            .border_1()
-            .border_color(rgb(theme::tokens_now().border));
-        for (id, label, filters) in ImageFilters::PRESETS.iter() {
-            // Reset is the button beside the menu, not an entry in it.
-            if *id == "reset" {
-                continue;
-            }
-            let choosing = state.clone();
-            let target = target.clone();
-            let ids = model.ids.clone();
-            let image = image.clone();
-            let filters = *filters;
-            let chosen = filters.in_model(image.filters.model) == image.filters;
-            menu = menu.child(image_menu_item::<T>(
-                format!("color-picker-image-preset-{id}"),
-                (*label).to_owned(),
-                chosen,
-                move |host, cx| {
-                    choosing.borrow_mut().image_menu = None;
-                    let mut next = image.clone();
-                    next.filters = filters.in_model(next.filters.model);
-                    write_image(host, &target, next, &ids, cx);
-                    cx.notify();
-                },
-                cx,
-            ));
-        }
-        for (name, filters) in settings.presets.clone() {
-            let choosing = state.clone();
-            let target = target.clone();
-            let ids = model.ids.clone();
-            let image = image.clone();
-            let chosen = filters.in_model(image.filters.model) == image.filters;
-            let deleting = name.clone();
-            let item_id = format!("color-picker-image-preset-saved-{name}");
-            let delete_id = format!("{item_id}-delete");
-            let delete_selector = delete_id.clone();
-            menu = menu.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(image_menu_item::<T>(
-                        item_id,
-                        name,
-                        chosen,
-                        move |host, cx| {
-                            choosing.borrow_mut().image_menu = None;
-                            let mut next = image.clone();
-                            next.filters = filters.in_model(next.filters.model);
-                            write_image(host, &target, next, &ids, cx);
-                            cx.notify();
-                        },
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .id(SharedString::from(delete_id))
-                            .debug_selector(move || delete_selector.clone())
-                            .px(px(4.0))
-                            .rounded_sm()
-                            .text_xs()
-                            .text_color(rgb(theme::tokens_now().text_tertiary))
-                            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                            .cursor_pointer()
-                            .child("✕")
-                            .on_click(cx.listener(move |host, _event, _window, cx| {
-                                host.run_color_action(
-                                    ColorAction::DeleteImagePreset {
-                                        name: deleting.clone(),
-                                    },
-                                    cx,
-                                );
-                            })),
-                    ),
-            );
-        }
-        let naming = state.clone();
-        let filters = image.filters;
-        let saved = settings.presets.len();
-        menu = menu.child(image_menu_item::<T>(
-            "color-picker-image-preset-save".to_owned(),
-            "Save as preset…".to_owned(),
-            false,
-            move |_host, cx| {
-                let mut state = naming.borrow_mut();
-                state.image_menu = None;
-                state.preset = Some(PresetDraft {
-                    text: format!("Preset {}", saved + 1),
-                    select_all: true,
-                    filters,
-                });
-                drop(state);
-                cx.notify();
-            },
-            cx,
-        ));
-        column = column.child(menu);
-    }
     let draft = state.borrow().preset.clone();
     if let Some(draft) = draft {
         column = column.child(preset_name_row(draft, state, cx));
@@ -3505,7 +3276,6 @@ fn gradient_readout(gradient: &Gradient, selected: usize) -> impl IntoElement {
 fn pattern_controls<T: ColorHost>(
     model: &ColorPickerModel,
     pattern: &PatternPaint,
-    state: Rc<RefCell<ColorPickerState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
     let Some(target) = model.paint.clone() else {
@@ -3524,15 +3294,8 @@ fn pattern_controls<T: ColorHost>(
         .flex()
         .flex_col()
         .gap_2()
-        .child(pattern_source_row(
-            model,
-            &target,
-            pattern,
-            &settings,
-            state.clone(),
-            cx,
-        ))
-        .child(pattern_tile_row(model, &target, pattern, state.clone(), cx))
+        .child(pattern_source_row(model, &target, pattern, &settings, cx))
+        .child(pattern_tile_row(model, &target, pattern, cx))
         .child(pattern_field(
             &target,
             &model.ids,
@@ -3578,7 +3341,6 @@ fn pattern_source_row<T: ColorHost>(
     target: &PaintTarget,
     pattern: &PatternPaint,
     settings: &PatternTarget,
-    state: Rc<RefCell<ColorPickerState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
     let current = settings
@@ -3587,45 +3349,33 @@ fn pattern_source_row<T: ColorHost>(
         .find(|(id, _)| id.0 == pattern.source)
         .map(|(_, name)| name.clone())
         .unwrap_or_else(|| "Missing layer".to_owned());
-    let open = state.borrow().image_menu == Some(ImageMenu::Source);
-    let mut column = div().flex().flex_col().gap_1().child(dropdown_trigger(
-        "color-picker-pattern-source",
-        current,
-        120.0,
-        ImageMenu::Source,
-        state.clone(),
-        cx,
-    ));
-    if open {
-        let mut menu = menu_box();
-        if settings.sources.is_empty() {
-            menu = menu.child(small_note("No layer to tile"));
-        }
-        for (id, name) in settings.sources.clone() {
-            let choosing = state.clone();
+    let mut options: Vec<_> = settings
+        .sources
+        .clone()
+        .into_iter()
+        .map(|(id, name)| {
             let target = target.clone();
             let ids = model.ids.clone();
             let pattern = pattern.clone();
             let chosen = id.0 == pattern.source;
-            menu = menu.child(image_menu_item::<T>(
+            ui::option(
                 format!("color-picker-pattern-source-{}", id.0),
                 name,
-                chosen,
-                move |host, cx| {
-                    choosing.borrow_mut().image_menu = None;
+                move |host: &mut T, cx| {
                     let mut next = pattern.clone();
                     next.source = id.0;
                     let mut paint = target.paint.clone();
                     paint.kind = PaintKind::Pattern(next);
                     write_paint(host, &target, paint, &ids, cx);
-                    cx.notify();
                 },
-                cx,
-            ));
-        }
-        column = column.child(menu);
+            )
+            .checked(chosen)
+        })
+        .collect();
+    if options.is_empty() {
+        options.push(ui::option("", "No layer to tile", |_: &mut T, _| {}).enabled(false));
     }
-    column.into_any_element()
+    picker_menu("color-picker-pattern-source", current, 140.0, options, cx)
 }
 
 /// The pattern's tile type and alignment.
@@ -3633,93 +3383,71 @@ fn pattern_tile_row<T: ColorHost>(
     model: &ColorPickerModel,
     target: &PaintTarget,
     pattern: &PatternPaint,
-    state: Rc<RefCell<ColorPickerState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let open_tile = state.borrow().image_menu == Some(ImageMenu::Tile);
-    let open_align = state.borrow().image_menu == Some(ImageMenu::Align);
-    let mut tile_column = div().flex().flex_col().gap_1().child(dropdown_trigger(
-        "color-picker-pattern-tile",
-        tile_label(pattern.tile).to_owned(),
-        110.0,
-        ImageMenu::Tile,
-        state.clone(),
-        cx,
-    ));
-    if open_tile {
-        let mut menu = menu_box();
-        for (label, value) in [
-            ("Grid", PatternTile::Grid),
-            ("Horizontal hex", PatternTile::HorizontalHex),
-            ("Vertical hex", PatternTile::VerticalHex),
-        ] {
-            let choosing = state.clone();
-            let target = target.clone();
-            let ids = model.ids.clone();
-            let pattern = pattern.clone();
-            let slug = label.to_lowercase().replace(' ', "-");
-            menu = menu.child(image_menu_item::<T>(
-                format!("color-picker-pattern-tile-{slug}"),
-                label.to_owned(),
-                pattern.tile == value,
-                move |host, cx| {
-                    choosing.borrow_mut().image_menu = None;
-                    let mut next = pattern.clone();
-                    next.tile = value;
-                    let mut paint = target.paint.clone();
-                    paint.kind = PaintKind::Pattern(next);
-                    write_paint(host, &target, paint, &ids, cx);
-                    cx.notify();
-                },
-                cx,
-            ));
+    let set = |next: PatternPaint| {
+        let target = target.clone();
+        let ids = model.ids.clone();
+        move |host: &mut T, cx: &mut Context<T>| {
+            let mut paint = target.paint.clone();
+            paint.kind = PaintKind::Pattern(next.clone());
+            write_paint(host, &target, paint, &ids, cx);
         }
-        tile_column = tile_column.child(menu);
-    }
-    let mut align_column = div().flex().flex_col().gap_1().child(dropdown_trigger(
-        "color-picker-pattern-align",
-        align_label(pattern.align).to_owned(),
-        80.0,
-        ImageMenu::Align,
-        state.clone(),
-        cx,
-    ));
-    if open_align {
-        let mut menu = menu_box();
-        for (label, value) in [
-            ("Start", PatternAlign::Start),
-            ("Center", PatternAlign::Center),
-            ("End", PatternAlign::End),
-        ] {
-            let choosing = state.clone();
-            let target = target.clone();
-            let ids = model.ids.clone();
-            let pattern = pattern.clone();
-            let slug = label.to_lowercase();
-            menu = menu.child(image_menu_item::<T>(
-                format!("color-picker-pattern-align-{slug}"),
-                label.to_owned(),
-                pattern.align == value,
-                move |host, cx| {
-                    choosing.borrow_mut().image_menu = None;
-                    let mut next = pattern.clone();
-                    next.align = value;
-                    let mut paint = target.paint.clone();
-                    paint.kind = PaintKind::Pattern(next);
-                    write_paint(host, &target, paint, &ids, cx);
-                    cx.notify();
-                },
-                cx,
-            ));
-        }
-        align_column = align_column.child(menu);
-    }
+    };
+    let tiles = [
+        ("Grid", PatternTile::Grid),
+        ("Horizontal hex", PatternTile::HorizontalHex),
+        ("Vertical hex", PatternTile::VerticalHex),
+    ]
+    .into_iter()
+    .map(|(label, value)| {
+        let slug = label.to_lowercase().replace(' ', "-");
+        let mut next = pattern.clone();
+        next.tile = value;
+        ui::option(
+            format!("color-picker-pattern-tile-{slug}"),
+            label,
+            set(next),
+        )
+        .checked(pattern.tile == value)
+    })
+    .collect();
+    let aligns = [
+        ("Start", PatternAlign::Start),
+        ("Center", PatternAlign::Center),
+        ("End", PatternAlign::End),
+    ]
+    .into_iter()
+    .map(|(label, value)| {
+        let slug = label.to_lowercase();
+        let mut next = pattern.clone();
+        next.align = value;
+        ui::option(
+            format!("color-picker-pattern-align-{slug}"),
+            label,
+            set(next),
+        )
+        .checked(pattern.align == value)
+    })
+    .collect();
     div()
         .flex()
         .items_start()
         .gap_2()
-        .child(tile_column)
-        .child(align_column)
+        .child(picker_menu(
+            "color-picker-pattern-tile",
+            tile_label(pattern.tile),
+            130.0,
+            tiles,
+            cx,
+        ))
+        .child(picker_menu(
+            "color-picker-pattern-align",
+            align_label(pattern.align),
+            90.0,
+            aligns,
+            cx,
+        ))
         .into_any_element()
 }
 
@@ -3818,65 +3546,6 @@ fn align_label(align: PatternAlign) -> &'static str {
         PatternAlign::Center => "Center",
         PatternAlign::End => "End",
     }
-}
-
-/// A dropdown's trigger: the current value, and a press that opens `menu`.
-fn dropdown_trigger<T: ColorHost>(
-    id: &'static str,
-    label: String,
-    width: f32,
-    menu: ImageMenu,
-    state: Rc<RefCell<ColorPickerState>>,
-    cx: &mut Context<T>,
-) -> impl IntoElement {
-    div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .min_w(px(width))
-        .px(px(6.0))
-        .py(px(5.0))
-        .rounded_sm()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .child(label)
-        .on_click(cx.listener(move |_host, _event, _window, cx| {
-            let mut state = state.borrow_mut();
-            state.image_menu = if state.image_menu == Some(menu) {
-                None
-            } else {
-                Some(menu)
-            };
-            drop(state);
-            cx.notify();
-        }))
-}
-
-/// The box a dropdown's list sits in.
-fn menu_box() -> gpui::Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .p(px(5.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::tokens_now().border))
-}
-
-/// A muted line in a menu.
-fn small_note(text: &'static str) -> impl IntoElement {
-    div()
-        .px(px(6.0))
-        .py(px(4.0))
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_tertiary))
-        .child(text)
 }
 
 #[cfg(test)]
@@ -4576,9 +4245,7 @@ mod tests {
 
     /// Draw the picker again, after a click changed what it shows.
     fn draw(host: &Entity<TestHost>, window: &mut VisualTestContext) {
-        window.draw(point(px(0.0), px(0.0)), window_size(), |_, _| {
-            host.clone().into_any_element()
-        });
+        host.update(window, |_, cx| cx.notify());
         window.run_until_parked();
     }
 
@@ -4655,6 +4322,28 @@ mod tests {
             window.debug_bounds("color-picker-square").is_some(),
             "the picker is drawn for a mixed selection too"
         );
+    }
+
+    /// A saved preset is applied from its row and deleted from a row of its
+    /// own: a menu row is one press, so the old inline ✕ became a Delete row.
+    #[gpui::test]
+    fn a_saved_preset_is_deleted_from_the_presets_menu(cx: &mut TestAppContext) {
+        let (doc, id) = document_with_an_image();
+        let mut model = ColorPickerModel::read(&doc, &[id], ColorTarget::Fill, None, &[]);
+        model
+            .image
+            .as_mut()
+            .expect("an image paint has image settings")
+            .presets
+            .push(("Warm".to_owned(), ImageFilters::NONE));
+        let (host, window) = draw_picker(cx, model);
+        click(window, "color-picker-image-preset");
+        draw(&host, window);
+        click(window, "color-picker-image-preset-saved-Warm-delete");
+        let commands = window.update(|_, cx| host.read_with(cx, |host, _| host.commands.clone()));
+        let (command, params) = commands.last().expect("a command");
+        assert_eq!(command, "image.deletePreset");
+        assert_eq!(params["name"], serde_json::json!("Warm"));
     }
 
     #[gpui::test]
