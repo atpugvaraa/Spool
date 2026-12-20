@@ -9,6 +9,12 @@ should depend on maintained, opinionated components rather than naive per-panel
 widgets. Behaviour must not regress: every command id, shortcut and window test
 keeps working.
 
+## 0. How the work lands
+
+All UI adoption work ships as **one PR** from branch `ui/gpui-0.3`: the GPUI move, then each
+view or component swapped for a prebuilt one, **one commit per view/component**, so every swap
+can be reviewed or reverted on its own.
+
 ## 1. What each resource is (checked, not assumed)
 
 | Resource | What it is | GPUI it pins | Licence | Fit |
