@@ -120,17 +120,27 @@ panels → present. Every PR:
 - reports its line delta,
 - adds no new custom widget where a library one exists.
 
-## 7. Decisions needed before Phase C
+## 7. Decided (2026-12-20)
 
-1. **Visual direction.** Pixel parity with figcraft ends here. The choices are gpui-component's
-   shadcn-like default, Ely's warm and quiet palette, or a Tahoe / Liquid Glass look built
-   on gpui-component. Glass and gpui-component combine; Ely's palette is a theme choice too.
-2. **Ely.** Its `[patch.crates-io]` replaces GPUI everywhere with the `ely-gpui-pre` fork. It
-   works beside Kit by its own docs, but it puts a third party's GPUI fork under the whole app.
-   Options: adopt with the patch, take only components that work on stock 0.3.0, or use it as
-   reference only.
-3. **Full gpui-kit.** It waits for the ICU unblock (engine phase-out or a craft-libs bump).
-   Until then: gpui-component + gpui-base (if gpui-base resolves on its own).
+1. **Pixel parity with figcraft ends here.** The major layouts are done; from Phase C on,
+   Spool's own look replaces figcraft's.
+2. **The libraries are used together, not picked between.** The underlying API stays GPUI;
+   Spool takes prebuilt components from each:
+   - **gpui-component** (later the full **gpui-kit**): the base controls, menus, dialogs, lists,
+     dock and theme.
+   - **swiftui-rs**: the way Spool's views are written (stacks and modifiers) over those controls.
+   - **Ely**: components gpui-component lacks, and palette ideas.
+   - **Liquid Glass**: the shell's material on macOS 26+.
+   One palette drives all of them. Spool's tokens are mapped onto gpui-component's `Theme`, Ely's
+   `Theme` and swiftui-rs's `Color`, so the mix reads as one app.
+3. **Consequence: one GPUI for the whole graph.** Ely needs `[patch.crates-io]` to its
+   `ely-gpui-pre` fork. A patch applies to every crate, so gpui-component, swiftui-rs and Spool
+   all build on that fork too. Ely documents GPUI Kit running on it. When Ely is added (Phase C),
+   the check is: the full test suite and the gpui-component gallery still pass on the patched
+   GPUI. If they don't, Ely waits for its fixes to reach a crates.io GPUI release.
+4. **Full gpui-kit** waits for the ICU unblock (the engine phase-out or a craft-libs bump).
+   gpui-component stands in until then; the move to gpui-kit is a dependency swap, since Kit
+   re-exports gpui-component.
 
 ## 8. After this: engine phase-out
 
