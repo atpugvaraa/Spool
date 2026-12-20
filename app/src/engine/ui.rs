@@ -80,12 +80,23 @@ pub fn row(id: impl Into<SharedString>, selected: bool) -> gpui_component::list:
         .debug_selector(move || selector.to_string())
 }
 
-/// One row of a [`dropdown`]: its debug selector, label, check mark and what it does.
+/// One row of a [`dropdown`]: its debug selector, label, check mark and what it does, or a
+/// heading or separator between rows.
 pub struct MenuOption<T> {
     id: SharedString,
     label: SharedString,
     checked: bool,
+    enabled: bool,
+    kind: RowKind,
     run: Rc<dyn Fn(&mut T, &mut gpui::Context<T>)>,
+}
+
+/// What a [`MenuOption`] is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowKind {
+    Choice,
+    Heading,
+    Separator,
 }
 
 /// A row of a [`dropdown`] that runs `run` on the host when picked.
@@ -98,7 +109,25 @@ pub fn option<T>(
         id: id.into(),
         label: label.into(),
         checked: false,
+        enabled: true,
+        kind: RowKind::Choice,
         run: Rc::new(run),
+    }
+}
+
+/// A heading over the rows after it.
+pub fn heading<T>(label: impl Into<SharedString>) -> MenuOption<T> {
+    MenuOption {
+        kind: RowKind::Heading,
+        ..option("", label, |_, _| {})
+    }
+}
+
+/// A line between rows.
+pub fn separator<T>() -> MenuOption<T> {
+    MenuOption {
+        kind: RowKind::Separator,
+        ..option("", "", |_, _| {})
     }
 }
 
@@ -106,6 +135,12 @@ impl<T> MenuOption<T> {
     /// Show the row's check mark.
     pub fn checked(mut self, checked: bool) -> Self {
         self.checked = checked;
+        self
+    }
+
+    /// Draw the row muted and let it run nothing.
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
         self
     }
 }
@@ -168,6 +203,17 @@ fn popup<T: 'static>(
     trigger
         .dropdown_menu(move |mut menu, _window, _cx| {
             for option in options.iter() {
+                match option.kind {
+                    RowKind::Heading => {
+                        menu = menu.label(option.label.clone());
+                        continue;
+                    }
+                    RowKind::Separator => {
+                        menu = menu.separator();
+                        continue;
+                    }
+                    RowKind::Choice => {}
+                }
                 let selector = option.id.clone();
                 let label = option.label.clone();
                 let run = Rc::clone(&option.run);
@@ -181,6 +227,7 @@ fn popup<T: 'static>(
                             .child(label.clone())
                     })
                     .checked(option.checked)
+                    .disabled(!option.enabled)
                     .on_click(move |_, _window, cx| {
                         let run = Rc::clone(&run);
                         let _ = host.update(cx, |host, cx| {

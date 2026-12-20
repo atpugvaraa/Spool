@@ -69,9 +69,7 @@
 //!   `componentProperties/<name>` field, and the Variables panel owns that
 //!   surface.
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 
 use figcraft_doc::{Document, Node, NodeId, NodeKind, PropDef};
 use figcraft_engine::components as engine;
@@ -81,6 +79,7 @@ use gpui::{
 };
 use serde_json::Value;
 
+use crate::engine::ui;
 use crate::theme;
 
 /// The engine's identity for a layer.
@@ -1325,36 +1324,6 @@ fn id_list(ids: &[NodeId]) -> Value {
     Value::Array(ids.iter().map(|id| Value::from(id.0)).collect())
 }
 
-// ── The panel's own state ───────────────────────────────────────────────────
-
-/// Which menu is open.
-///
-/// One menu at a time: a second one opening closes the first, which is what a
-/// menu that opens another does.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ComponentsMenu {
-    /// The instance's other actions.
-    InstanceActions,
-    /// The main component's swap menu.
-    SwapMain,
-    /// A slot's fill menu.
-    SlotFill,
-    /// The binding menu of a field.
-    Bind(String),
-    /// The default-value menu of a variant property.
-    VariantDefault(String),
-}
-
-/// The panel's own state.
-///
-/// The state is a cell the surface that hosts the panel owns, so a menu stays
-/// open across repaints while the panel itself stays a function.
-#[derive(Clone, Debug, Default)]
-pub struct ComponentsPanelState {
-    /// Which menu is open, if any.
-    pub menu: Option<ComponentsMenu>,
-}
-
 /// What a surface that hosts the components panel must be able to do.
 ///
 /// The panel draws and asks; the surface owns the engine and runs the changes.
@@ -1369,13 +1338,12 @@ pub trait ComponentsHost: Sized + 'static {
 
 /// The components section, as an element.
 ///
-/// Everything it needs is passed in: the model to show, the panel's own state,
+/// Everything it needs is passed in: the model to show,
 /// and the surface that runs the changes. It returns an element, so the
 /// Inspector can put it in a section of its own and a test can put it in a
 /// window on its own.
 pub fn components_section<T: ComponentsHost>(
     model: &ComponentsModel,
-    state: &Rc<RefCell<ComponentsPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
     let mut column = div().flex().flex_col().gap_2();
@@ -1401,17 +1369,17 @@ pub fn components_section<T: ComponentsHost>(
     // The section for what the layer is.
     match &layer.role {
         LayerRole::Instance(instance) => {
-            column = column.child(instance_section(model, layer, instance, state, cx));
+            column = column.child(instance_section(model, layer, instance, cx));
         }
         LayerRole::Component(component) | LayerRole::ComponentSet(component) => {
-            column = column.child(properties_section(component, state, cx));
+            column = column.child(properties_section(component, cx));
             column = column.child(description_section(component));
         }
         LayerRole::Layer => {}
     }
     // The slot the layer stands for.
     if let Some(slot) = &layer.slot {
-        column = column.child(slot_section(model, slot, state, cx));
+        column = column.child(slot_section(model, slot, cx));
     }
 
     // The overrides the layer carries.
@@ -1421,7 +1389,7 @@ pub fn components_section<T: ComponentsHost>(
 
     // The component property the layer is bound to.
     if !layer.bindings.is_empty() {
-        column = column.child(bind_section(layer, state, cx));
+        column = column.child(bind_section(layer, cx));
     }
 
     // A layer that is none of these has nothing to say.
@@ -1446,7 +1414,6 @@ fn instance_section<T: ComponentsHost>(
     model: &ComponentsModel,
     layer: &ComponentsLayer,
     instance: &InstanceView,
-    state: &Rc<RefCell<ComponentsPanelState>>,
     cx: &mut Context<T>,
 ) -> Div {
     let mut body = div().flex().flex_col().gap_2();
@@ -1477,13 +1444,7 @@ fn instance_section<T: ComponentsHost>(
         });
     }
     let mut main_row = div().flex().items_center().gap_2();
-    main_row = main_row.child(dropdown(
-        &main_label,
-        ComponentsMenu::SwapMain,
-        entries,
-        state,
-        cx,
-    ));
+    main_row = main_row.child(dropdown(&main_label, entries, cx));
     if instance.main.missing {
         main_row = main_row.child(button(
             RESTORE_MAIN,
@@ -1576,12 +1537,6 @@ fn instance_section<T: ComponentsHost>(
             cx,
         ));
     }
-    actions = actions.child(menu_trigger(
-        MORE_INSTANCE_ACTIONS,
-        ComponentsMenu::InstanceActions,
-        state,
-        cx,
-    ));
 
     let mut menu_entries = Vec::new();
     if !instance.main.missing {
@@ -1624,6 +1579,18 @@ fn instance_section<T: ComponentsHost>(
         });
     }
 
+    actions = actions.child(ui::menu(
+        ui::button(
+            format!("components-menu-{MORE_INSTANCE_ACTIONS}"),
+            MORE_INSTANCE_ACTIONS,
+            ui::Tone::Quiet,
+            true,
+        )
+        .dropdown_caret(true),
+        options(menu_entries),
+        cx,
+    ));
+
     let header = div()
         .flex()
         .items_center()
@@ -1644,21 +1611,16 @@ fn instance_section<T: ComponentsHost>(
         )
         .child(actions);
 
-    // The "more actions" menu hangs under the header.
-    let mut section = div().flex().flex_col().gap_2().child(header);
-    if state.borrow().menu.as_ref() == Some(&ComponentsMenu::InstanceActions) {
-        section = section.child(menu_block(menu_entries, state, cx));
-    }
-    section = section.child(section_body().child(body));
-    section
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(header)
+        .child(section_body().child(body))
 }
 
 /// A component's property section: its properties and its variant matrix.
-fn properties_section<T: ComponentsHost>(
-    component: &ComponentView,
-    state: &Rc<RefCell<ComponentsPanelState>>,
-    cx: &mut Context<T>,
-) -> Div {
+fn properties_section<T: ComponentsHost>(component: &ComponentView, cx: &mut Context<T>) -> Div {
     let mut body = div().flex().flex_col().gap_2();
 
     if component.properties.is_empty() && component.variants.is_empty() {
@@ -1687,13 +1649,7 @@ fn properties_section<T: ComponentsHost>(
             });
         }
         let mut value = div().flex().items_center().gap_2();
-        value = value.child(dropdown(
-            &variant.default,
-            ComponentsMenu::VariantDefault(variant.name.clone()),
-            entries,
-            state,
-            cx,
-        ));
+        value = value.child(dropdown(&variant.default, entries, cx));
         body = body.child(row(&variant.name, value));
 
         // The values the variants take.
@@ -1784,7 +1740,6 @@ fn description_section(component: &ComponentView) -> Div {
 fn slot_section<T: ComponentsHost>(
     model: &ComponentsModel,
     slot: &SlotView,
-    state: &Rc<RefCell<ComponentsPanelState>>,
     cx: &mut Context<T>,
 ) -> Div {
     let label = if slot.edited {
@@ -1851,10 +1806,7 @@ fn slot_section<T: ComponentsHost>(
         .justify_between()
         .gap_2()
         .child(title("components-slot-title", SLOT));
-    let body = section_body().child(row(
-        &slot.name,
-        dropdown(&label, ComponentsMenu::SlotFill, entries, state, cx),
-    ));
+    let body = section_body().child(row(&slot.name, dropdown(&label, entries, cx)));
     div().flex().flex_col().gap_2().child(header).child(body)
 }
 
@@ -1899,11 +1851,7 @@ fn overrides_section<T: ComponentsHost>(layer: &ComponentsLayer, cx: &mut Contex
 }
 
 /// The section that binds a layer's fields to a component's properties.
-fn bind_section<T: ComponentsHost>(
-    layer: &ComponentsLayer,
-    state: &Rc<RefCell<ComponentsPanelState>>,
-    cx: &mut Context<T>,
-) -> Div {
+fn bind_section<T: ComponentsHost>(layer: &ComponentsLayer, cx: &mut Context<T>) -> Div {
     let mut body = div().flex().flex_col().gap_1();
     for binding in &layer.bindings {
         let mut entries = Vec::new();
@@ -1958,16 +1906,7 @@ fn bind_section<T: ComponentsHost>(
             });
         }
         let shown = binding.property.as_deref().unwrap_or("Not bound");
-        body = body.child(row(
-            &binding.label,
-            dropdown(
-                shown,
-                ComponentsMenu::Bind(binding.field.clone()),
-                entries,
-                state,
-                cx,
-            ),
-        ));
+        body = body.child(row(&binding.label, dropdown(shown, entries, cx)));
     }
     let header = div()
         .flex()
@@ -2130,138 +2069,51 @@ enum MenuEntry {
     },
 }
 
-/// The trigger of a menu: the button that opens it.
-fn menu_trigger<T: ComponentsHost>(
-    label: &str,
-    menu: ComponentsMenu,
-    state: &Rc<RefCell<ComponentsPanelState>>,
-    cx: &mut Context<T>,
-) -> Stateful<Div> {
-    let open = state.borrow().menu.as_ref() == Some(&menu);
-    let st = Rc::clone(state);
-    let chosen = menu.clone();
-    div()
-        .id(SharedString::from(format!("components-menu-{label}")))
-        .debug_selector(|| format!("components-menu-{label}"))
-        .flex()
-        .items_center()
-        .gap_1()
-        .px(px(8.0))
-        .py(px(5.0))
-        .rounded_sm()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .cursor_pointer()
-        .child(label.to_owned())
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_tertiary))
-                .child(if open { "▲" } else { "▼" }),
-        )
-        .on_click(cx.listener(move |_host, _, _, cx| {
-            let mut held = st.borrow_mut();
-            held.menu = if held.menu.as_ref() == Some(&chosen) {
-                None
-            } else {
-                Some(chosen.clone())
-            };
-            cx.notify();
-        }))
-}
-
 /// A dropdown: the trigger, and the menu under it when it is open.
 fn dropdown<T: ComponentsHost>(
     label: &str,
-    menu: ComponentsMenu,
     entries: Vec<MenuEntry>,
-    state: &Rc<RefCell<ComponentsPanelState>>,
     cx: &mut Context<T>,
-) -> Div {
-    let open = state.borrow().menu.as_ref() == Some(&menu);
-    let mut block = div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(menu_trigger(label, menu, state, cx));
-    if open {
-        block = block.child(menu_block(entries, state, cx));
-    }
-    block
+) -> impl IntoElement {
+    ui::dropdown(
+        format!("components-menu-{label}"),
+        label.to_owned(),
+        options(entries),
+        cx,
+    )
 }
-
 /// The entries of an open menu.
-fn menu_block<T: ComponentsHost>(
-    entries: Vec<MenuEntry>,
-    state: &Rc<RefCell<ComponentsPanelState>>,
-    cx: &mut Context<T>,
-) -> Div {
-    let mut block = div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .p(px(6.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::tokens_now().border));
-    for entry in entries {
-        match entry {
-            MenuEntry::Heading(text) => {
-                block = block.child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(theme::tokens_now().text_tertiary))
-                        .child(text),
-                );
-            }
+fn options<T: ComponentsHost>(entries: Vec<MenuEntry>) -> Vec<ui::MenuOption<T>> {
+    entries
+        .into_iter()
+        .map(|entry| match entry {
+            MenuEntry::Heading(text) => ui::heading(text),
             MenuEntry::Choice {
                 label,
                 current,
                 action,
                 enabled,
             } => {
-                let text = if current {
-                    format!("✓ {label}")
-                } else {
-                    label.clone()
-                };
-                let mut item = div()
-                    .id(SharedString::from(format!("components-menu-item-{label}")))
-                    .debug_selector(|| format!("components-menu-item-{label}"))
-                    .text_xs()
-                    .text_color(rgb(theme::tokens_now().text_secondary))
-                    .child(text);
-                if enabled {
-                    if let Some(action) = action {
-                        let st = Rc::clone(state);
-                        item = item
-                            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |host, _, _, cx| {
-                                st.borrow_mut().menu = None;
-                                host.run_component_action(action.clone(), cx);
-                            }));
-                    }
-                } else {
-                    item = item.opacity(0.5);
-                }
-                block = block.child(item);
+                let enabled = enabled && action.is_some();
+                ui::option(
+                    format!("components-menu-item-{label}"),
+                    label,
+                    move |host: &mut T, cx| {
+                        if let Some(action) = &action {
+                            host.run_component_action(action.clone(), cx);
+                        }
+                    },
+                )
+                .checked(current)
+                .enabled(enabled)
             }
-        }
-    }
-    block
+        })
+        .collect()
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
+    use std::cell::RefCell;
     use std::rc::Rc;
 
     use figcraft_doc::{Document, NodeKind};
@@ -2609,7 +2461,6 @@ mod tests {
     /// and remembers what it was asked.
     struct TestHost {
         session: Rc<RefCell<Session>>,
-        state: Rc<RefCell<ComponentsPanelState>>,
         asked: Vec<ComponentAction>,
     }
 
@@ -2617,7 +2468,6 @@ mod tests {
         fn new(session: Rc<RefCell<Session>>, _cx: &mut Context<Self>) -> Self {
             Self {
                 session,
-                state: Rc::new(RefCell::new(ComponentsPanelState::default())),
                 asked: Vec::new(),
             }
         }
@@ -2648,7 +2498,7 @@ mod tests {
     impl Render for TestHost {
         fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let model = self.model();
-            components_section(&model, &self.state, cx)
+            components_section(&model, cx)
         }
     }
 

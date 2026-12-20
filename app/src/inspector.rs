@@ -84,7 +84,6 @@ use crate::engine::panel_comments::{
 };
 use crate::engine::panel_components::{
     self as panel_components, ComponentAction, ComponentsHost, ComponentsModel,
-    ComponentsPanelState,
 };
 use crate::engine::panel_design_map::{DesignMapAction, DesignMapHost};
 use crate::engine::panel_devmode::{
@@ -1758,7 +1757,6 @@ pub struct Inspector {
     ///
     /// The section is a function, not an entity, so the state lives here and
     /// the section is handed a handle to it.
-    components_state: Rc<RefCell<ComponentsPanelState>>,
     /// The export section's state: which row is being edited, and what is being
     /// typed into it.
     export_state: Rc<RefCell<ExportPanelState>>,
@@ -1875,7 +1873,6 @@ impl Inspector {
             color_profile_asked: false,
             width: 264.0,
             effects: None,
-            components_state: Rc::new(RefCell::new(ComponentsPanelState::default())),
             export_state: Rc::new(RefCell::new(ExportPanelState::default())),
             scale_state: Rc::new(RefCell::new(ScalePanelState::default())),
             selection_colors_state: Rc::new(RefCell::new(SelectionColorsState::new())),
@@ -3129,8 +3126,7 @@ impl Inspector {
             };
             ComponentsModel::read(doc, &session.selection())
         });
-        let state = self.components_state.clone();
-        panel_components::components_section(&model, &state, cx)
+        panel_components::components_section(&model, cx)
     }
 
     /// The styles section: the selected layers' style links, and the browser
