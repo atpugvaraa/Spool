@@ -89,6 +89,10 @@ pub fn menus() -> Vec<Menu> {
 /// finds no window and is silently dropped. Deferring runs once that update has
 /// finished and put it back.
 pub fn install(cx: &mut App) {
+    // The prebuilt components' globals (theme, root, their own key contexts) come FIRST: GPUI
+    // gives a later binding precedence, and the one chord both tables claim, Shift+F10, must
+    // stay figcraft's `view.contextMenu` rather than gpui-component's ShowContextMenu.
+    gpui_component::init(cx);
     cx.bind_keys(bindings());
     // The engine's own keymap, installed as GPUI bindings.
     //
@@ -129,6 +133,24 @@ mod tests {
             .iter()
             .find_map(|prefix| key.strip_prefix(prefix))
             .map_or(key.clone(), |rest| format!("cmd-{rest}"))
+    }
+
+    #[gpui::test]
+    fn shift_f10_stays_spools_context_menu(cx: &mut gpui::TestAppContext) {
+        cx.update(install);
+        let keystroke = crate::engine::keymap::parse_keystroke("shift-f10").expect("a keystroke");
+        let (bindings, _) = cx.update(|cx| {
+            cx.key_bindings()
+                .borrow()
+                .bindings_for_input(&[keystroke], &[])
+        });
+        let first = bindings.first().expect("Shift+F10 is bound");
+        let command = first
+            .action()
+            .as_any()
+            .downcast_ref::<crate::engine::keymap::RunCommand>()
+            .map(|run| run.id.clone());
+        assert_eq!(command.as_deref(), Some("view.contextMenu"));
     }
 
     #[test]
