@@ -196,10 +196,12 @@ struct NewProjectPrompt {
 }
 
 impl NewProjectPrompt {
-    /// The dialog as it opens: in the home folder, on the first free
-    /// `MyProject` name.
+    /// The dialog as it opens: on the Desktop (the home folder when there is
+    /// none), on the first free `MyProject` name.
     fn opening() -> Self {
-        let folder = PathBuf::from(home_directory_prefix());
+        let home = PathBuf::from(home_directory_prefix());
+        let desktop = home.join("Desktop");
+        let folder = if desktop.is_dir() { desktop } else { home };
         Self {
             name: default_project_name(&folder, Path::exists),
             folder,
