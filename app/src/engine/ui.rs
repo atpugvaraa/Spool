@@ -88,7 +88,7 @@ pub struct MenuOption<T> {
     checked: bool,
     enabled: bool,
     kind: RowKind,
-    run: Rc<dyn Fn(&mut T, &mut gpui::Context<T>)>,
+    run: OnOpen<T>,
 }
 
 /// What a [`MenuOption`] is.
@@ -215,7 +215,7 @@ fn measured(id: SharedString, trigger: gpui::AnyElement) -> gpui::Div {
     )
 }
 
-/// What a menu runs on the host when it opens.
+/// Code a menu runs on its host: an option when picked, a drop-down when it opens.
 type OnOpen<T> = Rc<dyn Fn(&mut T, &mut gpui::Context<T>)>;
 
 /// The menu [`menu`] and [`dropdown_with_open`] build.
