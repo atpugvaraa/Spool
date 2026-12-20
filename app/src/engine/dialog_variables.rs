@@ -598,7 +598,7 @@ mod tests {
         }
         let closed = Rc::new(RefCell::new(0));
         let recorded = Rc::clone(&closed);
-        let (root, window) = cx.add_window_view(move |_, cx| {
+        let (root, window) = crate::engine::ui::test_window(cx, move |_, cx| {
             let canvas = cx.new(|cx| EngineCanvas::from_handle(Rc::clone(&session), cx));
             Host {
                 canvas,

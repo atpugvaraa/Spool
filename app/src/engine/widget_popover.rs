@@ -363,7 +363,7 @@ mod tests {
 
         let closed = Rc::new(Cell::new(false));
         let shown = Rc::clone(&closed);
-        let (view, window) = cx.add_window_view(move |_, _| Host { closed: shown });
+        let (view, window) = crate::engine::ui::test_window(cx, move |_, _| Host { closed: shown });
         window.draw(
             point(px(0.0), px(0.0)),
             size(px(800.0), px(600.0)),

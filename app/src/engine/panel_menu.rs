@@ -1788,7 +1788,7 @@ mod tests {
             .borrow_mut()
             .open("test-menu", Rect::new(10.0, 10.0, 100.0, 20.0));
         let host_state = state.clone();
-        let (view, window) = cx.add_window_view(|_, _| MenuHostView {
+        let (view, window) = crate::engine::ui::test_window(cx, |_, _| MenuHostView {
             state: host_state,
             menu: nested_menu(),
             ran: Vec::new(),
@@ -1825,7 +1825,7 @@ mod tests {
             .tree_mut()
             .set_open("test-menu-0", Some("test-menu-0-0"));
         let host_state = state.clone();
-        let (view, window) = cx.add_window_view(|_, _| MenuHostView {
+        let (view, window) = crate::engine::ui::test_window(cx, |_, _| MenuHostView {
             state: host_state,
             menu: nested_menu(),
             ran: Vec::new(),
@@ -1856,7 +1856,7 @@ mod tests {
             .item("Rename", MenuCommand::bare("edit.rename"))
             .item("Duplicate", MenuCommand::bare("edit.duplicate"));
         let host_state = state.clone();
-        let (view, window) = cx.add_window_view(|_, _| MenuHostView {
+        let (view, window) = crate::engine::ui::test_window(cx, |_, _| MenuHostView {
             state: host_state,
             menu,
             ran: Vec::new(),
@@ -1917,7 +1917,7 @@ mod tests {
             )
             .item("Next", MenuCommand::bare("edit.rename"));
         let host_state = state.clone();
-        let (view, window) = cx.add_window_view(|_, _| MenuHostView {
+        let (view, window) = crate::engine::ui::test_window(cx, |_, _| MenuHostView {
             state: host_state,
             menu,
             ran: Vec::new(),
@@ -1998,7 +1998,7 @@ mod tests {
             .tree_mut()
             .set_open("", Some("test-menu-0"));
         let host_state = state.clone();
-        let (view, window) = cx.add_window_view(|_, _| MenuHostView {
+        let (view, window) = crate::engine::ui::test_window(cx, |_, _| MenuHostView {
             state: host_state,
             menu,
             ran: Vec::new(),

@@ -3812,7 +3812,7 @@ mod tests {
         cx: &mut TestAppContext,
         session: std::rc::Rc<std::cell::RefCell<Session>>,
     ) -> (Entity<Panel>, &mut VisualTestContext) {
-        let (root, window) = cx.add_window_view(move |_, cx| {
+        let (root, window) = crate::engine::ui::test_window(cx, move |_, cx| {
             let canvas = cx.new(|cx| crate::engine::canvas::EngineCanvas::from_handle(session, cx));
             Panel {
                 canvas,

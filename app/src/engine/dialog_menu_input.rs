@@ -755,7 +755,8 @@ mod tests {
 
     #[gpui::test]
     fn a_typed_link_runs_and_closes(cx: &mut gpui::TestAppContext) {
-        let (root, window) = cx.add_window_view(|_, _| Host::new(MenuInput::Link(String::new())));
+        let (root, window) =
+            crate::engine::ui::test_window(cx, |_, _| Host::new(MenuInput::Link(String::new())));
         draw(&root, window);
         click(window, "menu-input-link");
         press(window, "a");
@@ -773,8 +774,9 @@ mod tests {
 
     #[gpui::test]
     fn a_simplify_amount_runs_its_tolerance(cx: &mut gpui::TestAppContext) {
-        let (root, window) =
-            cx.add_window_view(|_, _| Host::new(MenuInput::Simplify(SIMPLIFY_DEFAULT)));
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| {
+            Host::new(MenuInput::Simplify(SIMPLIFY_DEFAULT))
+        });
         draw(&root, window);
         click(window, "menu-input-simplify");
         press(window, "backspace");
@@ -789,7 +791,8 @@ mod tests {
 
     #[gpui::test]
     fn a_page_choice_runs_move_to_page(cx: &mut gpui::TestAppContext) {
-        let (root, window) = cx.add_window_view(|_, _| Host::new(MenuInput::MoveToPage));
+        let (root, window) =
+            crate::engine::ui::test_window(cx, |_, _| Host::new(MenuInput::MoveToPage));
         let other = window.update(|_, cx| {
             root.update(cx, |host, _| {
                 let mut session = host.session.borrow_mut();
@@ -805,7 +808,8 @@ mod tests {
 
     #[gpui::test]
     fn motion_without_a_selected_frame_says_what_to_select(cx: &mut gpui::TestAppContext) {
-        let (root, window) = cx.add_window_view(|_, _| Host::new(MenuInput::MotionFromStates));
+        let (root, window) =
+            crate::engine::ui::test_window(cx, |_, _| Host::new(MenuInput::MotionFromStates));
         draw(&root, window);
         assert!(window.debug_bounds("menu-input-motion").is_none());
         assert!(window.debug_bounds("menu-input-motion-hint").is_some());
@@ -813,7 +817,8 @@ mod tests {
 
     #[gpui::test]
     fn motion_lists_the_other_frames_and_runs_the_pair(cx: &mut gpui::TestAppContext) {
-        let (root, window) = cx.add_window_view(|_, _| Host::new(MenuInput::MotionFromStates));
+        let (root, window) =
+            crate::engine::ui::test_window(cx, |_, _| Host::new(MenuInput::MotionFromStates));
         let from = window.update(|_, cx| {
             root.update(cx, |host, _| {
                 let mut session = host.session.borrow_mut();

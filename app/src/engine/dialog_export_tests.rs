@@ -564,7 +564,7 @@ fn open(
     let state = Rc::new(RefCell::new(ExportDialogState::new(model)));
     let handle = Rc::clone(&state);
     let session = Rc::new(RefCell::new(session));
-    let (root, window) = cx.add_window_view(|_, _| Host {
+    let (root, window) = crate::engine::ui::test_window(cx, |_, _| Host {
         state,
         session,
         requests: Rc::new(RefCell::new(Vec::new())),

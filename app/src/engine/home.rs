@@ -1577,7 +1577,7 @@ mod tests {
 
     #[gpui::test]
     fn the_getting_started_card_draws_and_goes_on_close(cx: &mut gpui::TestAppContext) {
-        let (host, window) = cx.add_window_view(|_, _| TestHost::default());
+        let (host, window) = crate::engine::ui::test_window(cx, |_, _| TestHost::default());
         draw_home(&host, window);
         assert!(
             window.debug_bounds("home-getting-started").is_some(),
@@ -1602,7 +1602,7 @@ mod tests {
 
     #[gpui::test]
     fn a_first_run_offers_templates_and_see_all_shows_them(cx: &mut gpui::TestAppContext) {
-        let (host, window) = cx.add_window_view(|_, _| {
+        let (host, window) = crate::engine::ui::test_window(cx, |_, _| {
             let host = TestHost::default();
             // The Getting started card is another test's: put it away so the
             // template offer fits the window.
@@ -1749,7 +1749,7 @@ mod tests {
 
     #[gpui::test]
     fn an_open_file_row_switches_the_document(cx: &mut gpui::TestAppContext) {
-        let (host, window) = cx.add_window_view(|_, _| {
+        let (host, window) = crate::engine::ui::test_window(cx, |_, _| {
             let mut host = TestHost::default();
             host.model.state.borrow_mut().getting_started_dismissed = true;
             host.model.open = vec![OpenDocument {
@@ -1777,7 +1777,7 @@ mod tests {
 
     #[gpui::test]
     fn a_favorite_opens_its_folder_and_the_head_folds_it(cx: &mut gpui::TestAppContext) {
-        let (host, window) = cx.add_window_view(|_, _| {
+        let (host, window) = crate::engine::ui::test_window(cx, |_, _| {
             let mut host = TestHost::default();
             host.model.projects.favorites = vec![Favorite::Folder("work".to_owned())];
             host.model.projects.folders = vec![FolderEntry {
@@ -1821,7 +1821,7 @@ mod tests {
 
     #[gpui::test]
     fn a_new_board_runs_the_engines_command(cx: &mut gpui::TestAppContext) {
-        let (host, window) = cx.add_window_view(|_, _| {
+        let (host, window) = crate::engine::ui::test_window(cx, |_, _| {
             let host = TestHost::default();
             // The tips card is another test's: put it away so the cards fit.
             host.model.state.borrow_mut().getting_started_dismissed = true;
@@ -1843,7 +1843,7 @@ mod tests {
 
     #[gpui::test]
     fn an_open_file_card_opens_what_the_picker_returns(cx: &mut gpui::TestAppContext) {
-        let (host, window) = cx.add_window_view(|_, _| {
+        let (host, window) = crate::engine::ui::test_window(cx, |_, _| {
             let host = TestHost::default();
             host.model.state.borrow_mut().getting_started_dismissed = true;
             host

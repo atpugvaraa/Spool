@@ -1374,7 +1374,7 @@ mod layer_tests {
         let (player, bars) = player();
         let keys = Rc::new(RefCell::new(Vec::new()));
         let collected = Rc::clone(&keys);
-        let (view, window) = cx.add_window_view(move |_, cx| LayerView {
+        let (view, window) = crate::engine::ui::test_window(cx, move |_, cx| LayerView {
             player,
             focus: cx.focus_handle(),
             bars,
@@ -1469,7 +1469,7 @@ mod layer_tests {
         let bars = BarState::new(&[frame], frame, PrototypeSettings::default());
         let overlays = Rc::new(RefCell::new(Vec::new()));
         let shown = Rc::clone(&overlays);
-        let (view, window) = cx.add_window_view(move |_, cx| OverlayView {
+        let (view, window) = crate::engine::ui::test_window(cx, move |_, cx| OverlayView {
             player,
             focus: cx.focus_handle(),
             bars,
@@ -1534,7 +1534,7 @@ mod layer_tests {
                 muted: None,
             },
         )]);
-        let (view, window) = cx.add_window_view(move |_, cx| OverlayView {
+        let (view, window) = crate::engine::ui::test_window(cx, move |_, cx| OverlayView {
             player,
             focus: cx.focus_handle(),
             bars,

@@ -751,7 +751,8 @@ mod tests {
         session: Rc<RefCell<Session>>,
         avoid: Option<Bounds<Pixels>>,
     ) -> &mut VisualTestContext {
-        let (view, window) = cx.add_window_view(move |_, _cx| LayerView { session, avoid });
+        let (view, window) =
+            crate::engine::ui::test_window(cx, move |_, _cx| LayerView { session, avoid });
         window.draw(
             point(px(0.0), px(0.0)),
             size(px(WINDOW.0), px(WINDOW.1)),

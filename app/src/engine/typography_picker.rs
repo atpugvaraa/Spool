@@ -1516,7 +1516,7 @@ mod tests {
     ) {
         let state = Rc::new(RefCell::new(FontPickerState::new()));
         state.borrow_mut().open();
-        let (picker, window) = cx.add_window_view({
+        let (picker, window) = crate::engine::ui::test_window(cx, {
             let state = Rc::clone(&state);
             move |_, _cx| Picker {
                 model: FontPickerModel::new(

@@ -607,7 +607,7 @@ mod tests {
 
     #[gpui::test]
     fn the_chrome_draws_the_scrim_title_close_body_and_footer(cx: &mut TestAppContext) {
-        let (root, window) = cx.add_window_view(|_, _| Chrome);
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| Chrome);
         draw(&root, window);
         for selector in [
             "dialog-scrim",
@@ -847,7 +847,7 @@ mod tests {
 
     #[gpui::test]
     fn the_open_dialog_is_the_one_drawn(cx: &mut TestAppContext) {
-        let (root, window) = cx.add_window_view(|_, _| Surface::new());
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| Surface::new());
         for dialog in Dialog::ALL {
             window.update(|_, cx| {
                 root.update(cx, |surface, _| {
@@ -872,7 +872,7 @@ mod tests {
 
     #[gpui::test]
     fn no_open_dialog_draws_nothing(cx: &mut TestAppContext) {
-        let (root, window) = cx.add_window_view(|_, _| Surface::new());
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| Surface::new());
         draw(&root, window);
         for dialog in Dialog::ALL {
             assert!(

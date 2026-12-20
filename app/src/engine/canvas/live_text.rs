@@ -648,7 +648,7 @@ mod tests {
     fn the_layer_is_drawn_in_the_window(cx: &mut TestAppContext) {
         let state = Rc::new(RefCell::new(LiveTextState::default()));
         let session = session();
-        let (view, window) = cx.add_window_view({
+        let (view, window) = crate::engine::ui::test_window(cx, {
             let session = session.clone();
             let state = state.clone();
             move |_, _| LayerView {

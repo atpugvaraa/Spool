@@ -516,7 +516,7 @@ mod tests {
         let state = Rc::new(RefCell::new(ColorProfileState::new(current)));
         let session = Rc::new(RefCell::new(session));
         let closed = Rc::new(RefCell::new(false));
-        cx.add_window_view(|_, _| Host {
+        crate::engine::ui::test_window(cx, |_, _| Host {
             state,
             session,
             closed,

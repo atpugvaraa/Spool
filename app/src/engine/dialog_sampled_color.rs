@@ -767,7 +767,7 @@ mod tests {
 
     #[gpui::test]
     fn typing_a_name_and_creating_asks_the_host(cx: &mut gpui::TestAppContext) {
-        let (root, window) = cx.add_window_view(|_, _| Host::new());
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| Host::new());
         draw(&root, window);
         click(window, "sampled-name");
         press(window, "a");
@@ -784,7 +784,7 @@ mod tests {
 
     #[gpui::test]
     fn the_variable_choice_shows_the_collection_and_cancel_closes(cx: &mut gpui::TestAppContext) {
-        let (root, window) = cx.add_window_view(|_, _| Host::new());
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| Host::new());
         draw(&root, window);
         assert!(
             window.debug_bounds("sampled-collection-toggle").is_none(),

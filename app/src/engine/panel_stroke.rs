@@ -1909,7 +1909,7 @@ mod tests {
         state: StrokePanelState,
     ) -> (Entity<TestHost>, &mut VisualTestContext) {
         let state = Rc::new(RefCell::new(state));
-        let (host, window) = cx.add_window_view(move |_, _| TestHost {
+        let (host, window) = crate::engine::ui::test_window(cx, move |_, _| TestHost {
             model,
             state,
             commands: Vec::new(),

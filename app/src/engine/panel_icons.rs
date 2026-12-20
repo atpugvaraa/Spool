@@ -944,7 +944,7 @@ mod tests {
 
     #[gpui::test]
     fn the_search_field_takes_typing(cx: &mut gpui::TestAppContext) {
-        let (root, window) = cx.add_window_view(|_, _| Host {
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| Host {
             state: Rc::new(RefCell::new(IconsPanelState::default())),
         });
         draw(&root, window);
@@ -961,7 +961,7 @@ mod tests {
 
     #[gpui::test]
     fn the_size_field_writes_the_size(cx: &mut gpui::TestAppContext) {
-        let (root, window) = cx.add_window_view(|_, _| Host {
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| Host {
             state: Rc::new(RefCell::new(IconsPanelState::default())),
         });
         draw(&root, window);
@@ -979,7 +979,7 @@ mod tests {
 
     #[gpui::test]
     fn the_sketch_toggle_opens_and_closes_the_pad(cx: &mut gpui::TestAppContext) {
-        let (root, window) = cx.add_window_view(|_, _| Host {
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| Host {
             state: Rc::new(RefCell::new(IconsPanelState::default())),
         });
         draw(&root, window);
@@ -1006,7 +1006,7 @@ mod tests {
 
     #[gpui::test]
     fn the_color_field_sets_the_color(cx: &mut gpui::TestAppContext) {
-        let (root, window) = cx.add_window_view(|_, _| Host {
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| Host {
             state: Rc::new(RefCell::new(IconsPanelState::default())),
         });
         draw(&root, window);

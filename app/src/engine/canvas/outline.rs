@@ -948,7 +948,7 @@ mod tests {
     #[gpui::test]
     fn the_painter_draws_an_outline_and_a_slot_badge(cx: &mut TestAppContext) {
         let (doc, page, component, _slot) = slot_doc();
-        let (view, window) = cx.add_window_view(|_, _| PainterView {
+        let (view, window) = crate::engine::ui::test_window(cx, |_, _| PainterView {
             doc,
             component,
             page,

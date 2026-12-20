@@ -4679,7 +4679,8 @@ mod tests {
     /// about what was drawn rather than about the fields behind it.
     #[gpui::test]
     fn the_command_palette_opens_filters_and_closes(cx: &mut TestAppContext) {
-        let (shell, window) = cx.add_window_view(|_, cx| AppShell::new_with_project(None, cx));
+        let (shell, window) =
+            crate::engine::ui::test_window(cx, |_, cx| AppShell::new_with_project(None, cx));
         draw(&shell, window);
         assert!(
             window.debug_bounds("palette-query").is_none(),

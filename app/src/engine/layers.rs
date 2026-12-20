@@ -4828,7 +4828,8 @@ mod tests {
     /// The panel in a window, drawn once.
     fn draw_panel(cx: &mut TestAppContext) -> (gpui::Entity<LayersPanel>, &mut VisualTestContext) {
         let session = Rc::new(RefCell::new(Session::new()));
-        let (view, window) = cx.add_window_view(|_, cx| LayersPanel::new(session, cx));
+        let (view, window) =
+            crate::engine::ui::test_window(cx, |_, cx| LayersPanel::new(session, cx));
         window.draw(
             point(px(0.0), px(0.0)),
             size(px(900.0), px(600.0)),

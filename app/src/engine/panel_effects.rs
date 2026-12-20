@@ -2550,7 +2550,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
         session: Rc<RefCell<Session>>,
     ) -> (Entity<Panel>, &mut VisualTestContext) {
-        let (root, window) = cx.add_window_view(move |_, cx| {
+        let (root, window) = crate::engine::ui::test_window(cx, move |_, cx| {
             let canvas = cx.new(|cx| EngineCanvas::from_handle(Rc::clone(&session), cx));
             Panel(cx.new(|cx| EffectsPanel::new(canvas, cx)))
         });
@@ -2606,7 +2606,7 @@ mod tests {
             recorded.borrow_mut().push(index);
             *shown.borrow_mut() = Some(index);
         });
-        let (root, window) = cx.add_window_view(move |_, cx| {
+        let (root, window) = crate::engine::ui::test_window(cx, move |_, cx| {
             let canvas = cx.new(|cx| EngineCanvas::from_handle(Rc::clone(&session), cx));
             Panel(cx.new(move |cx| EffectsPanel::new(canvas, cx).with_highlight(on, highlight)))
         });

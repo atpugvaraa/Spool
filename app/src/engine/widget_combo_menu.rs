@@ -222,7 +222,7 @@ mod tests {
 
     #[gpui::test]
     fn the_menu_keeps_its_header_and_footer_and_scrolls_its_list(cx: &mut TestAppContext) {
-        let (view, window) = cx.add_window_view(|_, _| Host);
+        let (view, window) = crate::engine::ui::test_window(cx, |_, _| Host);
         window.draw(
             point(px(0.0), px(0.0)),
             size(px(300.0), px(200.0)),
@@ -308,7 +308,7 @@ mod tests {
         let scroll = ScrollHandle::new();
         let drawn = Rc::new(Cell::new(None));
         let clicked = Rc::new(Cell::new(None));
-        let (view, window) = cx.add_window_view(|_, _| RowsHost {
+        let (view, window) = crate::engine::ui::test_window(cx, |_, _| RowsHost {
             scroll: scroll.clone(),
             drawn: Rc::clone(&drawn),
             clicked: Rc::clone(&clicked),

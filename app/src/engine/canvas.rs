@@ -5101,8 +5101,9 @@ mod overlay_mount_tests {
         );
 
         let session = Rc::new(RefCell::new(session));
-        let (canvas, window) =
-            cx.add_window_view(|_, cx| EngineCanvas::from_handle(Rc::clone(&session), cx));
+        let (canvas, window) = crate::engine::ui::test_window(cx, |_, cx| {
+            EngineCanvas::from_handle(Rc::clone(&session), cx)
+        });
         // The first draw is still in vector edit with the width tool, so the
         // width points and their preview really paint.
         window.draw(

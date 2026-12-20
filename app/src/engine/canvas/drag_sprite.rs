@@ -621,7 +621,7 @@ mod tests {
     fn the_layer_fills_the_window_and_records_its_viewport(cx: &mut TestAppContext) {
         let session = Rc::new(RefCell::new(Session::new()));
         let state = Rc::new(RefCell::new(DragSpriteState::default()));
-        let (view, window) = cx.add_window_view({
+        let (view, window) = crate::engine::ui::test_window(cx, {
             let session = Rc::clone(&session);
             let state = Rc::clone(&state);
             move |_, _| LayerView { session, state }

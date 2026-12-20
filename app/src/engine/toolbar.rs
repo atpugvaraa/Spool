@@ -1490,7 +1490,8 @@ mod tests {
             mode: Mode::Design,
             actions: false,
         };
-        let (view, window) = cx.add_window_view(|_, _| Toolbar::new(Box::new(host)));
+        let (view, window) =
+            crate::engine::ui::test_window(cx, |_, _| Toolbar::new(Box::new(host)));
         draw(window, &view);
         assert!(window.debug_bounds("board-picker-trigger").is_none());
     }
@@ -1507,7 +1508,8 @@ mod tests {
             mode: Mode::Design,
             actions: false,
         };
-        let (view, window) = cx.add_window_view(|_, _| Toolbar::new(Box::new(host)));
+        let (view, window) =
+            crate::engine::ui::test_window(cx, |_, _| Toolbar::new(Box::new(host)));
         draw(window, &view);
         assert!(
             window.debug_bounds("board-picker").is_none(),

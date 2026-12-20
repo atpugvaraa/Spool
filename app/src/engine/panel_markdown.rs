@@ -501,7 +501,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
         document: MarkdownDocument,
     ) -> (Entity<Host>, &mut VisualTestContext) {
-        cx.add_window_view(|_, _| Host::new(document))
+        crate::engine::ui::test_window(cx, |_, _| Host::new(document))
     }
 
     /// Draw the section in the window and settle.

@@ -1131,7 +1131,7 @@ mod tests {
         session: Rc<RefCell<Session>>,
     ) -> (Entity<Host>, &mut VisualTestContext) {
         let state: CheckDesignsHandle = Rc::new(RefCell::new(Shown::open()));
-        cx.add_window_view(|_, _| Host {
+        crate::engine::ui::test_window(cx, |_, _| Host {
             state,
             session,
             closed: Rc::new(RefCell::new(false)),

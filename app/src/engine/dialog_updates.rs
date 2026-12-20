@@ -200,7 +200,7 @@ mod tests {
             }
         }
         let closed = Rc::new(Cell::new(0));
-        let (view, window) = cx.add_window_view(|_, _| Host {
+        let (view, window) = crate::engine::ui::test_window(cx, |_, _| Host {
             closed: Rc::clone(&closed),
         });
         window.draw(

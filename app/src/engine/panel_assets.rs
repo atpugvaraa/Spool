@@ -1520,7 +1520,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
         model: AssetsModel,
     ) -> (Entity<Host>, &mut VisualTestContext) {
-        cx.add_window_view(|_, _| Host::new(model))
+        crate::engine::ui::test_window(cx, |_, _| Host::new(model))
     }
 
     /// Draw the section in the window and settle.

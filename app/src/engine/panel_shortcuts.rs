@@ -1358,7 +1358,7 @@ mod tests {
         cx: &mut TestAppContext,
         platform: Platform,
     ) -> (Entity<Host>, &mut VisualTestContext) {
-        cx.add_window_view(|_, _| Host {
+        crate::engine::ui::test_window(cx, |_, _| Host {
             state: Rc::new(RefCell::new(ShortcutsState::new(platform))),
         })
     }

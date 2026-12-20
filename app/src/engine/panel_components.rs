@@ -2662,7 +2662,8 @@ mod tests {
         cx: &mut TestAppContext,
         session: Rc<RefCell<Session>>,
     ) -> (Entity<TestHost>, &mut VisualTestContext) {
-        let (host, window) = cx.add_window_view(move |_, cx| TestHost::new(session, cx));
+        let (host, window) =
+            crate::engine::ui::test_window(cx, move |_, cx| TestHost::new(session, cx));
         window.draw(point(px(0.0), px(0.0)), window_size(), |_, _| {
             host.clone().into_any_element()
         });

@@ -8365,7 +8365,7 @@ mod tests {
         Rc<RefCell<figcraft_engine::Session>>,
         u64,
     ) {
-        let (root, window) = cx.add_window_view(|_, cx| {
+        let (root, window) = crate::engine::ui::test_window(cx, |_, cx| {
             let engine = cx.new(|cx| EngineCanvas::from_handle(Rc::clone(&session), cx));
             let inspector = cx.new(|_| Inspector::new());
             inspector.update(cx, |inspector, cx| inspector.set_engine_canvas(engine, cx));

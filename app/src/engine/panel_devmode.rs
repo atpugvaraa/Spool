@@ -3421,7 +3421,8 @@ mod tests {
             ColorFormat::Hex,
         );
 
-        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        let (host, window) =
+            crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         window.draw(
             point(px(0.0), px(0.0)),
             size(px(300.0), px(720.0)),
@@ -3461,7 +3462,8 @@ mod tests {
         let doc = fixture.doc();
         let model = DevModeModel::read(&doc, fixture.page, &[], None, ColorFormat::Hex);
 
-        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        let (host, window) =
+            crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         window.draw(
             point(px(0.0), px(0.0)),
             size(px(300.0), px(720.0)),
@@ -3504,7 +3506,7 @@ mod tests {
         // The overlay is drawn over a canvas, so it is drawn in one: a canvas
         // element, which is where GPUI's paint API may be used.
         let seen = Rc::new(OverlaySeen::default());
-        let (host, window) = cx.add_window_view(|_window, _cx| OverlayHost {
+        let (host, window) = crate::engine::ui::test_window(cx, |_window, _cx| OverlayHost {
             doc: doc.clone(),
             page: fixture.page,
             button: fixture.button,

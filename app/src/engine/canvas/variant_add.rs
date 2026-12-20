@@ -423,7 +423,7 @@ mod tests {
         session: Rc<RefCell<Session>>,
     ) -> (Rc<RefCell<VariantAddState>>, &mut VisualTestContext) {
         let state = Rc::new(RefCell::new(VariantAddState::default()));
-        let (view, window) = cx.add_window_view({
+        let (view, window) = crate::engine::ui::test_window(cx, {
             let session = session.clone();
             let state = state.clone();
             move |_, _| LayerView { session, state }

@@ -3320,7 +3320,8 @@ mod inspector_tests {
                 Playback::new(1000),
                 600.0,
             );
-            let (view, window) = cx.add_window_view(move |_, _cx| TimelineTestView { scene });
+            let (view, window) =
+                crate::engine::ui::test_window(cx, move |_, _cx| TimelineTestView { scene });
             window.draw(
                 point(px(0.0), px(0.0)),
                 size(px(600.0), px(200.0)),

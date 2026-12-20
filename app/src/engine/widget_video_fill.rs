@@ -544,7 +544,7 @@ mod tests {
             frame: 0.5,
             repeat: Repeat::Once,
         };
-        let (root, window) = cx.add_window_view(|_, _| ControlsHost {
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| ControlsHost {
             preview: Rc::clone(&preview),
             timing,
         });
@@ -573,7 +573,7 @@ mod tests {
             frame: 0.5,
             repeat: Repeat::Once,
         };
-        let (root, window) = cx.add_window_view(|_, _| ControlsHost {
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| ControlsHost {
             preview: Rc::clone(&preview),
             timing,
         });

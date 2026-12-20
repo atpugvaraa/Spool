@@ -1483,7 +1483,7 @@ mod tests {
         cx: &mut TestAppContext,
         model: PaintListModel,
     ) -> (Entity<TestHost>, &mut VisualTestContext) {
-        let (host, window) = cx.add_window_view(move |_, _| TestHost::new(model));
+        let (host, window) = crate::engine::ui::test_window(cx, move |_, _| TestHost::new(model));
         window.draw(
             point(px(0.0), px(0.0)),
             size(px(280.0), px(400.0)),

@@ -933,7 +933,7 @@ mod tests {
         let state = Rc::new(RefCell::new(CropState::default()));
         let model = CropModel::new(image());
         let at = Bounds::new(point(px(100.0), px(80.0)), size(px(200.0), px(100.0)));
-        let (view, window) = cx.add_window_view(move |_, _cx| BarView {
+        let (view, window) = crate::engine::ui::test_window(cx, move |_, _cx| BarView {
             session,
             state,
             model,

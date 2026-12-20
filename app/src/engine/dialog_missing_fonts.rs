@@ -1257,7 +1257,7 @@ mod tests {
         let session = Rc::new(RefCell::new(session));
         let closed = Rc::new(RefCell::new(false));
         let toasts = Rc::new(RefCell::new(Vec::new()));
-        cx.add_window_view(|_, _| Host {
+        crate::engine::ui::test_window(cx, |_, _| Host {
             state,
             session,
             closed,

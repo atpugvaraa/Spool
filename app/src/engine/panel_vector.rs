@@ -1292,7 +1292,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
         model: VectorModel,
     ) -> (Entity<Host>, &mut VisualTestContext) {
-        cx.add_window_view(|_, _| Host { model })
+        crate::engine::ui::test_window(cx, |_, _| Host { model })
     }
 
     /// Draw the surface in the window and settle.

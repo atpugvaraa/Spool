@@ -941,7 +941,7 @@ mod tests {
         let (a, b) = two_documents();
         let mut view = CompareView::new(None, None);
         view.compared(&a, &b);
-        let (root, window) = cx.add_window_view(|_, _| Host::new(view));
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| Host::new(view));
         draw(&root, window);
         assert!(window.debug_bounds("version-compare-list").is_some());
         assert!(
@@ -981,7 +981,7 @@ mod tests {
         let mut view = CompareView::new(None, None);
         view.compared(&a, &b);
         view.mode = Mode::Overlay;
-        let (root, window) = cx.add_window_view(|_, _| Host::new(view));
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| Host::new(view));
         draw(&root, window);
         assert!(
             window.debug_bounds("version-compare-overlay").is_some(),
@@ -998,7 +998,7 @@ mod tests {
     fn a_picker_chooses_a_version(cx: &mut gpui::TestAppContext) {
         let mut view = CompareView::new(None, None);
         view.versions = vec![("v1".to_owned(), "Version 1".to_owned(), 0)];
-        let (root, window) = cx.add_window_view(|_, _| Host::new(view));
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| Host::new(view));
         draw(&root, window);
         click(window, "version-compare-from");
         draw(&root, window);

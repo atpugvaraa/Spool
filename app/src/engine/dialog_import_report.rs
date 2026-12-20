@@ -661,7 +661,7 @@ mod tests {
     fn the_window_draws_the_notes_and_closes(cx: &mut gpui::TestAppContext) {
         let report = Report::from_export("a.fig", &json!({"warnings": ["links dropped"]}))
             .expect("a report");
-        let (root, window) = cx.add_window_view(|_, _| Host::new(Some(report)));
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| Host::new(Some(report)));
         draw(&root, window);
         assert!(
             window.debug_bounds("import-report-notes").is_some(),
@@ -673,7 +673,7 @@ mod tests {
 
     #[gpui::test]
     fn no_report_draws_nothing(cx: &mut gpui::TestAppContext) {
-        let (root, window) = cx.add_window_view(|_, _| Host::new(None));
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| Host::new(None));
         draw(&root, window);
         assert!(window.debug_bounds("import-report-window").is_none());
     }

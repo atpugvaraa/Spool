@@ -143,6 +143,7 @@ pub mod typography_fields;
 pub mod typography_glyphs;
 pub mod typography_picker;
 pub mod typography_spacing;
+pub mod ui;
 pub mod ui_scale;
 pub mod widget_board_picker;
 pub mod widget_combo_menu;

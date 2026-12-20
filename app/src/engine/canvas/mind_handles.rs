@@ -919,7 +919,7 @@ mod tests {
     #[gpui::test]
     fn the_layer_fills_the_window(cx: &mut TestAppContext) {
         let session = Rc::new(RefCell::new(Session::new()));
-        let (view, window) = cx.add_window_view(move |_, cx| LayerView {
+        let (view, window) = crate::engine::ui::test_window(cx, move |_, cx| LayerView {
             session,
             focus: cx.focus_handle(),
         });

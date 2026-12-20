@@ -32,7 +32,8 @@ fn open_shell(cx: &mut TestAppContext) -> (Entity<AppShell>, &mut VisualTestCont
             figcraft_engine::keymap::Platform::current(),
         ));
     });
-    let (shell, window) = cx.add_window_view(|_, cx| AppShell::new_with_project(None, cx));
+    let (shell, window) =
+        crate::engine::ui::test_window(cx, |_, cx| AppShell::new_with_project(None, cx));
     draw(&shell, window);
     (shell, window)
 }

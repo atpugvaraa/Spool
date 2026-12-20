@@ -397,7 +397,8 @@ fn open_shell(cx: &mut TestAppContext) -> (Entity<AppShell>, &mut VisualTestCont
             figcraft_engine::keymap::Platform::current(),
         ));
     });
-    let (shell, window) = cx.add_window_view(|_, cx| AppShell::new_with_project(None, cx));
+    let (shell, window) =
+        crate::engine::ui::test_window(cx, |_, cx| AppShell::new_with_project(None, cx));
     redraw(&shell, window);
     (shell, window)
 }
@@ -441,7 +442,7 @@ fn session_with_a_frame() -> (
 #[gpui::test]
 fn the_layers_panel_draws_the_projects_layers(cx: &mut TestAppContext) {
     let (session, frame) = session_with_a_frame();
-    let (panel, window) = cx.add_window_view({
+    let (panel, window) = crate::engine::ui::test_window(cx, {
         let session = session.clone();
         move |_, cx| crate::engine::layers::LayersPanel::new(session, cx)
     });
@@ -514,7 +515,7 @@ fn open_canvas_and_inspector(
     Entity<crate::inspector::Inspector>,
     &mut VisualTestContext,
 ) {
-    let (root, window) = cx.add_window_view(move |_, cx| {
+    let (root, window) = crate::engine::ui::test_window(cx, move |_, cx| {
         let engine = cx.new(|cx| crate::engine::canvas::EngineCanvas::from_handle(session, cx));
         let inspector = cx.new(|_| crate::inspector::Inspector::new());
         inspector.update(cx, |inspector, cx| {
@@ -1552,7 +1553,8 @@ fn closing_a_file_is_the_engines(cx: &mut TestAppContext) {
         ));
     });
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/cascade");
-    let (shell, window) = cx.add_window_view(|_, cx| AppShell::new_with_project(Some(root), cx));
+    let (shell, window) =
+        crate::engine::ui::test_window(cx, |_, cx| AppShell::new_with_project(Some(root), cx));
     redraw(&shell, window);
     // A second, pathless file, so closing the project's tab leaves the window.
     window.update(|_, cx| {
@@ -2847,7 +2849,7 @@ fn a_keyboard_deletion_survives_a_save_and_a_reopen(cx: &mut TestAppContext) {
     // disappears from the source, and does not come back.
     let root = scratch_project("delete-round-trip");
 
-    let (shell, window) = cx.add_window_view({
+    let (shell, window) = crate::engine::ui::test_window(cx, {
         let root = root.clone();
         move |_, cx| AppShell::new_with_project(Some(root), cx)
     });
@@ -2895,7 +2897,7 @@ fn a_keyboard_deletion_survives_a_save_and_a_reopen(cx: &mut TestAppContext) {
     window.simulate_keystrokes("cmd-s");
     window.run_until_parked();
 
-    let (reopened, second) = cx.add_window_view({
+    let (reopened, second) = crate::engine::ui::test_window(cx, {
         let root = root.clone();
         move |_, cx| AppShell::new_with_project(Some(root), cx)
     });
@@ -2944,7 +2946,7 @@ fn deleting_a_container_takes_its_contents_with_it_and_still_saves(cx: &mut Test
     // later save failed the same way too.
     let root = scratch_project("container-delete");
 
-    let (shell, window) = cx.add_window_view({
+    let (shell, window) = crate::engine::ui::test_window(cx, {
         let root = root.clone();
         move |_, cx| AppShell::new_with_project(Some(root), cx)
     });
@@ -3002,7 +3004,7 @@ fn deleting_a_container_takes_its_contents_with_it_and_still_saves(cx: &mut Test
     // Reopening proves it reached the source rather than only the document.
     window.simulate_keystrokes("cmd-s");
     window.run_until_parked();
-    let (reopened, second) = cx.add_window_view({
+    let (reopened, second) = crate::engine::ui::test_window(cx, {
         let root = root.clone();
         move |_, cx| AppShell::new_with_project(Some(root), cx)
     });
@@ -3033,7 +3035,7 @@ fn text_typed_after_a_click_survives_a_save_and_a_reopen(cx: &mut TestAppContext
     // likely to lose.
     let root = scratch_project("text-round-trip");
 
-    let (shell, window) = cx.add_window_view({
+    let (shell, window) = crate::engine::ui::test_window(cx, {
         let root = root.clone();
         move |_, cx| AppShell::new_with_project(Some(root), cx)
     });
@@ -3055,7 +3057,7 @@ fn text_typed_after_a_click_survives_a_save_and_a_reopen(cx: &mut TestAppContext
 
     let expected: Vec<String> = engine_texts(&shell, window);
 
-    let (reopened, second) = cx.add_window_view({
+    let (reopened, second) = crate::engine::ui::test_window(cx, {
         let root = root.clone();
         move |_, cx| AppShell::new_with_project(Some(root), cx)
     });
@@ -3082,7 +3084,7 @@ fn a_refused_rename_is_reported_in_the_status_line(cx: &mut TestAppContext) {
     // try the same name. The second rename is refused because names are unique,
     // and it used to snap back to the old name with nothing on screen to say why.
     let root = scratch_project("refused-rename");
-    let (shell, window) = cx.add_window_view({
+    let (shell, window) = crate::engine::ui::test_window(cx, {
         let root = root.clone();
         move |_, cx| AppShell::new_with_project(Some(root), cx)
     });
@@ -3184,7 +3186,7 @@ fn typing_into_a_text_object_types_each_character_once(cx: &mut TestAppContext) 
 fn cmd_s_writes_the_engine_document_back_to_the_authored_source(cx: &mut TestAppContext) {
     let root = scratch_project("cmd-s-save");
 
-    let (shell, window) = cx.add_window_view({
+    let (shell, window) = crate::engine::ui::test_window(cx, {
         let root = root.clone();
         move |_, cx| AppShell::new_with_project(Some(root), cx)
     });

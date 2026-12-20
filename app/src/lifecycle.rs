@@ -92,7 +92,7 @@ pub fn install(cx: &mut App) {
     // The prebuilt components' globals (theme, root, their own key contexts) come FIRST: GPUI
     // gives a later binding precedence, and the one chord both tables claim, Shift+F10, must
     // stay figcraft's `view.contextMenu` rather than gpui-component's ShowContextMenu.
-    gpui_component::init(cx);
+    crate::engine::ui::init(cx);
     cx.bind_keys(bindings());
     // The engine's own keymap, installed as GPUI bindings.
     //

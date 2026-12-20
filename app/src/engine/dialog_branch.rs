@@ -1059,7 +1059,7 @@ mod tests {
 
     #[gpui::test]
     fn an_unconflicted_branch_merges(cx: &mut gpui::TestAppContext) {
-        let (root, window) = cx.add_window_view(|_, _| Host::new(review()));
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| Host::new(review()));
         draw(&root, window);
         click(window, "branch-merge");
         let asked = root.read_with(cx, |host, _| host.asked.borrow().clone());
@@ -1075,7 +1075,7 @@ mod tests {
 
     #[gpui::test]
     fn a_failed_merge_keeps_the_window_open(cx: &mut gpui::TestAppContext) {
-        let (root, window) = cx.add_window_view(|_, _| Host::new(review()));
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| Host::new(review()));
         window.update(|_, app| root.update(app, |host, _| *host.ran.borrow_mut() = false));
         draw(&root, window);
         click(window, "branch-merge");
@@ -1097,7 +1097,7 @@ mod tests {
             main: "1".to_owned(),
             deleted_by: None,
         });
-        let (root, window) = cx.add_window_view(|_, _| Host::new(review));
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| Host::new(review));
         draw(&root, window);
         // The first click is blocked by the conflict: only the second asks.
         click(window, "branch-merge");
@@ -1177,7 +1177,7 @@ mod tests {
             closed: Rc::new(RefCell::new(false)),
             ran: Rc::new(RefCell::new(true)),
         };
-        let (root, window) = cx.add_window_view(|_, _| host);
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| host);
         draw(&root, window);
         let first: &'static str =
             Box::leak(format!("branch-review-mark-{}", frames[0].1 .0).into_boxed_str());
@@ -1245,7 +1245,7 @@ mod tests {
             closed: Rc::new(RefCell::new(false)),
             ran: Rc::new(RefCell::new(true)),
         };
-        let (root, window) = cx.add_window_view(|_, _| host);
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| host);
         draw(&root, window);
         assert!(
             window.debug_bounds("branch-review-image-main").is_some(),

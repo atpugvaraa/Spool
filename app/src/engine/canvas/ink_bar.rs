@@ -909,7 +909,7 @@ mod tests {
 
     /// The bar, drawn in a window of its own.
     fn open_bar(cx: &mut TestAppContext, session: Rc<RefCell<Session>>) -> &mut VisualTestContext {
-        let (view, window) = cx.add_window_view(move |_, _| BarView { session });
+        let (view, window) = crate::engine::ui::test_window(cx, move |_, _| BarView { session });
         window.draw(
             point(px(0.0), px(0.0)),
             size(px(1200.0), px(400.0)),

@@ -475,7 +475,7 @@ mod tests {
         }
 
         let shown = Rc::new(Cell::new(0.0));
-        let (root, window) = cx.add_window_view(|_, _| Host {
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| Host {
             image: fake_image(200, 100),
             shown: Rc::clone(&shown),
         });

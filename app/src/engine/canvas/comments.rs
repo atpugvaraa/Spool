@@ -1336,7 +1336,7 @@ mod tests {
             ds.view.vh = f64::from(WINDOW.1);
         }
         let state = Rc::new(RefCell::new(CommentState::default()));
-        let (view, window) = cx.add_window_view({
+        let (view, window) = crate::engine::ui::test_window(cx, {
             let session = session.clone();
             let state = state.clone();
             move |_, cx| LayerView::new(session, state, cx)

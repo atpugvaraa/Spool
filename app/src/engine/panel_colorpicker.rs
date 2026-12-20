@@ -4568,7 +4568,8 @@ mod tests {
         cx: &mut TestAppContext,
         model: ColorPickerModel,
     ) -> (Entity<TestHost>, &mut VisualTestContext) {
-        let (host, window) = cx.add_window_view(move |_, cx| TestHost::new(model, cx));
+        let (host, window) =
+            crate::engine::ui::test_window(cx, move |_, cx| TestHost::new(model, cx));
         draw(&host, window);
         (host, window)
     }

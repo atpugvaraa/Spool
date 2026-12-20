@@ -6586,7 +6586,8 @@ mod tests {
         let doc = fixture.doc();
         let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
 
-        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        let (host, window) =
+            crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         window.draw(
             point(px(0.0), px(0.0)),
             size(px(300.0), px(720.0)),
@@ -6625,7 +6626,8 @@ mod tests {
         let mut fixture = fixture();
         let doc = fixture.doc();
         let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
-        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        let (host, window) =
+            crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         window.draw(
             point(px(0.0), px(0.0)),
             size(px(300.0), px(720.0)),
@@ -6680,7 +6682,8 @@ mod tests {
         fixture.with_navigation().with_dissolve().with_flow();
         let doc = fixture.doc();
         let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
-        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        let (host, window) =
+            crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         window.update(|_, app| {
             host.update(app, |host, _| {
                 host.state.borrow_mut().editing = Some((fixture.button, 0));
@@ -6707,7 +6710,8 @@ mod tests {
         fixture.with_navigation();
         let doc = fixture.doc();
         let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
-        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        let (host, window) =
+            crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         window.update(|_, cx| {
             host.update(cx, |host, _cx| {
                 host.state.borrow_mut().editing = Some((fixture.button, 0));
@@ -6778,7 +6782,8 @@ mod tests {
             .expect("a spring interaction");
         let doc = fixture.doc();
         let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
-        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        let (host, window) =
+            crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         window.update(|_, cx| {
             host.update(cx, |host, _cx| {
                 host.state.borrow_mut().editing = Some((fixture.button, 0));
@@ -6844,7 +6849,8 @@ mod tests {
         fixture.with_navigation().with_dissolve();
         let doc = fixture.doc();
         let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
-        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        let (host, window) =
+            crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         window.update(|_, cx| {
             host.update(cx, |host, _cx| {
                 host.state.borrow_mut().editing = Some((fixture.button, 0));
@@ -6933,7 +6939,8 @@ mod tests {
         let doc = fixture.doc();
 
         let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
-        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        let (host, window) =
+            crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         // The editor is open for the button.
         window.update(|_, cx| {
             host.update(cx, |host, _cx| {
@@ -6981,7 +6988,8 @@ mod tests {
         let doc = fixture.doc();
         let model = ProtoModel::read(&doc, fixture.page, &[]);
 
-        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        let (host, window) =
+            crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         window.draw(
             point(px(0.0), px(0.0)),
             size(px(300.0), px(720.0)),
@@ -7028,7 +7036,8 @@ mod tests {
         fixture.with_dissolve();
         let doc = fixture.doc();
         let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
-        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        let (host, window) =
+            crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         window.update(|_, cx| {
             host.update(cx, |host, _cx| {
                 host.state.borrow_mut().editing = Some((fixture.button, 0));
@@ -7084,7 +7093,8 @@ mod tests {
             .expect("an interaction");
         let doc = fixture.doc();
         let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
-        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        let (host, window) =
+            crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         window.update(|_, cx| {
             host.update(cx, |host, _cx| {
                 host.state.borrow_mut().editing = Some((fixture.button, 0));
@@ -7160,7 +7170,8 @@ mod tests {
             .expect("an interaction");
         let doc = fixture.doc();
         let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
-        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        let (host, window) =
+            crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         window.update(|_, cx| {
             host.update(cx, |host, _cx| {
                 host.state.borrow_mut().editing = Some((fixture.button, 0));
@@ -7559,7 +7570,8 @@ mod tests {
             .expect("an interaction");
         let doc = session.doc().expect("a document").clone();
         let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
-        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        let (host, window) =
+            crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         window.update(|_, cx| {
             host.update(cx, |host, _cx| {
                 host.state.borrow_mut().editing = Some((fixture.button, 0));
@@ -7615,7 +7627,8 @@ mod tests {
             .expect("a conditional interaction");
         let doc = fixture.doc();
         let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
-        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        let (host, window) =
+            crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         window.update(|_, cx| {
             host.update(cx, |host, _cx| {
                 host.state.borrow_mut().editing = Some((fixture.button, 0));
@@ -7669,7 +7682,8 @@ mod tests {
             .expect("a conditional interaction");
         let doc = fixture.doc();
         let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
-        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        let (host, window) =
+            crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         window.update(|_, cx| {
             host.update(cx, |host, _cx| {
                 host.state.borrow_mut().editing = Some((fixture.button, 0));
@@ -7721,7 +7735,8 @@ mod tests {
             .expect("an interaction");
         let doc = fixture.doc();
         let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
-        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        let (host, window) =
+            crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         window.update(|_, cx| {
             host.update(cx, |host, _cx| {
                 host.state.borrow_mut().editing = Some((fixture.button, 0));
@@ -7790,7 +7805,8 @@ mod tests {
             .expect("an interaction");
         let doc = fixture.doc();
         let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
-        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        let (host, window) =
+            crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         window.update(|_, cx| {
             host.update(cx, |host, _cx| {
                 host.state.borrow_mut().editing = Some((fixture.button, 0));
@@ -7856,7 +7872,8 @@ mod tests {
             .expect("a second action");
         let doc = fixture.doc();
         let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
-        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        let (host, window) =
+            crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         window.update(|_, cx| {
             host.update(cx, |host, _cx| {
                 host.state.borrow_mut().editing = Some((fixture.button, 0));
@@ -7904,7 +7921,8 @@ mod tests {
             .expect("the page gets a phone");
         let doc = fixture.doc();
         let model = ProtoModel::read(&doc, fixture.page, &[]);
-        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        let (host, window) =
+            crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         window.draw(
             point(px(0.0), px(0.0)),
             size(px(300.0), px(720.0)),
@@ -7988,7 +8006,8 @@ mod tests {
             .expect("the button scrolls to the list");
         let doc = fixture.doc();
         let model = ProtoModel::read(&doc, fixture.page, &[fixture.button]);
-        let (host, window) = cx.add_window_view(|_window, _cx| TestHost::new(model));
+        let (host, window) =
+            crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         window.update(|_, cx| {
             host.update(cx, |host, _cx| {
                 host.state.borrow_mut().editing = Some((fixture.button, 0));

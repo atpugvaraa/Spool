@@ -2851,7 +2851,7 @@ mod tests {
     fn confirm(cx: &mut TestAppContext, dialog: Dialog) -> Call {
         let state = Rc::new(RefCell::new(ProjectsState::default()));
         state.borrow_mut().dialog = Some(dialog);
-        let (root, window) = cx.add_window_view(|_, _| Host {
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| Host {
             model: library(),
             state,
             calls: Vec::new(),
@@ -2912,7 +2912,7 @@ mod tests {
             name: "   ".to_owned(),
             files: Vec::new(),
         });
-        let (root, window) = cx.add_window_view(|_, _| Host {
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| Host {
             model: library(),
             state,
             calls: Vec::new(),

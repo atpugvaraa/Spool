@@ -1412,7 +1412,7 @@ mod tests {
         state.borrow_mut().show();
         let closed = Rc::new(RefCell::new(false));
         let links = Rc::new(RefCell::new(Vec::new()));
-        cx.add_window_view(|_, _| Host {
+        crate::engine::ui::test_window(cx, |_, _| Host {
             state,
             closed,
             links,

@@ -569,7 +569,7 @@ mod tests {
     fn the_rows_draw_and_clicking_cards_row_asks_to_reveal_it(cx: &mut TestAppContext) {
         let (doc, card, button) = card_with_a_button();
         let model = DesignMap::read(&doc, &[card]);
-        let (root, window) = cx.add_window_view(|_, _| Host {
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| Host {
             model,
             asked: Rc::new(RefCell::new(Vec::new())),
         });

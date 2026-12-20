@@ -1536,7 +1536,7 @@ mod tests {
         let (_session, doc, a, _b) = two_frames();
         let host = Rc::new(TestHost::default());
         let presenter = Presenter::start(&doc, a, 0.0, host).shared();
-        let (view, window) = cx.add_window_view(move |_, cx| WindowView {
+        let (view, window) = crate::engine::ui::test_window(cx, move |_, cx| WindowView {
             presenter,
             focus: cx.focus_handle(),
         });
@@ -1567,7 +1567,7 @@ mod tests {
         let mut presenter = Presenter::start(&doc, a, 0.0, host);
         presenter.toggle_inspect();
         let presenter = presenter.shared();
-        let (view, window) = cx.add_window_view(move |_, cx| WindowView {
+        let (view, window) = crate::engine::ui::test_window(cx, move |_, cx| WindowView {
             presenter,
             focus: cx.focus_handle(),
         });
@@ -1606,7 +1606,7 @@ mod tests {
         });
         presenter.tick(1.0);
         let presenter = presenter.shared();
-        let (view, window) = cx.add_window_view(move |_, cx| WindowView {
+        let (view, window) = crate::engine::ui::test_window(cx, move |_, cx| WindowView {
             presenter,
             focus: cx.focus_handle(),
         });

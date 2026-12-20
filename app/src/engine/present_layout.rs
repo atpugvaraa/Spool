@@ -1590,7 +1590,7 @@ mod tests {
             Rect::new(0.0, 0.0, 600.0, 400.0),
             &settings("iPhone 17"),
         ));
-        let (view, window) = cx.add_window_view(move |_, _| LayerView { layout });
+        let (view, window) = crate::engine::ui::test_window(cx, move |_, _| LayerView { layout });
         window.draw(
             point(px(0.0), px(0.0)),
             size(px(600.0), px(400.0)),
