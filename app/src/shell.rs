@@ -3709,6 +3709,8 @@ impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::diagnostics::count("shell_render", 1);
         let render_start = crate::diagnostics::start();
+        // The prebuilt components follow the palette (and its light/dark switch).
+        crate::theme::sync_components(cx);
         // A panel's command may have asked for the presenter, which needs the window.
         self.drain_ui_requests(cx);
         if std::mem::take(&mut self.present_pending) {

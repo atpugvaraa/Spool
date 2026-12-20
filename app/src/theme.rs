@@ -292,8 +292,105 @@ pub fn canvas_accent(page: u32) -> u32 {
     }
 }
 
+/// The appearance last copied into this app's prebuilt-component theme.
+struct SyncedAppearance(u8);
+impl gpui::Global for SyncedAppearance {}
+
+/// Copy the current palette into gpui-component's theme, so a prebuilt control and Spool's own
+/// drawing read one palette. Cheap when nothing changed; the shell calls it every frame, which
+/// is how a light/dark switch (from anywhere that calls [`set_appearance`]) reaches the
+/// components. Does nothing before `gpui_component::init` has run.
+pub fn sync_components(cx: &mut gpui::App) {
+    use gpui_component::theme::{Theme, ThemeMode};
+    use std::sync::atomic::Ordering;
+
+    let code = APPEARANCE.load(Ordering::Relaxed);
+    let synced = cx.try_global::<SyncedAppearance>().map(|s| s.0);
+    if synced == Some(code) || !cx.has_global::<Theme>() {
+        return;
+    }
+    let t = tokens_now();
+    let mode = if t.dark {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    };
+    // Switching mode loads that mode's registered colours, so the palette goes on in a second
+    // update (gpui-component's `Theme::update` docs say why).
+    Theme::change(mode, None, cx);
+    Theme::update(cx, |theme| {
+        let c = |rgb: u32| gpui::Hsla::from(gpui::rgb(rgb));
+        let colors = &mut theme.colors;
+        colors.background = c(t.panel);
+        colors.foreground = c(t.text);
+        colors.border = c(t.border);
+        colors.input = c(t.border);
+        colors.ring = c(t.focus);
+        colors.caret = c(t.text);
+        colors.selection = c(t.selected_row);
+        colors.muted = c(t.field);
+        colors.muted_foreground = c(t.text_tertiary);
+        colors.accent = c(t.hover);
+        colors.accent_foreground = c(t.text);
+        colors.primary = c(t.accent);
+        colors.primary_hover = c(t.accent_hover);
+        colors.primary_active = c(t.accent_hover);
+        colors.primary_foreground = c(t.accent_on);
+        colors.secondary = c(t.field);
+        colors.secondary_hover = c(t.hover);
+        colors.secondary_active = c(t.pressed);
+        colors.secondary_foreground = c(t.text);
+        colors.danger = c(t.danger);
+        colors.success = c(t.success);
+        colors.warning = c(t.warning);
+        colors.link = c(t.accent_text);
+        colors.popover = c(t.menu);
+        colors.popover_foreground = c(t.menu_text);
+        colors.list_hover = c(t.hover);
+        colors.list_active = c(t.selected_row);
+        colors.sidebar = c(t.panel);
+        colors.sidebar_foreground = c(t.text);
+        colors.sidebar_border = c(t.border);
+        colors.tab_bar = c(t.tab_bar);
+        colors.tab_active = c(t.tab_active);
+        colors.tab_foreground = c(t.text_secondary);
+        colors.tab_active_foreground = c(t.text);
+        colors.title_bar = c(t.tab_bar);
+        colors.title_bar_border = c(t.border);
+        colors.window_border = c(t.border);
+        // Spool's controls: 11 px text on 5 px corners.
+        theme.font_size = gpui::px(11.0);
+        theme.radius = gpui::px(5.0);
+    });
+    cx.set_global(SyncedAppearance(code));
+}
+
 #[cfg(test)]
 mod tests {
+    #[gpui::test]
+    fn the_components_follow_the_palette(cx: &mut gpui::TestAppContext) {
+        use gpui_component::theme::Theme;
+        cx.update(crate::lifecycle::install);
+        let before = appearance();
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            set_appearance(appearance);
+            cx.update(sync_components);
+            let t = tokens(appearance);
+            let (dark, background, primary) = cx.update(|cx| {
+                let theme = Theme::global(cx);
+                (
+                    theme.is_dark(),
+                    theme.colors.background,
+                    theme.colors.primary,
+                )
+            });
+            assert_eq!(dark, t.dark);
+            assert_eq!(background, gpui::Hsla::from(gpui::rgb(t.panel)));
+            assert_eq!(primary, gpui::Hsla::from(gpui::rgb(t.accent)));
+        }
+        set_appearance(before);
+    }
+
     #[test]
     fn the_appearance_is_runtime_state() {
         let before = appearance();
