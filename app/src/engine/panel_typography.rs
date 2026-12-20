@@ -67,6 +67,7 @@ use crate::inspector::fold::Fold;
 use crate::theme;
 
 use super::typography_picker::{font_picker, FontPickerHost, FontPickerModel, FontPickerState};
+use super::ui;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // The words
@@ -886,12 +887,8 @@ fn id_list(ids: &[NodeId]) -> JsonValue {
 pub enum TypographyMenu {
     /// The list of font families.
     FontFamily,
-    /// The list of the family's styles.
-    FontStyle,
     /// The Type settings.
     Settings,
-    /// The variable font's named instances.
-    Instance,
 }
 
 /// Which tab of the Type settings is open.
@@ -1217,7 +1214,7 @@ pub fn section<T: TypographyHost + FontPickerHost>(
     let mut column = div().flex().flex_col().gap_2().px(px(14.0)).py(px(12.0));
     column = column.child(text_row(model));
     column = column.child(family_row(model, state, picker, picker_state, width, cx));
-    column = column.child(style_row(model, state, cx));
+    column = column.child(style_row(model, cx));
     column = column.child(size_row(model, cx));
     column = column.child(spacing_row(model, state, cx));
     column = column.child(paragraph_row(model, state, cx));
@@ -1288,100 +1285,77 @@ fn family_menu<T: TypographyHost + FontPickerHost>(
 }
 
 /// The font style, and the list of the family's styles to pick from.
-fn style_row<T: TypographyHost>(
-    model: &TypographyModel,
-    state: &Rc<RefCell<TypographyPanelState>>,
-    cx: &mut Context<T>,
-) -> Div {
-    let open = state.borrow().open == Some(TypographyMenu::FontStyle);
+fn style_row<T: TypographyHost>(model: &TypographyModel, cx: &mut Context<T>) -> Div {
     let label = model.font_style.label(|style| style.clone());
-    let mut column = div().flex().flex_col().gap_1();
-    column = column.child(dropdown_trigger(
-        "typography-style",
-        "Style",
-        &label,
-        open,
-        state,
-        cx,
-    ));
-    if open {
-        column = column.child(style_menu(model, state, cx));
-    }
-    column
+    let disabled = |text: &'static str| ui::option("", text, |_: &mut T, _| {}).enabled(false);
+    // A style belongs to a family: with no family, there is no list to show.
+    let options = match &model.font_family {
+        Fold::One(family) => {
+            let styles = figcraft_text::family_styles(family);
+            let current = match &model.font_style {
+                Fold::One(style) => Some(style.clone()),
+                _ => None,
+            };
+            let target = model.target();
+            let mut options: Vec<_> = styles
+                .into_iter()
+                .map(|style| {
+                    let marked = current.as_deref() == Some(style.as_str());
+                    let target = target.clone();
+                    let chosen = style.clone();
+                    ui::option(
+                        format!("typography-style-{style}"),
+                        style,
+                        move |host: &mut T, cx| {
+                            let edit = TypographyEdit::FontStyle(chosen.clone());
+                            host.run_typography_action(
+                                TypographyAction::Edit {
+                                    edit,
+                                    target: target.clone(),
+                                },
+                                cx,
+                            );
+                        },
+                    )
+                    .checked(marked)
+                })
+                .collect();
+            if options.is_empty() {
+                options.push(disabled("Font not installed"));
+            }
+            options
+        }
+        _ => vec![disabled("Pick one font family first")],
+    };
+    labelled_menu("typography-style", "Style", &label, options, cx)
 }
 
-/// The list of the family's styles.
-fn style_menu<T: TypographyHost>(
-    model: &TypographyModel,
-    state: &Rc<RefCell<TypographyPanelState>>,
+/// A labelled field that opens `options`: the label, then the shared drop-down.
+fn labelled_menu<T: TypographyHost>(
+    id: &'static str,
+    label: &'static str,
+    value: &str,
+    options: Vec<ui::MenuOption<T>>,
     cx: &mut Context<T>,
 ) -> Div {
-    let mut column = div()
+    div()
         .flex()
-        .flex_col()
-        .gap_1()
-        .p(px(7.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::tokens_now().border));
-    // A style belongs to a family: with no family, there is no list to show.
-    let Fold::One(family) = &model.font_family else {
-        column = column.child(note("Pick one font family first"));
-        return column;
-    };
-    let styles = figcraft_text::family_styles(family);
-    if styles.is_empty() {
-        column = column.child(note("Font not installed"));
-        return column;
-    }
-    let current = match &model.font_style {
-        Fold::One(style) => Some(style.clone()),
-        _ => None,
-    };
-    for style in styles {
-        let chosen = style.clone();
-        let label = style.clone();
-        let marked = current.as_deref() == Some(style.as_str());
-        let shared = Rc::clone(state);
-        let target = model.target();
-        column = column.child(
+        .items_center()
+        .gap_2()
+        .child(
             div()
-                .id(SharedString::from(format!("typography-style-{label}")))
-                .debug_selector(move || format!("typography-style-{label}"))
-                .flex()
-                .items_center()
-                .gap_1()
-                .px(px(6.0))
-                .py(px(4.0))
-                .rounded_sm()
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .cursor_pointer()
+                .w(px(56.0))
+                .flex_none()
                 .text_xs()
-                .text_color(rgb(if marked {
-                    theme::tokens_now().accent
-                } else {
-                    theme::tokens_now().text_secondary
-                }))
-                .child(if marked { "✓ " } else { "  " })
-                .child(style.clone())
-                .on_click(cx.listener(move |host, _event, _window, cx| {
-                    {
-                        let mut state = shared.borrow_mut();
-                        state.open = None;
-                    }
-                    let edit = TypographyEdit::FontStyle(chosen.clone());
-                    host.run_typography_action(
-                        TypographyAction::Edit {
-                            edit,
-                            target: target.clone(),
-                        },
-                        cx,
-                    );
-                })),
-        );
-    }
-    column
+                .text_color(rgb(theme::tokens_now().text_tertiary))
+                .child(label),
+        )
+        .child(div().flex_1().min_w_0().child(ui::dropdown(
+            format!("{id}-trigger"),
+            value.to_owned(),
+            options,
+            cx,
+        )))
 }
 
 /// The font size.
@@ -1734,7 +1708,7 @@ fn settings_block<T: TypographyHost>(
     column = column.child(match tab {
         TypographyTab::Basics => basics_block(model, state, cx),
         TypographyTab::Details => details_block(model, cx),
-        TypographyTab::Variable => variable_block(model, state, cx),
+        TypographyTab::Variable => variable_block(model, cx),
     });
     column
 }
@@ -2207,11 +2181,7 @@ fn details_block<T: TypographyHost>(model: &TypographyModel, cx: &mut Context<T>
 }
 
 /// The Type settings ▸ Variable: the font's named instances and its axes.
-fn variable_block<T: TypographyHost>(
-    model: &TypographyModel,
-    state: &Rc<RefCell<TypographyPanelState>>,
-    cx: &mut Context<T>,
-) -> Div {
+fn variable_block<T: TypographyHost>(model: &TypographyModel, cx: &mut Context<T>) -> Div {
     let mut column = div().flex().flex_col().gap_2();
     let Some(face) = variable_face(model) else {
         column = column.child(note("Mixed fonts"));
@@ -2228,7 +2198,6 @@ fn variable_block<T: TypographyHost>(
     // The named instances: the one the text shows, or "Custom" once an axis
     // has moved.
     if !face.instances.is_empty() {
-        let open = state.borrow().open == Some(TypographyMenu::Instance);
         let current = match &model.font_style {
             Fold::One(style) => style.clone(),
             _ => MIXED.to_owned(),
@@ -2237,57 +2206,31 @@ fn variable_block<T: TypographyHost>(
             values if values.iter().all(|v| matches!(v, Fold::Unset)) => current,
             _ => "Custom".to_owned(),
         };
-        let mut block = div().flex().flex_col().gap_1();
-        block = block.child(dropdown_trigger(
-            "typography-instance",
-            "Named instance",
-            &label,
-            open,
-            state,
-            cx,
-        ));
-        if open {
-            let mut menu = div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .p(px(7.0))
-                .rounded_md()
-                .bg(rgb(theme::tokens_now().bg))
-                .border_1()
-                .border_color(rgb(theme::tokens_now().border));
-            for instance in &face.instances {
+        let options = face
+            .instances
+            .iter()
+            .map(|instance| {
                 let name = instance.name.clone();
                 let target = target.clone();
-                let label = name.clone();
-                menu = menu.child(
-                    div()
-                        .id(SharedString::from(format!("typography-instance-{label}")))
-                        .debug_selector(move || format!("typography-instance-{label}"))
-                        .px(px(6.0))
-                        .py(px(4.0))
-                        .rounded_sm()
-                        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                        .cursor_pointer()
-                        .text_xs()
-                        .text_color(rgb(theme::tokens_now().text_secondary))
-                        .child(name.clone())
-                        .on_click(cx.listener(move |host, _event, _window, cx| {
-                            // A named instance brings its own axis values with
-                            // it, so the custom ones go.
-                            let edit = TypographyEdit::FontStyle(name.clone());
-                            host.run_typography_action(
-                                TypographyAction::Edit {
-                                    edit,
-                                    target: target.clone(),
-                                },
-                                cx,
-                            );
-                        })),
-                );
-            }
-            block = block.child(menu);
-        }
+                ui::option(
+                    format!("typography-instance-{name}"),
+                    name.clone(),
+                    move |host: &mut T, cx| {
+                        // A named instance brings its own axis values with
+                        // it, so the custom ones go.
+                        let edit = TypographyEdit::FontStyle(name.clone());
+                        host.run_typography_action(
+                            TypographyAction::Edit {
+                                edit,
+                                target: target.clone(),
+                            },
+                            cx,
+                        );
+                    },
+                )
+            })
+            .collect();
+        let block = labelled_menu("typography-instance", "Instance", &label, options, cx);
         column = column.child(block);
     }
 
@@ -2538,8 +2481,6 @@ fn dropdown_trigger<T: TypographyHost>(
             let mut state = shared.borrow_mut();
             let menu = match id {
                 "typography-family" => TypographyMenu::FontFamily,
-                "typography-style" => TypographyMenu::FontStyle,
-                "typography-instance" => TypographyMenu::Instance,
                 _ => TypographyMenu::Settings,
             };
             state.open = if state.open == Some(menu) {
@@ -3841,6 +3782,59 @@ mod tests {
                 "the panel draws {selector}"
             );
         }
+    }
+
+    /// The style menu opens over the panel and picking a style edits it.
+    #[gpui::test]
+    fn the_style_menu_sets_the_style_picked(cx: &mut TestAppContext) {
+        let session = session_with_text();
+        // A family this machine has, with more than one style to pick from.
+        figcraft_text::scan_system_fonts();
+        let Some((family, style)) = figcraft_text::family_names()
+            .into_iter()
+            .find_map(|family| {
+                let styles = figcraft_text::family_styles(&family);
+                (styles.len() > 1).then(|| (family, styles[styles.len() - 1].clone()))
+            })
+        else {
+            // ponytail: no family with two styles is loaded on this machine.
+            eprintln!("the_style_menu_sets_the_style_picked: skipped, no font family loaded");
+            return;
+        };
+        let (id, params) = TypographyAction::Edit {
+            edit: TypographyEdit::FontFamily(family),
+            target: TypographyModel::from_session(&session.borrow()).target(),
+        }
+        .command();
+        session
+            .borrow_mut()
+            .execute(&id, &params)
+            .expect("the family is set");
+        let (panel, window) = open_panel(cx, session);
+        window.run_until_parked();
+        let trigger = window
+            .debug_bounds("typography-style-trigger")
+            .expect("the style drop-down draws");
+        window.simulate_click(trigger.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let row = window
+            .debug_bounds(Box::leak(
+                format!("typography-style-{style}").into_boxed_str(),
+            ))
+            .expect("a click opens the style menu");
+        window.simulate_click(row.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let actions = panel.read_with(window, |panel, _| panel.actions.borrow().clone());
+        assert!(
+            matches!(
+                actions.last(),
+                Some(TypographyAction::Edit {
+                    edit: TypographyEdit::FontStyle(picked),
+                    ..
+                }) if *picked == style
+            ),
+            "picking {style} edits the style: {actions:?}"
+        );
     }
 
     #[gpui::test]

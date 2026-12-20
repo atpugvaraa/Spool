@@ -3553,9 +3553,7 @@ mod tests {
     use super::*;
     use figcraft_doc::color::{ImageFilterModel, ImageScaleMode};
     use figcraft_doc::{NodeKind, TextData};
-    use gpui::{
-        point, size, Entity, IntoElement, Modifiers, TestAppContext, VisualTestContext, Window,
-    };
+    use gpui::{point, Entity, IntoElement, Modifiers, TestAppContext, VisualTestContext, Window};
 
     /// A document with one rectangle on it, painted with a colour.
     fn document_with_a_filled_rectangle() -> (Document, NodeId) {
@@ -4225,11 +4223,6 @@ mod tests {
         fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             panel(&self.model, self.state.clone(), cx)
         }
-    }
-
-    /// The size the picker is drawn at.
-    fn window_size() -> gpui::Size<gpui::Pixels> {
-        size(px(280.0), px(760.0))
     }
 
     /// Draw the picker into a real window and hand back the window.
