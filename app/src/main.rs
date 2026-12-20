@@ -34,35 +34,38 @@ fn main() {
         }
     };
 
-    application().run(|cx: &mut App| {
-        lifecycle::install(cx);
-        // INDEX THE SYSTEM FONTS, so text can be shaped at all.
-        //
-        // The engine's font database is empty until it is scanned, and an empty
-        // database means no face to shape a text layer with -- the layer draws
-        // nothing, and the typography panel's family list is empty. The scan is
-        // ON DEMAND, so it happens the first time a font is actually needed
-        // rather than at startup.
-        figcraft_text::scan_system_fonts_on_demand();
-        let bounds = Bounds::centered(None, size(px(1480.0), px(960.0)), cx);
-        let open = cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                // The reference's inset title bar on macOS: the window buttons sit
-                // in the tab bar, which leaves 68 pt for them.
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Spool".into()),
-                    appears_transparent: true,
+    // The prebuilt components load their icons from this source; without it they draw blank.
+    application()
+        .with_assets(gpui_kit_assets::Assets)
+        .run(|cx: &mut App| {
+            lifecycle::install(cx);
+            // INDEX THE SYSTEM FONTS, so text can be shaped at all.
+            //
+            // The engine's font database is empty until it is scanned, and an empty
+            // database means no face to shape a text layer with -- the layer draws
+            // nothing, and the typography panel's family list is empty. The scan is
+            // ON DEMAND, so it happens the first time a font is actually needed
+            // rather than at startup.
+            figcraft_text::scan_system_fonts_on_demand();
+            let bounds = Bounds::centered(None, size(px(1480.0), px(960.0)), cx);
+            let open = cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    // The reference's inset title bar on macOS: the window buttons sit
+                    // in the tab bar, which leaves 68 pt for them.
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("Spool".into()),
+                        appears_transparent: true,
+                        ..Default::default()
+                    }),
                     ..Default::default()
-                }),
-                ..Default::default()
-            },
-            move |_, cx| cx.new(|cx| shell::AppShell::new_with_project(requested.clone(), cx)),
-        );
-        // GPUI 0.3 opens the window asynchronously; a Spool with no window is useless, so a
-        // failure is still fatal, as it was when `open_window` returned the handle directly.
-        cx.spawn(async move |_| open.await.expect("failed to open Spool window"))
-            .detach();
-        cx.activate(true);
-    });
+                },
+                move |_, cx| cx.new(|cx| shell::AppShell::new_with_project(requested.clone(), cx)),
+            );
+            // GPUI 0.3 opens the window asynchronously; a Spool with no window is useless, so a
+            // failure is still fatal, as it was when `open_window` returned the handle directly.
+            cx.spawn(async move |_| open.await.expect("failed to open Spool window"))
+                .detach();
+            cx.activate(true);
+        });
 }
