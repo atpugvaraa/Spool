@@ -126,42 +126,80 @@ pub fn dropdown<T: 'static>(
     menu(trigger, options, cx)
 }
 
+/// A [`dropdown`] that also runs `on_open` on the host each time its menu opens.
+pub fn dropdown_with_open<T: 'static>(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    options: Vec<MenuOption<T>>,
+    on_open: impl Fn(&mut T, &mut gpui::Context<T>) + 'static,
+    cx: &mut gpui::Context<T>,
+) -> impl gpui::IntoElement {
+    let trigger = button(id, label, Tone::Quiet, true)
+        .dropdown_caret(true)
+        .w_full()
+        .justify_between();
+    popup(trigger, options, Some(Rc::new(on_open)), cx)
+}
+
 /// `trigger` opening `options` in gpui-component's PopupMenu, as [`dropdown`] does.
 pub fn menu<T: 'static>(
     trigger: Button,
     options: Vec<MenuOption<T>>,
     cx: &mut gpui::Context<T>,
 ) -> impl gpui::IntoElement {
+    popup(trigger, options, None, cx)
+}
+
+/// What a menu runs on the host when it opens.
+type OnOpen<T> = Rc<dyn Fn(&mut T, &mut gpui::Context<T>)>;
+
+/// The menu [`menu`] and [`dropdown_with_open`] build.
+fn popup<T: 'static>(
+    trigger: Button,
+    options: Vec<MenuOption<T>>,
+    on_open: Option<OnOpen<T>>,
+    cx: &mut gpui::Context<T>,
+) -> impl gpui::IntoElement {
     use gpui::{div, ParentElement};
     use gpui_component::menu::{DropdownMenu, PopupMenuItem};
     let host = cx.entity().downgrade();
+    let opener = host.clone();
     let options = Rc::new(options);
-    trigger.dropdown_menu(move |mut menu, _window, _cx| {
-        for option in options.iter() {
-            let selector = option.id.clone();
-            let label = option.label.clone();
-            let run = Rc::clone(&option.run);
-            let host = host.clone();
-            menu = menu.item(
-                PopupMenuItem::element(move |_, _| {
-                    let selector = selector.clone();
-                    div()
-                        .debug_selector(move || selector.to_string())
-                        .text_xs()
-                        .child(label.clone())
-                })
-                .checked(option.checked)
-                .on_click(move |_, _window, cx| {
-                    let run = Rc::clone(&run);
-                    let _ = host.update(cx, |host, cx| {
-                        run(host, cx);
-                        cx.notify();
-                    });
-                }),
-            );
-        }
-        menu
-    })
+    trigger
+        .dropdown_menu(move |mut menu, _window, _cx| {
+            for option in options.iter() {
+                let selector = option.id.clone();
+                let label = option.label.clone();
+                let run = Rc::clone(&option.run);
+                let host = host.clone();
+                menu = menu.item(
+                    PopupMenuItem::element(move |_, _| {
+                        let selector = selector.clone();
+                        div()
+                            .debug_selector(move || selector.to_string())
+                            .text_xs()
+                            .child(label.clone())
+                    })
+                    .checked(option.checked)
+                    .on_click(move |_, _window, cx| {
+                        let run = Rc::clone(&run);
+                        let _ = host.update(cx, |host, cx| {
+                            run(host, cx);
+                            cx.notify();
+                        });
+                    }),
+                );
+            }
+            menu
+        })
+        .on_open_change(move |open, _window, cx| {
+            if let (true, Some(on_open)) = (*open, on_open.as_ref()) {
+                let _ = opener.update(cx, |host, cx| {
+                    on_open(host, cx);
+                    cx.notify();
+                });
+            }
+        })
 }
 
 /// Install the prebuilt components' globals once per app: their theme, root and key contexts.

@@ -112,6 +112,7 @@ use gpui::{
 use serde_json::{json, Value};
 
 use crate::engine::canvas::{Palette, Viewport};
+use crate::engine::ui;
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
@@ -1440,21 +1441,6 @@ fn overflow_spelling(overflow: Overflow) -> &'static str {
 // The panel's own state
 // ═══════════════════════════════════════════════════════════════════════════
 
-/// An action of an interaction, addressed the way an edit addresses it.
-///
-/// The interaction's index and the action's whole path in it: `[i]` is action
-/// `i` of the top-level list, and `[i, block, j]` is action `j` of the
-/// conditional block `block` of action `i`. Two nested actions can share their
-/// last index and are still two actions, so a menu that names one is keyed by
-/// the path and not by the index in its block.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ActionAt {
-    /// The interaction's index.
-    pub index: usize,
-    /// The action's path in the interaction.
-    pub path: Vec<usize>,
-}
-
 /// One conditional block's condition, addressed the way an edit addresses it.
 ///
 /// The interaction's index, the conditional action's path in it, and the
@@ -1468,55 +1454,6 @@ pub struct ConditionAt {
     pub path: Vec<usize>,
     /// The block's index.
     pub block: usize,
-}
-
-/// Which menu of the panel is open.
-///
-/// Not `Copy`: a menu that names an action carries the action's path, and a
-/// path is a `Vec`. It stays `Clone`, and the few sites that need the menu
-/// twice clone it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ProtoMenu {
-    /// The device picker.
-    Device,
-    /// The device's colours.
-    DeviceColor,
-    /// The trigger picker of one interaction.
-    Trigger(usize),
-    /// The action picker of one action of an interaction.
-    ActionKind(ActionAt),
-    /// The kind picker for a new action of one interaction.
-    ///
-    /// The path is the panel's `add_path`, set when the button opens it: the
-    /// button is drawn once per place a new action can go, and the place is
-    /// not part of the menu's identity.
-    AddAction { index: usize },
-    /// The destination picker of one action of an interaction.
-    Destination(ActionAt),
-    /// The overlay position picker of one action of an interaction.
-    OverlayPosition(ActionAt),
-    /// The overlay anchor picker of one action of an interaction.
-    OverlayAnchor(ActionAt),
-    /// The collection picker of one set-variable-mode action.
-    Collection(ActionAt),
-    /// The mode picker of one set-variable-mode action.
-    Mode(ActionAt),
-    /// The variable picker of one set-variable action.
-    Variable(ActionAt),
-    /// The variable picker of one conditional block's condition.
-    ConditionVariable(ConditionAt),
-    /// The operator picker of one conditional block's condition.
-    ConditionOp(ConditionAt),
-    /// The transition picker of one interaction.
-    Transition(usize),
-    /// The easing picker of one interaction.
-    Easing(usize),
-    /// The controller buttons of one interaction's key trigger.
-    Gamepad(usize),
-    /// The scroll position picker.
-    ScrollPosition,
-    /// The overflow picker.
-    Overflow,
 }
 
 /// A path as a debug selector spells it: its indices, joined by dashes.
@@ -1758,11 +1695,6 @@ fn action_path(path: &[usize], action: usize) -> Vec<usize> {
 /// Presentation only: never in the document.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProtoPanelState {
-    /// Which menu is open, if any.
-    pub open: Option<ProtoMenu>,
-    /// Where the open kind menu inserts: `[i]` at the end of the top level, or a
-    /// conditional block's path.
-    pub add_path: Vec<usize>,
     /// The text being typed, if any.
     pub draft: Option<ProtoDraft>,
     /// The interaction whose editor is open, if any: the layer it belongs to
@@ -1800,7 +1732,6 @@ impl ProtoPanelState {
     pub fn cancel(&mut self) -> bool {
         let was_editing = self.editing.take().is_some();
         let was_typing = self.draft.take().is_some();
-        self.open = None;
         was_editing || was_typing
     }
 
@@ -1812,7 +1743,6 @@ impl ProtoPanelState {
         }
         let (_, index) = self.editing.take()?;
         let ids = std::mem::take(&mut self.editing_ids);
-        self.open = None;
         Some(ProtoAction::RemoveInteraction { ids, index })
     }
 
@@ -2250,7 +2180,7 @@ pub fn proto_panel<T: ProtoHost>(
 
     column = column.child(separator());
     if model.scroll.in_frame || model.scroll.is_frame {
-        column = column.child(scroll_section(model, state, cx));
+        column = column.child(scroll_section(model, cx));
     }
     column.into_any_element()
 }
@@ -2345,7 +2275,6 @@ fn flow_row<T: ProtoHost>(
         .on_click(cx.listener(move |_host, _event, _window, cx| {
             {
                 let mut state = shared.borrow_mut();
-                state.open = None;
                 state.draft = Some(draft.clone());
             }
             cx.notify();
@@ -2447,7 +2376,6 @@ fn flow_section<T: ProtoHost>(
                 .on_click(cx.listener(move |_host, _event, _window, cx| {
                     {
                         let mut state = shared.borrow_mut();
-                        state.open = None;
                         state.draft = Some(draft.clone());
                     }
                     cx.notify();
@@ -2589,7 +2517,6 @@ fn interaction_row<T: ProtoHost>(
                 } else {
                     here
                 };
-                state.open = None;
                 state.draft = None;
             }
             cx.notify();
@@ -2672,44 +2599,28 @@ fn interaction_editor<T: ProtoHost>(
     // ── The trigger ──
     block = block.child(sublabel("Trigger"));
     let trigger_label = trigger_kind(&interaction.trigger).to_owned();
-    let open = state.borrow().open == Some(ProtoMenu::Trigger(index));
-    let shared = Rc::clone(state);
-    let control = dropdown(
-        &trigger_label,
-        format!("proto-interaction-trigger-{index}"),
-        open,
-    )
-    .on_click(cx.listener(move |_host, _event, _window, cx| {
-        {
-            let mut state = shared.borrow_mut();
-            state.open = if state.open == Some(ProtoMenu::Trigger(index)) {
-                None
-            } else {
-                Some(ProtoMenu::Trigger(index))
-            };
-            state.draft = None;
-        }
-        cx.notify();
-    }));
-    block = block.child(control);
-    if open {
-        let ids = model.targets.clone();
-        let mut list = menu_box();
-        for kind in TRIGGERS {
-            let next = trigger_of(kind, &interaction.trigger);
-            list = list.child(menu_item(
-                kind,
-                &format!("proto-interaction-trigger-option-{index}-{kind}"),
-                ProtoAction::PatchInteraction {
-                    ids: ids.clone(),
-                    index,
-                    patch: json!({ "trigger": serde_json::to_value(&next).unwrap_or(Value::Null) }),
-                },
-                cx,
-            ));
-        }
-        block = block.child(list);
+    let ids = model.targets.clone();
+    let mut options = Vec::new();
+    for kind in TRIGGERS {
+        let next = trigger_of(kind, &interaction.trigger);
+        options.push(ui::option(
+            format!("proto-interaction-trigger-option-{index}-{kind}"),
+            kind.to_string(),
+            run(ProtoAction::PatchInteraction {
+                ids: ids.clone(),
+                index,
+                patch: json!({ "trigger": serde_json::to_value(&next).unwrap_or(Value::Null) }),
+            }),
+        ));
     }
+    let control = ui::dropdown(
+        format!("proto-interaction-trigger-{index}"),
+        trigger_label.to_string(),
+        options,
+        cx,
+    );
+
+    block = block.child(control);
 
     // A mouse trigger's delay, a timed one's, and a key trigger's key.
     match &interaction.trigger {
@@ -2777,25 +2688,43 @@ fn interaction_editor<T: ProtoHost>(
                 cx,
             );
             // The controller menu beside the key: a button names itself.
-            let open = state.borrow().open == Some(ProtoMenu::Gamepad(index));
-            let shared = Rc::clone(state);
-            let controller = dropdown(
-                "Controller",
+            let ids = model.targets.clone();
+            let mut options = Vec::new();
+            for (button, (_, playstation, switch)) in
+                GAMEPAD_BUTTONS.into_iter().zip(GAMEPAD_BUTTON_NAMES)
+            {
+                // The same button as the other controllers call it (not a
+                // shortcut: `+` is a name).
+                let label = format!("{button}  {playstation} · {switch}");
+                // A release trigger stays a release when its button changes.
+                let next = if matches!(interaction.trigger, Trigger::KeyRelease { .. }) {
+                    Trigger::KeyRelease {
+                        key: button.to_owned(),
+                    }
+                } else {
+                    Trigger::KeyPress {
+                        key: button.to_owned(),
+                    }
+                };
+                options.push(ui::option(
+                    format!("proto-interaction-controller-option-{index}-{button}"),
+                    label.to_string(),
+                    run(ProtoAction::PatchInteraction {
+                        ids: ids.clone(),
+                        index,
+                        patch: json!({
+                            "trigger": serde_json::to_value(&next).unwrap_or(Value::Null)
+                        }),
+                    }),
+                ));
+            }
+            let controller = ui::dropdown(
                 format!("proto-interaction-controller-{index}"),
-                open,
-            )
-            .on_click(cx.listener(move |_host, _event, _window, cx| {
-                {
-                    let mut state = shared.borrow_mut();
-                    state.open = if state.open == Some(ProtoMenu::Gamepad(index)) {
-                        None
-                    } else {
-                        Some(ProtoMenu::Gamepad(index))
-                    };
-                    state.draft = None;
-                }
-                cx.notify();
-            }));
+                "Controller",
+                options,
+                cx,
+            );
+
             // When it fires (as the key goes down or comes up): one button that flips it.
             let release = matches!(interaction.trigger, Trigger::KeyRelease { .. });
             let phase = action_button(
@@ -2836,40 +2765,6 @@ fn interaction_editor<T: ProtoHost>(
                 state,
                 cx,
             ));
-            if open {
-                let ids = model.targets.clone();
-                let mut list = menu_box();
-                for (button, (_, playstation, switch)) in
-                    GAMEPAD_BUTTONS.into_iter().zip(GAMEPAD_BUTTON_NAMES)
-                {
-                    // The same button as the other controllers call it (not a
-                    // shortcut: `+` is a name).
-                    let label = format!("{button}  {playstation} · {switch}");
-                    // A release trigger stays a release when its button changes.
-                    let next = if matches!(interaction.trigger, Trigger::KeyRelease { .. }) {
-                        Trigger::KeyRelease {
-                            key: button.to_owned(),
-                        }
-                    } else {
-                        Trigger::KeyPress {
-                            key: button.to_owned(),
-                        }
-                    };
-                    list = list.child(menu_item(
-                        &label,
-                        &format!("proto-interaction-controller-option-{index}-{button}"),
-                        ProtoAction::PatchInteraction {
-                            ids: ids.clone(),
-                            index,
-                            patch: json!({
-                                "trigger": serde_json::to_value(&next).unwrap_or(Value::Null)
-                            }),
-                        },
-                        cx,
-                    ));
-                }
-                block = block.child(list);
-            }
         }
         _ => {}
     }
@@ -2895,85 +2790,35 @@ fn interaction_editor<T: ProtoHost>(
     }
     // A new action, of a kind picked first: at the end of the list, or in a block.
     block = block.child(add_action_button(
+        model,
         format!("proto-interaction-{index}-add-action"),
         index,
         vec![interaction.actions.len()],
-        state,
         cx,
     ));
-    let add_open = {
-        let state = state.borrow();
-        match &state.open {
-            Some(ProtoMenu::AddAction { index: at }) if *at == index => {
-                Some(state.add_path.clone())
-            }
-            _ => None,
-        }
-    };
-    if let Some(path) = add_open {
-        let ids = model.targets.clone();
-        let mut list = menu_box();
-        for kind in ACTION_KINDS {
-            let Some(next) = model.action_of(kind, &None) else {
-                continue;
-            };
-            list = list.child(menu_item(
-                kind,
-                &format!("proto-add-action-option-{index}-{kind}"),
-                ProtoAction::AddAction {
-                    ids: ids.clone(),
-                    index,
-                    path: path.clone(),
-                    action: next,
-                },
-                cx,
-            ));
-        }
-        block = block.child(list);
-    }
 
     // ── The animation ──
     if interaction.actions.iter().any(animates) {
         block = block.child(separator());
         block = block.child(sublabel("Animation"));
-        let open = state.borrow().open == Some(ProtoMenu::Transition(index));
-        let shared = Rc::clone(state);
-        let control = dropdown(
-            interaction.transition.label(),
-            format!("proto-interaction-transition-{index}"),
-            open,
-        )
-        .on_click(cx.listener(move |_host, _event, _window, cx| {
-            {
-                let mut state = shared.borrow_mut();
-                state.open = if state.open == Some(ProtoMenu::Transition(index)) {
-                    None
-                } else {
-                    Some(ProtoMenu::Transition(index))
-                };
-                state.draft = None;
-            }
-            cx.notify();
-        }));
-        block = block.child(control);
-        if open {
-            let ids = model.targets.clone();
-            let mut list = menu_box();
-            for kind in TRANSITIONS {
-                let next = transition_of(kind, interaction.transition);
-                list = list.child(menu_item(
-                    kind,
-                    &format!("proto-interaction-transition-option-{index}-{kind}"),
-                    ProtoAction::PatchInteraction {
-                        ids: ids.clone(),
-                        index,
-                        patch: json!({ "transition": serde_json::to_value(next).unwrap_or(Value::Null) }),
-                    },
-                    cx,
-                ));
-            }
-            block = block.child(list);
+        let ids = model.targets.clone();
+        let mut options = Vec::new();
+        for kind in TRANSITIONS {
+            let next = transition_of(kind, interaction.transition);
+            options.push(ui::option(format!("proto-interaction-transition-option-{index}-{kind}"), kind.to_string(), run(ProtoAction::PatchInteraction {
+                    ids: ids.clone(),
+                    index,
+                    patch: json!({ "transition": serde_json::to_value(next).unwrap_or(Value::Null) }),
+                })));
         }
+        let control = ui::dropdown(
+            format!("proto-interaction-transition-{index}"),
+            interaction.transition.label().to_string(),
+            options,
+            cx,
+        );
+
+        block = block.child(control);
         if let Some(direction) = interaction.transition.direction() {
             let mut row = div().flex().items_center().gap_2();
             for (label, next) in [
@@ -3032,64 +2877,52 @@ fn interaction_editor<T: ProtoHost>(
         // The easing and the duration. An instant transition shows nothing in
         // between, so the reference hides the whole timing block for it.
         if !matches!(interaction.transition, Transition::Instant) {
-            let open = state.borrow().open == Some(ProtoMenu::Easing(index));
-            let shared = Rc::clone(state);
-            let control = dropdown(
-                interaction.easing.label(),
-                format!("proto-interaction-easing-{index}"),
-                open,
-            )
-            .on_click(cx.listener(move |_host, _event, _window, cx| {
-                {
-                    let mut state = shared.borrow_mut();
-                    let opening = state.open != Some(ProtoMenu::Easing(index));
-                    state.open = if opening {
-                        Some(ProtoMenu::Easing(index))
-                    } else {
-                        None
-                    };
-                    if opening {
-                        // The curve plays when the easing control opens, so the
-                        // easing is shown as a curve and not only as its name.
-                        state.curve = Some((index, std::time::Instant::now()));
-                    }
-                    state.draft = None;
-                }
-                cx.notify();
-            }));
-            block = block.child(control);
-            if open {
-                let ids = model.targets.clone();
-                let mut list = menu_box();
-                for easing in Easing::ALL {
-                    list = list.child(easing_item(
-                        easing.label(),
-                        &format!("proto-interaction-easing-option-{index}-{}", easing.label()),
-                        index,
-                        easing,
-                        ids.clone(),
-                        state,
-                        cx,
-                    ));
-                }
-                // A custom easing starts at the reference's own default and is then
-                // edited by its numbers below.
-                for (label, next) in [
+            let ids = model.targets.clone();
+            let choices = Easing::ALL
+                .into_iter()
+                .map(|easing| (easing.label(), easing))
+                // A custom easing starts at the reference's own default and is
+                // then edited by its numbers below.
+                .chain([
                     ("Custom bezier", Easing::CUSTOM_BEZIER),
                     ("Custom spring", Easing::CUSTOM_SPRING),
-                ] {
-                    list = list.child(easing_item(
+                ]);
+            let options = choices
+                .map(|(label, easing)| {
+                    let ids = ids.clone();
+                    let state = Rc::clone(state);
+                    ui::option(
+                        format!("proto-interaction-easing-option-{index}-{label}"),
                         label,
-                        &format!("proto-interaction-easing-option-{index}-{label}"),
-                        index,
-                        next,
-                        ids.clone(),
-                        state,
-                        cx,
-                    ));
-                }
-                block = block.child(list);
-            }
+                        move |host: &mut T, cx| {
+                            state.borrow_mut().curve = Some((index, std::time::Instant::now()));
+                            host.run_proto_action(
+                                ProtoAction::PatchInteraction {
+                                    ids: ids.clone(),
+                                    index,
+                                    patch: json!({ "easing": serde_json::to_value(easing).unwrap_or(Value::Null) }),
+                                },
+                                cx,
+                            );
+                        },
+                    )
+                    .checked(interaction.easing == easing)
+                })
+                .collect();
+            // The curve plays when the easing control opens, so the easing is
+            // shown as a curve and not only as its name.
+            let opened = Rc::clone(state);
+            block = block.child(ui::dropdown_with_open(
+                format!("proto-interaction-easing-{index}"),
+                interaction.easing.label(),
+                options,
+                move |_host: &mut T, _cx| {
+                    let mut state = opened.borrow_mut();
+                    state.curve = Some((index, std::time::Instant::now()));
+                    state.draft = None;
+                },
+                cx,
+            ));
             // A custom easing is edited by its own numbers.
             let custom: Vec<(&str, f64)> = match interaction.easing {
                 Easing::CustomBezier { x1, y1, x2, y2 } => {
@@ -3196,29 +3029,31 @@ fn action_editor<T: ProtoHost>(
     let path: Vec<usize> = prefix.iter().copied().chain([action_index]).collect();
     let at = path_slug(&path);
     let mut block = div().flex().flex_col().gap_2();
-    let menu = ProtoMenu::ActionKind(ActionAt {
-        index,
-        path: path.clone(),
-    });
-    let open = state.borrow().open.as_ref() == Some(&menu);
-    let shared = Rc::clone(state);
-    let control = dropdown(
-        action.label(),
+    let ids = model.targets.clone();
+    let current = Some(action.clone());
+    let mut options = Vec::new();
+    for kind in ACTION_KINDS {
+        let Some(next) = model.action_of(kind, &current) else {
+            continue;
+        };
+        options.push(ui::option(
+            format!("proto-interaction-action-option-{index}-{at}-{kind}"),
+            kind.to_string(),
+            run(ProtoAction::SetAction {
+                ids: ids.clone(),
+                index,
+                path: path.clone(),
+                action: next,
+            }),
+        ));
+    }
+    let control = ui::dropdown(
         format!("proto-interaction-action-{index}-{at}"),
-        open,
-    )
-    .on_click(cx.listener(move |_host, _event, _window, cx| {
-        {
-            let mut state = shared.borrow_mut();
-            state.open = if state.open.as_ref() == Some(&menu) {
-                None
-            } else {
-                Some(menu.clone())
-            };
-            state.draft = None;
-        }
-        cx.notify();
-    }));
+        action.label().to_string(),
+        options,
+        cx,
+    );
+
     // The row's own edits: move it in the list, or take it out.
     let ids = model.targets.clone();
     let mut edits = div().flex().items_center().gap_1().child(control);
@@ -3259,28 +3094,6 @@ fn action_editor<T: ProtoHost>(
         cx,
     ));
     block = block.child(edits);
-    if open {
-        let ids = model.targets.clone();
-        let current = Some(action.clone());
-        let mut list = menu_box();
-        for kind in ACTION_KINDS {
-            let Some(next) = model.action_of(kind, &current) else {
-                continue;
-            };
-            list = list.child(menu_item(
-                kind,
-                &format!("proto-interaction-action-option-{index}-{at}-{kind}"),
-                ProtoAction::SetAction {
-                    ids: ids.clone(),
-                    index,
-                    path: path.clone(),
-                    action: next,
-                },
-                cx,
-            ));
-        }
-        block = block.child(list);
-    }
     block = block.child(action_fields(
         model,
         index,
@@ -3452,9 +3265,7 @@ fn action_fields<T: ProtoHost>(
             dest,
             preserve_scroll,
         } => {
-            block = block.child(destination_field(
-                model, index, &path, action, *dest, state, cx,
-            ));
+            block = block.child(destination_field(model, index, &path, action, *dest, cx));
             block = block.child(checkbox_row(
                 "Preserve scroll position",
                 *preserve_scroll,
@@ -3482,106 +3293,64 @@ fn action_fields<T: ProtoHost>(
             let Some(dest) = action.dest() else {
                 return block.into_any_element();
             };
-            block = block.child(destination_field(
-                model, index, &path, action, dest, state, cx,
-            ));
+            block = block.child(destination_field(model, index, &path, action, dest, cx));
             block = block.child(sublabel("Overlay position"));
-            let menu = ProtoMenu::OverlayPosition(ActionAt {
-                index,
-                path: path.clone(),
-            });
-            let open = state.borrow().open.as_ref() == Some(&menu);
-            let shared = Rc::clone(state);
-            let control = dropdown(
-                position.label(),
-                format!("proto-interaction-overlay-position-{index}-{at}"),
-                open,
-            )
-            .on_click(cx.listener(move |_host, _event, _window, cx| {
-                {
-                    let mut state = shared.borrow_mut();
-                    state.open = if state.open.as_ref() == Some(&menu) {
-                        None
-                    } else {
-                        Some(menu.clone())
-                    };
-                    state.draft = None;
-                }
-                cx.notify();
-            }));
-            block = block.child(control);
-            if open {
-                let ids = model.targets.clone();
-                let mut list = menu_box();
-                for candidate in OverlayPosition::ALL {
-                    let next = with_overlay_position(action, candidate);
-                    list = list.child(menu_item(
-                        candidate.label(),
-                        &format!(
-                            "proto-interaction-overlay-position-option-{index}-{at}-{}",
-                            candidate.label()
-                        ),
-                        ProtoAction::SetAction {
-                            ids: ids.clone(),
-                            index,
-                            path: path.clone(),
-                            action: next,
-                        },
-                        cx,
-                    ));
-                }
-                block = block.child(list);
+            let ids = model.targets.clone();
+            let mut options = Vec::new();
+            for candidate in OverlayPosition::ALL {
+                let next = with_overlay_position(action, candidate);
+                options.push(ui::option(
+                    format!(
+                        "proto-interaction-overlay-position-option-{index}-{at}-{}",
+                        candidate.label()
+                    ),
+                    candidate.label().to_string(),
+                    run(ProtoAction::SetAction {
+                        ids: ids.clone(),
+                        index,
+                        path: path.clone(),
+                        action: next,
+                    }),
+                ));
             }
+            let control = ui::dropdown(
+                format!("proto-interaction-overlay-position-{index}-{at}"),
+                position.label().to_string(),
+                options,
+                cx,
+            );
+
+            block = block.child(control);
             // Where it hangs off: the screen, or the layer that opened it.
             block = block.child(sublabel("Anchor"));
-            let menu = ProtoMenu::OverlayAnchor(ActionAt {
-                index,
-                path: path.clone(),
-            });
-            let open = state.borrow().open == Some(menu.clone());
-            let shared = Rc::clone(state);
             let anchor_label = OVERLAY_ANCHORS
                 .iter()
                 .find(|(candidate, _)| candidate == anchor)
                 .map(|(_, label)| *label)
                 .unwrap_or("Whole screen");
-            let control = dropdown(
-                anchor_label,
-                format!("proto-interaction-overlay-anchor-{index}-{at}"),
-                open,
-            )
-            .on_click(cx.listener(move |_host, _event, _window, cx| {
-                {
-                    let mut state = shared.borrow_mut();
-                    state.open = if state.open == Some(menu.clone()) {
-                        None
-                    } else {
-                        Some(menu.clone())
-                    };
-                    state.draft = None;
-                }
-                cx.notify();
-            }));
-            block = block.child(control);
-            if open {
-                let ids = model.targets.clone();
-                let mut list = menu_box();
-                for (candidate, label) in OVERLAY_ANCHORS {
-                    let next = with_overlay_anchor(action, candidate);
-                    list = list.child(menu_item(
-                        label,
-                        &format!("proto-interaction-overlay-anchor-option-{index}-{at}-{label}"),
-                        ProtoAction::SetAction {
-                            ids: ids.clone(),
-                            index,
-                            path: path.clone(),
-                            action: next,
-                        },
-                        cx,
-                    ));
-                }
-                block = block.child(list);
+            let ids = model.targets.clone();
+            let mut options = Vec::new();
+            for (candidate, label) in OVERLAY_ANCHORS {
+                let next = with_overlay_anchor(action, candidate);
+                options.push(ui::option(
+                    format!("proto-interaction-overlay-anchor-option-{index}-{at}-{label}"),
+                    label.to_string(),
+                    run(ProtoAction::SetAction {
+                        ids: ids.clone(),
+                        index,
+                        path: path.clone(),
+                        action: next,
+                    }),
+                ));
             }
+            let control = ui::dropdown(
+                format!("proto-interaction-overlay-anchor-{index}-{at}"),
+                anchor_label.to_string(),
+                options,
+                cx,
+            );
+
+            block = block.child(control);
             // A manual place, from the top-left of what it hangs off.
             block = block.child(sublabel("Offset"));
             let offset_now = offset.unwrap_or([0.0, 0.0]);
@@ -3688,15 +3457,11 @@ fn action_fields<T: ProtoHost>(
             ));
         }
         Action::SwapOverlay { dest } | Action::ChangeTo { dest } => {
-            block = block.child(destination_field(
-                model, index, &path, action, *dest, state, cx,
-            ));
+            block = block.child(destination_field(model, index, &path, action, *dest, cx));
         }
         Action::ScrollTo { dest, offset } => {
             let (dest, offset) = (*dest, *offset);
-            block = block.child(destination_field(
-                model, index, &path, action, dest, state, cx,
-            ));
+            block = block.child(destination_field(model, index, &path, action, dest, cx));
             // Where the layer ends up from the top-left of what scrolls (room
             // for a fixed header).
             block = block.child(sublabel("Offset"));
@@ -3815,6 +3580,7 @@ fn action_fields<T: ProtoHost>(
                     ));
                 }
                 block = block.child(add_action_button(
+                    model,
                     format!("proto-conditional-{index}-{action_index}-{branch_index}-add-action"),
                     index,
                     branch_path
@@ -3822,7 +3588,6 @@ fn action_fields<T: ProtoHost>(
                         .copied()
                         .chain([branch.actions.len()])
                         .collect(),
-                    state,
                     cx,
                 ));
                 // Its condition: the builder when the condition is one it can
@@ -3887,16 +3652,11 @@ fn action_fields<T: ProtoHost>(
                 })
                 .collect();
             block = block.child(picker(
-                ProtoMenu::Collection(ActionAt {
-                    index,
-                    path: path.clone(),
-                }),
                 current
                     .map(|candidate| candidate.name.clone())
                     .unwrap_or_else(|| "Choose collection".to_owned()),
                 format!("proto-set-variable-mode-collection-{index}-{at}"),
                 choices,
-                state,
                 cx,
             ));
             block = block.child(sublabel("Mode"));
@@ -3927,14 +3687,9 @@ fn action_fields<T: ProtoHost>(
                 .map(|choice| choice.name.clone())
                 .unwrap_or_else(|| "Choose mode".to_owned());
             block = block.child(picker(
-                ProtoMenu::Mode(ActionAt {
-                    index,
-                    path: path.clone(),
-                }),
                 label,
                 format!("proto-set-variable-mode-mode-{index}-{at}"),
                 choices,
-                state,
                 cx,
             ));
         }
@@ -3971,14 +3726,9 @@ fn action_fields<T: ProtoHost>(
                 .map(|choice| choice.name.clone())
                 .unwrap_or_else(|| "Choose variable".to_owned());
             block = block.child(picker(
-                ProtoMenu::Variable(ActionAt {
-                    index,
-                    path: path.clone(),
-                }),
                 label,
                 format!("proto-set-variable-variable-{index}-{at}"),
                 choices,
-                state,
                 cx,
             ));
             // The value it sets, typed in the variable's own kind.
@@ -4092,7 +3842,6 @@ fn destination_field<T: ProtoHost>(
     path: &[usize],
     action: &Action,
     dest: NodeId,
-    state: &Rc<RefCell<ProtoPanelState>>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
     let at = path_slug(path);
@@ -4102,29 +3851,31 @@ fn destination_field<T: ProtoHost>(
         .find(|choice| choice.id == dest)
         .map(|choice| choice.name.clone())
         .unwrap_or_else(|| NOT_SET.to_owned());
-    let menu = ProtoMenu::Destination(ActionAt {
-        index,
-        path: path.to_vec(),
-    });
-    let open = state.borrow().open.as_ref() == Some(&menu);
-    let shared = Rc::clone(state);
-    let control = dropdown(
-        &current,
+    let ids = model.targets.clone();
+    let mut options = Vec::new();
+    for choice in choices {
+        let next = with_dest(action, choice.id);
+        options.push(ui::option(
+            format!(
+                "proto-interaction-destination-option-{index}-{at}-{}",
+                choice.id.0
+            ),
+            choice.name.to_string(),
+            run(ProtoAction::SetAction {
+                ids: ids.clone(),
+                index,
+                path: path.to_vec(),
+                action: next,
+            }),
+        ));
+    }
+    let control = ui::dropdown(
         format!("proto-interaction-destination-{index}-{at}"),
-        open,
-    )
-    .on_click(cx.listener(move |_host, _event, _window, cx| {
-        {
-            let mut state = shared.borrow_mut();
-            state.open = if state.open.as_ref() == Some(&menu) {
-                None
-            } else {
-                Some(menu.clone())
-            };
-            state.draft = None;
-        }
-        cx.notify();
-    }));
+        current.to_string(),
+        options,
+        cx,
+    );
+
     let mut block = div().flex().flex_col().gap_2();
     block = block.child(sublabel(match action {
         Action::Navigate { .. } => "Destination",
@@ -4133,28 +3884,6 @@ fn destination_field<T: ProtoHost>(
         _ => "Overlay",
     }));
     block = block.child(control);
-    if open {
-        let ids = model.targets.clone();
-        let mut list = menu_box();
-        for choice in choices {
-            let next = with_dest(action, choice.id);
-            list = list.child(menu_item(
-                &choice.name,
-                &format!(
-                    "proto-interaction-destination-option-{index}-{at}-{}",
-                    choice.id.0
-                ),
-                ProtoAction::SetAction {
-                    ids: ids.clone(),
-                    index,
-                    path: path.to_vec(),
-                    action: next,
-                },
-                cx,
-            ));
-        }
-        block = block.child(list);
-    }
     block.into_any_element()
 }
 
@@ -4266,11 +3995,7 @@ fn with_close_on_outside(action: &Action) -> Action {
 }
 
 /// How the layers scroll.
-fn scroll_section<T: ProtoHost>(
-    model: &ProtoModel,
-    state: &Rc<RefCell<ProtoPanelState>>,
-    cx: &mut Context<T>,
-) -> impl IntoElement {
+fn scroll_section<T: ProtoHost>(model: &ProtoModel, cx: &mut Context<T>) -> impl IntoElement {
     let mut section = section_header("Scroll behavior", Vec::new(), false, cx);
     if model.scroll.in_frame {
         let current = match &model.scroll.position {
@@ -4282,40 +4007,27 @@ fn scroll_section<T: ProtoHost>(
             Fold::Unset => NOT_SET.to_owned(),
             Fold::Mixed => MIXED.to_owned(),
         };
-        let open = state.borrow().open == Some(ProtoMenu::ScrollPosition);
-        let shared = Rc::clone(state);
-        let control = dropdown(&current, "proto-scroll-position".to_owned(), open).on_click(
-            cx.listener(move |_host, _event, _window, cx| {
-                {
-                    let mut state = shared.borrow_mut();
-                    state.open = if state.open == Some(ProtoMenu::ScrollPosition) {
-                        None
-                    } else {
-                        Some(ProtoMenu::ScrollPosition)
-                    };
-                    state.draft = None;
-                }
-                cx.notify();
-            }),
-        );
-        section = section.child(labeled_row("Position", control));
-        if open {
-            let ids = model.ids.clone();
-            let mut list = menu_box();
-            for (label, position) in SCROLL_POSITIONS {
-                list = list.child(menu_item(
-                    label,
-                    &format!("proto-scroll-position-option-{label}"),
-                    ProtoAction::Scroll {
-                        ids: ids.clone(),
-                        prop: ScrollProp::Position,
-                        value: ScrollSetting::Position(position),
-                    },
-                    cx,
-                ));
-            }
-            section = section.child(list);
+        let ids = model.ids.clone();
+        let mut options = Vec::new();
+        for (label, position) in SCROLL_POSITIONS {
+            options.push(ui::option(
+                format!("proto-scroll-position-option-{label}"),
+                label.to_string(),
+                run(ProtoAction::Scroll {
+                    ids: ids.clone(),
+                    prop: ScrollProp::Position,
+                    value: ScrollSetting::Position(position),
+                }),
+            ));
         }
+        let control = ui::dropdown(
+            "proto-scroll-position".to_owned(),
+            current.to_string(),
+            options,
+            cx,
+        );
+
+        section = section.child(labeled_row("Position", control));
     }
     if model.scroll.is_frame {
         let current = match &model.scroll.overflow {
@@ -4327,40 +4039,27 @@ fn scroll_section<T: ProtoHost>(
             Fold::Unset => NOT_SET.to_owned(),
             Fold::Mixed => MIXED.to_owned(),
         };
-        let open = state.borrow().open == Some(ProtoMenu::Overflow);
-        let shared = Rc::clone(state);
-        let control = dropdown(&current, "proto-scroll-overflow".to_owned(), open).on_click(
-            cx.listener(move |_host, _event, _window, cx| {
-                {
-                    let mut state = shared.borrow_mut();
-                    state.open = if state.open == Some(ProtoMenu::Overflow) {
-                        None
-                    } else {
-                        Some(ProtoMenu::Overflow)
-                    };
-                    state.draft = None;
-                }
-                cx.notify();
-            }),
-        );
-        section = section.child(labeled_row("Overflow", control));
-        if open {
-            let ids = model.ids.clone();
-            let mut list = menu_box();
-            for (label, overflow) in OVERFLOWS {
-                list = list.child(menu_item(
-                    label,
-                    &format!("proto-scroll-overflow-option-{label}"),
-                    ProtoAction::Scroll {
-                        ids: ids.clone(),
-                        prop: ScrollProp::Overflow,
-                        value: ScrollSetting::Overflow(overflow),
-                    },
-                    cx,
-                ));
-            }
-            section = section.child(list);
+        let ids = model.ids.clone();
+        let mut options = Vec::new();
+        for (label, overflow) in OVERFLOWS {
+            options.push(ui::option(
+                format!("proto-scroll-overflow-option-{label}"),
+                label.to_string(),
+                run(ProtoAction::Scroll {
+                    ids: ids.clone(),
+                    prop: ScrollProp::Overflow,
+                    value: ScrollSetting::Overflow(overflow),
+                }),
+            ));
         }
+        let control = ui::dropdown(
+            "proto-scroll-overflow".to_owned(),
+            current.to_string(),
+            options,
+            cx,
+        );
+
+        section = section.child(labeled_row("Overflow", control));
     }
     section
 }
@@ -4386,22 +4085,40 @@ fn settings_section<T: ProtoHost>(
 
     // The device.
     section = section.child(sublabel("Device"));
-    let open = state.borrow().open == Some(ProtoMenu::Device);
-    let shared = Rc::clone(state);
-    let control = dropdown(&settings.device, "proto-device".to_owned(), open).on_click(
-        cx.listener(move |_host, _event, _window, cx| {
-            {
-                let mut state = shared.borrow_mut();
-                state.open = if state.open == Some(ProtoMenu::Device) {
-                    None
-                } else {
-                    Some(ProtoMenu::Device)
-                };
-                state.draft = None;
-            }
-            cx.notify();
-        }),
-    );
+    let device = |name: &str| {
+        run(ProtoAction::Settings {
+            edit: SettingsEdit {
+                device: Some(name.to_owned()),
+                ..SettingsEdit::default()
+            },
+        })
+    };
+    let mut options = vec![ui::option(
+        "proto-device-option-None",
+        "None",
+        device("None"),
+    )];
+    for model in PrototypeSettings::DEVICES {
+        options.push(
+            ui::option(
+                format!("proto-device-option-{}", model.name),
+                model.name,
+                device(model.name),
+            )
+            .checked(settings.device == model.name),
+        );
+    }
+    options.push(ui::option(
+        "proto-device-option-custom",
+        PrototypeSettings::CUSTOM_DEVICE,
+        device(PrototypeSettings::CUSTOM_DEVICE),
+    ));
+    let control = div().flex_1().child(ui::dropdown(
+        "proto-device",
+        settings.device.clone(),
+        options,
+        cx,
+    ));
     // Phones and tablets turn: a toggle beside the device picker.
     let mut device_row = div().flex().items_center().gap_2().child(control);
     if settings.model().is_some_and(|device| device.rotates) {
@@ -4423,88 +4140,34 @@ fn settings_section<T: ProtoHost>(
         ));
     }
     section = section.child(device_row);
-    if open {
-        let mut list = menu_box();
-        list = list.child(menu_item(
-            "None",
-            "proto-device-option-None",
-            ProtoAction::Settings {
-                edit: SettingsEdit {
-                    device: Some("None".to_owned()),
-                    ..SettingsEdit::default()
-                },
-            },
-            cx,
-        ));
-        list = list.child(div().h(px(1.0)).bg(rgb(theme::BORDER_SOFT)));
-        for device in PrototypeSettings::DEVICES {
-            list = list.child(menu_item(
-                device.name,
-                &format!("proto-device-option-{}", device.name),
-                ProtoAction::Settings {
-                    edit: SettingsEdit {
-                        device: Some(device.name.to_owned()),
-                        ..SettingsEdit::default()
-                    },
-                },
-                cx,
-            ));
-        }
-        list = list.child(div().h(px(1.0)).bg(rgb(theme::BORDER_SOFT)));
-        list = list.child(menu_item(
-            PrototypeSettings::CUSTOM_DEVICE,
-            "proto-device-option-custom",
-            ProtoAction::Settings {
-                edit: SettingsEdit {
-                    device: Some(PrototypeSettings::CUSTOM_DEVICE.to_owned()),
-                    ..SettingsEdit::default()
-                },
-            },
-            cx,
-        ));
-        section = section.child(list);
-    }
 
     // The device's colours, and the custom size.
     if let Some(device) = settings.model() {
         if !device.colors.is_empty() {
             section = section.child(sublabel("Color"));
-            let open = state.borrow().open == Some(ProtoMenu::DeviceColor);
             let current = settings.device_color();
             let shown = current.map_or(String::new(), |color| color.name.to_owned());
-            let shared = Rc::clone(state);
-            let control = dropdown(&shown, "proto-device-color".to_owned(), open).on_click(
-                cx.listener(move |_host, _event, _window, cx| {
-                    {
-                        let mut state = shared.borrow_mut();
-                        state.open = if state.open == Some(ProtoMenu::DeviceColor) {
-                            None
-                        } else {
-                            Some(ProtoMenu::DeviceColor)
-                        };
-                        state.draft = None;
-                    }
-                    cx.notify();
-                }),
-            );
-            section = section.child(control);
-            if open {
-                let mut list = menu_box();
-                for color in device.colors {
-                    list = list.child(menu_item(
-                        color.name,
-                        &format!("proto-device-color-option-{}", color.name),
-                        ProtoAction::Settings {
-                            edit: SettingsEdit {
-                                color: Some(color.name.to_owned()),
-                                ..SettingsEdit::default()
-                            },
+            let mut options = Vec::new();
+            for color in device.colors {
+                options.push(ui::option(
+                    format!("proto-device-color-option-{}", color.name),
+                    color.name.to_string(),
+                    run(ProtoAction::Settings {
+                        edit: SettingsEdit {
+                            color: Some(color.name.to_owned()),
+                            ..SettingsEdit::default()
                         },
-                        cx,
-                    ));
-                }
-                section = section.child(list);
+                    }),
+                ));
             }
+            let control = ui::dropdown(
+                "proto-device-color".to_owned(),
+                shown.to_string(),
+                options,
+                cx,
+            );
+
+            section = section.child(control);
         }
         if settings.device == PrototypeSettings::CUSTOM_DEVICE {
             section = section.child(sublabel("Size"));
@@ -4621,7 +4284,6 @@ fn settings_section<T: ProtoHost>(
                     .on_click(cx.listener(move |_host, _event, _window, cx| {
                         {
                             let mut state = shared.borrow_mut();
-                            state.open = None;
                             state.draft = Some(draft.clone());
                         }
                         cx.notify();
@@ -4676,37 +4338,31 @@ fn section_header_with(title: &str, right: Div, dim: bool) -> Div {
 
 /// The button that opens the kind menu for a new action at `path`.
 fn add_action_button<T: ProtoHost>(
+    model: &ProtoModel,
     selector: String,
     index: usize,
     path: Vec<usize>,
-    state: &Rc<RefCell<ProtoPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let menu = ProtoMenu::AddAction { index };
-    let open = state.borrow().open.as_ref() == Some(&menu);
-    let shared = Rc::clone(state);
-    let debug = selector.clone();
-    div()
-        .id(SharedString::from(selector))
-        .debug_selector(move || debug.clone())
-        .px(px(6.0))
-        .py(px(3.0))
-        .rounded_sm()
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_tertiary))
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .cursor_pointer()
-        .child("+ Action")
-        .on_click(cx.listener(move |_host, _event, _window, cx| {
-            let mut state = shared.borrow_mut();
-            state.add_path = path.clone();
-            state.open = if open { None } else { Some(menu.clone()) };
-            state.draft = None;
-            cx.notify();
-        }))
-        .into_any_element()
+    let options = ACTION_KINDS
+        .into_iter()
+        .filter_map(|kind| {
+            let action = model.action_of(kind, &None)?;
+            Some(ui::option(
+                format!("proto-add-action-option-{index}-{kind}"),
+                kind,
+                run(ProtoAction::AddAction {
+                    ids: model.targets.clone(),
+                    index,
+                    path: path.clone(),
+                    action,
+                }),
+            ))
+        })
+        .collect();
+    let trigger = ui::button(selector, "+ Action", ui::Tone::Quiet, true);
+    ui::menu(trigger, options, cx).into_any_element()
 }
-
 /// The value a literal field starts at when the action has none of its kind.
 fn default_literal(kind: figcraft_doc::VariableType) -> figcraft_doc::VariableValue {
     use figcraft_doc::{VariableType as K, VariableValue as V};
@@ -4755,47 +4411,23 @@ fn parse_literal(
 
 /// A dropdown and its menu: `choices` are what it offers, each with the action it runs.
 fn picker<T: ProtoHost>(
-    menu: ProtoMenu,
     label: String,
     selector: String,
     choices: Vec<(String, ProtoAction)>,
-    state: &Rc<RefCell<ProtoPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let open = state.borrow().open.as_ref() == Some(&menu);
-    let shared = Rc::clone(state);
-    let mut out =
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                dropdown(&label, selector.clone(), open).on_click(cx.listener(
-                    move |_host, _event, _window, cx| {
-                        let mut state = shared.borrow_mut();
-                        state.open = if state.open.as_ref() == Some(&menu) {
-                            None
-                        } else {
-                            Some(menu.clone())
-                        };
-                        state.draft = None;
-                        cx.notify();
-                    },
-                )),
-            );
-    if open {
-        let mut list = menu_box();
-        for (choice, action) in choices {
-            list = list.child(menu_item(
-                &choice,
-                &format!("{selector}-option-{choice}"),
-                action,
-                cx,
-            ));
-        }
-        out = out.child(list);
-    }
-    out.into_any_element()
+    let options = choices
+        .into_iter()
+        .map(|(choice, action)| {
+            ui::option(format!("{selector}-option-{choice}"), choice, run(action))
+        })
+        .collect();
+    ui::dropdown(selector, label, options, cx).into_any_element()
+}
+
+/// What a menu row that runs `action` does.
+fn run<T: ProtoHost>(action: ProtoAction) -> impl Fn(&mut T, &mut Context<T>) + 'static {
+    move |host, cx| host.run_proto_action(action.clone(), cx)
 }
 
 /// A block's condition: the builder when it can compose the condition, and the
@@ -4893,11 +4525,9 @@ fn condition_builder<T: ProtoHost>(
         })
         .collect();
     row = row.child(picker(
-        ProtoMenu::ConditionVariable(at.clone()),
         variable_label,
         format!("proto-conditional-{slug}-condition-variable-{}", at.block),
         choices,
-        state,
         cx,
     ));
     // The operator.
@@ -4922,11 +4552,9 @@ fn condition_builder<T: ProtoHost>(
         })
         .collect();
     row = row.child(picker(
-        ProtoMenu::ConditionOp(at.clone()),
         draft.op.symbol().to_owned(),
         format!("proto-conditional-{slug}-condition-op-{}", at.block),
         choices,
-        state,
         cx,
     ));
     // The value, typed in its own kind.
@@ -4990,105 +4618,6 @@ fn action_button_look(label: &str, selector: &str) -> Stateful<Div> {
         .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .cursor_pointer()
         .child(label.to_owned())
-}
-
-/// A control that opens a menu: the value, and a chevron.
-fn dropdown(label: &str, selector: String, open: bool) -> Stateful<Div> {
-    div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .w_full()
-        .px(px(8.0))
-        .py(px(6.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(if open {
-            theme::tokens_now().accent
-        } else {
-            theme::BORDER_SOFT
-        }))
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .cursor_pointer()
-        .child(label.to_owned())
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_tertiary))
-                .child("▾"),
-        )
-}
-
-/// The look of one menu choice: its name and its selector.
-fn menu_choice(label: &str, selector: &str) -> Stateful<Div> {
-    let selector = selector.to_owned();
-    div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
-        .px(px(6.0))
-        .py(px(5.0))
-        .rounded_sm()
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .cursor_pointer()
-        .child(label.to_owned())
-}
-
-/// One choice in a menu.
-fn menu_item<T: ProtoHost>(
-    label: &str,
-    selector: &str,
-    action: ProtoAction,
-    cx: &mut Context<T>,
-) -> Stateful<Div> {
-    menu_choice(label, selector).on_click(cx.listener(move |host, _event, _window, cx| {
-        host.run_proto_action(action.clone(), cx);
-    }))
-}
-
-/// One easing in the easing menu: it changes the interaction's easing and
-/// starts the curve preview over, so the curve that is shown is the one that
-/// plays.
-fn easing_item<T: ProtoHost>(
-    label: &str,
-    selector: &str,
-    index: usize,
-    easing: Easing,
-    ids: Vec<NodeId>,
-    state: &Rc<RefCell<ProtoPanelState>>,
-    cx: &mut Context<T>,
-) -> Stateful<Div> {
-    let shared = Rc::clone(state);
-    menu_choice(label, selector).on_click(cx.listener(move |host, _event, _window, cx| {
-        shared.borrow_mut().curve = Some((index, std::time::Instant::now()));
-        host.run_proto_action(
-            ProtoAction::PatchInteraction {
-                ids: ids.clone(),
-                index,
-                patch: json!({ "easing": serde_json::to_value(easing).unwrap_or(Value::Null) }),
-            },
-            cx,
-        );
-    }))
-}
-
-/// The box every menu is drawn in.
-fn menu_box() -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .p(px(6.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::tokens_now().border))
 }
 
 /// A label above a row.
@@ -5187,7 +4716,6 @@ fn typed_field<T: ProtoHost>(
         .on_click(cx.listener(move |_host, _event, _window, cx| {
             {
                 let mut state = shared.borrow_mut();
-                state.open = None;
                 state.draft = Some(draft.clone());
             }
             cx.notify();
@@ -6207,26 +5735,15 @@ mod tests {
     /// one block opened action 0 of every block, and both rows answered one
     /// debug selector. The path is what tells them apart.
     #[test]
-    fn two_actions_at_the_same_local_index_in_different_blocks_have_different_menu_keys() {
-        let first = ProtoMenu::ActionKind(ActionAt {
-            index: 0,
-            path: vec![0, 0, 0],
-        });
-        let second = ProtoMenu::ActionKind(ActionAt {
-            index: 0,
-            path: vec![0, 1, 0],
-        });
-        assert_ne!(first, second, "the block is part of the menu's key");
+    fn two_actions_at_the_same_local_index_in_different_blocks_have_different_selectors() {
         assert_ne!(
             path_slug(&[0, 0, 0]),
             path_slug(&[0, 1, 0]),
-            "and of the debug selector its row answers"
+            "the block is part of the debug selector a menu answers"
         );
         // A top-level action's path is one index, so its selector is the one
         // it had when the menu named only the local index.
         assert_eq!(path_slug(&[2]), "2");
-        // The menu clones rather than copies now, and a clone is the same menu.
-        assert_eq!(first.clone(), first);
     }
 
     #[test]
@@ -6820,15 +6337,11 @@ mod tests {
         let (host, window) =
             crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         window.update(|_, cx| {
-            host.update(cx, |host, _cx| {
+            host.update(cx, |host, cx| {
                 host.state.borrow_mut().editing = Some((fixture.button, 0));
+                cx.notify();
             });
         });
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(300.0), px(900.0)),
-            |_, _| host.clone().into_any_element(),
-        );
         window.run_until_parked();
         assert_eq!(
             window.update(|_, cx| host.read_with(cx, |host, _| host.state.borrow().curve)),
@@ -6848,15 +6361,13 @@ mod tests {
             "opening the easing control starts its curve"
         );
 
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(300.0), px(900.0)),
-            |_, _| host.clone().into_any_element(),
-        );
         window.run_until_parked();
         // The play has ended: choosing an easing starts it over.
         window.update(|_, cx| {
-            host.update(cx, |host, _cx| host.state.borrow_mut().curve = None);
+            host.update(cx, |host, cx| {
+                host.state.borrow_mut().curve = None;
+                cx.notify();
+            });
         });
         let option = window
             .debug_bounds("proto-interaction-easing-option-0-Ease in")
@@ -7007,26 +6518,17 @@ mod tests {
         let (host, window) =
             crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         window.update(|_, cx| {
-            host.update(cx, |host, _cx| {
+            host.update(cx, |host, cx| {
                 host.state.borrow_mut().editing = Some((fixture.button, 0));
+                cx.notify();
             });
         });
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(300.0), px(1200.0)),
-            |_, _| host.clone().into_any_element(),
-        );
         window.run_until_parked();
         let control = window
             .debug_bounds("proto-interaction-easing-0")
             .expect("the easing control is drawn");
         window.simulate_click(control.center(), gpui::Modifiers::none());
         window.run_until_parked();
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(300.0), px(1200.0)),
-            |_, _| host.clone().into_any_element(),
-        );
         window.run_until_parked();
         let option = window
             .debug_bounds("proto-interaction-easing-option-0-Custom bezier")
@@ -7141,26 +6643,17 @@ mod tests {
         let (host, window) =
             crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         window.update(|_, cx| {
-            host.update(cx, |host, _cx| {
+            host.update(cx, |host, cx| {
                 host.state.borrow_mut().editing = Some((fixture.button, 0));
+                cx.notify();
             });
         });
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(300.0), px(900.0)),
-            |_, _| host.clone().into_any_element(),
-        );
         window.run_until_parked();
         let control = window
             .debug_bounds("proto-set-variable-variable-0-0")
             .expect("the variable control is drawn");
         window.simulate_click(control.center(), gpui::Modifiers::none());
         window.run_until_parked();
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(300.0), px(900.0)),
-            |_, _| host.clone().into_any_element(),
-        );
         window.run_until_parked();
         let option = window
             .debug_bounds("proto-set-variable-variable-0-0-option-accent")
@@ -7541,26 +7034,17 @@ mod tests {
         let (host, window) =
             crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         window.update(|_, cx| {
-            host.update(cx, |host, _cx| {
+            host.update(cx, |host, cx| {
                 host.state.borrow_mut().editing = Some((fixture.button, 0));
+                cx.notify();
             });
         });
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(300.0), px(900.0)),
-            |_, _| host.clone().into_any_element(),
-        );
         window.run_until_parked();
         let control = window
             .debug_bounds("proto-set-variable-mode-mode-0-0")
             .expect("the mode control is drawn");
         window.simulate_click(control.center(), gpui::Modifiers::none());
         window.run_until_parked();
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(300.0), px(900.0)),
-            |_, _| host.clone().into_any_element(),
-        );
         window.run_until_parked();
         let option = window
             .debug_bounds(selector(
@@ -7706,15 +7190,11 @@ mod tests {
         let (host, window) =
             crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         window.update(|_, cx| {
-            host.update(cx, |host, _cx| {
+            host.update(cx, |host, cx| {
                 host.state.borrow_mut().editing = Some((fixture.button, 0));
+                cx.notify();
             });
         });
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(300.0), px(720.0)),
-            |_, _| host.clone().into_any_element(),
-        );
         window.run_until_parked();
         assert!(
             window
@@ -7733,11 +7213,6 @@ mod tests {
             .expect("the anchor control is drawn");
         window.simulate_click(control.center(), gpui::Modifiers::none());
         window.run_until_parked();
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(300.0), px(720.0)),
-            |_, _| host.clone().into_any_element(),
-        );
         window.run_until_parked();
         let option = window
             .debug_bounds(selector(format!(
@@ -7776,26 +7251,17 @@ mod tests {
         let (host, window) =
             crate::engine::ui::test_window(cx, |_window, _cx| TestHost::new(model));
         window.update(|_, cx| {
-            host.update(cx, |host, _cx| {
+            host.update(cx, |host, cx| {
                 host.state.borrow_mut().editing = Some((fixture.button, 0));
+                cx.notify();
             });
         });
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(300.0), px(720.0)),
-            |_, _| host.clone().into_any_element(),
-        );
         window.run_until_parked();
         let add = window
             .debug_bounds("proto-interaction-0-add-action")
             .expect("the list offers a new action");
         window.simulate_click(add.center(), gpui::Modifiers::none());
         window.run_until_parked();
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(300.0), px(720.0)),
-            |_, _| host.clone().into_any_element(),
-        );
         window.run_until_parked();
         let option = window
             .debug_bounds(selector(format!(
