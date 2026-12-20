@@ -33,7 +33,9 @@ use gpui::prelude::*;
 use gpui::{div, px, rgb, AnyElement, Context, Div, Stateful};
 use serde_json::{json, Value};
 
+use crate::engine::ui::{self, Tone};
 use crate::theme;
+use gpui_component::button::Button;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // The words and the choice
@@ -118,15 +120,6 @@ impl ColorProfileState {
 /// The shared state a surface holds for the dialog.
 pub type ColorProfileHandle = Rc<RefCell<ColorProfileState>>;
 
-/// How loud a button is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Tone {
-    /// The dialog's main action.
-    Primary,
-    /// A secondary action.
-    Quiet,
-}
-
 /// Apply the choice to the file, then close the dialog.
 fn apply<T: ColorProfileHost>(
     host: &mut T,
@@ -199,24 +192,8 @@ fn button<T: ColorProfileHost>(
     tone: Tone,
     on_click: impl Fn(&mut T, &mut Context<T>) + 'static,
     cx: &mut Context<T>,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .h(px(22.0))
-        .px(px(8.0))
-        .rounded_md()
-        .flex()
-        .items_center()
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text))
-        .bg(rgb(match tone {
-            Tone::Primary => theme::tokens_now().selected_row,
-            Tone::Quiet => theme::tokens_now().field,
-        }))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .child(label)
+) -> Button {
+    ui::button(id, label, tone, true)
         .on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)))
 }
 

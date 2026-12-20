@@ -17,7 +17,9 @@ use gpui::{
 };
 use serde_json::{json, Value};
 
+use crate::engine::ui::{self, Tone};
 use crate::theme;
+use gpui_component::button::Button;
 
 /// Values collected by a menu or Actions command before dispatching it to the engine.
 #[derive(Clone, Debug, PartialEq)]
@@ -150,15 +152,6 @@ impl MenuInputState {
 /// The shared state a surface holds for the window.
 pub type MenuInputHandle = Rc<RefCell<MenuInputState>>;
 
-/// How loud a button is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Tone {
-    /// A secondary action.
-    Quiet,
-    /// The window's main action.
-    Primary,
-}
-
 /// The keyboard focus of the value field, made once.
 fn field_focus<T: MenuInputHost>(state: &MenuInputHandle, cx: &mut Context<T>) -> FocusHandle {
     let mut state = state.borrow_mut();
@@ -187,35 +180,14 @@ fn button<T: MenuInputHost>(
     tone: Tone,
     on_click: Option<impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static>,
     cx: &mut Context<T>,
-) -> Stateful<Div> {
-    let enabled = on_click.is_some();
-    let debug = id.clone();
-    let mut out = div()
-        .id(id)
-        .debug_selector(move || debug.to_string())
-        .h(px(22.0))
-        .px(px(8.0))
-        .rounded_md()
-        .flex()
-        .items_center()
-        .text_xs()
-        .text_color(rgb(if enabled {
-            theme::tokens_now().text
-        } else {
-            theme::tokens_now().text_tertiary
-        }))
-        .bg(rgb(match tone {
-            Tone::Quiet => theme::tokens_now().field,
-            Tone::Primary => theme::tokens_now().selected_row,
-        }))
-        .child(label.to_owned());
-    if let Some(on_click) = on_click {
-        out = out
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .on_click(cx.listener(move |host, _, window, cx| on_click(host, window, cx)));
+) -> Button {
+    let button = ui::button(id, label.to_owned(), tone, on_click.is_some());
+    match on_click {
+        Some(on_click) => {
+            button.on_click(cx.listener(move |host, _, window, cx| on_click(host, window, cx)))
+        }
+        None => button,
     }
-    out
 }
 
 /// One text field: its text or its hint, and the keys it takes.

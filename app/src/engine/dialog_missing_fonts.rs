@@ -46,7 +46,9 @@ use gpui::prelude::*;
 use gpui::{div, px, rgb, AnyElement, Context, Div, FocusHandle, SharedString, Stateful};
 use serde_json::{json, Value};
 
+use crate::engine::ui::{self, Tone};
 use crate::theme;
+use gpui_component::button::Button;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // The words
@@ -454,22 +456,8 @@ fn button<T: MissingFontsHost>(
     label: &str,
     on_click: impl Fn(&mut T, &mut Context<T>) + 'static,
     cx: &mut Context<T>,
-) -> Stateful<Div> {
-    let debug = id.clone();
-    div()
-        .id(id)
-        .debug_selector(move || debug.to_string())
-        .h(px(22.0))
-        .px(px(8.0))
-        .rounded_md()
-        .flex()
-        .items_center()
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text))
-        .bg(rgb(theme::tokens_now().field))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .child(label.to_owned())
+) -> Button {
+    ui::button(id, label.to_owned(), Tone::Quiet, true)
         .on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)))
 }
 

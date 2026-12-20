@@ -37,10 +37,12 @@ use std::sync::{Arc, Weak};
 use figcraft_doc::{Document, NodeId};
 use figcraft_engine::Session;
 use gpui::prelude::*;
-use gpui::{div, px, rgb, AnyElement, Context, Div, SharedString, Stateful};
+use gpui::{div, px, rgb, AnyElement, Context, SharedString};
 use serde_json::{json, Value};
 
+use crate::engine::ui::{self, Tone};
 use crate::theme;
+use gpui_component::button::Button;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // The model
@@ -742,30 +744,13 @@ fn button<T: CheckDesignsHost>(
     enabled: bool,
     on_click: impl Fn(&mut T, &mut Context<T>) + 'static,
     cx: &mut Context<T>,
-) -> Stateful<Div> {
-    let mut out = div()
-        .id(SharedString::from(id.clone()))
-        .debug_selector(move || id.clone())
-        .h(px(22.0))
-        .px(px(8.0))
-        .rounded_md()
-        .flex()
-        .items_center()
-        .text_xs()
-        .text_color(rgb(if enabled {
-            theme::tokens_now().text
-        } else {
-            theme::tokens_now().text_tertiary
-        }))
-        .bg(rgb(theme::tokens_now().field))
-        .child(label.to_owned());
+) -> Button {
+    let button = ui::button(id, label.to_owned(), Tone::Quiet, enabled);
     if enabled {
-        out = out
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)));
+        button.on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)))
+    } else {
+        button
     }
-    out
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

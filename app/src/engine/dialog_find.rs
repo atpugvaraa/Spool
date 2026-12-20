@@ -52,7 +52,9 @@ use gpui::prelude::*;
 use gpui::{div, px, rgb, AnyElement, Context, Div, FocusHandle, SharedString, Stateful};
 use serde_json::{json, Value};
 
+use crate::engine::ui::{self, Tone};
 use crate::theme;
+use gpui_component::button::Button;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // The words and the types
@@ -494,30 +496,13 @@ fn button<T: FindHost>(
     enabled: bool,
     on_click: impl Fn(&mut T, &mut Context<T>) + 'static,
     cx: &mut Context<T>,
-) -> Stateful<Div> {
-    let mut out = div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .h(px(22.0))
-        .px(px(8.0))
-        .rounded_md()
-        .flex()
-        .items_center()
-        .text_xs()
-        .text_color(rgb(if enabled {
-            theme::tokens_now().text
-        } else {
-            theme::tokens_now().text_tertiary
-        }))
-        .bg(rgb(theme::tokens_now().field))
-        .child(label.to_owned());
+) -> Button {
+    let button = ui::button(id, label.to_owned(), Tone::Quiet, enabled);
     if enabled {
-        out = out
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)));
+        button.on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)))
+    } else {
+        button
     }
-    out
 }
 
 /// One box and its label.
