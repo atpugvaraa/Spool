@@ -359,8 +359,10 @@ impl<T: 'static> gpui::RenderOnce for TextField<T> {
             input.update(cx, |state, _| state.set_clean_on_escape(clears));
             if autofocus {
                 let input = input.clone();
+                // Focused with its text selected, so typing replaces it.
                 window.defer(cx, move |window, cx| {
                     input.update(cx, |state, cx| state.focus(window, cx));
+                    window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
                 });
             }
             let events = cx.subscribe_in(

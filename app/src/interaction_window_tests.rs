@@ -1683,17 +1683,24 @@ fn the_new_project_prompt_takes_the_letters(cx: &mut TestAppContext) {
     assert_eq!(text.as_deref(), Some("r"), "it went to the prompt");
 }
 
-/// A create that fails leaves the prompt open with the path and the reason.
-/// It used to close the prompt and put the reason in a toast the home screen
-/// never draws, so a failed New design file looked like nothing happening.
+/// A create that fails leaves the dialog open with the name and the reason.
+/// It used to close and put the reason in a toast the home screen never
+/// draws, so a failed New design file looked like nothing happening.
 #[gpui::test]
 fn a_failed_create_keeps_the_prompt_open_and_says_why(cx: &mut TestAppContext) {
-    let taken = std::env::temp_dir().join(format!("spool-taken-{}.spool", std::process::id()));
+    let folder = std::env::temp_dir();
+    let name = format!("spool-taken-{}", std::process::id());
+    let taken = folder.join(format!("{name}.spool"));
     std::fs::create_dir_all(&taken).expect("the folder is made");
     std::fs::write(taken.join("keep.txt"), "x").expect("the folder is not empty");
     let (shell, window) = open_shell(cx);
     open_new_project_prompt(&shell, window);
-    window.simulate_input(&taken.display().to_string());
+    window.update(|_, cx| {
+        shell.update(cx, |shell, _| {
+            shell.test_set_new_project_folder(folder.clone())
+        })
+    });
+    window.simulate_input(&name);
     window.simulate_keystrokes("enter");
     redraw(&shell, window);
     let (text, error) = window.update(|_, cx| {
@@ -1707,12 +1714,14 @@ fn a_failed_create_keeps_the_prompt_open_and_says_why(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&taken);
     assert_eq!(
         text.as_deref(),
-        Some(taken.display().to_string().as_str()),
-        "the prompt stays open with the path"
+        Some(name.as_str()),
+        "the dialog stays open with the name"
     );
     assert!(
-        error.is_some_and(|error| error.contains("already")),
-        "and says why it could not create it"
+        error
+            .as_deref()
+            .is_some_and(|error| error.contains("already")),
+        "and says why it could not create it: {error:?}"
     );
 }
 

@@ -183,123 +183,53 @@ fn load_requested_project(
     }
 }
 
-/// The open "New Project" prompt.
+/// The open New Project dialog: the project's name and the folder it goes in.
 ///
-/// A typed path and nothing else. There is no folder picker to open: GPUI has no
-/// file dialog, and adding a native one for this would mean a platform
-/// dependency and a second way to choose a path — for a workflow whose whole
-/// input is one string. The path is typed, so the name is the directory's name.
+/// The name is typed in a real text field; the folder is chosen with the
+/// platform's folder picker. The project is `<folder>/<name>.spool`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct NewProjectPrompt {
-    buffer: String,
-    select_all: bool,
-    /// Why the last Enter could not create the project, shown under the path
-    /// until the path is edited.
+    name: String,
+    folder: PathBuf,
+    /// Why the last create failed, shown until the name or folder changes.
     error: Option<String>,
 }
 
-/// What a key did to an open New Project prompt.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum PromptEffect {
-    /// The path changed; the prompt is still open.
-    Continue,
-    /// Create the project at this path.
-    Commit(PathBuf),
-    /// Close the prompt without creating anything.
-    Abandon,
-}
-
 impl NewProjectPrompt {
+    /// The dialog as it opens: in the home folder, on the first free
+    /// `MyProject` name.
     fn opening() -> Self {
+        let folder = PathBuf::from(home_directory_prefix());
         Self {
-            buffer: String::new(),
-            select_all: true,
+            name: default_project_name(&folder, Path::exists),
+            folder,
             error: None,
         }
     }
 
-    /// Apply one keystroke.
-    ///
-    /// `key` is the key's name, and `typed` is the character the platform
-    /// produced for it, when it produced one: for a shifted key `key` is the
-    /// unshifted name (`;` for `:`, `a` for `A`) and `typed` is what the user
-    /// actually typed.
-    ///
-    /// A modifier combination is an editor shortcut rather than a character, and
-    /// is swallowed rather than typed, exactly as the Inspector's rename does —
-    /// otherwise `⌘S` would type an `s` into the path.
-    fn apply_key(&mut self, key: &str, typed: Option<&str>) -> PromptEffect {
-        match key {
-            "enter" | "return" => {
-                // Nothing typed means the path the prompt shows: Enter creates it.
-                let typed = self.buffer.trim().to_owned();
-                let path = if typed.is_empty() {
-                    default_project_path(&home_directory_prefix(), Path::exists)
-                } else {
-                    with_project_extension(PathBuf::from(shellexpand_home(&typed)))
-                };
-                self.buffer.clear();
-                self.select_all = true;
-                PromptEffect::Commit(path)
-            }
-            "escape" => {
-                self.buffer.clear();
-                self.select_all = true;
-                PromptEffect::Abandon
-            }
-            "backspace" => {
-                self.error = None;
-                if self.select_all {
-                    self.buffer.clear();
-                    self.select_all = false;
-                } else {
-                    self.buffer.pop();
-                }
-                PromptEffect::Continue
-            }
-            _ => {
-                // A CHARACTER KEY TYPES THE CHARACTER, NOT THE KEY NAME.
-                //
-                // `key` is the unshifted name of the key that was pressed, so a
-                // path typed from key names alone cannot contain `:`, an
-                // upper-case letter, or on Windows the `:` of a `C:\...` drive
-                // path. `typed` is the character the platform says the user
-                // produced, so that is what the buffer gets.
-                //
-                // Only a character key has one worth typing: `tab`, the arrows
-                // and `f1` are named keys that report control characters on
-                // some platforms, and those are swallowed rather than pasted
-                // into a path.
-                let text = if key.chars().count() == 1 {
-                    typed
-                        .filter(|typed| typed.chars().count() == 1)
-                        .unwrap_or(key)
-                } else {
-                    return PromptEffect::Continue;
-                };
-                if self.select_all {
-                    self.buffer.clear();
-                    self.select_all = false;
-                }
-                self.error = None;
-                self.buffer.push_str(text);
-                PromptEffect::Continue
-            }
+    /// The project directory Create makes, or why the name cannot be one.
+    fn path(&self) -> Result<PathBuf, String> {
+        let name = self.name.trim();
+        if name.is_empty() {
+            return Err("Give the project a name".to_owned());
         }
+        if name.contains(['/', '\\']) {
+            return Err("A name cannot contain / or \\".to_owned());
+        }
+        Ok(with_project_extension(self.folder.join(name)))
     }
 }
 
-/// The home directory with a trailing separator, for the prompt's placeholder.
-/// The project Enter creates when nothing was typed: `MyProject.spool` in the
-/// home folder, or the first `MyProject N.spool` that is not `taken`.
-fn default_project_path(home: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
+/// The first `MyProject` name in `folder` whose project is not `taken`:
+/// `MyProject`, then `MyProject 2`, as a file manager names a second new folder.
+fn default_project_name(folder: &Path, taken: impl Fn(&Path) -> bool) -> String {
     (1..)
         .map(|n| match n {
-            1 => PathBuf::from(format!("{home}MyProject.spool")),
-            n => PathBuf::from(format!("{home}MyProject {n}.spool")),
+            1 => "MyProject".to_owned(),
+            n => format!("MyProject {n}"),
         })
-        .find(|candidate| !taken(candidate))
-        .unwrap_or_else(|| PathBuf::from(format!("{home}MyProject.spool")))
+        .find(|name| !taken(&folder.join(format!("{name}.spool"))))
+        .unwrap_or_else(|| "MyProject".to_owned())
 }
 
 /// `path` as a project directory: a name without the `.spool` extension gets it.
@@ -315,30 +245,11 @@ fn with_project_extension(mut path: PathBuf) -> PathBuf {
     path
 }
 
+/// The home directory with a trailing separator.
 fn home_directory_prefix() -> String {
     match std::env::var("HOME") {
         Ok(home) => format!("{home}/"),
         Err(_) => String::from("./"),
-    }
-}
-
-/// Expand a leading `~`, so a typed path can start with one.
-///
-/// The only shell expansion worth having: everything else in a project location
-/// is written out in full, and expanding the rest would mean running a shell to
-/// interpret a string that names a directory.
-fn shellexpand_home(path: &str) -> String {
-    let Some(rest) = path.strip_prefix('~') else {
-        return path.to_owned();
-    };
-    // `~/` and a bare `~` both mean the home directory; `~someone` is not ours to
-    // expand and is left alone rather than guessed at.
-    if !rest.is_empty() && !rest.starts_with('/') {
-        return path.to_owned();
-    }
-    match std::env::var("HOME") {
-        Ok(home) => format!("{home}{rest}"),
-        Err(_) => path.to_owned(),
     }
 }
 
@@ -820,9 +731,6 @@ pub struct AppShell {
     present_actions: Rc<RefCell<Vec<HostAction>>>,
     /// The focus the presentation takes, so keys reach the prototype.
     present_focus: FocusHandle,
-    /// The shell root's focus: the home screen has no canvas to hold the
-    /// keyboard, and the New Project prompt needs it.
-    root_focus: FocusHandle,
     /// The open New Project prompt, when one is.
     new_project: Option<NewProjectPrompt>,
     /// A message shown over the canvas, and whether it reports a failure.
@@ -1249,7 +1157,6 @@ impl AppShell {
             present: None,
             present_actions: Rc::new(RefCell::new(Vec::new())),
             present_focus: cx.focus_handle(),
-            root_focus: cx.focus_handle(),
             save_status: status,
             left_width: preferences.left_width,
             narrow: false,
@@ -1503,28 +1410,55 @@ impl AppShell {
         true
     }
 
-    /// Apply one key to an open New Project prompt.
-    fn handle_new_project_key(&mut self, key: &str, typed: Option<&str>, cx: &mut Context<Self>) {
+    /// Create the project the open New Project dialog names, or keep the
+    /// dialog open with the reason it could not.
+    fn commit_new_project(&mut self, cx: &mut Context<Self>) {
         let Some(prompt) = self.new_project.as_mut() else {
             return;
         };
-        match prompt.apply_key(key, typed) {
-            PromptEffect::Continue => {}
-            PromptEffect::Abandon => self.new_project = None,
-            PromptEffect::Commit(path) => {
-                self.new_project = None;
-                if let Err(error) = self.create_project(path.clone(), cx) {
-                    // Kept open with the path, so it can be corrected: on the home
-                    // screen there is no toast to carry the reason.
-                    self.new_project = Some(NewProjectPrompt {
-                        buffer: path.display().to_string(),
-                        select_all: false,
-                        error: Some(error),
-                    });
+        let path = match prompt.path() {
+            Ok(path) => path,
+            Err(error) => {
+                prompt.error = Some(error);
+                cx.notify();
+                return;
+            }
+        };
+        let kept = self.new_project.take();
+        if let Err(error) = self.create_project(path, cx) {
+            // Kept open, so it can be corrected: on the home screen there is
+            // no toast to carry the reason.
+            self.new_project = kept.map(|prompt| NewProjectPrompt {
+                error: Some(error),
+                ..prompt
+            });
+        }
+        cx.notify();
+    }
+
+    /// Ask the platform for the folder the new project goes in.
+    fn choose_new_project_folder(&mut self, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = chosen.await else {
+                return;
+            };
+            let _ = this.update(cx, |shell, cx| {
+                if let (Some(prompt), Some(folder)) =
+                    (shell.new_project.as_mut(), paths.into_iter().next())
+                {
+                    prompt.folder = folder;
+                    prompt.error = None;
                 }
                 cx.notify();
-            }
-        }
+            });
+        })
+        .detach();
     }
 
     /// Create a project at `path` and open it, or say why it could not.
@@ -1714,11 +1648,9 @@ impl AppShell {
             self.handle_present_key(key, cx);
             return;
         }
-        // An open prompt owns the keyboard outright: it is the only surface
-        // accepting a path right now, so letting the Inspector or an editor
-        // shortcut answer first would type into the wrong place.
+        // The New Project dialog is modal: its name field takes the typing, and
+        // no editor shortcut answers a key while it is open.
         if self.new_project.is_some() {
-            self.handle_new_project_key(key, typed, cx);
             return;
         }
         // Crop mode is the canvas's: Escape leaves it before the ladder below.
@@ -1858,9 +1790,15 @@ impl AppShell {
     /// The New Project prompt's text, for the window tests.
     #[cfg(test)]
     pub fn test_new_project_text(&self) -> Option<&str> {
-        self.new_project
-            .as_ref()
-            .map(|prompt| prompt.buffer.as_str())
+        self.new_project.as_ref().map(|prompt| prompt.name.as_str())
+    }
+
+    /// Put the open New Project dialog in `folder`, as its folder picker would.
+    #[cfg(test)]
+    pub fn test_set_new_project_folder(&mut self, folder: PathBuf) {
+        if let Some(prompt) = self.new_project.as_mut() {
+            prompt.folder = folder;
+        }
     }
 
     /// Why the open New Project prompt's last Enter failed, for the window tests.
@@ -2072,7 +2010,7 @@ impl AppShell {
                         "newProject".into(),
                         self.new_project
                             .as_ref()
-                            .map(|prompt| prompt.buffer.clone())
+                            .map(|prompt| prompt.name.clone())
                             .into(),
                     );
                     object.insert("dialogs".into(), self.dialogs.open_names().into());
@@ -2668,71 +2606,159 @@ impl AppShell {
         cx.notify();
     }
 
-    /// The open prompt: the path being typed, and what Enter will do with it.
-    fn new_project_prompt(&self) -> impl IntoElement {
-        let buffer = self
-            .new_project
-            .as_ref()
-            .map(|prompt| prompt.buffer.as_str())
-            .unwrap_or_default();
-        let error = self
-            .new_project
-            .as_ref()
-            .and_then(|prompt| prompt.error.clone());
-        let shown = if buffer.is_empty() {
-            default_project_path(&home_directory_prefix(), Path::exists)
-                .display()
-                .to_string()
-        } else {
-            buffer.to_owned()
+    /// The New Project dialog, centred over a dimmed window: a name, the folder
+    /// it goes in, the project that makes, and Cancel and Create.
+    fn new_project_prompt(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use crate::engine::ui::{self, Tone};
+        let Some(prompt) = self.new_project.as_ref() else {
+            return div().into_any_element();
         };
-        div()
-            .id("new-project-prompt")
-            .absolute()
-            .top(px(34.0))
-            .left(px(0.0))
-            .w(px(360.0))
-            .p(px(10.0))
-            .rounded_lg()
-            .bg(rgb(theme::tokens_now().field))
-            .border_1()
-            .border_color(rgb(theme::tokens_now().border))
-            .shadow_lg()
+        let t = theme::tokens_now();
+        let made = prompt.path();
+        let home = home_directory_prefix();
+        let tilde = |path: &Path| {
+            let text = path.display().to_string();
+            match text.strip_prefix(home.trim_end_matches('/')) {
+                Some(rest) => format!("~{rest}"),
+                None => text,
+            }
+        };
+        let label = |text: &'static str| {
+            div()
+                .text_xs()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(rgb(t.text_secondary))
+                .child(text)
+        };
+        let name = ui::text_field(
+            "new-project-name",
+            &prompt.name,
+            "Project name",
+            |shell: &mut AppShell, text, cx| {
+                if let Some(prompt) = shell.new_project.as_mut() {
+                    if prompt.name != text {
+                        prompt.name = text.to_owned();
+                        prompt.error = None;
+                    }
+                }
+                cx.notify();
+            },
+            cx,
+        )
+        .on_enter(|shell: &mut AppShell, cx| shell.commit_new_project(cx))
+        .on_escape(|shell: &mut AppShell, cx| {
+            shell.new_project = None;
+            cx.notify();
+        })
+        .autofocus();
+        let folder = div()
             .flex()
-            .flex_col()
+            .items_center()
             .gap_2()
             .child(
                 div()
+                    .id("new-project-folder")
+                    .debug_selector(|| "new-project-folder".to_owned())
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
                     .text_xs()
+                    .text_color(rgb(t.text))
+                    .child(tilde(&prompt.folder)),
+            )
+            .child(
+                ui::button("new-project-choose", "Choose…", Tone::Quiet, true)
+                    .on_click(cx.listener(|shell, _, _, cx| shell.choose_new_project_folder(cx))),
+            );
+        let note = match (&prompt.error, &made) {
+            (Some(error), _) | (None, Err(error)) => div()
+                .text_xs()
+                .text_color(rgb(t.danger))
+                .child(error.clone()),
+            (None, Ok(path)) => div()
+                .text_xs()
+                .text_color(rgb(t.text_tertiary))
+                .truncate()
+                .child(format!("Creates {}", tilde(path))),
+        };
+        let buttons = div()
+            .flex()
+            .justify_end()
+            .gap_2()
+            .child(
+                ui::button("new-project-cancel", "Cancel", Tone::Quiet, true).on_click(
+                    cx.listener(|shell, _, _, cx| {
+                        shell.new_project = None;
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child({
+                let create =
+                    ui::button("new-project-create", "Create", Tone::Primary, made.is_ok());
+                if made.is_ok() {
+                    create.on_click(cx.listener(|shell, _, _, cx| shell.commit_new_project(cx)))
+                } else {
+                    create
+                }
+            });
+        let card = div()
+            .id("new-project-prompt")
+            .debug_selector(|| "new-project-prompt".to_owned())
+            .w(px(400.0))
+            .p(px(16.0))
+            .rounded_lg()
+            .bg(rgb(t.panel))
+            .border_1()
+            .border_color(rgb(t.border))
+            .shadow_lg()
+            .flex()
+            .flex_col()
+            .gap_3()
+            // A press inside the dialog is not a press on the backdrop.
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .text_sm()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(rgb(theme::tokens_now().text))
-                    .child("New Spool Project"),
+                    .text_color(rgb(t.text))
+                    .child("New Spool project"),
             )
             .child(
                 div()
-                    .px(px(8.0))
-                    .py(px(6.0))
-                    .rounded_md()
-                    .bg(rgb(theme::tokens_now().canvas))
-                    .border_1()
-                    .border_color(rgb(theme::BORDER_SOFT))
-                    .text_xs()
-                    .text_color(if buffer.is_empty() {
-                        rgb(theme::tokens_now().text_tertiary)
-                    } else {
-                        rgb(theme::tokens_now().text)
-                    })
-                    .child(shown),
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(label("Name"))
+                    .child(name),
             )
-            .children(error.map(|error| {
+            .child(
                 div()
-                    .text_xs()
-                    .text_color(rgb(theme::tokens_now().danger))
-                    .child(error)
-            }))
-            .child(div().text_xs().text_color(rgb(theme::tokens_now().text_tertiary)).child(
-                "The directory name is the project name. Enter creates and opens it; Esc cancels.",
-            ))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(label("Location"))
+                    .child(folder),
+            )
+            .child(note)
+            .child(buttons);
+        div()
+            .id("new-project-backdrop")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui::hsla(0.0, 0.0, 0.0, 0.4))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|shell, _, _, cx| {
+                    shell.new_project = None;
+                    cx.notify();
+                }),
+            )
+            .child(card)
+            .into_any_element()
     }
 
     /// The reference's tab bar (`tabs::tab_bar`): room for the window
@@ -3829,11 +3855,6 @@ impl Render for AppShell {
         // The home screen is the whole surface: the editor's chrome belongs to a
         // document, not to it.
         let home = self.shows_home();
-        // The prompt owns the keyboard, and on the home screen nothing else
-        // holds it: the root takes the focus while it is open.
-        if home && self.new_project.is_some() && !self.root_focus.is_focused(window) {
-            window.focus(&self.root_focus, cx);
-        }
         let element = div()
             .id("spool-shell")
             .relative()
@@ -4157,22 +4178,8 @@ impl Render for AppShell {
             } else {
                 self.render_body(cx).into_any_element()
             })
-            // The New Project prompt hangs under the top bar's button - but the
-            // home screen has no top bar, and its New design file card opens the
-            // same prompt, so it is drawn here when home is the surface.
-            .child(if home && self.new_project.is_some() {
-                div()
-                    .absolute()
-                    .top(px(40.0))
-                    .left(px(16.0))
-                    // The keys go to the root's handler from here: nothing else
-                    // on this screen holds the keyboard.
-                    .track_focus(&self.root_focus)
-                    .child(self.new_project_prompt())
-                    .into_any_element()
-            } else {
-                div().into_any_element()
-            })
+            // The New Project dialog, over whatever opened it.
+            .child(self.new_project_prompt(cx))
             // The menu bar's popup, over whatever it opened on.
             .child(match self.menu.clone() {
                 Some(menu) => {
@@ -4477,107 +4484,45 @@ mod tests {
         }
     }
 
-    /// A character key types the character the platform produced, not the key's
-    /// unshifted name: `:` from `;` and `A` from `a`. Typing key names instead
-    /// is what made capitals and shifted symbols impossible to enter.
-    #[test]
-    fn a_shifted_key_types_what_was_typed() {
-        let mut prompt = NewProjectPrompt::opening();
-        for (key, typed) in [(";", ":"), ("a", "A")] {
-            assert_eq!(prompt.apply_key(key, Some(typed)), PromptEffect::Continue);
-        }
-        assert_eq!(prompt.buffer, ":A");
-    }
-
-    /// The backslash is a character like any other, so a Windows drive path is
-    /// typeable rather than being swallowed as a named key.
-    #[test]
-    fn a_windows_path_can_be_typed() {
-        let mut prompt = NewProjectPrompt::opening();
-        for (key, typed) in [("c", "C"), (";", ":"), ("\\", "\\"), ("d", "d")] {
-            assert_eq!(prompt.apply_key(key, Some(typed)), PromptEffect::Continue);
-        }
-        assert_eq!(prompt.buffer, "C:\\d");
-    }
-
-    /// Enter commits even when the platform reports a newline for it: the key's
-    /// name decides, so the newline is never pasted into the path.
-    #[test]
-    fn enter_commits_rather_than_inserting_a_newline() {
-        let mut prompt = NewProjectPrompt::opening();
-        for (key, typed) in [("/", "/"), ("m", "m")] {
-            prompt.apply_key(key, Some(typed));
-        }
-        assert_eq!(
-            prompt.apply_key("enter", Some("\n")),
-            PromptEffect::Commit(path("/m.spool")),
-        );
-    }
-
-    /// Backspace deletes even when the platform reports a control character
-    /// for the key: the name decides, and the control character is not typed.
-    #[test]
-    fn backspace_deletes_with_a_control_character() {
-        let mut prompt = NewProjectPrompt::opening();
-        prompt.apply_key("a", Some("a"));
-        prompt.apply_key("b", Some("b"));
-        assert_eq!(
-            prompt.apply_key("backspace", Some("\u{7f}")),
-            PromptEffect::Continue,
-        );
-        assert_eq!(prompt.buffer, "a");
-    }
-
-    /// The prompt shows `~/MyProject.spool` before anything is typed, so Enter on
-    /// it creates that project. It used to do nothing, which read as a broken
-    /// button.
-    #[test]
-    fn enter_on_an_empty_prompt_creates_the_shown_project() {
-        let mut prompt = NewProjectPrompt::opening();
-        match prompt.apply_key("enter", Some("\n")) {
-            PromptEffect::Commit(path) => assert_eq!(
-                path.extension().and_then(|ext| ext.to_str()),
-                Some("spool"),
-                "{path:?}"
-            ),
-            other => panic!("Enter on the shown default did nothing: {other:?}"),
-        }
-    }
-
     /// A taken default is not refused: the next free name is chosen, as a file
     /// manager names a second new folder.
     #[test]
     fn the_default_project_skips_names_already_taken() {
         let taken = [path("/h/MyProject.spool"), path("/h/MyProject 2.spool")];
         assert_eq!(
-            default_project_path("/h/", |candidate| taken.iter().any(|t| t == candidate)),
-            path("/h/MyProject 3.spool"),
+            default_project_name(Path::new("/h"), |candidate| taken
+                .iter()
+                .any(|t| t == candidate)),
+            "MyProject 3",
         );
     }
 
-    /// A project is a `*.spool` directory. A name typed without the extension
-    /// gets it, rather than failing on a rule the prompt never showed.
+    /// The project is the name in the folder, with the `.spool` extension added
+    /// when the name does not carry it.
     #[test]
-    fn a_name_without_the_extension_gets_it() {
-        let mut prompt = NewProjectPrompt::opening();
-        for ch in "/m/Test".chars() {
-            let typed = ch.to_string();
-            prompt.apply_key(&typed, Some(&typed));
+    fn the_project_is_the_name_in_the_folder() {
+        let mut prompt = NewProjectPrompt {
+            name: " Test ".to_owned(),
+            folder: path("/m"),
+            error: None,
+        };
+        assert_eq!(prompt.path(), Ok(path("/m/Test.spool")));
+        prompt.name = "Test.spool".to_owned();
+        assert_eq!(prompt.path(), Ok(path("/m/Test.spool")));
+    }
+
+    /// A name is one directory: an empty one or one with a separator in it is
+    /// refused with the reason, rather than making a project somewhere else.
+    #[test]
+    fn a_name_must_be_one_directory() {
+        for name in ["", "   ", "a/b", "a\\b"] {
+            let prompt = NewProjectPrompt {
+                name: name.to_owned(),
+                folder: path("/m"),
+                error: None,
+            };
+            assert!(prompt.path().is_err(), "{name:?} was accepted");
         }
-        assert_eq!(
-            prompt.apply_key("enter", Some("\n")),
-            PromptEffect::Commit(path("/m/Test.spool")),
-        );
-    }
-
-    /// Tab is a named key that reports a control character on some platforms.
-    /// It does nothing to a path, and must not insert that character.
-    #[test]
-    fn tab_inserts_nothing() {
-        let mut prompt = NewProjectPrompt::opening();
-        prompt.apply_key("a", Some("a"));
-        assert_eq!(prompt.apply_key("tab", Some("\t")), PromptEffect::Continue);
-        assert_eq!(prompt.buffer, "a");
     }
 
     /// A finished command's result goes to exactly one completion, and only to
