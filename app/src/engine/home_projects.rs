@@ -464,8 +464,6 @@ pub struct ProjectsState {
     pub selected: Option<String>,
     /// The sidebar's Favorites folded away.
     pub favorites_closed: bool,
-    /// The menu open, if any.
-    pub menu: Option<Menu>,
     /// The dialog open, if any.
     pub dialog: Option<Dialog>,
     /// The keyboard focus the list takes; made once, when first drawn.
@@ -481,7 +479,6 @@ impl Default for ProjectsState {
             view: View::Grid,
             selected: None,
             favorites_closed: false,
-            menu: None,
             dialog: None,
             focus: None,
         }
@@ -500,9 +497,8 @@ impl ProjectsState {
         self.kind = KindFilter::All;
     }
 
-    /// Close every menu and dialog.
+    /// Close the open dialog. (Menus close themselves.)
     pub fn close_overlays(&mut self) {
-        self.menu = None;
         self.dialog = None;
     }
 }
@@ -514,7 +510,7 @@ pub enum Menu {
     Folder(String),
     /// A file's menu.
     File(String),
-    /// A file's Move to folder submenu.
+    /// A file's Move to folder rows, a group of its menu.
     MoveTo(String),
     /// The Type menu.
     Kind,
@@ -786,18 +782,6 @@ fn label(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-/// A group's heading in a menu.
-fn menu_heading(text: &str) -> Div {
-    div()
-        .h(px(22.0))
-        .flex()
-        .items_center()
-        .px(px(8.0))
-        .text_size(px(10.5))
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .child(text.to_owned())
-}
-
 /// How much a button stands out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Emphasis {
@@ -840,28 +824,12 @@ fn menu_item<T: ProjectsHost>(
     checked: bool,
     action: MenuAction,
     state: &Rc<RefCell<ProjectsState>>,
-    cx: &mut Context<T>,
-) -> Stateful<Div> {
+) -> ui::MenuOption<T> {
     let shared = Rc::clone(state);
-    let debug = id.clone();
-    div()
-        .id(SharedString::from(id))
-        .debug_selector(move || debug.clone())
-        .h(px(24.0))
-        .flex()
-        .items_center()
-        .gap_1()
-        .px(px(8.0))
-        .rounded_sm()
-        .text_size(px(11.5))
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .child(div().w(px(12.0)).child(if checked { "✓" } else { "" }))
-        .child(text)
-        .on_click(cx.listener(move |host, _, _, cx| {
-            apply_menu(host, &shared, action.clone(), cx);
-        }))
+    ui::option(id, text, move |host: &mut T, cx| {
+        apply_menu(host, &shared, action.clone(), cx);
+    })
+    .checked(checked)
 }
 
 /// What choosing a menu row does.
@@ -878,7 +846,6 @@ enum MenuAction {
     Forget(Vec<String>),
     Kind(KindFilter),
     Sort(Sort),
-    Submenu(Menu),
 }
 
 /// Do what a menu row was chosen for.
@@ -888,7 +855,6 @@ fn apply_menu<T: ProjectsHost>(
     action: MenuAction,
     cx: &mut Context<T>,
 ) {
-    state.borrow_mut().menu = None;
     match action {
         MenuAction::OpenFolder(id) => host.show_page(Page::Folder(id), cx),
         MenuAction::OpenFile(path) => host.open_project(&path, cx),
@@ -923,10 +889,6 @@ fn apply_menu<T: ProjectsHost>(
         MenuAction::Sort(sort) => {
             state.borrow_mut().sort = sort;
             host.set_projects_sort(sort, cx);
-            cx.notify();
-        }
-        MenuAction::Submenu(menu) => {
-            state.borrow_mut().menu = Some(menu);
             cx.notify();
         }
     }
@@ -990,7 +952,6 @@ pub fn section<T: ProjectsHost>(
     column = column.child(header(model, state, cx));
     column = column.child(toolbar(model, state, cx));
     column = column.child(body(model, state, &visible, now, cx));
-    column = column.child(menu_panel(model, state, cx));
     column = column.child(dialog(model, state, cx));
     column.into_any_element()
 }
@@ -1042,30 +1003,18 @@ fn header<T: ProjectsHost>(
         if model.is_favorite(&Favorite::Folder(id.clone())) {
             title_row = title_row.child(star());
         }
-        let shared = Rc::clone(state);
-        let menu_id = id.clone();
-        title_row = title_row.child(
-            div()
-                .id(SharedString::from(format!(
-                    "home-projects-folder-menu-{id}"
-                )))
-                .debug_selector(move || format!("home-projects-folder-menu-{id}"))
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(24.0))
-                .h(px(24.0))
-                .rounded_md()
-                .text_size(px(11.0))
-                .text_color(rgb(theme::tokens_now().text_secondary))
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .child("▾")
-                .on_click(cx.listener(move |_host, _, _, cx| {
-                    shared.borrow_mut().menu = Some(Menu::Folder(menu_id.clone()));
-                    cx.notify();
-                })),
-        );
+        let options = menu_options(model, state, Menu::Folder(id.clone()));
+        title_row = title_row.child(ui::menu(
+            ui::button(
+                format!("home-projects-folder-menu-{id}"),
+                "▾",
+                Tone::Quiet,
+                true,
+            )
+            .h(px(24.0)),
+            options,
+            cx,
+        ));
     }
     title_row = title_row.child(div().flex_1());
     if matches!(page, Page::All | Page::Folders) {
@@ -1148,34 +1097,30 @@ fn toolbar<T: ProjectsHost>(
             },
         ));
     }
-    {
-        let shared = Rc::clone(state);
-        row = row.child(button(
+    row = row.child(ui::menu(
+        ui::button(
             "home-projects-sort",
             sort.key.label().to_string(),
-            Emphasis::Quiet,
+            Tone::Quiet,
             true,
-            cx,
-            move |_host, cx| {
-                shared.borrow_mut().menu = Some(Menu::Sort);
-                cx.notify();
-            },
-        ));
-    }
-    {
-        let shared = Rc::clone(state);
-        row = row.child(button(
+        )
+        .h(px(26.0))
+        .dropdown_caret(true),
+        menu_options(model, state, Menu::Sort),
+        cx,
+    ));
+    row = row.child(ui::menu(
+        ui::button(
             "home-projects-kind",
             kind.label().to_string(),
-            Emphasis::Quiet,
+            Tone::Quiet,
             true,
-            cx,
-            move |_host, cx| {
-                shared.borrow_mut().menu = Some(Menu::Kind);
-                cx.notify();
-            },
-        ));
-    }
+        )
+        .h(px(26.0))
+        .dropdown_caret(true),
+        menu_options(model, state, Menu::Kind),
+        cx,
+    ));
     row = row.child(filter_field(state, cx));
     row
 }
@@ -1199,45 +1144,25 @@ fn filter_field<T: ProjectsHost>(
     ))
 }
 
-/// The open menu, as a panel over the page.
-///
-/// The reference opens these at the pointer or under their row; GPUI draws
-/// them in one place, at the page's top right, holding the same rows and doing
-/// the same things.
-fn menu_panel<T: ProjectsHost>(
+/// A menu's rows: the folder and file menus open at the pointer on a
+/// right-click, the others under their button. A file's Move to folder rows
+/// are a group of its menu rather than a submenu.
+fn menu_options<T: ProjectsHost>(
     model: &ProjectsModel,
     state: &Rc<RefCell<ProjectsState>>,
-    cx: &mut Context<T>,
-) -> AnyElement {
-    let Some(menu) = state.borrow().menu.clone() else {
-        return div().into_any_element();
-    };
-    let mut panel = div()
-        .id("home-projects-menu")
-        .debug_selector(|| "home-projects-menu".to_owned())
-        .absolute()
-        .top(px(96.0))
-        .right(px(16.0))
-        .w(px(240.0))
-        .flex()
-        .flex_col()
-        .gap(px(1.0))
-        .p(px(4.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().field))
-        .border_1()
-        .border_color(rgb(theme::tokens_now().border));
+    menu: Menu,
+) -> Vec<ui::MenuOption<T>> {
+    let mut panel = Vec::new();
     match menu {
         Menu::Kind => {
             for kind in KindFilter::ALL {
                 let checked = state.borrow().kind == kind;
-                panel = panel.child(menu_item(
+                panel.push(menu_item(
                     format!("home-projects-menu-kind-{}", kind.id()),
                     kind.label().to_string(),
                     checked,
                     MenuAction::Kind(kind),
                     state,
-                    cx,
                 ));
             }
         }
@@ -1247,12 +1172,12 @@ fn menu_panel<T: ProjectsHost>(
                 .files
                 .iter()
                 .any(|f| f.shown.stat.is_some_and(|s| s.created.is_some()));
-            panel = panel.child(menu_heading("Sort by"));
+            panel.push(ui::heading("Sort by"));
             for key in SortKey::ALL
                 .into_iter()
                 .filter(|k| *k != SortKey::Created || with_created)
             {
-                panel = panel.child(menu_item(
+                panel.push(menu_item(
                     format!("home-projects-menu-sort-{}", key.id()),
                     key.label().to_string(),
                     sort.key == key,
@@ -1261,38 +1186,35 @@ fn menu_panel<T: ProjectsHost>(
                         ..Sort::by(key)
                     }),
                     state,
-                    cx,
                 ));
             }
-            panel = panel.child(div().h(px(1.0)).bg(rgb(theme::tokens_now().border)));
-            panel = panel.child(menu_heading("Order"));
+            panel.push(ui::separator());
+            panel.push(ui::heading("Order"));
             let (first, second) = if sort.key == SortKey::Name {
                 ("A to Z", "Z to A")
             } else {
                 ("Oldest first", "Newest first")
             };
             for (descending, text) in [(false, first), (true, second)] {
-                panel = panel.child(menu_item(
+                panel.push(menu_item(
                     format!("home-projects-menu-order-{descending}"),
                     text.to_string(),
                     sort.descending == descending,
                     MenuAction::Sort(Sort { descending, ..sort }),
                     state,
-                    cx,
                 ));
             }
         }
         Menu::Folder(id) => {
             let favorite = model.is_favorite(&Favorite::Folder(id.clone()));
-            panel = panel.child(menu_item(
+            panel.push(menu_item(
                 format!("home-projects-menu-open-{id}"),
                 "Open".to_string(),
                 false,
                 MenuAction::OpenFolder(id.clone()),
                 state,
-                cx,
             ));
-            panel = panel.child(menu_item(
+            panel.push(menu_item(
                 format!("home-projects-menu-rename-{id}"),
                 "Rename…".to_string(),
                 false,
@@ -1301,9 +1223,8 @@ fn menu_panel<T: ProjectsHost>(
                     name: model.folder_name(&id).to_string(),
                 },
                 state,
-                cx,
             ));
-            panel = panel.child(menu_item(
+            panel.push(menu_item(
                 format!("home-projects-menu-favorite-{id}"),
                 if favorite {
                     "Remove from favorites"
@@ -1314,16 +1235,14 @@ fn menu_panel<T: ProjectsHost>(
                 false,
                 MenuAction::Favorite(Favorite::Folder(id.clone()), Toggle::flip(favorite)),
                 state,
-                cx,
             ));
-            panel = panel.child(div().h(px(1.0)).bg(rgb(theme::tokens_now().border)));
-            panel = panel.child(menu_item(
+            panel.push(ui::separator());
+            panel.push(menu_item(
                 format!("home-projects-menu-delete-{id}"),
                 "Delete folder…".to_string(),
                 false,
                 MenuAction::DeleteFolder(id),
                 state,
-                cx,
             ));
         }
         Menu::File(path) => {
@@ -1331,15 +1250,14 @@ fn menu_panel<T: ProjectsHost>(
             let entry = model.file(&path);
             let folder = entry.and_then(|f| f.folder.clone());
             let missing = entry.and_then(|f| f.shown.stat).is_some_and(|s| !s.exists);
-            panel = panel.child(menu_item(
+            panel.push(menu_item(
                 format!("home-projects-menu-file-open-{path}"),
                 "Open".to_string(),
                 false,
                 MenuAction::OpenFile(path.clone()),
                 state,
-                cx,
             ));
-            panel = panel.child(menu_item(
+            panel.push(menu_item(
                 format!("home-projects-menu-file-favorite-{path}"),
                 if favorite {
                     "Remove from favorites"
@@ -1350,81 +1268,68 @@ fn menu_panel<T: ProjectsHost>(
                 false,
                 MenuAction::Favorite(Favorite::File(path.clone()), Toggle::flip(favorite)),
                 state,
-                cx,
             ));
-            panel = panel.child(menu_item(
-                format!("home-projects-menu-file-move-{path}"),
-                "Move to folder".to_string(),
-                false,
-                MenuAction::Submenu(Menu::MoveTo(path.clone())),
-                state,
-                cx,
-            ));
+            panel.extend(menu_options(model, state, Menu::MoveTo(path.clone())));
+            panel.push(ui::separator());
             if folder.is_some() {
-                panel = panel.child(menu_item(
+                panel.push(menu_item(
                     format!("home-projects-menu-file-unmove-{path}"),
                     "Remove from folder".to_string(),
                     false,
                     MenuAction::MoveTo(vec![path.clone()], None),
                     state,
-                    cx,
                 ));
             }
             if missing {
-                panel = panel.child(menu_item(
+                panel.push(menu_item(
                     format!("home-projects-menu-file-locate-{path}"),
                     "Locate file…".to_string(),
                     false,
                     MenuAction::Locate(path.clone()),
                     state,
-                    cx,
                 ));
             }
-            panel = panel.child(div().h(px(1.0)).bg(rgb(theme::tokens_now().border)));
-            panel = panel.child(menu_item(
+            panel.push(ui::separator());
+            panel.push(menu_item(
                 format!("home-projects-menu-file-forget-{path}"),
                 "Remove from projects…".to_string(),
                 false,
                 MenuAction::Forget(vec![path]),
                 state,
-                cx,
             ));
         }
         Menu::MoveTo(path) => {
             let current = model.file(&path).and_then(|f| f.folder.clone());
-            panel = panel.child(menu_heading("Move to folder"));
+            panel.push(ui::separator());
+            panel.push(ui::heading("Move to folder"));
             for folder in model.sorted_folders() {
-                panel = panel.child(menu_item(
+                panel.push(menu_item(
                     format!("home-projects-menu-move-{}-{}", folder.id, path),
                     folder.name.clone(),
                     current.as_deref() == Some(folder.id.as_str()),
                     MenuAction::MoveTo(vec![path.clone()], Some(folder.id.clone())),
                     state,
-                    cx,
                 ));
             }
-            panel = panel.child(div().h(px(1.0)).bg(rgb(theme::tokens_now().border)));
-            panel = panel.child(menu_item(
+            panel.push(menu_item(
                 format!("home-projects-menu-move-new-{path}"),
                 "New folder…".to_string(),
                 false,
                 MenuAction::NewFolderFor(vec![path.clone()]),
                 state,
-                cx,
             ));
             if current.is_some() {
-                panel = panel.child(menu_item(
+                panel.push(menu_item(
                     format!("home-projects-menu-move-none-{path}"),
                     "No folder".to_string(),
                     false,
                     MenuAction::MoveTo(vec![path], None),
                     state,
-                    cx,
                 ));
             }
         }
     }
-    panel.into_any_element()
+    panel
 }
 
 /// The page's folders and files, and the empty state.
@@ -1451,7 +1356,7 @@ fn body<T: ProjectsHost>(
     }
     if !visible.files.is_empty() {
         out = out.child(match view {
-            View::Grid => file_grid(state, &visible.files, now, cx),
+            View::Grid => file_grid(model, state, &visible.files, now, cx),
             View::List => file_list(model, state, &visible.files, now, cx),
         });
     }
@@ -1474,7 +1379,11 @@ fn folder_grid<T: ProjectsHost>(
 ) -> Div {
     let mut out = div().flex().flex_wrap().gap(px(GAP));
     for folder in folders {
-        out = out.child(folder_card(model, state, folder, cx));
+        out = out.child(ui::context_menu(
+            folder_card(model, folder, cx),
+            menu_options(model, state, Menu::Folder(folder.id.clone())),
+            cx,
+        ));
     }
     out
 }
@@ -1489,7 +1398,11 @@ fn folder_list<T: ProjectsHost>(
 ) -> Div {
     let mut out = div().flex().flex_col().w_full();
     for folder in folders {
-        out = out.child(folder_row(model, state, folder, now, cx));
+        out = out.child(ui::context_menu(
+            folder_row(model, folder, now, cx),
+            menu_options(model, state, Menu::Folder(folder.id.clone())),
+            cx,
+        ));
     }
     out
 }
@@ -1497,7 +1410,6 @@ fn folder_list<T: ProjectsHost>(
 /// A folder's card: a click opens it, a right-click offers its menu.
 fn folder_card<T: ProjectsHost>(
     model: &ProjectsModel,
-    state: &Rc<RefCell<ProjectsState>>,
     folder: &FolderEntry,
     cx: &mut Context<T>,
 ) -> Stateful<Div> {
@@ -1507,8 +1419,6 @@ fn folder_card<T: ProjectsHost>(
     let detail = model.folder_detail(&folder.id);
     let favorite = model.is_favorite(&Favorite::Folder(folder.id.clone()));
     let open_id = folder.id.clone();
-    let menu_id = folder.id.clone();
-    let menu_state = Rc::clone(state);
     let debug = format!("home-projects-folder-{}", folder.id);
     div()
         .id(SharedString::from(debug.clone()))
@@ -1527,10 +1437,6 @@ fn folder_card<T: ProjectsHost>(
         .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(move |host, _, _, cx| {
             host.show_page(Page::Folder(open_id.clone()), cx);
-        }))
-        .on_aux_click(cx.listener(move |_host, _, _window, cx| {
-            menu_state.borrow_mut().menu = Some(Menu::Folder(menu_id.clone()));
-            cx.notify();
         }))
         .child(
             div()
@@ -1585,7 +1491,6 @@ fn folder_card<T: ProjectsHost>(
 /// A folder's row: a click opens it, a right-click offers its menu.
 fn folder_row<T: ProjectsHost>(
     model: &ProjectsModel,
-    state: &Rc<RefCell<ProjectsState>>,
     folder: &FolderEntry,
     now: u64,
     cx: &mut Context<T>,
@@ -1598,8 +1503,6 @@ fn folder_row<T: ProjectsHost>(
         String::new()
     };
     let open_id = folder.id.clone();
-    let menu_id = folder.id.clone();
-    let menu_state = Rc::clone(state);
     let debug = format!("home-projects-folder-row-{}", folder.id);
     div()
         .id(SharedString::from(debug.clone()))
@@ -1616,10 +1519,6 @@ fn folder_row<T: ProjectsHost>(
         .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(move |host, _, _, cx| {
             host.show_page(Page::Folder(open_id.clone()), cx);
-        }))
-        .on_aux_click(cx.listener(move |_host, _, _window, cx| {
-            menu_state.borrow_mut().menu = Some(Menu::Folder(menu_id.clone()));
-            cx.notify();
         }))
         .child(div().w(px(32.0)).flex().justify_center().child(glyph(
             FOLDER_GLYPH,
@@ -1656,6 +1555,7 @@ fn folder_row<T: ProjectsHost>(
 
 /// The page's files as cards.
 fn file_grid<T: ProjectsHost>(
+    model: &ProjectsModel,
     state: &Rc<RefCell<ProjectsState>>,
     files: &[&FileEntry],
     now: u64,
@@ -1663,7 +1563,11 @@ fn file_grid<T: ProjectsHost>(
 ) -> Div {
     let mut out = div().flex().flex_wrap().gap(px(GAP));
     for file in files {
-        out = out.child(file_card(state, file, now, cx));
+        out = out.child(ui::context_menu(
+            file_card(state, file, now, cx),
+            menu_options(model, state, Menu::File(file.path().to_string())),
+            cx,
+        ));
     }
     out
 }
@@ -1683,8 +1587,6 @@ fn file_card<T: ProjectsHost>(
     let path = file.path().to_string();
     let click_path = path.clone();
     let click_state = Rc::clone(state);
-    let menu_path = path.clone();
-    let menu_state = Rc::clone(state);
     let debug = format!("home-projects-file-{path}");
     div()
         .id(SharedString::from(debug.clone()))
@@ -1714,10 +1616,6 @@ fn file_card<T: ProjectsHost>(
             if event.click_count() >= 2 {
                 host.open_project(&click_path, cx);
             }
-            cx.notify();
-        }))
-        .on_aux_click(cx.listener(move |_host, _, _window, cx| {
-            menu_state.borrow_mut().menu = Some(Menu::File(menu_path.clone()));
             cx.notify();
         }))
         .child(
@@ -1776,7 +1674,11 @@ fn file_list<T: ProjectsHost>(
     let mut out = div().flex().flex_col().w_full();
     out = out.child(file_header(state, with_created, cx));
     for file in files {
-        out = out.child(file_row(model, state, file, now, with_created, cx));
+        out = out.child(ui::context_menu(
+            file_row(model, state, file, now, with_created, cx),
+            menu_options(model, state, Menu::File(file.path().to_string())),
+            cx,
+        ));
     }
     out
 }
@@ -1901,8 +1803,6 @@ fn file_row<T: ProjectsHost>(
     let path = file.path().to_string();
     let click_path = path.clone();
     let click_state = Rc::clone(state);
-    let menu_path = path.clone();
-    let menu_state = Rc::clone(state);
     let debug = format!("home-projects-file-row-{path}");
     let mut row = div()
         .id(SharedString::from(debug.clone()))
@@ -1921,10 +1821,6 @@ fn file_row<T: ProjectsHost>(
             if event.click_count() >= 2 {
                 host.open_project(&click_path, cx);
             }
-            cx.notify();
-        }))
-        .on_aux_click(cx.listener(move |_host, _, _window, cx| {
-            menu_state.borrow_mut().menu = Some(Menu::File(menu_path.clone()));
             cx.notify();
         }))
         .child(
@@ -2769,6 +2665,51 @@ mod tests {
                 }
             ),
             Call::Forget(vec!["/p/blue.spool".to_owned()])
+        );
+    }
+
+    /// A right-click on a file opens its menu at the pointer, with its Move to
+    /// folder rows in it; a row does what it says.
+    #[gpui::test]
+    fn a_right_click_opens_a_files_menu(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton};
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| Host {
+            model: library(),
+            state: Rc::new(RefCell::new(ProjectsState::default())),
+            calls: Vec::new(),
+        });
+        window.run_until_parked();
+        let at = window
+            .debug_bounds("home-projects-file-/p/blue.spool")
+            .expect("the file draws")
+            .center();
+        assert!(
+            window
+                .debug_bounds("home-projects-menu-file-open-/p/blue.spool")
+                .is_none(),
+            "closed at first"
+        );
+        window.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        window.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        window.run_until_parked();
+        assert!(
+            window
+                .debug_bounds("home-projects-menu-move-new-/p/blue.spool")
+                .is_some(),
+            "the Move to folder rows are in the file's menu"
+        );
+        let forget = window
+            .debug_bounds("home-projects-menu-file-forget-/p/blue.spool")
+            .expect("a right-click opens the file's menu")
+            .center();
+        window.simulate_click(forget, Modifiers::none());
+        window.run_until_parked();
+        let dialog = window.update(|_, cx| root.read(cx).state.borrow().dialog.clone());
+        assert_eq!(
+            dialog,
+            Some(Dialog::Forget {
+                paths: vec!["/p/blue.spool".to_owned()]
+            })
         );
     }
 

@@ -226,8 +226,8 @@ fn popup<T: 'static>(
     width_of: Option<SharedString>,
     cx: &mut gpui::Context<T>,
 ) -> gpui::AnyElement {
-    use gpui::{div, IntoElement, ParentElement};
-    use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+    use gpui::IntoElement;
+    use gpui_component::menu::DropdownMenu;
     let host = cx.entity().downgrade();
     let opener = host.clone();
     let options = Rc::new(options);
@@ -239,43 +239,7 @@ fn popup<T: 'static>(
             if let Some(width) = width {
                 menu = menu.min_w(width);
             }
-            for option in options.iter() {
-                match option.kind {
-                    RowKind::Heading => {
-                        menu = menu.label(option.label.clone());
-                        continue;
-                    }
-                    RowKind::Separator => {
-                        menu = menu.separator();
-                        continue;
-                    }
-                    RowKind::Choice => {}
-                }
-                let selector = option.id.clone();
-                let label = option.label.clone();
-                let run = Rc::clone(&option.run);
-                let host = host.clone();
-                menu = menu.item(
-                    PopupMenuItem::element(move |_, _| {
-                        let selector = selector.clone();
-                        div()
-                            .debug_selector(move || selector.to_string())
-                            .flex_1()
-                            .text_xs()
-                            .child(label.clone())
-                    })
-                    .checked(option.checked)
-                    .disabled(!option.enabled)
-                    .on_click(move |_, _window, cx| {
-                        let run = Rc::clone(&run);
-                        let _ = host.update(cx, |host, cx| {
-                            run(host, cx);
-                            cx.notify();
-                        });
-                    }),
-                );
-            }
-            menu
+            fill(menu, &options, &host)
         })
         .on_open_change(move |open, _window, cx| {
             if let (true, Some(on_open)) = (*open, on_open.as_ref()) {
@@ -286,6 +250,68 @@ fn popup<T: 'static>(
             }
         })
         .into_any_element()
+}
+
+/// `options` as the rows of gpui-component's `menu`, each running on `host`.
+fn fill<T: 'static>(
+    mut menu: gpui_component::menu::PopupMenu,
+    options: &[MenuOption<T>],
+    host: &gpui::WeakEntity<T>,
+) -> gpui_component::menu::PopupMenu {
+    use gpui::{div, ParentElement};
+    use gpui_component::menu::PopupMenuItem;
+    for option in options {
+        match option.kind {
+            RowKind::Heading => {
+                menu = menu.label(option.label.clone());
+                continue;
+            }
+            RowKind::Separator => {
+                menu = menu.separator();
+                continue;
+            }
+            RowKind::Choice => {}
+        }
+        let selector = option.id.clone();
+        let label = option.label.clone();
+        let run = Rc::clone(&option.run);
+        let host = host.clone();
+        menu = menu.item(
+            PopupMenuItem::element(move |_, _| {
+                let selector = selector.clone();
+                div()
+                    .debug_selector(move || selector.to_string())
+                    .flex_1()
+                    .text_xs()
+                    .child(label.clone())
+            })
+            .checked(option.checked)
+            .disabled(!option.enabled)
+            .on_click(move |_, _window, cx| {
+                let run = Rc::clone(&run);
+                let _ = host.update(cx, |host, cx| {
+                    run(host, cx);
+                    cx.notify();
+                });
+            }),
+        );
+    }
+    menu
+}
+
+/// `element` opening `options` in gpui-component's PopupMenu on a right-click
+/// (or Shift+F10), at the pointer.
+pub fn context_menu<T: 'static, E>(
+    element: E,
+    options: Vec<MenuOption<T>>,
+    cx: &mut gpui::Context<T>,
+) -> gpui_component::menu::ContextMenu<E>
+where
+    E: gpui_component::menu::ContextMenuExt + gpui::ParentElement + Styled + 'static,
+{
+    let host = cx.entity().downgrade();
+    let options = Rc::new(options);
+    element.context_menu(move |menu, _window, _cx| fill(menu, &options, &host))
 }
 
 /// Install the prebuilt components' globals once per app: their theme, root and key contexts.
