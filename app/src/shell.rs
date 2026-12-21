@@ -1631,6 +1631,26 @@ impl AppShell {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        // A focused text field owns typing, its own Enter and Escape, and its editing
+        // chords; other chords (save, the palette) still reach the editor.
+        let chord = modifiers.platform || modifiers.control;
+        let editing_chord = matches!(
+            key,
+            "a" | "c"
+                | "v"
+                | "x"
+                | "z"
+                | "y"
+                | "left"
+                | "right"
+                | "up"
+                | "down"
+                | "backspace"
+                | "delete"
+        );
+        if (!chord || editing_chord) && crate::engine::ui::text_field_has_focus(window) {
+            return;
+        }
         // The command palette is one chord away, and it owns the keyboard while it
         // is open: ⌘K toggles it, and every other key is the palette's until it
         // closes. Typing into it must not reach the Inspector or a tool shortcut.

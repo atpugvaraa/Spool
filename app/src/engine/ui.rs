@@ -596,6 +596,25 @@ impl<T: 'static> TextField<T> {
     }
 }
 
+thread_local! {
+    /// Every live field's focus, held weakly: a field that stops being drawn drops out.
+    static FIELDS: std::cell::RefCell<Vec<gpui::WeakFocusHandle>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Whether a [`TextField`] has the keyboard. The shell's key table asks first: a typed
+/// key belongs to the field, never to a tool shortcut or a hand-routed draft.
+pub fn text_field_has_focus(window: &gpui::Window) -> bool {
+    FIELDS.with(|fields| {
+        let mut fields = fields.borrow_mut();
+        fields.retain(|handle| handle.upgrade().is_some());
+        fields
+            .iter()
+            .filter_map(gpui::WeakFocusHandle::upgrade)
+            .any(|handle| handle.is_focused(window))
+    })
+}
+
 /// The field's state across frames: gpui-component's input and the host's handlers, which
 /// each frame refreshes because they close over that frame's state.
 struct FieldState<T: 'static> {
@@ -623,6 +642,8 @@ impl<T: 'static> gpui::RenderOnce for TextField<T> {
                     .default_value(text)
             });
             input.update(cx, |state, _| state.set_clean_on_escape(clears));
+            let focus = gpui::Focusable::focus_handle(input.read(cx), cx).downgrade();
+            FIELDS.with(|fields| fields.borrow_mut().push(focus));
             if autofocus {
                 let input = input.clone();
                 // Focused with its text selected, so typing replaces it.
@@ -742,6 +763,21 @@ mod tests {
         window.run_until_parked();
         assert!(host.read_with(window, |h, _| h.escaped));
         assert_eq!(host.read_with(window, |h, _| h.text.clone()), "c");
+    }
+
+    /// The shell asks this before its key table: a focused field owns typed keys.
+    #[gpui::test]
+    fn a_clicked_field_reports_that_it_has_the_keyboard(cx: &mut TestAppContext) {
+        let (_host, window) = super::test_window(cx, |_, _| Host {
+            text: String::new(),
+            escaped: false,
+        });
+        window.run_until_parked();
+        assert!(!window.update(|window, _| super::text_field_has_focus(window)));
+        let field = window.debug_bounds("field").expect("the field is drawn");
+        window.simulate_click(field.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        assert!(window.update(|window, _| super::text_field_has_focus(window)));
     }
 
     struct Picker {
