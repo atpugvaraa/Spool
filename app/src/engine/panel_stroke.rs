@@ -836,7 +836,7 @@ fn sides_rows<T: StrokeHost>(
     let on = shown.is_some();
     let weight = model.weight_or_default();
     let ids = model.ids.clone();
-    let mut column = div().flex().flex_col().gap_1();
+    let mut column = swiftui_rs::prelude::VStack::new().spacing(4.0).stretch();
     column = column.child(setting_row(
         "Individual strokes",
         toggle("stroke-sides".to_owned(), on).on_click(cx.listener(move |host, _, _, cx| {
@@ -905,7 +905,7 @@ fn dash_row<T: StrokeHost>(
     let label = style.map_or("Mixed", DashStyle::label);
     let weight = model.weight_or_default();
     let ids = model.ids.clone();
-    let mut column = div().flex().flex_col().gap_1();
+    let mut column = swiftui_rs::prelude::VStack::new().spacing(4.0).stretch();
     let options = DashStyle::ALL
         .into_iter()
         .map(|dash_style| {

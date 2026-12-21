@@ -511,10 +511,9 @@ pub fn check_designs_dialog<T: CheckDesignsHost>(
         }
     };
     card = card.child(
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
+        swiftui_rs::prelude::HStack::new()
+            .spacing(8.0)
+            .overflow_visible()
             .child(button(
                 "check-designs-close".to_owned(),
                 "Close",
@@ -651,10 +650,9 @@ fn draw_row<T: CheckDesignsHost>(
         .rounded_sm()
         .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            swiftui_rs::prelude::HStack::new()
+                .spacing(8.0)
+                .overflow_visible()
                 .child(swatch)
                 .child(names)
                 .child(match_button)

@@ -685,10 +685,9 @@ fn header<T: VersionsHost>(
                 .child("Version history"),
         )
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            swiftui_rs::prelude::HStack::new()
+                .spacing(8.0)
+                .overflow_visible()
                 .child(icon_button(
                     "version-close",
                     "×",
@@ -1173,10 +1172,9 @@ fn version_row<T: VersionsHost>(
         .pr(px(16.0))
         .gap_1()
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            swiftui_rs::prelude::HStack::new()
+                .spacing(8.0)
+                .overflow_visible()
                 .child(
                     div()
                         .flex_1()

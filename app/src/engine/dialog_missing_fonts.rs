@@ -727,10 +727,9 @@ pub fn missing_fonts_dialog<T: MissingFontsHost>(
                     theme::tokens_now().text_secondary,
                 ))
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
+                    swiftui_rs::prelude::HStack::new()
+                        .spacing(4.0)
+                        .overflow_visible()
                         .child(button(
                             "missing-fonts-allow".into(),
                             "Allow",

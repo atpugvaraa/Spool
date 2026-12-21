@@ -1229,7 +1229,9 @@ fn footer<T: CompareHost>(
         .items_center()
         .justify_between()
         .px(px(16.0));
-    let mut left = div().flex().items_center().gap_2();
+    let mut left = swiftui_rs::prelude::HStack::new()
+        .spacing(8.0)
+        .overflow_visible();
     if !versions.is_empty() {
         left = left.child(
             div()
@@ -1250,7 +1252,9 @@ fn footer<T: CompareHost>(
         )));
     }
     row = row.child(left);
-    let mut right = div().flex().items_center().gap_2();
+    let mut right = swiftui_rs::prelude::HStack::new()
+        .spacing(8.0)
+        .overflow_visible();
     if version.is_none() {
         let enabled = cmp.changed;
         let resolve =

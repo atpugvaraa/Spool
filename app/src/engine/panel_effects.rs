@@ -1759,10 +1759,9 @@ impl EffectsPanel {
         let hex_selector = format!("effect-{index}-{}-hex", property.slug());
         let alpha_selector = format!("effect-{index}-{}-alpha", property.slug());
         let alpha_seed = fmt_num(alpha);
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
+        swiftui_rs::prelude::HStack::new()
+            .spacing(8.0)
+            .overflow_visible()
             .child(swatch)
             .child(
                 div()

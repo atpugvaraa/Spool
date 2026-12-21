@@ -545,7 +545,7 @@ fn points_body(model: &VectorModel) -> AnyElement {
     if model.points.is_empty() {
         return note(SELECT_POINTS, "vector-empty");
     }
-    let mut body = div().flex().flex_col().gap_2();
+    let mut body = swiftui_rs::prelude::VStack::new().spacing(8.0).stretch();
 
     // Position: where the selected points are.
     body = body.child(sublabel("Position", "vector-sublabel-position"));
@@ -630,7 +630,7 @@ fn width_point_body(model: &VectorModel) -> AnyElement {
     let Some(point) = model.width_point else {
         return note(DRAG_THE_STROKE, "vector-no-width-point");
     };
-    let mut body = div().flex().flex_col().gap_2();
+    let mut body = swiftui_rs::prelude::VStack::new().spacing(8.0).stretch();
 
     // Where it is along the path, and how wide the stroke is there.
     body = body.child(sublabel("Position", "vector-sublabel-width-position"));

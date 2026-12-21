@@ -121,10 +121,9 @@ pub fn preferences_dialog<T: PreferencesHost>(cx: &mut Context<T>) -> AnyElement
             .child("Updates"),
     );
     card = card.child(
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
+        swiftui_rs::prelude::HStack::new()
+            .spacing(8.0)
+            .overflow_visible()
             .child(
                 div()
                     .text_xs()

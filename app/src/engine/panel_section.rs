@@ -295,7 +295,9 @@ fn hex_rgb(hex: &str) -> u32 {
 
 /// The section colour presets, the current one ringed.
 fn color_row<T: SectionHost>(panel: &SectionPanel, cx: &mut Context<T>) -> AnyElement {
-    let mut row = div().flex().items_center().gap_2();
+    let mut row = swiftui_rs::prelude::HStack::new()
+        .spacing(8.0)
+        .overflow_visible();
     for (name, (light, _dark)) in SECTION_COLOR_NAMES.into_iter().zip(SECTION_COLORS) {
         let hex = light.to_hex();
         let selected = panel.color.as_deref() == Some(hex.as_str());
@@ -352,10 +354,9 @@ fn status_row<T: SectionHost>(panel: &SectionPanel, cx: &mut Context<T>) -> AnyE
             .checked(panel.status == Some(status))
         })
         .collect();
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
+    swiftui_rs::prelude::VStack::new()
+        .spacing(4.0)
+        .stretch()
         .child(
             div()
                 .text_xs()
@@ -399,10 +400,9 @@ fn resolve_row<T: SectionHost>(
     .on_enter(resolve.clone());
     let button = ui::button("section-resolve", "Resolve", ui::Tone::Quiet)
         .on_click(cx.listener(move |host, _, _, cx| resolve(host, cx)));
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
+    swiftui_rs::prelude::VStack::new()
+        .spacing(4.0)
+        .stretch()
         .child(field)
         .child(button)
         .into_any_element()

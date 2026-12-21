@@ -421,10 +421,9 @@ fn overlay<T: VersionCompareHost>(
                 })),
         );
     }
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
+    swiftui_rs::prelude::VStack::new()
+        .spacing(4.0)
+        .stretch()
         .child(stack)
         .child(rail)
         .into_any_element()
@@ -651,10 +650,9 @@ pub fn version_compare_dialog<T: VersionCompareHost>(
                 .justify_between()
                 .gap_2()
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
+                    swiftui_rs::prelude::HStack::new()
+                        .spacing(8.0)
+                        .overflow_visible()
                         .child(label("From"))
                         .child(div().w(px(170.0)).child(from_dropdown))
                         .child(label("To"))

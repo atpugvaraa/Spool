@@ -1053,7 +1053,7 @@ fn empty_state<T: CommentsHost>(model: &CommentsModel, _cx: &mut Context<T>) -> 
 
 /// The selected layers' own comment: every property, with its own reading.
 fn selection_block<T: CommentsHost>(model: &CommentsModel, _cx: &mut Context<T>) -> AnyElement {
-    let mut column = div().flex().flex_col().gap_1();
+    let mut column = swiftui_rs::prelude::VStack::new().spacing(4.0).stretch();
     for property in CommentProperty::ALL {
         let reading = model.reading(property);
         let value = match &reading {

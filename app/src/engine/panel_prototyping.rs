@@ -2291,10 +2291,9 @@ fn flow_row<T: ProtoHost>(
             }))
             .into_any_element()
     };
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
+    swiftui_rs::prelude::HStack::new()
+        .spacing(8.0)
+        .overflow_visible()
         .child(action_button(
             "▶",
             format!("proto-flow-present-{start}"),
@@ -2760,10 +2759,9 @@ fn interaction_editor<T: ProtoHost>(
                 cx,
             );
             block = block.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
+                swiftui_rs::prelude::HStack::new()
+                    .spacing(8.0)
+                    .overflow_visible()
                     .child(key_field)
                     .child(phase)
                     .child(controller),
@@ -2837,7 +2835,9 @@ fn interaction_editor<T: ProtoHost>(
 
         block = block.child(control);
         if let Some(direction) = interaction.transition.direction() {
-            let mut row = div().flex().items_center().gap_2();
+            let mut row = swiftui_rs::prelude::HStack::new()
+                .spacing(8.0)
+                .overflow_visible();
             for (label, next) in [
                 ("Left", Direction::Left),
                 ("Right", Direction::Right),
@@ -3026,7 +3026,7 @@ fn action_editor<T: ProtoHost>(
 ) -> impl IntoElement {
     let path: Vec<usize> = prefix.iter().copied().chain([action_index]).collect();
     let at = path_slug(&path);
-    let mut block = div().flex().flex_col().gap_2();
+    let mut block = swiftui_rs::prelude::VStack::new().spacing(8.0).stretch();
     let ids = model.targets.clone();
     let current = Some(action.clone());
     let mut options = Vec::new();
@@ -3054,7 +3054,10 @@ fn action_editor<T: ProtoHost>(
 
     // The row's own edits: move it in the list, or take it out.
     let ids = model.targets.clone();
-    let mut edits = div().flex().items_center().gap_1().child(control);
+    let mut edits = swiftui_rs::prelude::HStack::new()
+        .spacing(4.0)
+        .overflow_visible()
+        .child(control);
     if action_index > 0 {
         edits = edits.child(action_button(
             "↑",
@@ -3257,7 +3260,7 @@ fn action_fields<T: ProtoHost>(
 ) -> impl IntoElement {
     let path: Vec<usize> = prefix.iter().copied().chain([action_index]).collect();
     let at = path_slug(&path);
-    let mut block = div().flex().flex_col().gap_2();
+    let mut block = swiftui_rs::prelude::VStack::new().spacing(8.0).stretch();
     match action {
         Action::Navigate {
             dest,
@@ -3352,7 +3355,9 @@ fn action_fields<T: ProtoHost>(
             // A manual place, from the top-left of what it hangs off.
             block = block.child(sublabel("Offset"));
             let offset_now = offset.unwrap_or([0.0, 0.0]);
-            let mut row = div().flex().items_center().gap_2();
+            let mut row = swiftui_rs::prelude::HStack::new()
+                .spacing(8.0)
+                .overflow_visible();
             for (axis, label) in ["X", "Y"].into_iter().enumerate() {
                 let value = offset_now[axis].to_string();
                 row = row.child(div().flex_1().child(field_row(
@@ -3407,7 +3412,9 @@ fn action_fields<T: ProtoHost>(
                 cx,
             ));
             if let Some(bg) = background {
-                let mut row = div().flex().items_center().gap_2();
+                let mut row = swiftui_rs::prelude::HStack::new()
+                    .spacing(8.0)
+                    .overflow_visible();
                 for (alpha, label, text) in [
                     (false, "Hex", bg.to_hex()),
                     (true, "%", format!("{}", (bg.a * 100.0).round())),
@@ -3463,7 +3470,9 @@ fn action_fields<T: ProtoHost>(
             // Where the layer ends up from the top-left of what scrolls (room
             // for a fixed header).
             block = block.child(sublabel("Offset"));
-            let mut row = div().flex().items_center().gap_2();
+            let mut row = swiftui_rs::prelude::HStack::new()
+                .spacing(8.0)
+                .overflow_visible();
             for (axis, label) in ["X", "Y"].into_iter().enumerate() {
                 let value = offset[axis].to_string();
                 row = row.child(div().flex_1().child(field_row(

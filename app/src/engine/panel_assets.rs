@@ -769,7 +769,7 @@ fn scale_row<T: AssetsHost>(model: &AssetsModel, cx: &mut Context<T>) -> AnyElem
         state => state.word().unwrap_or("").to_owned(),
     };
     let value_selector = format!("assets-scale-value-{shown}");
-    let mut column = div().flex().flex_col().gap_1();
+    let mut column = swiftui_rs::prelude::VStack::new().spacing(4.0).stretch();
     let row = div()
         .id(SharedString::from("assets-scale"))
         .debug_selector(|| "assets-scale".to_owned())
@@ -845,7 +845,7 @@ fn images_block<T: AssetsHost>(
     state: &Rc<RefCell<AssetsPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let mut column = div().flex().flex_col().gap_2();
+    let mut column = swiftui_rs::prelude::VStack::new().spacing(8.0).stretch();
     column = column.child(
         div()
             .id(SharedString::from("assets-title"))
@@ -868,7 +868,7 @@ fn images_block<T: AssetsHost>(
         column = column.child(empty_state(model));
         return column.into_any_element();
     }
-    let mut rows = div().flex().flex_col().gap_2();
+    let mut rows = swiftui_rs::prelude::VStack::new().spacing(8.0).stretch();
     for chunk in images.chunks(2) {
         let mut row = div().flex().gap_2();
         for image in chunk {

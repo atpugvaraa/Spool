@@ -246,10 +246,9 @@ pub fn variables_dialog<T: VariablesDialogHost>(
                 .child("Local variables"),
         )
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
+            swiftui_rs::prelude::HStack::new()
+                .spacing(4.0)
+                .overflow_visible()
                 .child(ui::menu(
                     ui::glyph("variables-dialog-export", "Export"),
                     export_options,

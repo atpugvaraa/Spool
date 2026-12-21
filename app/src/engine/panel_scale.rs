@@ -424,10 +424,9 @@ fn focus_of<T: ScaleHost>(
 /// The selection's size: the sides a factor applies to.
 fn dimensions(bounds: kurbo::Rect) -> impl IntoElement {
     let side = |label: &'static str, value: f64| {
-        div()
-            .flex()
-            .items_center()
-            .gap_1()
+        swiftui_rs::prelude::HStack::new()
+            .spacing(4.0)
+            .overflow_visible()
             .child(
                 div()
                     .text_xs()
@@ -441,10 +440,9 @@ fn dimensions(bounds: kurbo::Rect) -> impl IntoElement {
                     .child(number(value)),
             )
     };
-    div()
-        .flex()
-        .items_center()
-        .gap_3()
+    swiftui_rs::prelude::HStack::new()
+        .spacing(12.0)
+        .overflow_visible()
         .child(side("W", bounds.width()))
         .child(side("H", bounds.height()))
 }
@@ -468,10 +466,9 @@ fn factor_row<T: ScaleHost>(
         )
     };
     let field = factor_field(model, state, focus, text, open, cx);
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
+    swiftui_rs::prelude::HStack::new()
+        .spacing(8.0)
+        .overflow_visible()
         .child(
             div()
                 .w(px(52.0))
@@ -636,10 +633,9 @@ fn anchor_row<T: ScaleHost>(
     state: &Rc<RefCell<ScalePanelState>>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
+    swiftui_rs::prelude::HStack::new()
+        .spacing(8.0)
+        .overflow_visible()
         .child(
             div()
                 .w(px(52.0))
@@ -657,7 +653,7 @@ fn anchor_grid<T: ScaleHost>(
     cx: &mut Context<T>,
 ) -> impl IntoElement {
     let chosen = state.borrow().anchor(model);
-    let mut grid = div().flex().flex_col().gap(px(2.0));
+    let mut grid = swiftui_rs::prelude::VStack::new().spacing(2.0).stretch();
     for row in 0..3 {
         let mut cells = div().flex().gap(px(2.0));
         for column in 0..3 {

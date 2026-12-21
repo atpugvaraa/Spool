@@ -236,7 +236,7 @@ pub trait DesignMapHost: Sized + 'static {
 /// figcraft's order is kept exactly: the empty state, the check list under its heading, a
 /// separator, then the dependencies under theirs.
 pub fn design_map_section<T: DesignMapHost>(model: &DesignMap, cx: &mut Context<T>) -> AnyElement {
-    let mut column = div().flex().flex_col().gap_1();
+    let mut column = swiftui_rs::prelude::VStack::new().spacing(4.0).stretch();
 
     if model.is_empty() {
         return column

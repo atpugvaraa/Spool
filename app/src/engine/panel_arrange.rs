@@ -616,7 +616,7 @@ pub fn section<T: ArrangeHost>(model: &ArrangeModel, cx: &mut Context<T>) -> Any
 /// Two strips of three, in figcraft's order: the horizontal alignments first
 /// and the vertical ones under them.
 fn alignment_row<T: ArrangeHost>(model: &ArrangeModel, cx: &mut Context<T>) -> impl IntoElement {
-    let mut column = div().flex().flex_col().gap_2();
+    let mut column = swiftui_rs::prelude::VStack::new().spacing(8.0).stretch();
     column = column.child(sublabel("Alignment"));
     for strip in Align::ALL.chunks(3) {
         let mut row = div().flex().gap_1();
@@ -667,7 +667,13 @@ fn labelled(id: String, icon: Svg, label: &'static str) -> gpui_component::butto
         .h(px(26.0))
         .text_xs()
         .debug_selector(move || selector.clone())
-        .child(div().flex().items_center().gap_1().child(icon).child(label))
+        .child(
+            swiftui_rs::prelude::HStack::new()
+                .spacing(4.0)
+                .overflow_visible()
+                .child(icon)
+                .child(label),
+        )
 }
 
 /// The distribute row: the button that opens the spacing menu.
@@ -718,10 +724,9 @@ fn distribute_row<T: ArrangeHost>(model: &ArrangeModel, cx: &mut Context<T>) -> 
             );
         }
     }
-    let mut column = div()
-        .flex()
-        .flex_col()
-        .gap_2()
+    let mut column = swiftui_rs::prelude::VStack::new()
+        .spacing(8.0)
+        .stretch()
         .child(ui::menu(trigger, options, cx));
     if let Some(reason) = model.distribute.reason() {
         column = column.child(note("distribute", reason));
@@ -732,7 +737,7 @@ fn distribute_row<T: ArrangeHost>(model: &ArrangeModel, cx: &mut Context<T>) -> 
 /// The order row: the four commands that move a selection among its
 /// siblings.
 fn order_row<T: ArrangeHost>(model: &ArrangeModel, cx: &mut Context<T>) -> impl IntoElement {
-    let mut column = div().flex().flex_col().gap_2();
+    let mut column = swiftui_rs::prelude::VStack::new().spacing(8.0).stretch();
     column = column.child(sublabel("Order"));
     for pair in Order::ALL.chunks(2) {
         let mut row = div().flex().gap_1();
@@ -773,7 +778,7 @@ fn order_button<T: ArrangeHost>(
 
 /// The boolean row: the operation in use, and the button that changes it.
 fn boolean_row<T: ArrangeHost>(model: &ArrangeModel, cx: &mut Context<T>) -> impl IntoElement {
-    let mut column = div().flex().flex_col().gap_2();
+    let mut column = swiftui_rs::prelude::VStack::new().spacing(8.0).stretch();
     column = column.child(sublabel("Boolean"));
 
     // The operation in use: a value, and a read-only one. figcraft shows it

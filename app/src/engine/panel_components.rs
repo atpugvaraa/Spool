@@ -1346,7 +1346,7 @@ pub fn components_section<T: ComponentsHost>(
     model: &ComponentsModel,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let mut column = div().flex().flex_col().gap_2();
+    let mut column = swiftui_rs::prelude::VStack::new().spacing(8.0).stretch();
 
     let ComponentsSelection::One(layer) = &model.selection else {
         return column
@@ -1416,7 +1416,7 @@ fn instance_section<T: ComponentsHost>(
     instance: &InstanceView,
     cx: &mut Context<T>,
 ) -> Div {
-    let mut body = div().flex().flex_col().gap_2();
+    let mut body = swiftui_rs::prelude::VStack::new().spacing(8.0).stretch();
 
     // The main component, with the menu that swaps it and the action that
     // selects it.
@@ -1443,7 +1443,9 @@ fn instance_section<T: ComponentsHost>(
             enabled: !current,
         });
     }
-    let mut main_row = div().flex().items_center().gap_2();
+    let mut main_row = swiftui_rs::prelude::HStack::new()
+        .spacing(8.0)
+        .overflow_visible();
     main_row = main_row.child(dropdown(&main_label, entries, cx));
     if instance.main.missing {
         main_row = main_row.child(button(
@@ -1483,7 +1485,7 @@ fn instance_section<T: ComponentsHost>(
 
     // The variant properties.
     if !instance.variants.is_empty() {
-        let mut rows = div().flex().flex_col().gap_1();
+        let mut rows = swiftui_rs::prelude::VStack::new().spacing(4.0).stretch();
         for variant in &instance.variants {
             rows = rows.child(row(&variant.name, read_only_value(&variant.value.text())));
         }
@@ -1493,7 +1495,7 @@ fn instance_section<T: ComponentsHost>(
 
     // The main component's own properties.
     if !instance.properties.is_empty() {
-        let mut rows = div().flex().flex_col().gap_1();
+        let mut rows = swiftui_rs::prelude::VStack::new().spacing(4.0).stretch();
         for property in &instance.properties {
             rows = rows.child(row(&property.name, read_only_value(&property.value.text())));
         }
@@ -1510,7 +1512,7 @@ fn instance_section<T: ComponentsHost>(
                 .text_color(rgb(theme::tokens_now().text))
                 .child(copy.name.clone()),
         );
-        let mut rows = div().flex().flex_col().gap_1();
+        let mut rows = swiftui_rs::prelude::VStack::new().spacing(4.0).stretch();
         for property in &copy.properties {
             rows = rows.child(row(&property.name, read_only_value(&property.value.text())));
         }
@@ -1620,7 +1622,7 @@ fn instance_section<T: ComponentsHost>(
 
 /// A component's property section: its properties and its variant matrix.
 fn properties_section<T: ComponentsHost>(component: &ComponentView, cx: &mut Context<T>) -> Div {
-    let mut body = div().flex().flex_col().gap_2();
+    let mut body = swiftui_rs::prelude::VStack::new().spacing(8.0).stretch();
 
     if component.properties.is_empty() && component.variants.is_empty() {
         body = body.child(note(NO_PROPERTIES_NOTE));

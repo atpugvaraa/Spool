@@ -264,10 +264,9 @@ pub fn menu_input_dialog<T: MenuInputHost>(
                 move |host: &mut T, cx: &mut Context<T>| run_link(host, &state, cx)
             };
             let ready = !url.trim().is_empty();
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            swiftui_rs::prelude::HStack::new()
+                .spacing(8.0)
+                .overflow_visible()
                 .child(
                     ui::text_field("menu-input-link", url, "https://", changed, cx)
                         .on_enter(entered)
@@ -301,10 +300,9 @@ pub fn menu_input_dialog<T: MenuInputHost>(
                 MenuInput::Offset(_) => ("menu-input-offset", "Offset"),
                 _ => ("menu-input-simplify", "Simplify"),
             };
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            swiftui_rs::prelude::HStack::new()
+                .spacing(8.0)
+                .overflow_visible()
                 .child(
                     ui::text_field(id, &shown, "0", changed, cx)
                         .on_enter(entered)
@@ -330,7 +328,7 @@ pub fn menu_input_dialog<T: MenuInputHost>(
             if pages.is_empty() {
                 label("No other pages")
             } else {
-                let mut list = div().flex().flex_col().gap_1();
+                let mut list = swiftui_rs::prelude::VStack::new().spacing(4.0).stretch();
                 for (i, (id, name)) in pages.into_iter().enumerate() {
                     list = list.child(ui::action(
                         SharedString::from(format!("menu-input-page-{i}")),

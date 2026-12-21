@@ -312,10 +312,9 @@ pub fn import_report_dialog<T: ImportReportHost>(
     .collect();
     let omitted = report.note_count.saturating_sub(report.notes.len());
 
-    let mut body = div()
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
+    let mut body = swiftui_rs::prelude::VStack::new()
+        .spacing(8.0)
+        .stretch()
         .child(
             div()
                 .text_sm()

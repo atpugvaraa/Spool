@@ -3345,7 +3345,7 @@ fn table<T: VariablesHost>(
     state: &Rc<RefCell<VariablesPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let mut column = div().flex().flex_col().gap_2();
+    let mut column = swiftui_rs::prelude::VStack::new().spacing(8.0).stretch();
     column = column.child(
         div()
             .flex()

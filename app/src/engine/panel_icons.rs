@@ -546,10 +546,7 @@ pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
         .or(installed.first())
         .copied()
     else {
-        return div()
-            .flex()
-            .flex_col()
-            .gap_1()
+        return swiftui_rs::prelude::VStack::new().spacing(4.0).stretch()
             .child(search)
             .child(size_field)
             .child(color_row)
@@ -639,10 +636,9 @@ pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
                 })),
         );
     }
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
+    swiftui_rs::prelude::VStack::new()
+        .spacing(4.0)
+        .stretch()
         .child(search)
         .child(size_field)
         .child(color_row)

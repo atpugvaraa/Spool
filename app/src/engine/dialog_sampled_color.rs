@@ -341,10 +341,9 @@ pub fn sampled_color_dialog<T: SampledColorHost>(
                 .child("Create from color"),
         )
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            swiftui_rs::prelude::HStack::new()
+                .spacing(8.0)
+                .overflow_visible()
                 .child(div().w(px(24.0)).h(px(24.0)).rounded_sm().bg(rgb(swatch)))
                 .child(
                     div()
@@ -354,10 +353,9 @@ pub fn sampled_color_dialog<T: SampledColorHost>(
                 ),
         )
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
+            swiftui_rs::prelude::HStack::new()
+                .spacing(12.0)
+                .overflow_visible()
                 .child(radio(
                     "sampled-style",
                     !model.variable,

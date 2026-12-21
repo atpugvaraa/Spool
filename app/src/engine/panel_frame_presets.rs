@@ -293,7 +293,10 @@ fn new_from_selection<T: FramePresetsHost>(
             host.run_frame_preset_action(FramePresetAction::FrameSelection, cx);
         }));
     }
-    let mut block = div().flex().flex_col().gap_1().child(button);
+    let mut block = swiftui_rs::prelude::VStack::new()
+        .spacing(4.0)
+        .stretch()
+        .child(button);
     if let Some(reason) = disabled {
         block = block.child(
             div()

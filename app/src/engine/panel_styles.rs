@@ -1106,7 +1106,7 @@ fn listing<T: StylesHost>(
     state: &Rc<RefCell<StylesPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let mut column = div().flex().flex_col().gap_2();
+    let mut column = swiftui_rs::prelude::VStack::new().spacing(8.0).stretch();
     column = column.child(listing_header(model, slot, state, cx));
     column = column.child(search_field(state, cx));
     let query = state.borrow().filter().to_owned();
@@ -1498,7 +1498,7 @@ fn style_grid<T: StylesHost>(
         .first()
         .is_some_and(|style| matches!(style.kind, StyleKind::Text { .. }));
     let per_row = if text { 3 } else { 7 };
-    let mut column = div().flex().flex_col().gap_1();
+    let mut column = swiftui_rs::prelude::VStack::new().spacing(4.0).stretch();
     for chunk in styles.chunks(per_row) {
         let mut row = div().flex().gap_1();
         for style in chunk {
@@ -1636,7 +1636,7 @@ fn editor<T: StylesHost>(
     state: &Rc<RefCell<StylesPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let mut column = div().flex().flex_col().gap_2();
+    let mut column = swiftui_rs::prelude::VStack::new().spacing(8.0).stretch();
     column = column.child(editor_header(editing, state, cx));
     column = column.child(label_field(
         "Name",

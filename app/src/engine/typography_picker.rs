@@ -801,7 +801,7 @@ pub fn font_picker<T: FontPickerHost>(
     let focus = state.borrow_mut().focus_handle(cx);
 
     // The header stays put while the list scrolls (the combo menu does that).
-    let mut header = div().flex().flex_col().gap_1();
+    let mut header = swiftui_rs::prelude::VStack::new().spacing(4.0).stretch();
 
     // The search field.
     let empty = query.is_empty();
@@ -895,7 +895,7 @@ pub fn font_picker<T: FontPickerHost>(
     header = header.child(search);
 
     // The filter dropdown.
-    let mut filters = div().flex().flex_col().gap_1();
+    let mut filters = swiftui_rs::prelude::VStack::new().spacing(4.0).stretch();
     filters = filters.child(
         div()
             .id("font-picker-filter")

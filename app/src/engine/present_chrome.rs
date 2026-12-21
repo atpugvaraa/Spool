@@ -661,11 +661,15 @@ impl PresentBars {
 
 /// The top bar: restart at the left, the other controls at the right.
 fn top_bar(bar: &TopBar, sink: Rc<Sink>) -> Stateful<Div> {
-    let mut left = div().flex().items_center().gap_2();
+    let mut left = swiftui_rs::prelude::HStack::new()
+        .spacing(8.0)
+        .overflow_visible();
     for item in &bar.leading {
         left = left.child(top_button(item, Rc::clone(&sink)));
     }
-    let mut right = div().flex().items_center().gap_2();
+    let mut right = swiftui_rs::prelude::HStack::new()
+        .spacing(8.0)
+        .overflow_visible();
     for item in &bar.trailing {
         right = right.child(top_button(item, Rc::clone(&sink)));
     }

@@ -299,7 +299,9 @@ fn shot_image(shot: &Shot, side: &'static str, w: f32, h: f32) -> AnyElement {
 /// The switch between the two compare modes.
 fn mode_row<T: BranchHost>(state: &BranchHandle, cx: &mut Context<T>) -> AnyElement {
     let mode = state.borrow().mode;
-    let mut row = div().flex().items_center().gap_2();
+    let mut row = swiftui_rs::prelude::HStack::new()
+        .spacing(8.0)
+        .overflow_visible();
     let modes = [Mode::SideBySide, Mode::Overlay];
     let next = Rc::clone(state);
     let mut group = gpui_component::button::ButtonGroup::new("branch-mode").on_click(cx.listener(
@@ -402,10 +404,9 @@ fn overlay_panes<T: BranchHost>(
                 })),
         );
     }
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
+    swiftui_rs::prelude::VStack::new()
+        .spacing(4.0)
+        .stretch()
         .child(stack)
         .child(rail)
         .into_any_element()
@@ -690,10 +691,9 @@ pub fn branch_review_dialog<T: BranchHost>(
                         .child(status(review, &picks)),
                 )
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
+                    swiftui_rs::prelude::HStack::new()
+                        .spacing(8.0)
+                        .overflow_visible()
                         .child(ui::action(
                             "branch-close",
                             "Close",

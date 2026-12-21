@@ -708,10 +708,9 @@ pub fn find_dialog<T: FindHost>(
         cx,
     ));
     card = card.child(
-        div()
-            .flex()
-            .items_center()
-            .gap_3()
+        swiftui_rs::prelude::HStack::new()
+            .spacing(12.0)
+            .overflow_visible()
             .child(checkbox(
                 "find-all-pages".to_owned(),
                 all_pages,
@@ -746,10 +745,9 @@ pub fn find_dialog<T: FindHost>(
         .collect();
     card = card.child(ui::dropdown("find-kind", find_type_label(kind), kinds, cx));
     card = card.child(
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
+        swiftui_rs::prelude::HStack::new()
+            .spacing(8.0)
+            .overflow_visible()
             .child(button("find-button", "Find", true, find_click, cx))
             .child(button(
                 "find-replace-all",
@@ -782,10 +780,9 @@ pub fn find_dialog<T: FindHost>(
         }
         card = card.child(list);
         card = card.child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
+            swiftui_rs::prelude::HStack::new()
+                .spacing(4.0)
+                .overflow_visible()
                 .child(button(
                     "find-previous",
                     "Previous match",

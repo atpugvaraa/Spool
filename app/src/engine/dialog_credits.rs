@@ -644,7 +644,9 @@ pub fn credits_dialog<T: CreditsHost>(
         .border_1()
         .border_color(rgb(theme::tokens_now().border));
     card = card.child(header(cx));
-    let mut strip = div().flex().items_center().gap(px(2.0));
+    let mut strip = swiftui_rs::prelude::HStack::new()
+        .spacing(2.0)
+        .overflow_visible();
     for each in CreditsTab::ALL {
         strip = strip.child(tab_button(each, each == tab, state, cx));
     }
@@ -665,7 +667,7 @@ fn contributors_body<T: CreditsHost>(
     let view = state.borrow().view;
     let list = sorted(CONTRIBUTORS, view.names, view.key, view.ascending);
 
-    let mut body = div().flex().flex_col().gap_2();
+    let mut body = swiftui_rs::prelude::VStack::new().spacing(8.0).stretch();
     body = body.child(toolbar(state, view, cx));
     body = body.child(
         div()
@@ -1004,7 +1006,7 @@ fn models_body(window: &mut Window) -> AnyElement {
     // somehow trails it.
     let total = TOTAL_COMMITS.max(MODELS.iter().map(|m| m.commits).max().unwrap_or(0));
     let rows: Vec<[String; 6]> = MODELS.iter().map(|m| model_cells(m, total)).collect();
-    let mut body = div().flex().flex_col().gap_2();
+    let mut body = swiftui_rs::prelude::VStack::new().spacing(8.0).stretch();
     if rows.is_empty() {
         body = body.child(note("No model credits were built into this copy."));
         return body.into_any_element();
