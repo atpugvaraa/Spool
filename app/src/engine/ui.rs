@@ -536,6 +536,8 @@ pub fn test_window<V: gpui::Render + 'static>(
 
 type OnChange<T> = std::rc::Rc<dyn Fn(&mut T, &str, &mut gpui::Context<T>)>;
 type OnEnter<T> = std::rc::Rc<dyn Fn(&mut T, &mut gpui::Context<T>)>;
+/// An arrow key in a number field: `up`, and whether Shift was held.
+type OnStep<T> = std::rc::Rc<dyn Fn(&mut T, bool, bool, &mut gpui::Context<T>)>;
 
 /// A one-line text field on gpui-component's Input. The host's model keeps the text: each
 /// change is handed to `on_change`, and a model the host changed itself is put back in the
@@ -550,6 +552,7 @@ pub struct TextField<T: 'static> {
     on_change: OnChange<T>,
     on_enter: Option<OnEnter<T>>,
     on_escape: Option<OnEnter<T>>,
+    on_step: Option<OnStep<T>>,
     autofocus: bool,
 }
 
@@ -569,6 +572,7 @@ pub fn text_field<T: 'static>(
         on_change: std::rc::Rc::new(on_change),
         on_enter: None,
         on_escape: None,
+        on_step: None,
         autofocus: false,
     }
 }
@@ -586,6 +590,16 @@ impl<T: 'static> TextField<T> {
         on_escape: impl Fn(&mut T, &mut gpui::Context<T>) + 'static,
     ) -> Self {
         self.on_escape = Some(std::rc::Rc::new(on_escape));
+        self
+    }
+
+    /// A number field (gpui-component's NumberInput): the arrow keys step through `on_step`
+    /// (`up`, Shift held) instead of moving the caret.
+    pub fn on_step(
+        mut self,
+        on_step: impl Fn(&mut T, bool, bool, &mut gpui::Context<T>) + 'static,
+    ) -> Self {
+        self.on_step = Some(std::rc::Rc::new(on_step));
         self
     }
 
@@ -627,14 +641,18 @@ struct FieldState<T: 'static> {
     host: gpui::WeakEntity<T>,
     on_change: Option<OnChange<T>>,
     on_enter: Option<OnEnter<T>>,
+    on_step: Option<OnStep<T>>,
     _events: gpui::Subscription,
+    _steps: gpui::Subscription,
 }
 
 impl<T: 'static> gpui::RenderOnce for TextField<T> {
     fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl gpui::IntoElement {
         use gpui::prelude::FluentBuilder;
         use gpui::{AppContext, ParentElement};
-        use gpui_component::input::{Input, InputEvent, InputState};
+        use gpui_component::input::{
+            Input, InputEvent, InputState, NumberInput, NumberInputEvent, StepAction,
+        };
 
         let key = SharedString::from(format!("{}-state", self.id));
         let (text, placeholder, autofocus) =
@@ -675,18 +693,35 @@ impl<T: 'static> gpui::RenderOnce for TextField<T> {
                     InputEvent::Focus | InputEvent::Blur => {}
                 },
             );
+            let steps = cx.subscribe_in(
+                &input,
+                window,
+                |field: &mut FieldState<T>, _, event: &NumberInputEvent, window, cx| {
+                    let NumberInputEvent::Step(action) = event;
+                    let up = *action == StepAction::Increment;
+                    let shift = window.modifiers().shift;
+                    if let Some(on_step) = field.on_step.clone() {
+                        let _ = field
+                            .host
+                            .update(cx, |host, cx| on_step(host, up, shift, cx));
+                    }
+                },
+            );
             FieldState {
                 input,
                 host: gpui::WeakEntity::new_invalid(),
                 on_change: None,
                 on_enter: None,
+                on_step: None,
                 _events: events,
+                _steps: steps,
             }
         });
         let input = field.update(cx, |field, _| {
             field.host = self.host;
             field.on_change = Some(self.on_change);
             field.on_enter = self.on_enter;
+            field.on_step = self.on_step.clone();
             field.input.clone()
         });
         // The model changed under the field (a reset, a clear): show the model's text.
@@ -706,7 +741,10 @@ impl<T: 'static> gpui::RenderOnce for TextField<T> {
             .debug_selector(move || selector.to_string())
             .w_full()
             .when_some(escape, |this, escape| this.on_action(escape))
-            .child(Input::new(&input).xsmall())
+            .map(|this| match self.on_step {
+                Some(_) => this.child(NumberInput::new(&input).xsmall()),
+                None => this.child(Input::new(&input).xsmall()),
+            })
     }
 }
 

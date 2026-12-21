@@ -550,6 +550,11 @@ impl NumberEdit {
         self.draft.text()
     }
 
+    /// Replace the text with what the field now holds.
+    pub fn set_buffer(&mut self, text: &str) {
+        self.draft.set_text(text);
+    }
+
     /// Apply one keystroke to the open field.
     ///
     /// The whole grammar in one pure function, because it is a grammar: Enter
@@ -3686,11 +3691,17 @@ impl Inspector {
                 .edit
                 .as_ref()
                 .is_some_and(|edit| edit.focus.property == property);
-            let shown = match (&self.edit, editing) {
-                (Some(edit), true) => format!("{}|", edit.text()),
-                _ => format!("{} {}", axis.label(), format_number(value, property.spec())),
-            };
             let selector = format!("inspector-spacing-{}", axis.key());
+            if let (Some(edit), true) = (&self.edit, editing) {
+                fields = fields.child(number_editor(
+                    SharedString::from(axis.label()),
+                    selector,
+                    edit.text(),
+                    cx,
+                ));
+                continue;
+            }
+            let shown = format!("{} {}", axis.label(), format_number(value, property.spec()));
             let debug = selector.clone();
             fields = fields.child(
                 div()
@@ -6572,6 +6583,14 @@ impl Inspector {
             .as_ref()
             .filter(|edit| edit.focus == focus)
             .map(|edit| SharedString::from(edit.buffer().to_owned()));
+        if let Some(text) = editing {
+            return number_editor(
+                SharedString::from(property.label()),
+                property.control_id(object).to_string(),
+                &text,
+                cx,
+            );
+        }
         let shown = words.shown(value, spec);
         let text = editing.unwrap_or_else(|| SharedString::from(shown));
         let dragging = self.scrub.is_some() && self.focus == Some(focus);
@@ -6941,6 +6960,68 @@ fn layout_menu_command(edit: model::LayoutEdit, ids: &[model::EngineObjectId]) -
 /// two looks for the same thing. `dimmed` is how a field that cannot be used
 /// says so — the value stays readable, which matters, because a mixed selection
 /// still has a value worth reading.
+/// The open number field: its label, and gpui-component's NumberInput holding the typed text.
+///
+/// The keys go through [`Inspector::edit_key`], the one grammar for a typed number: Enter
+/// commits, Escape abandons, and the arrows nudge (Shift ten steps), as before.
+fn number_editor(
+    label: SharedString,
+    selector: String,
+    text: &str,
+    cx: &mut Context<Inspector>,
+) -> Stateful<Div> {
+    let debug = selector.clone();
+    field_chrome_shell(label)
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || debug.clone())
+        .child(
+            ui::text_field(
+                format!("{selector}-input"),
+                text,
+                "",
+                |this: &mut Inspector, text, cx| {
+                    if let Some(edit) = this.edit.as_mut() {
+                        edit.set_buffer(text);
+                    }
+                    cx.notify();
+                },
+                cx,
+            )
+            .on_enter(|this: &mut Inspector, cx| {
+                this.edit_key("enter", false, cx);
+            })
+            .on_escape(|this: &mut Inspector, cx| {
+                this.edit_key("escape", false, cx);
+            })
+            .on_step(|this: &mut Inspector, up, shift, cx| {
+                this.edit_key(if up { "up" } else { "down" }, shift, cx);
+            })
+            .autofocus(),
+        )
+}
+
+/// The frame and label every number field draws, around whatever holds its value.
+fn field_chrome_shell(label: SharedString) -> Div {
+    div()
+        .flex()
+        .flex_1()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .px(px(8.0))
+        .py(px(4.0))
+        .rounded_md()
+        .bg(rgb(theme::tokens_now().bg))
+        .border_1()
+        .border_color(rgb(theme::tokens_now().accent))
+        .text_xs()
+        .child(
+            div()
+                .text_color(rgb(theme::tokens_now().text_tertiary))
+                .child(label),
+        )
+}
+
 fn field_chrome(label: SharedString, value: SharedString, border: u32, dimmed: bool) -> Div {
     let field = div()
         .flex()
