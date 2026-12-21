@@ -102,8 +102,10 @@ use std::sync::Arc;
 use figcraft_doc::color::{ImageScaleMode, Paint, PaintKind};
 use figcraft_doc::{Document, Node, NodeId};
 use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Div, SharedString};
+use gpui_component::Selectable as _;
 use serde_json::{json, Value};
 
+use crate::engine::ui;
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
@@ -693,20 +695,8 @@ fn map_toggle<T: DesignMapHost>(
         ("Design system map", "assets-map")
     };
     let state = Rc::clone(state);
-    div()
-        .id(SharedString::from(selector))
-        .debug_selector(move || selector.to_owned())
-        .flex()
-        .items_center()
+    ui::button(selector, label, ui::Tone::Quiet)
         .self_start()
-        .px(px(8.0))
-        .py(px(5.0))
-        .rounded_md()
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .cursor_pointer()
-        .child(label)
         .on_click(cx.listener(move |_host, _event, _window, cx| {
             let mut state = state.borrow_mut();
             state.design_map = !state.design_map;
@@ -812,64 +802,41 @@ fn scale_row<T: AssetsHost>(model: &AssetsModel, cx: &mut Context<T>) -> AnyElem
         Fold::One(hash) => Some(hash.clone()),
         _ => None,
     };
-    let mut modes = swiftui_rs::prelude::HStack::new().spacing(4.0);
-    let has_image = image.is_some();
-    if let Some(image) = image {
-        for mode in MODES {
-            let current = model.mode.value() == Some(mode);
-            let ids = model.ids.clone();
-            let name = image.clone();
-            let chip = div()
-                .id(SharedString::from(format!(
-                    "assets-mode-{}",
-                    mode_name(mode)
-                )))
-                .debug_selector(move || format!("assets-mode-{}", mode_name(mode)))
-                .px(px(8.0))
-                .py(px(4.0))
-                .rounded_md()
-                .bg(rgb(if current {
-                    theme::tokens_now().selected_row
-                } else {
-                    theme::tokens_now().panel
-                }))
-                .border_1()
-                .border_color(rgb(if current {
-                    theme::tokens_now().accent
-                } else {
-                    theme::BORDER_SOFT
-                }))
-                .text_xs()
-                .text_color(rgb(if current {
-                    theme::tokens_now().text
-                } else {
-                    theme::tokens_now().text_secondary
-                }))
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .cursor_pointer()
-                .child(mode_label(mode))
-                .on_click(cx.listener(move |host, _event, _window, cx| {
-                    host.run_assets_action(
-                        AssetsAction::SetMode {
-                            ids: ids.clone(),
-                            image: name.clone(),
-                            mode,
-                        },
-                        cx,
-                    );
-                }));
-            modes = modes.child(chip);
-        }
-    }
     column = column.child(row);
     // The chips go under the row, not beside the value: the Inspector's
     // column is 264 points wide, and four chips do not fit beside a word.
-    if has_image {
-        column = column.child(modes);
-    } else {
-        column = column.child(caption(SCALE_NEEDS_ONE_IMAGE));
+    let Some(image) = image else {
+        return column
+            .child(caption(SCALE_NEEDS_ONE_IMAGE))
+            .into_any_element();
+    };
+    let ids = model.ids.clone();
+    let mut group = gpui_component::button::ButtonGroup::new("assets-mode").on_click(cx.listener(
+        move |host, picked: &Vec<usize>, _, cx| {
+            let Some(&index) = picked.last() else {
+                return;
+            };
+            host.run_assets_action(
+                AssetsAction::SetMode {
+                    ids: ids.clone(),
+                    image: image.clone(),
+                    mode: MODES[index],
+                },
+                cx,
+            );
+        },
+    ));
+    for mode in MODES {
+        group = group.child(
+            ui::button(
+                format!("assets-mode-{}", mode_name(mode)),
+                mode_label(mode),
+                ui::Tone::Quiet,
+            )
+            .selected(model.mode.value() == Some(mode)),
+        );
     }
-    column.into_any_element()
+    column.child(group).into_any_element()
 }
 
 /// The images: the title, the search, the tiles, and the empty state.
