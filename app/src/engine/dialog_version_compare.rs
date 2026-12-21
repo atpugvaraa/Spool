@@ -16,9 +16,9 @@ use std::sync::Arc;
 use figcraft_doc::{Document, NodeId};
 use figcraft_engine::devcompare::{compare_docs, ChangeKind, Comparison};
 use gpui::{
-    div, img, px, rgb, AnyElement, AppContext, Bounds, Context, Div, InteractiveElement,
-    IntoElement, ParentElement, Pixels, Point as GPoint, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Window,
+    div, img, px, rgb, AnyElement, AppContext, Bounds, Context, InteractiveElement, IntoElement,
+    ParentElement, Pixels, Point as GPoint, SharedString, StatefulInteractiveElement, Styled,
+    Window,
 };
 use serde_json::Value;
 
