@@ -24,7 +24,7 @@
 //! parameters, built once and executed by the surface that owns the engine.
 
 use figcraft_doc::{Document, NodeId, NodeKind, StrokeAlign, StrokeCap, StrokeJoin, StrokeProps};
-use gpui::{div, prelude::*, px, rgb, Context, SharedString};
+use gpui::{div, prelude::*, px, rgb, AnyElement, Context, SharedString};
 use serde_json::{Map, Value as JsonValue};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -784,15 +784,19 @@ fn weight_row<T: StrokeHost>(
     state: Rc<RefCell<StrokePanelState>>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
-    let text = draft_text(&state, StrokeField::Weight)
-        .unwrap_or_else(|| one(&model.weight).map_or("Mixed".to_owned(), format_number));
+    let value = one(&model.weight).map_or("Mixed".to_owned(), format_number);
     let start = model.weight_or_default();
     setting_row(
         "Weight",
-        field("stroke-weight".to_owned(), text).on_click(cx.listener(move |_host, _, _, cx| {
-            state.borrow_mut().begin(StrokeField::Weight, start);
-            cx.notify();
-        })),
+        draft_field(
+            "stroke-weight".to_owned(),
+            value,
+            StrokeField::Weight,
+            start,
+            model,
+            &state,
+            cx,
+        ),
     )
 }
 
@@ -849,17 +853,17 @@ fn sides_rows<T: StrokeHost>(
     if let Some(sides) = shown {
         for side in StrokeSide::ALL {
             let value = sides[side.index()];
-            let text =
-                draft_text(&state, StrokeField::Side(side)).unwrap_or_else(|| format_number(value));
-            let beginning = state.clone();
             column = column.child(setting_row(
                 side.label(),
-                field(format!("stroke-side-{}", side.slug()), text).on_click(cx.listener(
-                    move |_host, _, _, cx| {
-                        beginning.borrow_mut().begin(StrokeField::Side(side), value);
-                        cx.notify();
-                    },
-                )),
+                draft_field(
+                    format!("stroke-side-{}", side.slug()),
+                    format_number(value),
+                    StrokeField::Side(side),
+                    value,
+                    model,
+                    &state,
+                    cx,
+                ),
             ));
         }
     }
@@ -942,16 +946,17 @@ fn dash_row<T: StrokeHost>(
         .enumerate()
     {
         let value = pair[i];
-        let text = draft_text(&state, field_kind).unwrap_or_else(|| format_number(value));
-        let beginning = state.clone();
         column = column.child(setting_row(
             label,
-            field(format!("stroke-{}", label.to_lowercase()), text).on_click(cx.listener(
-                move |_host, _, _, cx| {
-                    beginning.borrow_mut().begin(field_kind, value);
-                    cx.notify();
-                },
-            )),
+            draft_field(
+                format!("stroke-{}", label.to_lowercase()),
+                format_number(value),
+                field_kind,
+                value,
+                model,
+                &state,
+                cx,
+            ),
         ));
     }
     let linking = state;
@@ -999,15 +1004,19 @@ fn miter_row<T: StrokeHost>(
     state: Rc<RefCell<StrokePanelState>>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
-    let text = draft_text(&state, StrokeField::MiterAngle)
-        .unwrap_or_else(|| one(&model.miter_angle).map_or("Mixed".to_owned(), format_number));
+    let value = one(&model.miter_angle).map_or("Mixed".to_owned(), format_number);
     let start = one(&model.miter_angle).unwrap_or_else(|| StrokeProps::default().miter_angle());
     setting_row(
         "Miter angle",
-        field("stroke-miter".to_owned(), text).on_click(cx.listener(move |_host, _, _, cx| {
-            state.borrow_mut().begin(StrokeField::MiterAngle, start);
-            cx.notify();
-        })),
+        draft_field(
+            "stroke-miter".to_owned(),
+            value,
+            StrokeField::MiterAngle,
+            start,
+            model,
+            &state,
+            cx,
+        ),
     )
 }
 
@@ -1084,14 +1093,62 @@ fn cap_row<T: StrokeHost>(
     )
 }
 
-/// The number field being typed into, as its text.
-fn draft_text(state: &Rc<RefCell<StrokePanelState>>, field: StrokeField) -> Option<String> {
-    state
+/// A number field: the value while closed, gpui-component's Input while it is typed into.
+fn draft_field<T: StrokeHost>(
+    selector: String,
+    value: String,
+    stroke_field: StrokeField,
+    start: f64,
+    model: &StrokeModel,
+    state: &Rc<RefCell<StrokePanelState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let open = state
         .borrow()
         .draft
-        .as_ref()
-        .filter(|draft| draft.field == field)
-        .map(|draft| draft.text.clone())
+        .clone()
+        .filter(|draft| draft.field == stroke_field);
+    let Some(open) = open else {
+        let beginning = Rc::clone(state);
+        return field(selector, value)
+            .on_click(cx.listener(move |_host, _, _, cx| {
+                beginning.borrow_mut().begin(stroke_field, start);
+                cx.notify();
+            }))
+            .into_any_element();
+    };
+    let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
+    let model = model.clone();
+    div()
+        .w(px(64.0))
+        .child(
+            ui::text_field(
+                selector,
+                &open.text,
+                "",
+                move |_: &mut T, text, cx| {
+                    if let Some(draft) = typed.borrow_mut().draft.as_mut() {
+                        draft.text = text.to_owned();
+                        draft.select_all = false;
+                    }
+                    cx.notify();
+                },
+                cx,
+            )
+            .on_enter(move |host: &mut T, cx| {
+                let action = entered.borrow_mut().handle_key("enter", &model);
+                if let Some(action) = action {
+                    host.run_stroke_action(action, cx);
+                }
+                cx.notify();
+            })
+            .on_escape(move |_: &mut T, cx| {
+                escaped.borrow_mut().cancel();
+                cx.notify();
+            })
+            .autofocus(),
+        )
+        .into_any_element()
 }
 
 /// A stroke cap's name in the interface.
