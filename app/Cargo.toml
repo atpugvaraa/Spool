@@ -34,6 +34,10 @@ gpui-component = "1.0.0"
 # The icons gpui-component draws (a checkbox's check, a select's chevron), served to GPUI.
 gpui-kit-assets = "1.0.0"
 swiftui-rs = { git = "https://github.com/atpugvaraa/swiftui-rs", rev = "354cdedf50e0b7b8ed552a14aebf8f6aad8a3910" }
+# Ely's core widgets (docs/09-ui-adoption-plan.md §7.2): what gpui-component lacks, such as
+# key caps. Only `ely-core`: the umbrella crate also builds Ely's maps, mail, terminal and
+# thirty other verticals Spool does not use. Ely is early; pinned by rev.
+ely-core = { git = "https://github.com/ELY-Open-Source/Ely-GPUI-Components", rev = "c7709f71f20cdfcd39f18f6001868252c98af6d9" }
 serde_json = "1"
 # Unpacking build-packed data (see app/src/engine/packed.rs).
 brotli = { workspace = true }

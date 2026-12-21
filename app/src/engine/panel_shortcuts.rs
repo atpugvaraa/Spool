@@ -916,8 +916,16 @@ fn scope_chip(row: &Row) -> Div {
         .child(word)
 }
 
-/// One keycap.
-fn keycap(text: &str) -> Div {
+/// One chord's caps. A chord in GPUI key syntax is Ely's key caps, spelled for the platform
+/// (⌘⇧K on a Mac, Ctrl + Shift + K elsewhere). Anything else, such as the shell's
+/// "Double-click", is one plain cap: Ely panics on a stroke GPUI cannot parse.
+fn keycap(text: &str) -> AnyElement {
+    let parses = text
+        .split_whitespace()
+        .all(|stroke| keymap::parse_keystroke(stroke).is_ok());
+    if parses {
+        return ely_core::typography::KbdCombo::new(text).into_any_element();
+    }
     div()
         .flex_shrink_0()
         .px(px(5.0))
@@ -929,6 +937,7 @@ fn keycap(text: &str) -> Div {
         .text_size(px(10.0))
         .text_color(rgb(theme::tokens_now().text_secondary))
         .child(text.to_owned())
+        .into_any_element()
 }
 
 /// The notes under the sheet.
@@ -985,6 +994,14 @@ mod tests {
     ///
     /// Every binding in the live table is a row, in the table's order, with
     /// the table's own label; and so is every gesture.
+    /// Every key the sheet shows is one Ely can draw, or one that falls back to a plain cap:
+    /// a gesture such as "Double-click" must not reach Ely, which panics on it.
+    #[test]
+    fn a_gesture_is_not_handed_to_elys_key_caps() {
+        assert!(keymap::parse_keystroke("Double-click").is_err());
+        assert!(keymap::parse_keystroke("cmd-shift-k").is_ok());
+    }
+
     #[test]
     fn the_sheet_is_built_from_the_live_keymap_table() {
         let model = ShortcutsModel::read(Platform::Mac);

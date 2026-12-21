@@ -320,6 +320,25 @@ pub fn init(cx: &mut gpui::App) {
     if !cx.has_global::<gpui_component::theme::Theme>() {
         gpui_component::init(cx);
     }
+    if !cx.has_global::<ely_core::theme::Theme>() {
+        init_ely(cx);
+    }
+}
+
+/// Ely's theme, fonts and key context. A failure (an asset source without Ely's files) still
+/// installs Ely's theme, so an Ely widget draws with Spool's fonts instead of panicking.
+#[cfg(not(test))]
+fn init_ely(cx: &mut gpui::App) {
+    if let Err(error) = ely_core::init(cx) {
+        eprintln!("ely: {error:#}");
+        ely_core::theme::Theme::init(cx);
+    }
+}
+
+/// Tests have no asset source or platform fonts: Ely's theme alone.
+#[cfg(test)]
+fn init_ely(cx: &mut gpui::App) {
+    ely_core::theme::Theme::init(cx);
 }
 
 /// `TestAppContext::add_window_view` for a view that may draw prebuilt components: the

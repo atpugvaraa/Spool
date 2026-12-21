@@ -318,6 +318,14 @@ pub fn sync_components(cx: &mut gpui::App) {
     // Switching mode loads that mode's registered colours, so the palette goes on in a second
     // update (gpui-component's `Theme::update` docs say why).
     Theme::change(mode, None, cx);
+    if cx.has_global::<ely_core::theme::Theme>() {
+        let ely = if t.dark {
+            ely_core::theme::Mode::Dark
+        } else {
+            ely_core::theme::Mode::Light
+        };
+        ely_core::theme::Theme::set_mode_now(ely, cx);
+    }
     Theme::update(cx, |theme| {
         let c = |rgb: u32| gpui::Hsla::from(gpui::rgb(rgb));
         let colors = &mut theme.colors;

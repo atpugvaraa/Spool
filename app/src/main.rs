@@ -35,8 +35,9 @@ fn main() {
     };
 
     // The prebuilt components load their icons from this source; without it they draw blank.
+    // Ely's own files (its icons and IBM Plex) come first, every other path from GPUI Kit's.
     application()
-        .with_assets(gpui_kit_assets::Assets)
+        .with_assets(ely_core::Assets::before(gpui_kit_assets::Assets))
         .run(|cx: &mut App| {
             lifecycle::install(cx);
             // INDEX THE SYSTEM FONTS, so text can be shaped at all.
