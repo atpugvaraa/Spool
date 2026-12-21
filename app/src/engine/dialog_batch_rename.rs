@@ -373,7 +373,7 @@ pub fn batch_rename_dialog<T: BatchRenameHost>(
     };
 
     // The three codes the Rename to field understands, appended to it.
-    let mut codes = div().flex().items_center().gap_1();
+    let mut codes = swiftui_rs::prelude::HStack::new().spacing(4.0);
     for (id, label, code) in [
         ("batch-rename-current-name", "Current name", "$&"),
         ("batch-rename-number-up", "Number ↑", "$n"),

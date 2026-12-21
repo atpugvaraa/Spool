@@ -874,19 +874,15 @@ fn filter_notice<T: CommentsHost>(
         .text_color(rgb(theme::tokens_now().text_secondary))
         .child(filter.label().to_owned())
         .child(
-            div()
-                .id(SharedString::from("comments-notice-open"))
-                .debug_selector(|| "comments-notice-open".to_owned())
-                .text_color(rgb(theme::tokens_now().accent))
-                .cursor_pointer()
-                .child(SHOW_OPEN)
-                .on_click(cx.listener(move |_host, _event, _window, cx| {
+            crate::engine::ui::glyph("comments-notice-open", SHOW_OPEN).on_click(cx.listener(
+                move |_host, _event, _window, cx| {
                     {
                         let mut state = shared.borrow_mut();
                         state.filter = Filter::Open;
                     }
                     cx.notify();
-                })),
+                },
+            )),
         )
         .into_any_element()
 }
@@ -909,7 +905,7 @@ fn thread_row<T: CommentsHost>(
         .border_color(rgb(theme::BORDER_SOFT))
         .cursor_pointer();
     // The line the author is on: the unread dot, the avatar, the name, the time.
-    let mut head = div().flex().items_center().gap_2();
+    let mut head = swiftui_rs::prelude::HStack::new().spacing(8.0);
     if thread.unread {
         head = head.child(
             div()
@@ -1027,8 +1023,12 @@ fn thread_options<T: CommentsHost>(
 
 /// The empty state, word for word.
 fn empty_state<T: CommentsHost>(model: &CommentsModel, _cx: &mut Context<T>) -> AnyElement {
+    use swiftui_rs::prelude::{HorizontalAlignment, Modifier as _, VStack};
     let (title, sub) = model.empty_state();
-    let mut column = div().flex().flex_col().gap_1().py(px(16.0));
+    // swiftui-rs's stack (a fork of Philip Kluz's Allui): a leading-aligned column, 4 pt apart.
+    let mut column = VStack::new()
+        .spacing(4.0)
+        .alignment(HorizontalAlignment::Leading);
     column = column.child(
         div()
             .id(SharedString::from("comments-empty"))
@@ -1046,7 +1046,9 @@ fn empty_state<T: CommentsHost>(model: &CommentsModel, _cx: &mut Context<T>) -> 
             .text_color(rgb(theme::tokens_now().text_tertiary))
             .child(sub.to_owned()),
     );
-    column.into_any_element()
+    column
+        .padding_edges(16.0, 0.0, 16.0, 0.0)
+        .into_any_element()
 }
 
 /// The selected layers' own comment: every property, with its own reading.

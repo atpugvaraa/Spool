@@ -861,7 +861,7 @@ fn body(visible: &[&Row]) -> AnyElement {
 /// One row: the label, and the chords as keycaps.
 fn row_element(row: &Row) -> Stateful<Div> {
     let selector = row.selector();
-    let mut keys = div().flex().items_center().gap_1();
+    let mut keys = swiftui_rs::prelude::HStack::new().spacing(4.0);
     for (position, key) in row.keys.iter().enumerate() {
         if position > 0 {
             keys = keys.child(

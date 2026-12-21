@@ -1518,7 +1518,7 @@ fn instance_section<T: ComponentsHost>(
     }
 
     // The actions.
-    let mut actions = div().flex().items_center().gap_2();
+    let mut actions = swiftui_rs::prelude::HStack::new().spacing(8.0);
     actions = actions.child(button(
         RESET_ALL_CHANGES,
         ComponentAction::ResetInstance {

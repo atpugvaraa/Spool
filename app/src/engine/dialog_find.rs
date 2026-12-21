@@ -507,7 +507,7 @@ fn result_row<T: FindHost>(
     // First line: the box that picks a text result for Replace (a name match
     // has nothing to replace) with the layer name, and the page in its own
     // space.
-    let mut head = div().flex().items_center().gap_1();
+    let mut head = swiftui_rs::prelude::HStack::new().spacing(4.0);
     if is_text {
         let toggle_state = Rc::clone(state);
         head = head.child(

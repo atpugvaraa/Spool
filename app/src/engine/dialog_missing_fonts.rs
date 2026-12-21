@@ -952,7 +952,7 @@ pub fn missing_fonts_dialog<T: MissingFontsHost>(
                 );
             }
             row = row.child(menu);
-            let mut footer = div().flex().items_center().gap_1();
+            let mut footer = swiftui_rs::prelude::HStack::new().spacing(4.0);
             if let Some(to) = picked.clone() {
                 let apply_state = Rc::clone(state);
                 let apply_session = Rc::clone(session);

@@ -95,7 +95,7 @@ pub fn preferences_dialog<T: PreferencesHost>(cx: &mut Context<T>) -> AnyElement
             .text_color(rgb(theme::tokens_now().text_secondary))
             .child("Appearance"),
     );
-    let mut appearances = div().flex().items_center().gap_1();
+    let mut appearances = swiftui_rs::prelude::HStack::new().spacing(4.0);
     for (appearance, label, id) in [
         (Appearance::Light, "Light", "preferences-light"),
         (Appearance::Dark, "Dark", "preferences-dark"),

@@ -812,7 +812,7 @@ fn scale_row<T: AssetsHost>(model: &AssetsModel, cx: &mut Context<T>) -> AnyElem
         Fold::One(hash) => Some(hash.clone()),
         _ => None,
     };
-    let mut modes = div().flex().items_center().gap_1();
+    let mut modes = swiftui_rs::prelude::HStack::new().spacing(4.0);
     let has_image = image.is_some();
     if let Some(image) = image {
         for mode in MODES {
