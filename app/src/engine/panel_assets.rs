@@ -891,14 +891,43 @@ fn search_field<T: AssetsHost>(
         .as_ref()
         .filter(|draft| draft.field == AssetField::Search)
         .map(|draft| draft.text.clone());
-    let shown = draft.unwrap_or_else(|| {
+    if let Some(text) = draft {
+        let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
+        return crate::engine::ui::text_field(
+            "assets-search",
+            &text,
+            "Search",
+            move |_: &mut T, text, cx| {
+                if let Some(draft) = typed.borrow_mut().draft.as_mut() {
+                    draft.text = text.to_owned();
+                    draft.select_all = false;
+                }
+                cx.notify();
+            },
+            cx,
+        )
+        .on_enter(move |host: &mut T, cx| {
+            let action = entered.borrow_mut().handle_key("enter");
+            if let Some(action) = action {
+                host.run_assets_action(action, cx);
+            }
+            cx.notify();
+        })
+        .on_escape(move |_: &mut T, cx| {
+            escaped.borrow_mut().cancel();
+            cx.notify();
+        })
+        .autofocus()
+        .into_any_element();
+    }
+    let shown = {
         let query = state.borrow().query.clone();
         if query.is_empty() {
             "Search".to_owned()
         } else {
             query
         }
-    });
+    };
     let shared = Rc::clone(state);
     div()
         .id(SharedString::from("assets-search"))
