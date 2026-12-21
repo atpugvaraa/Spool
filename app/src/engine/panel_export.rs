@@ -49,6 +49,7 @@ use figcraft_doc::{Document, ExportFormat, ExportSetting, ExportSize, NodeId, Pr
 use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Div, SharedString};
 use serde_json::{json, Value};
 
+use crate::engine::ui::MenuOption;
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
@@ -434,10 +435,6 @@ fn default_setting() -> Value {
 /// Which menu of the section is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExportMenu {
-    /// The size presets of one setting.
-    Size(usize),
-    /// The format list of one setting.
-    Format(usize),
     /// The advanced options of one setting.
     Options(usize),
     /// The print settings of one PDF setting.
@@ -653,17 +650,11 @@ fn setting_row<T: ExportHost>(
         div()
             .flex()
             .gap_2()
-            .child(format_field(row, state, cx))
+            .child(format_field(model, row, cx))
             .child(options_button(row, state, cx))
             .child(remove_button(model, row, cx)),
     );
     let open = state.borrow().open;
-    if open == Some(ExportMenu::Size(index)) {
-        block = block.child(size_menu(model, row, cx));
-    }
-    if open == Some(ExportMenu::Format(index)) {
-        block = block.child(format_menu(model, row, cx));
-    }
     if open == Some(ExportMenu::Options(index)) {
         block = block.child(options_menu(model, row, cx));
     }
@@ -717,29 +708,13 @@ fn size_field<T: ExportHost>(
         }
         cx.notify();
     }));
-    let shared = Rc::clone(state);
-    let chevron = div()
-        .id(SharedString::from(format!("export-size-menu-{index}")))
-        .debug_selector(move || format!("export-size-menu-{index}"))
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_tertiary))
-        .cursor_pointer()
-        .child("▾")
-        .on_click(cx.listener(move |_host, _event, _window, cx| {
-            // The chevron is inside the field, so the field's own click would
-            // otherwise open the editor as well as the menu.
-            cx.stop_propagation();
-            {
-                let mut state = shared.borrow_mut();
-                state.open = if state.open == Some(ExportMenu::Size(index)) {
-                    None
-                } else {
-                    Some(ExportMenu::Size(index))
-                };
-                state.draft = None;
-            }
-            cx.notify();
-        }));
+    // The chevron picks one of the presets. gpui-component's button keeps the click, so the
+    // field's own click (which opens the editor) does not run as well.
+    let chevron = crate::engine::ui::menu(
+        crate::engine::ui::glyph(format!("export-size-menu-{index}"), "▾"),
+        size_menu(model, row),
+        cx,
+    );
     field.child(chevron)
 }
 
@@ -787,10 +762,11 @@ fn suffix_field<T: ExportHost>(
     }))
 }
 
-/// The format field: the file format, picked from a list.
+/// The format field: the file format, picked from a list. The wrapper's selector names the
+/// value it shows, so a test can ask which format the section draws.
 fn format_field<T: ExportHost>(
+    model: &ExportModel,
     row: &ExportRow,
-    state: &Rc<RefCell<ExportPanelState>>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
     let index = row.index;
@@ -799,29 +775,17 @@ fn format_field<T: ExportHost>(
         Fold::Unset => NOT_SET.to_owned(),
         Fold::Mixed => MIXED.to_owned(),
     };
-    let shared = Rc::clone(state);
-    field_box(
-        value_text.clone(),
-        None,
-        false,
-        format!("export-format-value-{index}-{value_text}"),
-    )
-    .id(SharedString::from(format!("export-format-{index}")))
-    .debug_selector(move || format!("export-format-{index}"))
-    .cursor_pointer()
-    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-    .on_click(cx.listener(move |_host, _event, _window, cx| {
-        {
-            let mut state = shared.borrow_mut();
-            state.open = if state.open == Some(ExportMenu::Format(index)) {
-                None
-            } else {
-                Some(ExportMenu::Format(index))
-            };
-            state.draft = None;
-        }
-        cx.notify();
-    }))
+    let selector = format!("export-format-value-{index}-{value_text}");
+    div()
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || selector.clone())
+        .flex_1()
+        .child(crate::engine::ui::dropdown(
+            format!("export-format-{index}"),
+            value_text,
+            format_menu(model, row),
+            cx,
+        ))
 }
 
 /// The button that opens a setting's advanced options.
@@ -832,35 +796,24 @@ fn options_button<T: ExportHost>(
 ) -> impl IntoElement {
     let index = row.index;
     let shared = Rc::clone(state);
-    div()
-        .id(SharedString::from(format!("export-options-{index}")))
-        .debug_selector(move || format!("export-options-{index}"))
-        .flex()
-        .items_center()
-        .justify_center()
-        .w(px(24.0))
-        .py(px(6.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .child("⋯")
-        .on_click(cx.listener(move |_host, _event, _window, cx| {
-            {
-                let mut state = shared.borrow_mut();
-                state.open = if state.open == Some(ExportMenu::Options(index)) {
-                    None
-                } else {
-                    Some(ExportMenu::Options(index))
-                };
-                state.draft = None;
-            }
-            cx.notify();
-        }))
+    crate::engine::ui::button(
+        format!("export-options-{index}"),
+        "⋯",
+        crate::engine::ui::Tone::Quiet,
+        true,
+    )
+    .on_click(cx.listener(move |_host, _event, _window, cx| {
+        {
+            let mut state = shared.borrow_mut();
+            state.open = if state.open == Some(ExportMenu::Options(index)) {
+                None
+            } else {
+                Some(ExportMenu::Options(index))
+            };
+            state.draft = None;
+        }
+        cx.notify();
+    }))
 }
 
 /// The button that removes a setting.
@@ -874,85 +827,63 @@ fn remove_button<T: ExportHost>(
         ids: model.ids.clone(),
         index,
     };
-    div()
-        .id(SharedString::from(format!("export-remove-{index}")))
-        .debug_selector(move || format!("export-remove-{index}"))
-        .flex()
-        .items_center()
-        .justify_center()
-        .w(px(24.0))
-        .py(px(6.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .child("−")
-        .on_click(cx.listener(move |host, _event, _window, cx| {
-            host.run_export_action(action.clone(), cx);
-        }))
+    crate::engine::ui::button(
+        format!("export-remove-{index}"),
+        "−",
+        crate::engine::ui::Tone::Quiet,
+        true,
+    )
+    .on_click(cx.listener(move |host, _event, _window, cx| {
+        host.run_export_action(action.clone(), cx);
+    }))
 }
 
-/// The size presets, for picking a size.
-fn size_menu<T: ExportHost>(
-    model: &ExportModel,
-    row: &ExportRow,
-    cx: &mut Context<T>,
-) -> impl IntoElement {
+/// The size presets, for picking a size: the menu's rows.
+fn size_menu<T: ExportHost>(model: &ExportModel, row: &ExportRow) -> Vec<MenuOption<T>> {
     let index = row.index;
-    let mut choices = Vec::new();
-    for scale in ExportSize::SCALES {
-        let size = ExportSize::Scale { value: scale };
-        choices.push(Choice {
-            label: size.label(),
-            selector: format!("export-size-preset-{index}-{}", size.label()),
-            action: ExportAction::Update {
+    let sizes = ExportSize::SCALES
+        .into_iter()
+        .map(|scale| ExportSize::Scale { value: scale })
+        .chain([
+            ExportSize::Width { value: 512.0 },
+            ExportSize::Height { value: 512.0 },
+        ]);
+    sizes
+        .map(|size| {
+            let action = ExportAction::Update {
                 ids: model.ids.clone(),
                 index,
                 edit: ExportEdit::Size(size),
-            },
-        });
-    }
-    for size in [
-        ExportSize::Width { value: 512.0 },
-        ExportSize::Height { value: 512.0 },
-    ] {
-        choices.push(Choice {
-            label: size.label(),
-            selector: format!("export-size-preset-{index}-{}", size.label()),
-            action: ExportAction::Update {
-                ids: model.ids.clone(),
-                index,
-                edit: ExportEdit::Size(size),
-            },
-        });
-    }
-    menu(choices, cx)
+            };
+            let label = size.label();
+            crate::engine::ui::option(
+                format!("export-size-preset-{index}-{label}"),
+                label,
+                move |host: &mut T, cx| host.run_export_action(action.clone(), cx),
+            )
+        })
+        .collect()
 }
 
-/// The formats, for picking one.
-fn format_menu<T: ExportHost>(
-    model: &ExportModel,
-    row: &ExportRow,
-    cx: &mut Context<T>,
-) -> impl IntoElement {
+/// The formats, for picking one; the current one is checked.
+fn format_menu<T: ExportHost>(model: &ExportModel, row: &ExportRow) -> Vec<MenuOption<T>> {
     let index = row.index;
-    let mut choices = Vec::new();
-    for format in ExportFormat::ALL {
-        choices.push(Choice {
-            label: format.label().to_owned(),
-            selector: format!("export-format-choice-{index}-{}", format.ext()),
-            action: ExportAction::Update {
+    ExportFormat::ALL
+        .into_iter()
+        .map(|format| {
+            let action = ExportAction::Update {
                 ids: model.ids.clone(),
                 index,
                 edit: ExportEdit::Format(format),
-            },
-        });
-    }
-    menu(choices, cx)
+            };
+            crate::engine::ui::option(
+                format!("export-format-choice-{index}-{}", format.ext()),
+                format.label(),
+                move |host: &mut T, cx| host.run_export_action(action.clone(), cx),
+            )
+            .checked(row.format.value() == Some(format))
+        })
+        .collect()
 }
 
 /// A setting's advanced options: contents only, include bounding box, and for
@@ -1238,41 +1169,6 @@ fn print_marks(print: &PrintRow) -> bool {
     let bleed = print.bleed.value().unwrap_or(0.0);
     print.crop_marks.value() == Some(true)
         || (print.bleed_marks.value() == Some(true) && bleed > 0.0)
-}
-
-/// One choice in a menu.
-struct Choice {
-    /// The text the choice shows.
-    label: String,
-    /// The name a test looks the choice up by.
-    selector: String,
-    /// What choosing it does.
-    action: ExportAction,
-}
-
-/// A menu: a list of choices under the control that opened it.
-fn menu<T: ExportHost>(choices: Vec<Choice>, cx: &mut Context<T>) -> impl IntoElement {
-    let mut list = menu_box();
-    for choice in choices {
-        let action = choice.action.clone();
-        let selector = choice.selector.clone();
-        let item = div()
-            .id(SharedString::from(selector.clone()))
-            .debug_selector(move || selector.clone())
-            .px(px(6.0))
-            .py(px(5.0))
-            .rounded_sm()
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_secondary))
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .child(choice.label)
-            .on_click(cx.listener(move |host, _event, _window, cx| {
-                host.run_export_action(action.clone(), cx);
-            }));
-        list = list.child(item);
-    }
-    list
 }
 
 /// The box every menu is drawn in.
@@ -1895,11 +1791,8 @@ mod tests {
 
     /// Draw the section in a window and settle.
     fn draw(root: &Entity<Host>, window: &mut VisualTestContext) {
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(300.0), px(900.0)),
-            |_, _| root.clone().into_any_element(),
-        );
+        // Through the window's own frame: a popover menu needs the window's root to be the view.
+        root.update(window, |_, cx| cx.notify());
         window.run_until_parked();
     }
 
@@ -1985,6 +1878,28 @@ mod tests {
                 "the section draws figcraft's {label} option"
             );
         }
+    }
+
+    /// The format field is a menu: picking a row asks the engine for that format.
+    #[gpui::test]
+    fn the_format_menu_changes_the_format(cx: &mut TestAppContext) {
+        let (session, id) = session_with_exports();
+        let model = model_of(&session, id);
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+
+        let field = bounds(window, "export-format-0");
+        window.simulate_click(field.center(), gpui::Modifiers::none());
+        draw(&root, window);
+        let png = bounds(window, "export-format-choice-0-png");
+        window.simulate_click(png.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+
+        let asked = root.read_with(cx, |host, _| host.asked.borrow().clone());
+        assert_eq!(asked.len(), 1, "the section asked for one change");
+        let (command, params) = asked[0].command();
+        assert_eq!(command, "export.update");
+        assert_eq!(params["ids"], json!([id.0]));
     }
 
     #[gpui::test]
