@@ -48,6 +48,7 @@ use gpui::{
 use serde_json::Value as JsonValue;
 
 use crate::engine::canvas::EngineCanvas;
+use crate::engine::ui;
 use crate::inspector::fold::Fold;
 use crate::theme;
 
@@ -1013,21 +1014,8 @@ pub struct EffectsPanel {
 struct EffectsState {
     /// Which effect rows have their settings open.
     open: BTreeSet<usize>,
-    /// Which menu is open.
-    menu: Option<Menu>,
     /// The field being typed into, if one is.
     edit: Option<FieldEdit>,
-}
-
-/// Which menu is open.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Menu {
-    /// The type of the effect at this index.
-    Type(usize),
-    /// The kind of the blur at this index.
-    BlurKind(usize),
-    /// The kind of the noise at this index.
-    NoiseKind(usize),
 }
 
 /// Which field of an effect is being edited.
@@ -1476,81 +1464,37 @@ impl EffectsPanel {
             EffectRowKind::Same(kind) => kind.label().to_owned(),
             EffectRowKind::Mixed => MIXED.to_owned(),
         };
-        let open = self.state.menu == Some(Menu::Type(index));
+        // The engine's own table of types: the order and the labels are the
+        // engine's, not a copy of them.
+        let options = figcraft_doc::Effect::TYPES
+            .iter()
+            .filter_map(|(text, type_name)| {
+                let kind = EffectType::of_type_name(type_name)?;
+                Some(
+                    ui::option(
+                        format!("effect-{index}-type-{type_name}"),
+                        *text,
+                        move |this: &mut Self, cx| this.set_effect_type(index, kind, cx),
+                    )
+                    .checked(*text == label),
+                )
+            })
+            .collect();
         let label_selector = format!("effect-label-{label}");
-        let trigger = div()
-            .id(SharedString::from(format!("effect-{index}-type")))
-            .debug_selector(|| format!("effect-{index}-type"))
-            .flex()
+        div()
+            .id(SharedString::from(label_selector.clone()))
+            .debug_selector(move || label_selector.clone())
             .flex_1()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .px(px(8.0))
-            .py(px(6.0))
-            .rounded_md()
-            .bg(rgb(theme::tokens_now().bg))
-            .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
-            .text_xs()
-            .child(
-                div()
-                    .id(SharedString::from(label_selector.clone()))
-                    .debug_selector(move || label_selector.clone())
-                    .text_color(rgb(theme::tokens_now().text_secondary))
-                    .child(label),
-            )
-            .child(
-                div()
-                    .text_color(rgb(theme::tokens_now().text_tertiary))
-                    .child(if open { "▴" } else { "▾" }),
-            );
-        let trigger = trigger.on_click(cx.listener(move |this, _, _, cx| {
-            this.state.menu = if this.state.menu == Some(Menu::Type(index)) {
-                None
-            } else {
-                Some(Menu::Type(index))
-            };
-            cx.notify();
-        }));
-        let mut menu = div().flex().flex_col().child(trigger);
-        if open {
-            let mut list = div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .p(px(6.0))
-                .rounded_md()
-                .bg(rgb(theme::tokens_now().bg))
-                .border_1()
-                .border_color(rgb(theme::tokens_now().border));
-            // The engine's own table of types: the order and the labels are
-            // the engine's, not a copy of them.
-            for (label, type_name) in figcraft_doc::Effect::TYPES {
-                let Some(kind) = EffectType::of_type_name(type_name) else {
-                    continue;
-                };
-                let selector = format!("effect-{index}-type-{type_name}");
-                let item = div()
-                    .id(SharedString::from(selector.clone()))
-                    .debug_selector(move || selector.clone())
-                    .px(px(6.0))
-                    .py(px(5.0))
-                    .rounded_sm()
-                    .text_xs()
-                    .text_color(rgb(theme::tokens_now().text_secondary))
-                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                    .cursor_pointer()
-                    .child(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.state.menu = None;
-                        this.set_effect_type(index, kind, cx);
-                    }));
-                list = list.child(item);
-            }
-            menu = menu.child(list);
-        }
-        menu.into_any_element()
+            // Opening the menu takes the row's highlight, as a click anywhere
+            // else on the row does: the button keeps its click to itself.
+            .child(ui::dropdown_with_open(
+                format!("effect-{index}-type"),
+                label,
+                options,
+                move |this: &mut Self, cx| (this.on_highlight.clone())(index, cx),
+                cx,
+            ))
+            .into_any_element()
     }
 
     /// The button that turns the effect on and off.
@@ -1971,14 +1915,7 @@ impl EffectsPanel {
             .iter()
             .map(|kind| kind.label())
             .collect();
-        self.choice_dropdown(
-            index,
-            Menu::BlurKind(index),
-            EffectProperty::BlurKind,
-            label,
-            choices,
-            cx,
-        )
+        self.choice_dropdown(index, EffectProperty::BlurKind, label, choices, cx)
     }
 
     /// The dropdown that names noise's kind.
@@ -1995,93 +1932,41 @@ impl EffectsPanel {
             .iter()
             .map(|kind| kind.label())
             .collect();
-        self.choice_dropdown(
-            index,
-            Menu::NoiseKind(index),
-            EffectProperty::NoiseKind,
-            label,
-            choices,
-            cx,
-        )
+        self.choice_dropdown(index, EffectProperty::NoiseKind, label, choices, cx)
     }
 
     /// A dropdown of a property's choices.
     fn choice_dropdown(
         &mut self,
         index: usize,
-        menu: Menu,
         property: EffectProperty,
         label: String,
         choices: Vec<&'static str>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let open = self.state.menu == Some(menu);
-        let selector = format!("effect-{index}-{}", property.slug());
-        let trigger = div()
-            .id(SharedString::from(selector.clone()))
-            .debug_selector(move || selector.clone())
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .px(px(8.0))
-            .py(px(7.0))
-            .rounded_md()
-            .bg(rgb(theme::tokens_now().bg))
-            .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
-            .text_xs()
-            .child(
-                div()
-                    .text_color(rgb(theme::tokens_now().text_secondary))
-                    .child(label),
-            )
-            .child(
-                div()
-                    .text_color(rgb(theme::tokens_now().text_tertiary))
-                    .child(if open { "▴" } else { "▾" }),
-            );
-        let trigger = trigger.on_click(cx.listener(move |this, _, _, cx| {
-            this.state.menu = if this.state.menu == Some(menu) {
-                None
-            } else {
-                Some(menu)
-            };
-            cx.notify();
-        }));
-        let mut column = div().flex().flex_col().child(trigger);
-        if open {
-            let mut list = div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .p(px(6.0))
-                .rounded_md()
-                .bg(rgb(theme::tokens_now().bg))
-                .border_1()
-                .border_color(rgb(theme::tokens_now().border));
-            for (position, choice) in choices.into_iter().enumerate() {
-                let item_selector = format!("effect-{index}-{}-{position}", property.slug());
-                let item = div()
-                    .id(SharedString::from(item_selector.clone()))
-                    .debug_selector(move || item_selector.clone())
-                    .px(px(6.0))
-                    .py(px(5.0))
-                    .rounded_sm()
-                    .text_xs()
-                    .text_color(rgb(theme::tokens_now().text_secondary))
-                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                    .cursor_pointer()
-                    .child(choice)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.state.menu = None;
-                        this.set_property(index, property, PropertyValue::Choice(choice), cx);
-                    }));
-                list = list.child(item);
-            }
-            column = column.child(list);
-        }
-        column.into_any_element()
+        let options = choices
+            .into_iter()
+            .enumerate()
+            .map(|(position, choice)| {
+                ui::option(
+                    format!("effect-{index}-{}-{position}", property.slug()),
+                    choice,
+                    move |this: &mut Self, cx| {
+                        this.set_property(index, property, PropertyValue::Choice(choice), cx)
+                    },
+                )
+                .checked(choice == label)
+            })
+            .collect();
+        div()
+            .w_full()
+            .child(ui::dropdown(
+                format!("effect-{index}-{}", property.slug()),
+                label,
+                options,
+                cx,
+            ))
+            .into_any_element()
     }
 
     /// Open a field for typing.
@@ -2570,6 +2455,35 @@ mod tests {
         assert!(
             bounds.size.width > px(0.0),
             "the effect's type is on screen: {bounds:?}"
+        );
+    }
+
+    /// The type drop-down is gpui-component's menu: picking a row changes the
+    /// effect's type in the engine.
+    #[gpui::test]
+    fn the_type_menu_changes_the_effects_type(cx: &mut gpui::TestAppContext) {
+        let (session, _id) = session_with(vec![shadow_with_radius(12.0)]);
+        let (panel, window) = open_panel(cx, session);
+        window.run_until_parked();
+        let trigger = window
+            .debug_bounds("effect-0-type")
+            .expect("the type drop-down is drawn")
+            .center();
+        window.simulate_click(trigger, gpui::Modifiers::none());
+        window.run_until_parked();
+        let row = window
+            .debug_bounds("effect-0-type-innerShadow")
+            .expect("the menu lists Inner shadow")
+            .center();
+        window.simulate_click(row, gpui::Modifiers::none());
+        window.run_until_parked();
+        panel.update(window, |_, cx| cx.notify());
+        window.run_until_parked();
+        assert!(
+            window
+                .debug_bounds(label_selector("Inner shadow"))
+                .is_some(),
+            "the effect is now an inner shadow"
         );
     }
 
