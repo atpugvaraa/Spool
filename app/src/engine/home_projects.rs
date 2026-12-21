@@ -975,14 +975,7 @@ fn header<T: ProjectsHost>(
                 .items_center()
                 .gap_1()
                 .child(
-                    div()
-                        .id("home-projects-crumb-root")
-                        .debug_selector(|| "home-projects-crumb-root".to_owned())
-                        .text_size(px(12.0))
-                        .text_color(rgb(theme::tokens_now().text_secondary))
-                        .cursor_pointer()
-                        .hover(|style| style.text_color(rgb(theme::tokens_now().text)))
-                        .child("All folders")
+                    ui::glyph("home-projects-crumb-root", "All folders")
                         .on_click(cx.listener(|host, _, _, cx| host.show_page(Page::Folders, cx))),
                 )
                 .child(
@@ -1716,35 +1709,20 @@ fn header_cell<T: ProjectsHost>(
     width: Option<f32>,
     state: &Rc<RefCell<ProjectsState>>,
     cx: &mut Context<T>,
-) -> Stateful<Div> {
+) -> Button {
     let sort = state.borrow().sort;
     let on = sort.key == key;
     let shared = Rc::clone(state);
     let id = format!("home-projects-head-{}", key.id());
-    let debug = id.clone();
-    let mut cell = div()
-        .id(SharedString::from(id))
-        .debug_selector(move || debug.clone())
+    let mut cell = ui::glyph(id, text)
         .h_full()
-        .flex()
-        .items_center()
         .px(px(12.0))
-        .gap_1()
-        .cursor_pointer()
-        .text_size(px(11.0))
-        .text_color(rgb(if on {
-            theme::tokens_now().text
-        } else {
-            theme::tokens_now().text_secondary
-        }))
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(move |host, _, _, cx| {
             let next = shared.borrow().sort.clicked(key);
             shared.borrow_mut().sort = next;
             host.set_projects_sort(next, cx);
             cx.notify();
-        }))
-        .child(text);
+        }));
     if on {
         cell = cell.child(
             div()
