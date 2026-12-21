@@ -45,6 +45,7 @@ use figcraft_engine::Session;
 use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Div, FontWeight, SharedString};
 use serde_json::{json, Value};
 
+use crate::engine::ui::MenuOption;
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::theme;
 
@@ -838,7 +839,6 @@ fn branch_row<T: VersionsHost>(
     now: u64,
 ) -> Div {
     let id = branch.id.clone();
-    let open = state.borrow().menu == Some(MenuTarget::Branch(id.clone()));
     let selector = format!("branch-row-{id}");
     let mut block = column();
     block = block.child(
@@ -882,15 +882,10 @@ fn branch_row<T: VersionsHost>(
             )
             .child(more_button(
                 &format!("branch-more-{id}"),
-                MenuTarget::Branch(id.clone()),
-                state,
-                rows,
+                branch_menu(branch, state, rows),
                 cx,
             )),
     );
-    if open {
-        block = block.child(branch_menu(branch, state, rows, cx));
-    }
     block
 }
 
@@ -899,34 +894,30 @@ fn branch_menu<T: VersionsHost>(
     branch: &BranchRow,
     state: &Rc<RefCell<VersionsPanelState>>,
     rows: &[VersionRow],
-    cx: &mut Context<T>,
-) -> Div {
+) -> Vec<MenuOption<T>> {
     let id = branch.id.clone();
-    let mut menu = menu_box();
-    menu = menu.child(menu_item(
+    let mut menu = Vec::new();
+    menu.push(menu_item(
         format!("branch-menu-{id}-open"),
         "Open",
         VersionAction::OpenBranch(id.clone()),
         state,
         rows,
-        cx,
     ));
-    menu = menu.child(menu_item(
+    menu.push(menu_item(
         format!("branch-menu-{id}-review"),
         "Review and merge",
         VersionAction::ReviewBranch(id.clone()),
         state,
         rows,
-        cx,
     ));
     if branch.is_active() {
-        menu = menu.child(menu_item(
+        menu.push(menu_item(
             format!("branch-menu-{id}-archive"),
             "Archive",
             VersionAction::ArchiveBranch(id),
             state,
             rows,
-            cx,
         ));
     }
     menu
@@ -1164,7 +1155,6 @@ fn version_row<T: VersionsHost>(
     now: u64,
 ) -> Div {
     let id = row.id.clone();
-    let open = state.borrow().menu == Some(MenuTarget::Version(id.clone()));
     let selector = format!("version-row-{id}");
     let mut block = column();
     let mut line = div()
@@ -1210,9 +1200,7 @@ fn version_row<T: VersionsHost>(
                 )
                 .child(more_button(
                     &format!("version-more-{id}"),
-                    MenuTarget::Version(id.clone()),
-                    state,
-                    rows,
+                    version_menu(row, previous, state, rows),
                     cx,
                 )),
         )
@@ -1233,9 +1221,6 @@ fn version_row<T: VersionsHost>(
     }
     line = line.child(text);
     block = block.child(line);
-    if open {
-        block = block.child(version_menu(row, previous, state, rows, cx));
-    }
     block
 }
 
@@ -1245,90 +1230,68 @@ fn version_menu<T: VersionsHost>(
     previous: Option<&str>,
     state: &Rc<RefCell<VersionsPanelState>>,
     rows: &[VersionRow],
-    cx: &mut Context<T>,
-) -> Div {
+) -> Vec<MenuOption<T>> {
     let id = row.id.clone();
-    let mut menu = menu_box();
-    menu = menu.child(menu_item(
+    let mut menu = Vec::new();
+    menu.push(menu_item(
         format!("version-menu-{id}-restore"),
         "Restore this version",
         VersionAction::Restore(id.clone()),
         state,
         rows,
-        cx,
     ));
-    menu = menu.child(menu_item(
+    menu.push(menu_item(
         format!("version-menu-{id}-compare-current"),
         "Compare with current version",
         VersionAction::Compare(id.clone(), None),
         state,
         rows,
-        cx,
     ));
     if let Some(previous) = previous {
-        menu = menu.child(menu_item(
+        menu.push(menu_item(
             format!("version-menu-{id}-compare-previous"),
             "Compare with previous version",
             VersionAction::Compare(previous.to_owned(), Some(id.clone())),
             state,
             rows,
-            cx,
         ));
     }
-    menu = menu.child(menu_item(
+    menu.push(menu_item(
         format!("version-menu-{id}-rename"),
         "Rename",
         VersionAction::Edit(id.clone()),
         state,
         rows,
-        cx,
     ));
-    menu = menu.child(menu_item(
+    menu.push(menu_item(
         format!("version-menu-{id}-duplicate"),
         "Duplicate",
         VersionAction::Duplicate(id.clone()),
         state,
         rows,
-        cx,
     ));
-    menu = menu.child(menu_item(
+    menu.push(menu_item(
         format!("version-menu-{id}-delete"),
         "Delete",
         VersionAction::AskDelete(id),
         state,
         rows,
-        cx,
     ));
     menu
 }
 
-/// The "⋯" that opens a row's More menu.
+/// The "⋯" that opens a row's More menu. gpui-component's button keeps the click, so the row
+/// under it does not open the version as well.
 fn more_button<T: VersionsHost>(
     selector: &str,
-    target: MenuTarget,
-    state: &Rc<RefCell<VersionsPanelState>>,
-    rows: &[VersionRow],
+    options: Vec<MenuOption<T>>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
-    let selector = selector.to_owned();
-    // The listener is 'static: the shared state and the rows are owned in it,
-    // not borrowed from the frame.
-    let menu_state = Rc::clone(state);
-    let menu_rows = rows.to_vec();
-    crate::engine::ui::glyph(selector.clone(), "⋯").on_click(cx.listener(
-        move |host, _event, _window, cx| {
-            // The button is inside the row, and the row opens the version: the
-            // button keeps the click to itself.
-            cx.stop_propagation();
-            let command = menu_state
-                .borrow_mut()
-                .apply(VersionAction::ToggleMenu(target.clone()), &menu_rows);
-            if let Some(command) = command {
-                host.run_version_command(command, cx);
-            }
-            cx.notify();
-        },
-    ))
+    crate::engine::ui::menu(
+        crate::engine::ui::glyph(selector.to_owned(), "⋯"),
+        options,
+        cx,
+    )
 }
 
 // ── Inline rows ────────────────────────────────────────────────────────────
@@ -1559,39 +1522,23 @@ fn button<T: VersionsHost>(
     button
 }
 
-/// One item of a row's More menu.
+/// One item of a row's More menu: picking it runs the action through the panel's state.
 fn menu_item<T: VersionsHost>(
     selector: String,
     label: &'static str,
     action: VersionAction,
     state: &Rc<RefCell<VersionsPanelState>>,
     rows: &[VersionRow],
-    cx: &mut Context<T>,
-) -> impl IntoElement {
-    div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
-        .px(px(8.0))
-        .py(px(5.0))
-        .rounded_sm()
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .child(label)
-        .on_click(cx.listener(click(state, rows, action)))
-}
-
-/// The box every row menu is drawn in.
-fn menu_box() -> Div {
-    column()
-        .gap_1()
-        .m(px(8.0))
-        .p(px(6.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().panel))
-        .border_1()
-        .border_color(rgb(theme::tokens_now().border))
+) -> MenuOption<T> {
+    let state = Rc::clone(state);
+    let rows = rows.to_vec();
+    crate::engine::ui::option(selector, label, move |host: &mut T, cx| {
+        let command = state.borrow_mut().apply(action.clone(), &rows);
+        if let Some(command) = command {
+            host.run_version_command(command, cx);
+        }
+        cx.notify();
+    })
 }
 
 /// The empty history's note.
@@ -1707,7 +1654,7 @@ pub fn preview_banner<T: VersionsHost>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{point, size, Entity, IntoElement, Render, TestAppContext, VisualTestContext};
+    use gpui::{Entity, IntoElement, Render, TestAppContext, VisualTestContext};
     use serde_json::json;
 
     // ── Dates ──────────────────────────────────────────────────────────────
@@ -2087,11 +2034,8 @@ mod tests {
     }
 
     fn draw(root: &Entity<Host>, window: &mut VisualTestContext) {
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(320.0), px(900.0)),
-            |_, _| root.clone().into_any_element(),
-        );
+        // Through the window's own frame: a popover menu needs the window's root to be the view.
+        root.update(window, |_, cx| cx.notify());
         window.run_until_parked();
     }
 
@@ -2166,6 +2110,7 @@ mod tests {
         let more = bounds(window, format!("version-more-{}", ids[1]));
         window.simulate_click(more.center(), gpui::Modifiers::none());
         window.run_until_parked();
+        draw(&root, window);
 
         // The newest version has an older one before it, so both comparisons
         // are offered; the oldest has only the current one.
@@ -2194,6 +2139,7 @@ mod tests {
         let more = bounds(window, format!("version-more-{}", ids[0]));
         window.simulate_click(more.center(), gpui::Modifiers::none());
         window.run_until_parked();
+        draw(&root, window);
         let restore = bounds(window, format!("version-menu-{}-restore", ids[0]));
         window.simulate_click(restore.center(), gpui::Modifiers::none());
         window.run_until_parked();
