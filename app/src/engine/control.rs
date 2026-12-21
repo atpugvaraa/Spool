@@ -43,7 +43,7 @@ use serde_json::{json, Value};
 
 use super::canvas::cursor_name;
 use super::dialog_import_report::Report;
-use super::panel_comments::{CommentsMenu, CommentsPanelState};
+use super::panel_comments::CommentsPanelState;
 use super::panel_variables::VariablesModel;
 use super::present::{LinkNotice, LinkTarget, Options, Presenter};
 use super::present_chrome::NavMenu;
@@ -214,11 +214,6 @@ fn comments_json(state: &CommentsPanelState) -> Value {
         "filter": state.filter.id(),
         "sort": state.sort.id(),
         "search": &state.query,
-        "menu": match &state.menu {
-            Some(CommentsMenu::Header) => json!("header"),
-            Some(CommentsMenu::Thread(id)) => json!({"thread": id}),
-            None => Value::Null,
-        },
     })
 }
 

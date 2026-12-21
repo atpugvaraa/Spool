@@ -70,6 +70,7 @@ use figcraft_engine::cmd::comment::{self, Filter, Sort};
 use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Div, FocusHandle, SharedString, Window};
 use serde_json::{json, Value};
 
+use crate::engine::ui::{self, Tone};
 use crate::inspector::fold::Fold;
 use crate::theme;
 
@@ -596,18 +597,6 @@ pub trait CommentsHost: Sized + 'static {
     fn run_comments_action(&mut self, action: CommentsAction, cx: &mut Context<Self>);
 }
 
-/// Which menu of the panel is open.
-///
-/// One menu at a time: a second one opening closes the first, which is what a
-/// menu that opens another does.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum CommentsMenu {
-    /// The filter and sort menu in the header.
-    Header,
-    /// The actions on one thread.
-    Thread(u64),
-}
-
 /// The panel's own state.
 ///
 /// Presentation only: never in the document.
@@ -621,8 +610,6 @@ pub struct CommentsPanelState {
     ///
     /// The search narrows the list as it is typed, the way figcraft's does.
     pub query: String,
-    /// Which menu is open, if any.
-    pub menu: Option<CommentsMenu>,
     /// The keyboard focus the search field takes.
     focus: Option<FocusHandle>,
 }
@@ -634,7 +621,6 @@ impl Default for CommentsPanelState {
             filter: Filter::Open,
             sort: Sort::Date,
             query: String::new(),
-            menu: None,
             focus: None,
         }
     }
@@ -680,9 +666,6 @@ pub fn comments_section<T: CommentsHost>(
     };
     let mut column = div().flex().flex_col().gap_2().px(px(14.0)).py(px(12.0));
     column = column.child(header(state, cx));
-    if state.borrow().menu == Some(CommentsMenu::Header) {
-        column = column.child(header_menu(state, cx));
-    }
     column = column.child(search_field(state, focus.as_ref(), cx));
     // Another filter than the usual one says so, with a way back.
     if filter != Filter::Open {
@@ -693,10 +676,7 @@ pub fn comments_section<T: CommentsHost>(
         column = column.child(empty_state(model, cx));
     } else {
         for thread in threads {
-            column = column.child(thread_row(model, thread, state, cx));
-            if state.borrow().menu == Some(CommentsMenu::Thread(thread.comment.id)) {
-                column = column.child(thread_menu(model, thread, state, cx));
-            }
+            column = column.child(thread_row(model, thread, cx));
         }
     }
     column = column.child(selection_block(model, cx));
@@ -725,8 +705,6 @@ fn header<T: CommentsHost>(
     state: &Rc<RefCell<CommentsPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let open = state.borrow().menu == Some(CommentsMenu::Header);
-    let shared = Rc::clone(state);
     let mut row = div().flex().items_center().justify_between().gap_2();
     row = row.child(
         div()
@@ -737,111 +715,59 @@ fn header<T: CommentsHost>(
             .text_color(rgb(theme::tokens_now().text))
             .child("Comments"),
     );
-    row = row.child(
-        div()
-            .id(SharedString::from("comments-menu"))
-            .debug_selector(|| "comments-menu".to_owned())
-            .flex()
-            .items_center()
-            .justify_center()
-            .w(px(20.0))
-            .h(px(20.0))
-            .rounded_sm()
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_tertiary))
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .child(if open { "▾" } else { "⋯" })
-            .on_click(cx.listener(move |_host, _event, _window, cx| {
-                {
-                    let mut state = shared.borrow_mut();
-                    state.menu = if open {
-                        None
-                    } else {
-                        Some(CommentsMenu::Header)
-                    };
-                }
-                cx.notify();
-            })),
-    );
+    row = row.child(ui::menu(
+        ui::button("comments-menu", "⋯", Tone::Quiet, true).h(px(20.0)),
+        header_options(state),
+        cx,
+    ));
     row.into_any_element()
 }
 
 /// The filter and sort menu, and the way to mark everything read.
-fn header_menu<T: CommentsHost>(
+fn header_options<T: CommentsHost>(
     state: &Rc<RefCell<CommentsPanelState>>,
-    cx: &mut Context<T>,
-) -> AnyElement {
-    let mut menu = menu_box();
+) -> Vec<ui::MenuOption<T>> {
+    let (current_filter, current_sort) = {
+        let state = state.borrow();
+        (state.filter, state.sort)
+    };
+    let mut options = Vec::new();
     for filter in Filter::ALL {
-        let selected = state.borrow().filter == filter;
         let shared = Rc::clone(state);
-        let label = format!("comments-filter-{}", filter.id());
-        menu = menu.child(
-            div()
-                .id(SharedString::from(label.clone()))
-                .debug_selector(move || label.clone())
-                .px(px(6.0))
-                .py(px(5.0))
-                .rounded_sm()
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_secondary))
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .cursor_pointer()
-                .child(if selected {
-                    format!("✓ {}", filter.label())
-                } else {
-                    filter.label().to_owned()
-                })
-                .on_click(cx.listener(move |_host, _event, _window, cx| {
-                    {
-                        let mut state = shared.borrow_mut();
-                        state.filter = filter;
-                        state.menu = None;
-                    }
+        options.push(
+            ui::option(
+                format!("comments-filter-{}", filter.id()),
+                filter.label(),
+                move |_host: &mut T, cx| {
+                    shared.borrow_mut().filter = filter;
                     cx.notify();
-                })),
+                },
+            )
+            .checked(current_filter == filter),
         );
     }
-    menu = menu.child(separator());
+    options.push(ui::separator());
     for sort in Sort::ALL {
-        let selected = state.borrow().sort == sort;
         let shared = Rc::clone(state);
-        let label = format!("comments-sort-{}", sort.id());
-        menu = menu.child(
-            div()
-                .id(SharedString::from(label.clone()))
-                .debug_selector(move || label.clone())
-                .px(px(6.0))
-                .py(px(5.0))
-                .rounded_sm()
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_secondary))
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .cursor_pointer()
-                .child(if selected {
-                    format!("✓ {}", sort.label())
-                } else {
-                    sort.label().to_owned()
-                })
-                .on_click(cx.listener(move |_host, _event, _window, cx| {
-                    {
-                        let mut state = shared.borrow_mut();
-                        state.sort = sort;
-                        state.menu = None;
-                    }
+        options.push(
+            ui::option(
+                format!("comments-sort-{}", sort.id()),
+                sort.label(),
+                move |_host: &mut T, cx| {
+                    shared.borrow_mut().sort = sort;
                     cx.notify();
-                })),
+                },
+            )
+            .checked(current_sort == sort),
         );
     }
-    menu = menu.child(separator());
-    menu = menu.child(menu_item(
-        "comments-mark-all-read",
+    options.push(ui::separator());
+    options.push(menu_item(
+        "comments-mark-all-read".to_owned(),
         "Mark all as read",
         CommentsAction::MarkAllRead,
-        cx,
     ));
-    menu.into_any_element()
+    options
 }
 
 /// The search field.
@@ -969,11 +895,9 @@ fn filter_notice<T: CommentsHost>(
 fn thread_row<T: CommentsHost>(
     model: &CommentsModel,
     thread: &CommentThread,
-    state: &Rc<RefCell<CommentsPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
     let id = thread.comment.id;
-    let open = state.borrow().menu == Some(CommentsMenu::Thread(id));
     let mut row = div()
         .id(SharedString::from(format!("comments-thread-{id}")))
         .debug_selector(move || format!("comments-thread-{id}"))
@@ -1052,32 +976,13 @@ fn thread_row<T: CommentsHost>(
                 .child(meta.join(" · ")),
         );
     }
-    // The actions on the thread.
-    let shared = Rc::clone(state);
-    row = row.child(
-        div()
-            .id(SharedString::from(format!("comments-thread-{id}-menu")))
-            .debug_selector(move || format!("comments-thread-{id}-menu"))
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_tertiary))
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .child("⋯")
-            .on_click(cx.listener(move |_host, _event, _window, cx| {
-                // The menu button is inside the row, and the row opens the
-                // thread: the button keeps the click to itself.
-                cx.stop_propagation();
-                {
-                    let mut state = shared.borrow_mut();
-                    state.menu = if open {
-                        None
-                    } else {
-                        Some(CommentsMenu::Thread(id))
-                    };
-                }
-                cx.notify();
-            })),
-    );
+    // The actions on the thread. The button is inside the row, and the row
+    // opens the thread: the button keeps the click to itself.
+    row = row.child(div().flex().justify_end().child(ui::menu(
+        ui::button(format!("comments-thread-{id}-menu"), "⋯", Tone::Quiet, true).h(px(20.0)),
+        thread_options(model, thread),
+        cx,
+    )));
     row = row.on_click(cx.listener(move |host, _event, _window, cx| {
         host.run_comments_action(CommentsAction::Open { id }, cx);
     }));
@@ -1085,43 +990,39 @@ fn thread_row<T: CommentsHost>(
 }
 
 /// The actions on a thread.
-fn thread_menu<T: CommentsHost>(
+fn thread_options<T: CommentsHost>(
     model: &CommentsModel,
     thread: &CommentThread,
-    _state: &Rc<RefCell<CommentsPanelState>>,
-    cx: &mut Context<T>,
-) -> AnyElement {
+) -> Vec<ui::MenuOption<T>> {
     let id = thread.comment.id;
-    let mut menu = menu_box();
-    menu = menu.child(menu_item(
-        &format!("comments-thread-{id}-resolve"),
-        if thread.resolved() {
-            "Mark as unresolved"
-        } else {
-            "Mark as resolved"
-        },
-        CommentsAction::Resolve {
-            id,
-            resolved: !thread.resolved(),
-        },
-        cx,
-    ));
-    menu = menu.child(menu_item(
-        &format!("comments-thread-{id}-unread"),
-        "Mark as unread",
-        CommentsAction::MarkRead { id, read: false },
-        cx,
-    ));
+    let mut options = vec![
+        menu_item(
+            format!("comments-thread-{id}-resolve"),
+            if thread.resolved() {
+                "Mark as unresolved"
+            } else {
+                "Mark as resolved"
+            },
+            CommentsAction::Resolve {
+                id,
+                resolved: !thread.resolved(),
+            },
+        ),
+        menu_item(
+            format!("comments-thread-{id}-unread"),
+            "Mark as unread",
+            CommentsAction::MarkRead { id, read: false },
+        ),
+    ];
     // Only the thread's author can delete it: the engine's own rule.
     if thread.is_mine(&model.user) {
-        menu = menu.child(menu_item(
-            &format!("comments-thread-{id}-delete"),
+        options.push(menu_item(
+            format!("comments-thread-{id}-delete"),
             "Delete thread",
             CommentsAction::Delete { id, reply: None },
-            cx,
         ));
     }
-    menu.into_any_element()
+    options
 }
 
 /// The empty state, word for word.
@@ -1200,46 +1101,15 @@ fn avatar(author: &str) -> Div {
         .child(figcraft_engine::live::initials(author))
 }
 
-/// The box every menu is drawn in.
-fn menu_box() -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .p(px(6.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::tokens_now().border))
-}
-
-/// A line between the parts of a menu.
-fn separator() -> Div {
-    div().h(px(1.0)).bg(rgb(theme::tokens_now().border))
-}
-
-/// One choice in a menu.
+/// One choice in a menu: an action the engine runs.
 fn menu_item<T: CommentsHost>(
-    selector: &str,
-    label: &str,
+    id: String,
+    label: &'static str,
     action: CommentsAction,
-    cx: &mut Context<T>,
-) -> AnyElement {
-    div()
-        .id(SharedString::from(selector.to_owned()))
-        .debug_selector(move || selector.to_owned())
-        .px(px(6.0))
-        .py(px(5.0))
-        .rounded_sm()
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .cursor_pointer()
-        .child(label.to_owned())
-        .on_click(cx.listener(move |host, _event, _window, cx| {
-            host.run_comments_action(action.clone(), cx);
-        }))
-        .into_any_element()
+) -> ui::MenuOption<T> {
+    ui::option(id, label, move |host: &mut T, cx| {
+        host.run_comments_action(action.clone(), cx)
+    })
 }
 
 /// A caption: the dim text that names a group.
@@ -1322,7 +1192,7 @@ mod tests {
 
     use figcraft_doc::{Message, NodeKind};
     use figcraft_engine::cmd::comment::Query;
-    use gpui::{point, size, Entity, Render, VisualTestContext};
+    use gpui::{Entity, Render, VisualTestContext};
 
     // ── The engine's own model ───────────────────────────────────────────────
 
@@ -1765,13 +1635,10 @@ mod tests {
         crate::engine::ui::test_window(cx, |_, _| Host::new(model))
     }
 
-    /// Draw the section in the window and settle.
+    /// Draw the section in the window and settle. (Through the window's own
+    /// frame: a menu's popover needs the window's root to be the view.)
     fn draw(root: &Entity<Host>, window: &mut VisualTestContext) {
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(320.0), px(900.0)),
-            |_, _| root.clone().into_any_element(),
-        );
+        root.update(window, |_, cx| cx.notify());
         window.run_until_parked();
     }
 
@@ -1983,6 +1850,38 @@ mod tests {
         assert!(
             window.debug_bounds("comments-mark-all-read").is_some(),
             "and the way to mark everything read"
+        );
+
+        // A pick sets the filter and closes the menu.
+        let all = bounds(window, "comments-filter-all");
+        window.simulate_click(all.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let filter = window.update(|_, cx| root.read(cx).state.borrow().filter);
+        assert_eq!(filter, Filter::All);
+        assert!(window.debug_bounds("comments-filter-open").is_none());
+    }
+
+    /// A thread's menu runs its action, and opening it does not open the thread
+    /// the button sits in.
+    #[gpui::test]
+    fn a_threads_menu_runs_its_action_and_not_the_rows(cx: &mut gpui::TestAppContext) {
+        let (doc, page, node) = document_with_a_comment();
+        let model = CommentsModel::read(&doc, &[node], Some(page), "Ada");
+        let (root, window) = open_section(cx, model);
+        draw(&root, window);
+        let menu = bounds(window, "comments-thread-7-menu");
+        window.simulate_click(menu.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let resolve = bounds(window, "comments-thread-7-resolve");
+        window.simulate_click(resolve.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let asked = window.update(|_, cx| root.read(cx).asked.borrow().clone());
+        assert_eq!(
+            asked,
+            vec![CommentsAction::Resolve {
+                id: 7,
+                resolved: true
+            }]
         );
     }
 }
