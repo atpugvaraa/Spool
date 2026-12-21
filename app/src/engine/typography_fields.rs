@@ -50,6 +50,7 @@ use super::panel_typography::{
     TypographyHost, TypographyModel, TypographyPanelState, TypographyTarget, AUTO, MIXED, NOT_SET,
     NO_INDENT,
 };
+use super::ui;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // The field model
@@ -707,8 +708,12 @@ fn field_box<T: TypographyHost>(
             .filter(|draft| FieldId::of_draft(&draft.field) == field.id)
             .map(|draft| draft.text.clone())
     };
-    let active = draft_text.is_some();
-    let shown = draft_text.unwrap_or_else(|| field.text());
+    // The open draft is the field: the panel's buffer is what is typed
+    // into, through gpui-component's Input instead of a hand-routed div.
+    if let Some(text) = draft_text {
+        return draft_field(field.id, &text, state, cx);
+    }
+    let shown = field.text();
     let enabled = reason.is_none();
 
     let field_box = div()
@@ -722,16 +727,8 @@ fn field_box<T: TypographyHost>(
         .px(px(6.0))
         .rounded_md()
         .border_1()
-        .border_color(rgb(if active {
-            theme::tokens_now().accent
-        } else {
-            theme::tokens_now().border
-        }))
-        .bg(rgb(if active {
-            theme::tokens_now().selected_row
-        } else {
-            theme::tokens_now().panel
-        }))
+        .border_color(rgb(theme::tokens_now().border))
+        .bg(rgb(theme::tokens_now().panel))
         .text_size(px(11.0))
         .text_color(rgb(if enabled {
             theme::tokens_now().text
@@ -771,6 +768,46 @@ fn field_box<T: TypographyHost>(
             }
         }))
         .into_any_element()
+}
+
+/// The open draft, as gpui-component's Input.
+///
+/// The same selector the box used is the input's. Typing writes the panel's
+/// buffer, Enter commits it through the section's Enter path, and Escape gives
+/// it up.
+fn draft_field<T: TypographyHost>(
+    id: FieldId,
+    text: &str,
+    state: &Rc<RefCell<TypographyPanelState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
+    ui::text_field(
+        id.key(),
+        text,
+        "",
+        move |_: &mut T, text, cx| {
+            if let Some(draft) = typed.borrow_mut().draft.as_mut() {
+                draft.text = text.to_owned();
+                draft.select_all = false;
+            }
+            cx.notify();
+        },
+        cx,
+    )
+    .on_enter(move |host: &mut T, cx| {
+        let action = entered.borrow_mut().handle_key("enter");
+        if let Some(action) = action {
+            host.run_typography_action(action, cx);
+        }
+        cx.notify();
+    })
+    .on_escape(move |_: &mut T, cx| {
+        escaped.borrow_mut().cancel();
+        cx.notify();
+    })
+    .autofocus()
+    .into_any_element()
 }
 
 /// One step button: the field's value moved by one step, clamped.
