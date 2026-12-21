@@ -11,6 +11,7 @@ Line count since the GPUI 0.3 move (`78c0eb11b`), `app/src` only:
 | `07843599a` | +3,574 / −6,062 (net −2,488) | +2,951 / −5,646 (net −2,695) | |
 | `9987edbe6` | +4,221 / −7,361 (net −3,140) | +3,599 / −6,946 (net −3,347) | 347 → 231 |
 | `1e58f395b` | +4,895 / −9,056 (net −4,161) | since `9987edbe6`: +812 / −1,833 (net −1,021) | 231 → 179 |
+| `3054221dc` | +5,353 / −10,106 (net −4,753) | since `9987edbe6`: +1,265 / −2,878 (net −1,613) | 179 → 143 |
 
 ## Done
 
@@ -58,6 +59,18 @@ Line count since the GPUI 0.3 move (`78c0eb11b`), `app/src` only:
 | Library, variant, Find by drawing, Clear drawing, Download chips | gpui-component `Button` (selected) | panel_icons | `c57557b06` |
 | Layers and preset export buttons (dead `enabled` bool removed), print options, × | gpui-component `Button`, `Checkbox` | dialog_export | `d5da81bc5` |
 | Conflict Branch/Main picks; Side by side / Overlay | gpui-component `Radio`, `ButtonGroup` | dialog_branch | `1e58f395b` |
+| Bulk close, bulk tabs, hidden/scope toggles | gpui-component `Button` (selected), `Checkbox` | panel_variables | `014ff4609` |
+| Color profile, Check designs, open variables, grid Auto, layout link, Clip content | gpui-component `Button`, `Checkbox` | inspector | `471d6acf3` |
+| Transition direction chips, small action buttons | gpui-component `Button` (selected) | panel_prototyping | `54d99a8b7` |
+| Header ×/＋, Cancel/Delete/Save form buttons | gpui-component `Button` | panel_versions | `8068d1405` |
+| Close, rotate, presets Reset/Save, gradient actions; paint-kind tabs | gpui-component `Button`, `ButtonGroup` | panel_colorpicker | `24fe5a239` (helper) |
+| Bound-variable chip | gpui-component `Button` | panel_styles | `aab3043e8` (helper) |
+| From/To version pickers (picker flag and option rows removed); changed-layer rows | gpui-component `PopupMenu`, `ListItem` | dialog_version_compare | `679a9a0be` (helper) |
+| Open files rows | gpui-component `ListItem` | home | `038af27c9` (helper) |
+| All folders breadcrumb, sort headers | gpui-component `Button` | home_projects | `f99d6718f` (helper) |
+| Add topic | gpui-component `Button` | panel_mind_outline | `cef62674a` (helper) |
+| Design-map toggle, scale chips | gpui-component `Button`, `ButtonGroup` | panel_assets | `3054221dc` (helper) |
+| Axis reset; segmented rows, settings chip, family trigger, size presets, feature toggles | gpui-component `Button`, `ButtonGroup`, `Checkbox` | typography_axes, panel_typography | `ee0723f13`, `8a69e744c` (helper) |
 
 ## Kept hand-drawn on purpose
 
@@ -81,5 +94,5 @@ Line count since the GPUI 0.3 move (`78c0eb11b`), `app/src` only:
 | typography_picker | font family list and filter menu | figcraft's spec, with tested arrow-key stepping and its own search field; gpui-component's searchable Select is the candidate |
 | TextDraft fields (20 files: panel_variables, panel_prototyping, panel_styles, typography_*, panel_markdown, panel_colorpicker, panel_export, panel_paints, panel_devmode, …) | fake text fields drawn from a draft string and a caret | one migration of its own to `ui::text_field`; Dev Mode's new note/resource fields are part of it |
 | panel_versions | the timeline rows | Ely's Timeline is display-only; the rows rename, select and open menus |
-| inspector, panel_variables, panel_colorpicker, panel_typography, panel_prototyping | remaining chips, steppers and rows (179 `cursor_pointer` left in app/src) | next passes, file by file |
+| inspector, panel_variables, panel_colorpicker, panel_typography, panel_prototyping | remaining chips, steppers and rows (143 `cursor_pointer` left in app/src) | next passes, file by file |
 | dialog_branch | the split rail and change rows | rows carry hover-to-highlight on the canvas; the rail is a discrete slider |
