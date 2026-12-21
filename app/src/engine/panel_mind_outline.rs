@@ -41,6 +41,7 @@ use gpui::{
 use serde_json::{json, Value};
 
 use crate::engine::layers::TextField;
+use crate::engine::ui;
 use crate::theme;
 
 // ---------------------------------------------------------------------------
@@ -655,25 +656,12 @@ impl Render for MindOutlinePanel {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Outline"),
             )
-            .child(
-                div()
-                    .id("mind-outline-add")
-                    // A test looks the outline up by this. A no-op in a release build.
-                    .debug_selector(|| "mind-outline-add".to_owned())
-                    .w(px(24.0))
-                    .h(px(24.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(5.0))
-                    .cursor_pointer()
-                    .text_color(rgb(theme::tokens_now().text_secondary))
-                    .on_click(cx.listener(move |this, _e, _w, cx| {
-                        this.add(root, "child");
-                        cx.notify();
-                    }))
-                    .child("+"),
-            );
+            .child(ui::glyph("mind-outline-add", "+").on_click(cx.listener(
+                move |this, _e, _w, cx| {
+                    this.add(root, "child");
+                    cx.notify();
+                },
+            )));
 
         let mut list = div()
             .id("mind-outline-list")
