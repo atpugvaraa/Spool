@@ -1373,24 +1373,8 @@ impl EffectsPanel {
 
     /// The way to add an effect.
     fn add_button(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .id(SharedString::from("effects-add"))
-            .debug_selector(|| "effects-add".to_owned())
-            .flex()
-            .items_center()
-            .gap_2()
-            .px(px(8.0))
-            .py(px(7.0))
-            .rounded_md()
-            .bg(rgb(theme::tokens_now().field))
-            .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_secondary))
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .child("＋")
-            .child("Add effect")
+        ui::button("effects-add", "＋ Add effect", ui::Tone::Quiet)
+            .w_full()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.add_effect(cx);
             }))
@@ -1431,30 +1415,17 @@ impl EffectsPanel {
     fn open_button(&mut self, row: &EffectRow, cx: &mut Context<Self>) -> AnyElement {
         let index = row.index;
         let open = self.state.open.contains(&row.index);
-        let selector = format!("effect-{index}-open");
-        div()
-            .id(SharedString::from(selector.clone()))
-            .debug_selector(move || selector.clone())
-            .flex()
-            .items_center()
-            .justify_center()
-            .w(px(20.0))
-            .h(px(20.0))
-            .rounded_sm()
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_tertiary))
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .child(if open { "−" } else { "＋" })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if this.state.open.contains(&index) {
-                    this.state.open.remove(&index);
-                } else {
-                    this.state.open.insert(index);
-                }
-                cx.notify();
-            }))
-            .into_any_element()
+        ui::glyph(
+            format!("effect-{index}-open"),
+            if open { "−" } else { "＋" },
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if !this.state.open.remove(&index) {
+                this.state.open.insert(index);
+            }
+            cx.notify();
+        }))
+        .into_any_element()
     }
 
     /// The dropdown that names the effect's type.
@@ -1506,20 +1477,7 @@ impl EffectsPanel {
             _ => MIXED,
         };
         let on = matches!(row.visible, Fold::One(true));
-        div()
-            .id(SharedString::from(format!("effect-{index}-visible")))
-            .debug_selector(|| format!("effect-{index}-visible"))
-            .flex()
-            .items_center()
-            .justify_center()
-            .px(px(6.0))
-            .py(px(6.0))
-            .rounded_md()
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_tertiary))
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .child(visible)
+        ui::glyph(format!("effect-{index}-visible"), visible)
             .on_click(cx.listener(move |this, _, _, cx| {
                 // A mixed effect is turned on: the button says what the
                 // effect will be, and "on" is the one answer a button can
@@ -1532,20 +1490,7 @@ impl EffectsPanel {
     /// The button that removes the effect.
     fn remove_button(&mut self, row: &EffectRow, cx: &mut Context<Self>) -> AnyElement {
         let index = row.index;
-        div()
-            .id(SharedString::from(format!("effect-{index}-remove")))
-            .debug_selector(|| format!("effect-{index}-remove"))
-            .flex()
-            .items_center()
-            .justify_center()
-            .w(px(20.0))
-            .h(px(20.0))
-            .rounded_sm()
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_tertiary))
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .child("×")
+        ui::glyph(format!("effect-{index}-remove"), "×")
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.remove_effect(index, cx);
             }))
