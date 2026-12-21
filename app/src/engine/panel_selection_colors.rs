@@ -54,6 +54,7 @@ use gpui::prelude::*;
 use gpui::{div, px, rgb, rgba, AnyElement, Context, Div, Hsla, SharedString};
 use serde_json::{json, Value};
 
+use crate::engine::ui;
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::theme;
 
@@ -575,13 +576,8 @@ fn button(id: &'static str, text: impl Into<SharedString>, live: bool) -> gpui::
         .child(text.into())
 }
 
-/// One editable field: the value, or the typed draft while it is open.
-fn field(
-    id: &'static str,
-    text: impl Into<SharedString>,
-    open: bool,
-    live: bool,
-) -> gpui::Stateful<Div> {
+/// One closed editable field: the value it shows.
+fn field(id: &'static str, text: impl Into<SharedString>, live: bool) -> gpui::Stateful<Div> {
     div()
         .id(id)
         .h(px(22.0))
@@ -592,15 +588,9 @@ fn field(
         .text_xs()
         .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(if open {
-            theme::tokens_now().accent
-        } else {
-            theme::BORDER_SOFT
-        }))
+        .border_color(rgb(theme::BORDER_SOFT))
         .text_color(rgb(if live {
             theme::tokens_now().text_tertiary
-        } else if open {
-            theme::tokens_now().text
         } else {
             theme::tokens_now().text_secondary
         }))
@@ -617,20 +607,6 @@ fn row_view<T: SelectionColorsHost>(
 ) -> gpui::Stateful<Div> {
     let live = model.interaction == InteractionLock::Live;
     let draft = state.borrow().draft.clone().filter(|d| d.row == index);
-    let hex_open = draft
-        .as_ref()
-        .is_some_and(|d| d.field == ColorRowField::Hex);
-    let opacity_open = draft
-        .as_ref()
-        .is_some_and(|d| d.field == ColorRowField::Opacity);
-    let hex_text = match &draft {
-        Some(d) if hex_open => d.text.text().to_owned(),
-        _ => row.label(),
-    };
-    let opacity_text = match &draft {
-        Some(d) if opacity_open => d.text.text().to_owned(),
-        _ => percent_text(row.opacity_percent()),
-    };
 
     let swatch_targets = row.targets.clone();
     let swatch = div()
@@ -656,47 +632,125 @@ fn row_view<T: SelectionColorsHost>(
             );
         }));
 
-    let value_targets = row.targets.clone();
-    let value_state = Rc::clone(state);
-    let value_text = hex_text.clone();
-    let linked = row.linked_name().is_some();
-    let value = field("selection-color-value", hex_text, hex_open, live)
-        .flex_1()
-        .on_click(cx.listener(move |host, _, _, cx| {
-            if live {
-                return;
-            }
-            if linked {
-                host.run_selection_colors_action(
-                    SelectionColorsAction::OpenStylePicker {
-                        targets: value_targets.clone(),
-                    },
-                    cx,
-                );
-            } else {
-                value_state
-                    .borrow_mut()
-                    .begin_draft(index, ColorRowField::Hex, value_text.clone());
-                cx.notify();
-            }
-        }));
+    let value: AnyElement = match draft.as_ref().filter(|d| d.field == ColorRowField::Hex) {
+        Some(open) => {
+            let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
+            let model = model.clone();
+            div()
+                .flex_1()
+                .child(
+                    ui::text_field(
+                        "selection-color-value",
+                        open.text.text(),
+                        "",
+                        move |_: &mut T, text, cx| {
+                            if let Some(draft) = typed.borrow_mut().draft.as_mut() {
+                                draft.text.set_text(text);
+                            }
+                            cx.notify();
+                        },
+                        cx,
+                    )
+                    .on_enter(move |host: &mut T, cx| {
+                        let action = entered.borrow_mut().handle_key("enter", &model);
+                        if let Some(action) = action {
+                            host.run_selection_colors_action(action, cx);
+                        }
+                        cx.notify();
+                    })
+                    .on_escape(move |_: &mut T, cx| {
+                        escaped.borrow_mut().cancel();
+                        cx.notify();
+                    })
+                    .autofocus(),
+                )
+                .into_any_element()
+        }
+        None => {
+            let value_targets = row.targets.clone();
+            let value_state = Rc::clone(state);
+            let value_text = row.label();
+            let linked = row.linked_name().is_some();
+            field("selection-color-value", value_text.clone(), live)
+                .flex_1()
+                .on_click(cx.listener(move |host, _, _, cx| {
+                    if live {
+                        return;
+                    }
+                    if linked {
+                        host.run_selection_colors_action(
+                            SelectionColorsAction::OpenStylePicker {
+                                targets: value_targets.clone(),
+                            },
+                            cx,
+                        );
+                    } else {
+                        value_state.borrow_mut().begin_draft(
+                            index,
+                            ColorRowField::Hex,
+                            value_text.clone(),
+                        );
+                        cx.notify();
+                    }
+                }))
+                .into_any_element()
+        }
+    };
 
-    let opacity_state = Rc::clone(state);
-    let opacity_value = percent_text(row.opacity_percent());
-    let opacity = field("selection-color-opacity", opacity_text, opacity_open, live)
-        .w(px(48.0))
-        .on_click(cx.listener(move |host, _, _, cx| {
-            if live {
-                return;
-            }
-            let _ = host;
-            opacity_state.borrow_mut().begin_draft(
-                index,
-                ColorRowField::Opacity,
-                opacity_value.clone(),
-            );
-            cx.notify();
-        }));
+    let opacity: AnyElement = match draft.as_ref().filter(|d| d.field == ColorRowField::Opacity) {
+        Some(open) => {
+            let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
+            let model = model.clone();
+            div()
+                .w(px(48.0))
+                .child(
+                    ui::text_field(
+                        "selection-color-opacity",
+                        open.text.text(),
+                        "",
+                        move |_: &mut T, text, cx| {
+                            if let Some(draft) = typed.borrow_mut().draft.as_mut() {
+                                draft.text.set_text(text);
+                            }
+                            cx.notify();
+                        },
+                        cx,
+                    )
+                    .on_enter(move |host: &mut T, cx| {
+                        let action = entered.borrow_mut().handle_key("enter", &model);
+                        if let Some(action) = action {
+                            host.run_selection_colors_action(action, cx);
+                        }
+                        cx.notify();
+                    })
+                    .on_escape(move |_: &mut T, cx| {
+                        escaped.borrow_mut().cancel();
+                        cx.notify();
+                    })
+                    .autofocus(),
+                )
+                .into_any_element()
+        }
+        None => {
+            let opacity_state = Rc::clone(state);
+            let opacity_value = percent_text(row.opacity_percent());
+            field("selection-color-opacity", opacity_value.clone(), live)
+                .w(px(48.0))
+                .on_click(cx.listener(move |host, _, _, cx| {
+                    if live {
+                        return;
+                    }
+                    let _ = host;
+                    opacity_state.borrow_mut().begin_draft(
+                        index,
+                        ColorRowField::Opacity,
+                        opacity_value.clone(),
+                    );
+                    cx.notify();
+                }))
+                .into_any_element()
+        }
+    };
 
     let style_targets = row.targets.clone();
     let styles = button("selection-color-styles", "Style", live).on_click(cx.listener(
