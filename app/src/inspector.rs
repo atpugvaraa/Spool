@@ -1628,15 +1628,6 @@ fn stacking_word(value: Fold<bool>) -> &'static str {
     }
 }
 
-/// Which layout menu is open, if any.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LayoutMenu {
-    /// How the gap between the items is made.
-    GapMode,
-    /// How the gap between the wrapped lines is made.
-    CrossGapMode,
-}
-
 /// One cell of the alignment picker.
 ///
 /// Where it sits in the grid, whether it is on, and which way the flow runs —
@@ -1845,7 +1836,6 @@ pub struct Inspector {
     /// Which colour control has its palette open, if any.
     palette: Option<StyleProperty>,
     /// Which layout menu is open, if any.
-    layout_menu: Option<LayoutMenu>,
     /// The right menu's state: which menu is open, where it is anchored, and
     /// which row is hovered.
     menu_state: Rc<RefCell<MenuState>>,
@@ -1908,7 +1898,6 @@ impl Inspector {
             scrub: None,
             rename: None,
             palette: None,
-            layout_menu: None,
             menu_state: Rc::new(RefCell::new(MenuState::default())),
             menu: None,
             observations: Vec::new(),
@@ -2155,7 +2144,6 @@ impl Inspector {
             || self.arrange_state.borrow().is_busy()
             // Its dropdowns and popovers.
             || self.menu.is_some()
-            || self.layout_menu.is_some()
             || self.layout_settings.is_some()
     }
 
@@ -2328,10 +2316,6 @@ impl Inspector {
         }
         if self.menu.take().is_some() {
             self.menu_state.borrow_mut().close();
-            cx.notify();
-            return true;
-        }
-        if self.layout_menu.take().is_some() {
             cx.notify();
             return true;
         }
@@ -6436,8 +6420,7 @@ impl Inspector {
             Fold::Unset => NOT_SET,
             Fold::Mixed => MIXED,
         };
-        self.layout_menu(
-            LayoutMenu::GapMode,
+        div().w_full().child(self.layout_menu(
             "inspector-layout-gap-mode",
             label,
             availability,
@@ -6457,7 +6440,7 @@ impl Inspector {
                 ),
             ],
             cx,
-        )
+        ))
     }
 
     /// The padding, and the rest of the spacing.
@@ -6545,7 +6528,6 @@ impl Inspector {
             cx,
         );
         let mode = self.layout_menu(
-            LayoutMenu::CrossGapMode,
             "inspector-layout-cross-gap-mode",
             label,
             availability,
@@ -6567,93 +6549,38 @@ impl Inspector {
             .child(field_pair(gap, mode))
     }
 
-    /// A menu of choices: the trigger, and the list under it while it is open.
+    /// A menu of choices: gpui-component's drop-down, or a dimmed button when the selection
+    /// cannot take the change.
     fn layout_menu(
         &self,
-        kind: LayoutMenu,
         selector: &'static str,
         label: &str,
         availability: Availability,
         options: Vec<(&'static str, model::LayoutEdit)>,
         cx: &mut Context<Self>,
-    ) -> Div {
-        let open = self.layout_menu == Some(kind);
-        let enabled = availability.is_editable();
-        let trigger = div()
-            .id(SharedString::from(selector))
-            .debug_selector(|| selector.to_owned())
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .px(px(8.0))
-            .py(px(8.0))
-            .rounded_md()
-            .bg(rgb(theme::tokens_now().bg))
-            .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
-            .text_xs()
-            .child(
-                div()
-                    .text_color(rgb(theme::tokens_now().text_secondary))
-                    .child(label.to_owned()),
+    ) -> gpui::AnyElement {
+        if !availability.is_editable() {
+            return crate::engine::ui::button(
+                selector,
+                label.to_owned(),
+                crate::engine::ui::Tone::Quiet,
+                false,
             )
-            .child(
-                div()
-                    .text_color(rgb(theme::tokens_now().text_tertiary))
-                    .child(if open { "▴" } else { "▾" }),
-            );
-        let trigger = if enabled {
-            trigger
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        } else {
-            trigger.cursor_default().opacity(0.55)
-        };
-        let mut menu = column().gap_1().child(trigger.on_click(cx.listener(
-            move |this: &mut Inspector, _, _, cx: &mut Context<Inspector>| {
-                if !enabled {
-                    return;
-                }
-                this.layout_menu = if this.layout_menu == Some(kind) {
-                    None
-                } else {
-                    Some(kind)
-                };
-                cx.notify();
-            },
-        )));
-        if open && enabled {
-            let mut list = div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .p(px(6.0))
-                .rounded_md()
-                .bg(rgb(theme::tokens_now().bg))
-                .border_1()
-                .border_color(rgb(theme::tokens_now().border));
-            for (index, (name, edit)) in options.into_iter().enumerate() {
-                let item = div()
-                    .id(SharedString::from(format!("{selector}-item-{index}")))
-                    .debug_selector(move || format!("{selector}-item-{index}"))
-                    .px(px(6.0))
-                    .py(px(5.0))
-                    .rounded_sm()
-                    .text_xs()
-                    .text_color(rgb(theme::tokens_now().text_secondary))
-                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                    .cursor_pointer()
-                    .child(name)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.layout_menu = None;
-                        this.commit_layout(edit, cx);
-                    }));
-                list = list.child(item);
-            }
-            menu = menu.child(list);
+            .w_full()
+            .into_any_element();
         }
-        menu
+        let options = options
+            .into_iter()
+            .enumerate()
+            .map(|(index, (name, edit))| {
+                crate::engine::ui::option(
+                    format!("{selector}-item-{index}"),
+                    name,
+                    move |this: &mut Inspector, cx| this.commit_layout(edit, cx),
+                )
+            })
+            .collect();
+        crate::engine::ui::dropdown(selector, label.to_owned(), options, cx).into_any_element()
     }
 
     fn appearance_fields(&self, selected: &[model::DesignObject], cx: &mut Context<Self>) -> Div {
