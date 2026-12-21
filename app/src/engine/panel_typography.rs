@@ -57,9 +57,9 @@ use figcraft_doc::{
     DecorationStyle, Document, LeadingTrim, LetterSpacing, LineHeight, ListStyle, NodeId, NodeKind,
     TextAlignH, TextAlignV, TextAutoResize, TextCase, TextData, TextDecoration, TextStyle,
 };
-use gpui::{
-    div, prelude::*, px, rgb, AnyElement, Context, Div, FontWeight, IntoElement, SharedString,
-};
+use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Div, IntoElement, SharedString};
+use gpui_component::button::ButtonGroup;
+use gpui_component::{Disableable as _, Selectable as _};
 use serde_json::{Map, Value as JsonValue};
 
 use crate::inspector::draft::{KeyOutcome, TextDraft};
@@ -1255,15 +1255,39 @@ fn family_row<T: TypographyHost + FontPickerHost>(
 ) -> Div {
     let open = state.borrow().open == Some(TypographyMenu::FontFamily);
     let label = model.font_family.label(|family| family.clone());
+    let shared = Rc::clone(state);
     let mut column = div().flex().flex_col().gap_1();
-    column = column.child(dropdown_trigger(
-        "typography-family",
-        "Family",
-        &label,
-        open,
-        state,
-        cx,
-    ));
+    column = column.child(
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .w(px(56.0))
+                    .flex_none()
+                    .text_xs()
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
+                    .child("Family"),
+            )
+            .child(
+                div().flex_1().min_w_0().child(
+                    ui::button("typography-family-trigger", label, ui::Tone::Quiet)
+                        .w_full()
+                        .selected(open)
+                        .on_click(cx.listener(move |_host, _event, _window, cx| {
+                            let mut state = shared.borrow_mut();
+                            state.open = if state.open == Some(TypographyMenu::FontFamily) {
+                                None
+                            } else {
+                                Some(TypographyMenu::FontFamily)
+                            };
+                            drop(state);
+                            cx.notify();
+                        })),
+                ),
+            ),
+    );
     if open {
         column = column.child(family_menu(picker, picker_state, width, cx));
     }
@@ -1395,38 +1419,25 @@ fn size_row<T: TypographyHost>(model: &TypographyModel, cx: &mut Context<T>) -> 
         // number put back through the spec.
         let stored = spec.stored(preset.parse::<f32>().unwrap_or_default());
         let edit = TypographyEdit::FontSize(f64::from(stored));
-        let enabled = editable;
-        let chip = div()
-            .id(SharedString::from(format!(
-                "preset-{}-{}",
-                property.slug(),
-                preset
-            )))
-            .px(px(7.0))
-            .py(px(5.0))
-            .rounded_sm()
-            .bg(rgb(theme::tokens_now().bg))
-            .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_secondary))
-            .child(preset.to_string());
-        let chip = if enabled {
-            chip.cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        } else {
-            chip.cursor_default().opacity(0.55)
-        };
         let target = model.target();
-        row = row.child(chip.on_click(cx.listener(move |host, _event, _window, cx| {
-            host.run_typography_action(
-                TypographyAction::Edit {
-                    edit: edit.clone(),
-                    target: target.clone(),
-                },
-                cx,
-            );
-        })));
+        let chip = ui::button(
+            format!("preset-{}-{preset}", property.slug()),
+            preset,
+            ui::Tone::Quiet,
+        );
+        row = row.child(if editable {
+            chip.on_click(cx.listener(move |host, _event, _window, cx| {
+                host.run_typography_action(
+                    TypographyAction::Edit {
+                        edit: edit.clone(),
+                        target: target.clone(),
+                    },
+                    cx,
+                );
+            }))
+        } else {
+            chip.disabled(true)
+        });
     }
     row
 }
@@ -1506,14 +1517,8 @@ fn paragraph_row<T: TypographyHost>(
     ));
     row = row.child(segmented(
         "typography-resize",
-        &[
-            ("Auto width", true),
-            ("Auto height", true),
-            ("Fixed size", true),
-            ("Truncate", true),
-        ],
+        &["Auto width", "Auto height", "Fixed size", "Truncate"],
         active,
-        None,
         {
             let target = Rc::clone(&target);
             move |index: usize, host: &mut T, cx: &mut Context<T>| {
@@ -1562,14 +1567,8 @@ fn alignment_row<T: TypographyHost>(
     let mut row = div().flex().items_center().gap_2();
     row = row.child(segmented(
         "typography-align",
-        &[
-            ("Left", true),
-            ("Center", true),
-            ("Right", true),
-            ("Justify", true),
-        ],
+        &["Left", "Center", "Right", "Justify"],
         active,
-        None,
         {
             let target = Rc::clone(&target);
             move |index: usize, host: &mut T, cx: &mut Context<T>| {
@@ -1593,9 +1592,8 @@ fn alignment_row<T: TypographyHost>(
     ));
     row = row.child(segmented(
         "typography-align-vertical",
-        &[("Top", true), ("Middle", true), ("Bottom", true)],
+        &["Top", "Middle", "Bottom"],
         vertical_active,
-        None,
         {
             let target = Rc::clone(&target);
             move |index: usize, host: &mut T, cx: &mut Context<T>| {
@@ -1614,24 +1612,8 @@ fn alignment_row<T: TypographyHost>(
     ));
     let shared = Rc::clone(state);
     row = row.child(
-        div()
-            .id(SharedString::from("typography-settings"))
-            .debug_selector(|| "typography-settings".to_owned())
-            .px(px(7.0))
-            .py(px(5.0))
-            .rounded_sm()
-            .bg(rgb(if open {
-                theme::tokens_now().selected_row
-            } else {
-                theme::tokens_now().bg
-            }))
-            .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_secondary))
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .child("⋯")
+        ui::glyph("typography-settings", "⋯")
+            .selected(open)
             .on_click(cx.listener(move |_host, _event, _window, cx| {
                 let mut state = shared.borrow_mut();
                 state.open = if state.open == Some(TypographyMenu::Settings) {
@@ -1669,39 +1651,25 @@ fn settings_block<T: TypographyHost>(
         ("Details", TypographyTab::Details),
         ("Variable", TypographyTab::Variable),
     ];
-    let mut strip = div().flex().items_center().gap_2();
-    for (label, value) in tabs {
-        // The Variable tab needs a variable font; without one it is not there.
-        if value == TypographyTab::Variable && face.is_none() {
-            continue;
-        }
-        let shared = Rc::clone(state);
-        let on = tab == value;
+    // The Variable tab needs a variable font; without one it is not there.
+    let shown: Vec<(&str, TypographyTab)> = tabs
+        .into_iter()
+        .filter(|(_, value)| *value != TypographyTab::Variable || face.is_some())
+        .collect();
+    let picked_tabs = shown.clone();
+    let shared = Rc::clone(state);
+    let mut strip = ButtonGroup::new("typography-tabs").on_click(cx.listener(
+        move |_host, picked: &Vec<usize>, _, cx| {
+            if let Some(tab) = picked.last().and_then(|index| picked_tabs.get(*index)) {
+                shared.borrow_mut().tab = tab.1;
+                cx.notify();
+            }
+        },
+    ));
+    for (label, value) in shown {
         strip = strip.child(
-            div()
-                .id(SharedString::from(format!("typography-tab-{label}")))
-                .debug_selector(move || format!("typography-tab-{label}"))
-                .px(px(6.0))
-                .py(px(4.0))
-                .rounded_sm()
-                .text_xs()
-                .font_weight(if on {
-                    FontWeight::MEDIUM
-                } else {
-                    FontWeight::NORMAL
-                })
-                .text_color(rgb(if on {
-                    theme::tokens_now().text
-                } else {
-                    theme::tokens_now().text_secondary
-                }))
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .cursor_pointer()
-                .child(label)
-                .on_click(cx.listener(move |_host, _event, _window, cx| {
-                    shared.borrow_mut().tab = value;
-                    cx.notify();
-                })),
+            ui::button(format!("typography-tab-{label}"), label, ui::Tone::Quiet)
+                .selected(tab == value),
         );
     }
     column = column.child(strip);
@@ -1733,9 +1701,8 @@ fn basics_block<T: TypographyHost>(
     column = column.child(caption("Decoration"));
     column = column.child(segmented(
         "typography-decoration",
-        &[("None", true), ("Underline", true), ("Strikethrough", true)],
+        &["None", "Underline", "Strikethrough"],
         active,
-        None,
         {
             let target = Rc::clone(&target);
             move |index: usize, host: &mut T, cx: &mut Context<T>| {
@@ -1769,9 +1736,8 @@ fn basics_block<T: TypographyHost>(
         column = column.child(caption("Decoration style"));
         column = column.child(segmented(
             "typography-decoration-style",
-            &[("Solid", true), ("Dotted", true), ("Wavy", true)],
+            &["Solid", "Dotted", "Wavy"],
             style_active,
-            None,
             {
                 let target = Rc::clone(&target);
                 move |index: usize, host: &mut T, cx: &mut Context<T>| {
@@ -1878,14 +1844,13 @@ fn basics_block<T: TypographyHost>(
     column = column.child(segmented(
         "typography-case",
         &[
-            ("As typed", true),
-            ("Uppercase", true),
-            ("Lowercase", true),
-            ("Title case", true),
-            ("Small caps", true),
+            "As typed",
+            "Uppercase",
+            "Lowercase",
+            "Title case",
+            "Small caps",
         ],
         case_active,
-        None,
         {
             let target = Rc::clone(&target);
             move |index: usize, host: &mut T, cx: &mut Context<T>| {
@@ -1919,9 +1884,8 @@ fn basics_block<T: TypographyHost>(
     column = column.child(caption("List style"));
     column = column.child(segmented(
         "typography-list",
-        &[("No list", true), ("Bulleted", true), ("Numbered", true)],
+        &["No list", "Bulleted", "Numbered"],
         list_active,
-        None,
         {
             let target = Rc::clone(&target);
             move |index: usize, host: &mut T, cx: &mut Context<T>| {
@@ -2035,9 +1999,8 @@ fn basics_block<T: TypographyHost>(
     column = column.child(caption("Vertical trim"));
     column = column.child(segmented(
         "typography-leading-trim",
-        &[("Standard", true), ("Cap height", true)],
+        &["Standard", "Cap height"],
         trim_active,
-        None,
         {
             let target = Rc::clone(&target);
             move |index: usize, host: &mut T, cx: &mut Context<T>| {
@@ -2065,9 +2028,8 @@ fn basics_block<T: TypographyHost>(
     column = column.child(caption("Truncate text"));
     column = column.child(segmented(
         "typography-truncate",
-        &[("Off", true), ("Ellipsis", true)],
+        &["Off", "Ellipsis"],
         truncate_active,
-        None,
         {
             let target = Rc::clone(&target);
             move |index: usize, host: &mut T, cx: &mut Context<T>| {
@@ -2326,32 +2288,23 @@ fn path_row<T: TypographyHost>(
     if !model.on_path.value().unwrap_or(false) {
         // With a text layer and a path layer both selected, the text can go on
         // the path.
-        let edit = TypographyEdit::PutOnPath;
         let put = Rc::clone(&target);
-        return div()
-            .id(SharedString::from("typography-put-on-path"))
-            .debug_selector(|| "typography-put-on-path".to_owned())
-            .px(px(10.0))
-            .py(px(9.0))
-            .rounded_md()
-            .bg(rgb(theme::tokens_now().bg))
-            .border_1()
-            .border_color(rgb(theme::tokens_now().border))
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_tertiary))
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .child("Put text on path")
-            .on_click(cx.listener(move |host, _event, _window, cx| {
-                host.run_typography_action(
-                    TypographyAction::Edit {
-                        edit: edit.clone(),
-                        target: (*put).clone(),
-                    },
-                    cx,
-                );
-            }))
-            .into_any_element();
+        return ui::button(
+            "typography-put-on-path",
+            "Put text on path",
+            ui::Tone::Quiet,
+        )
+        .w_full()
+        .on_click(cx.listener(move |host, _event, _window, cx| {
+            host.run_typography_action(
+                TypographyAction::Edit {
+                    edit: TypographyEdit::PutOnPath,
+                    target: (*put).clone(),
+                },
+                cx,
+            );
+        }))
+        .into_any_element();
     }
     let start = model
         .path_start
@@ -2447,43 +2400,6 @@ fn field_chrome(label: &str, value: &str, dimmed: bool) -> Div {
     }
 }
 
-/// A field that opens a menu.
-fn dropdown_trigger<T: TypographyHost>(
-    id: &'static str,
-    label: &'static str,
-    value: &str,
-    open: bool,
-    state: &Rc<RefCell<TypographyPanelState>>,
-    cx: &mut Context<T>,
-) -> impl IntoElement {
-    let shared = Rc::clone(state);
-    let selector = format!("{id}-trigger");
-    field_chrome(label, value, false)
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
-        .border_color(rgb(if open {
-            theme::tokens_now().accent
-        } else {
-            theme::BORDER_SOFT
-        }))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .on_click(cx.listener(move |_host, _event, _window, cx| {
-            let mut state = shared.borrow_mut();
-            let menu = match id {
-                "typography-family" => TypographyMenu::FontFamily,
-                _ => TypographyMenu::Settings,
-            };
-            state.open = if state.open == Some(menu) {
-                None
-            } else {
-                Some(menu)
-            };
-            drop(state);
-            cx.notify();
-        }))
-}
-
 /// One field that can be typed into.
 ///
 /// The field's own description, in one place: which element it is, what it
@@ -2541,76 +2457,35 @@ fn spacing_field<T: TypographyHost>(
 /// index: the cells share one action rather than each owning a copy of it.
 type SegmentedAction<T> = Rc<dyn Fn(usize, &mut T, &mut Context<T>)>;
 
-/// The action a tick box runs when it is clicked.
-type ToggleAction<T> = Rc<dyn Fn(bool, &mut T, &mut Context<T>)>;
-
-/// A row of mutually exclusive choices.
+/// A row of mutually exclusive choices on gpui-component's ButtonGroup.
 ///
-/// The Inspector's own segmented control, so "Mixed" means one thing in the
-/// panel and the choices look the same wherever they are.
+/// Each option keeps `{prefix}-{index}` as its id and debug selector, so a test
+/// still says which choice it clicks.
 fn segmented<T: TypographyHost>(
     prefix: &str,
-    labels: &[(&'static str, bool)],
+    labels: &[&'static str],
     selected: Option<usize>,
-    state: Option<&'static str>,
     action: impl Fn(usize, &mut T, &mut Context<T>) + 'static,
     cx: &mut Context<T>,
 ) -> Div {
-    let mut row = div().flex().items_center().gap_1();
-    if let Some(state) = state {
-        row = row.child(
-            div()
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_tertiary))
-                .child(state),
-        );
-    }
-    // The action is shared by every option, so it is a cell the options clone
-    // rather than a closure each of them has to own a copy of.
+    // The action is shared by every option, so it is a cell the group's
+    // listener owns rather than a closure each option has a copy of.
     let action: SegmentedAction<T> = Rc::new(action);
-    for (index, (label, offered)) in labels.iter().enumerate() {
-        let pressed = selected == Some(index);
-        let enabled = *offered;
-        let option = div()
-            .id(SharedString::from(format!("{prefix}-{index}")))
-            .debug_selector(|| format!("{prefix}-{index}"))
-            .flex()
-            .items_center()
-            .justify_center()
-            .py(px(7.0))
-            .px(px(8.0))
-            .rounded_sm()
-            .bg(rgb(if pressed {
-                theme::tokens_now().selected_row
-            } else {
-                theme::tokens_now().bg
-            }))
-            .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
-            .text_xs()
-            .text_color(rgb(if pressed {
-                theme::tokens_now().accent
-            } else {
-                theme::tokens_now().text_secondary
-            }))
-            .child(*label);
-        let option = if enabled {
-            option
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        } else {
-            option.cursor_default().opacity(0.55)
-        };
-        let action = Rc::clone(&action);
-        row = row.child(option.on_click(cx.listener(
-            move |host: &mut T, _: &gpui::ClickEvent, _, cx: &mut Context<T>| {
-                if enabled {
+    let mut group =
+        ButtonGroup::new(SharedString::from(format!("{prefix}-group"))).on_click(cx.listener(
+            move |host: &mut T, picked: &Vec<usize>, _, cx: &mut Context<T>| {
+                if let Some(&index) = picked.last() {
                     action(index, host, cx);
                 }
             },
-        )));
+        ));
+    for (index, label) in labels.iter().enumerate() {
+        group = group.child(
+            ui::button(format!("{prefix}-{index}"), *label, ui::Tone::Quiet)
+                .selected(selected == Some(index)),
+        );
     }
-    row
+    div().flex().items_center().gap_1().child(group)
 }
 
 /// A tick box.
@@ -2635,37 +2510,9 @@ fn feature_row<T: TypographyHost>(
     action: impl Fn(bool, &mut T, &mut Context<T>) + 'static,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
-    let marked = on.unwrap_or(false);
-    let mixed = on.is_none();
-    let box_style = div()
-        .size(px(12.0))
-        .rounded_sm()
-        .border_1()
-        .border_color(rgb(theme::tokens_now().border))
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text))
-        .child(if mixed {
-            "–"
-        } else if marked {
-            "✓"
-        } else {
-            ""
-        });
-    let action: ToggleAction<T> = Rc::new(action);
-    let action = Rc::clone(&action);
-    div()
-        .id(SharedString::from(format!("typography-feature-{tag}")))
-        .debug_selector(move || format!("typography-feature-{tag}"))
-        .flex()
-        .items_center()
-        .gap_2()
+    ui::unlabelled_checkbox(format!("typography-feature-{tag}"), on)
         .py(px(3.0))
-        .cursor_pointer()
         .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .child(box_style)
         .child(
             div()
                 .flex_1()
@@ -2683,9 +2530,7 @@ fn feature_row<T: TypographyHost>(
                 .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(tag),
         )
-        .on_click(cx.listener(move |host, _event, _window, cx| {
-            action(!marked, host, cx);
-        }))
+        .on_click(cx.listener(move |host, next: &bool, _, cx| action(*next, host, cx)))
 }
 
 /// A run of text above the controls it labels.
