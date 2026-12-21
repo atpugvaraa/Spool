@@ -100,6 +100,7 @@ use figcraft_doc::{Document, Node, NodeId};
 use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Point, SharedString};
 use serde_json::{json, Value};
 
+use crate::engine::ui;
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
@@ -508,14 +509,35 @@ fn name_row<T: A11yHost>(
         // A rename is open: the buffer is the truth, and the caret is in it.
         // The buffer holds the layer it belongs to, so it survives a selection
         // that changed underneath it.
-        (Some(draft), _) => div()
-            .id(SharedString::from("a11y-name"))
-            .debug_selector(|| "a11y-name".to_owned())
-            .text_sm()
-            .text_color(rgb(theme::tokens_now().accent))
-            .cursor_text()
-            .child(format!("{}|", draft.text))
-            .into_any_element(),
+        (Some(draft), _) => {
+            let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
+            ui::text_field(
+                "a11y-name",
+                &draft.text,
+                "",
+                move |_: &mut T, text, cx| {
+                    if let Some(draft) = typed.borrow_mut().draft.as_mut() {
+                        draft.text = text.to_owned();
+                        draft.select_all = false;
+                    }
+                    cx.notify();
+                },
+                cx,
+            )
+            .on_enter(move |host: &mut T, cx| {
+                let action = entered.borrow_mut().handle_key("enter");
+                if let Some(action) = action {
+                    host.run_a11y_action(action, cx);
+                }
+                cx.notify();
+            })
+            .on_escape(move |_: &mut T, cx| {
+                escaped.borrow_mut().cancel();
+                cx.notify();
+            })
+            .autofocus()
+            .into_any_element()
+        }
         // No rename is open, and the selection is one layer: the name is a
         // field that can be opened.
         (None, Some(item)) => {
