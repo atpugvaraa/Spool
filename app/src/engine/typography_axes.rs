@@ -47,7 +47,9 @@ use std::rc::Rc;
 
 use figcraft_text::{Axis, Face};
 use gpui::prelude::*;
-use gpui::{div, px, relative, rgb, Bounds, Context, Div, MouseButton, Pixels, SharedString};
+use gpui::{
+    div, px, relative, rgb, AnyElement, Bounds, Context, Div, MouseButton, Pixels, SharedString,
+};
 use serde_json::{Map, Value as JsonValue};
 
 use crate::inspector::draft::{KeyOutcome, TextDraft};
@@ -391,23 +393,32 @@ impl AxesState {
     /// row's bounds, Escape gives it up, and every other key is the buffer's.
     /// Returns the change Enter asked for, if any.
     pub fn key(&mut self, key: &str, model: &AxesModel) -> Option<AxisChange> {
-        let draft = self.draft.as_mut()?;
-        match TextDraft::edit(&mut draft.text, &mut draft.select_all, key) {
-            KeyOutcome::Commit => {
-                let draft = self.draft.take()?;
-                let row = model.row(&draft.tag)?;
-                let value: f64 = draft.text.trim().parse().ok()?;
-                Some(AxisChange::Set {
-                    tag: draft.tag,
-                    value: row.clamp(value),
-                })
-            }
+        let outcome = {
+            let draft = self.draft.as_mut()?;
+            TextDraft::edit(&mut draft.text, &mut draft.select_all, key)
+        };
+        match outcome {
+            KeyOutcome::Commit => self.commit(model),
             KeyOutcome::Cancel => {
                 self.draft.take();
                 None
             }
             KeyOutcome::Consumed | KeyOutcome::Ignored => None,
         }
+    }
+
+    /// Commit the open draft: its text as the value the model's row clamps.
+    ///
+    /// `None` when nothing is open, the row is gone, or the text is not a
+    /// number. The draft is given up either way, as Enter always closed it.
+    pub fn commit(&mut self, model: &AxesModel) -> Option<AxisChange> {
+        let draft = self.draft.take()?;
+        let row = model.row(&draft.tag)?;
+        let value: f64 = draft.text.trim().parse().ok()?;
+        Some(AxisChange::Set {
+            tag: draft.tag,
+            value: row.clamp(value),
+        })
     }
 }
 
@@ -451,7 +462,7 @@ pub fn axes<T: 'static>(
             .child(model.family.clone()),
     );
     for row in &model.axes {
-        column = column.child(axis_row(row, state, Rc::clone(&action), cx));
+        column = column.child(axis_row(row, model, state, Rc::clone(&action), cx));
     }
     if model.has_variations {
         let action = Rc::clone(&action);
@@ -469,6 +480,7 @@ pub fn axes<T: 'static>(
 /// One axis row: its name, a click-to-set track and its value box.
 fn axis_row<T: 'static>(
     row: &AxisRow,
+    model: &AxesModel,
     state: &Rc<RefCell<AxesState>>,
     action: AxisAction<T>,
     cx: &mut Context<T>,
@@ -502,7 +514,7 @@ fn axis_row<T: 'static>(
                 .child(row.name.clone()),
         )
         .child(track(row, Rc::clone(&action), cx))
-        .child(value_box(row, active, &shown, state, cx))
+        .child(value_box(row, active, &shown, state, action, model, cx))
 }
 
 /// The slider track: a bar with the value filled, a knob and a tick at the
@@ -601,8 +613,46 @@ fn value_box<T: 'static>(
     active: bool,
     shown: &str,
     state: &Rc<RefCell<AxesState>>,
+    action: AxisAction<T>,
+    model: &AxesModel,
     cx: &mut Context<T>,
-) -> impl IntoElement {
+) -> AnyElement {
+    // The open draft is the field: the row's buffer is what is typed into,
+    // through gpui-component's Input instead of a hand-routed div.
+    if active {
+        let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
+        let entered_model = model.clone();
+        let selector = format!("ty-axis-field-{}", row.tag);
+        return div()
+            .w(px(VALUE_WIDTH))
+            .child(
+                ui::text_field(
+                    selector,
+                    shown,
+                    "",
+                    move |_: &mut T, text, cx| {
+                        if let Some(draft) = typed.borrow_mut().draft.as_mut() {
+                            draft.text = text.to_owned();
+                            draft.select_all = false;
+                        }
+                        cx.notify();
+                    },
+                    cx,
+                )
+                .on_enter(move |host: &mut T, cx| {
+                    if let Some(change) = entered.borrow_mut().commit(&entered_model) {
+                        action(change, host, cx);
+                    }
+                    cx.notify();
+                })
+                .on_escape(move |_: &mut T, cx| {
+                    escaped.borrow_mut().cancel();
+                    cx.notify();
+                })
+                .autofocus(),
+            )
+            .into_any_element();
+    }
     let row = row.clone();
     let state = Rc::clone(state);
     div()
@@ -639,6 +689,7 @@ fn value_box<T: 'static>(
                 cx.notify();
             }),
         )
+        .into_any_element()
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
