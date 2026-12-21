@@ -462,17 +462,10 @@ fn with_inserted(used: String, n: u64) -> String {
 /// on before the label does.
 const DETACHED: u32 = 0xe5534b;
 
-/// Which menu of the section is open.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UsageMenu {
-    /// The choice of list.
-    Kind,
-}
-
 /// The panel's own state. Presentation only: never in the document.
 ///
 /// The state is a cell the surface that hosts the panel owns, so the kind
-/// chosen, the open menu and the hovered week stay put across repaints while
+/// chosen and the hovered week stay put across repaints while
 /// the panel itself stays a function.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UsagePanelState {
@@ -483,8 +476,6 @@ pub struct UsagePanelState {
     pub kind: UsageKind,
     /// Whether every row is listed, rather than the first [`USAGE_ROWS`].
     pub all: bool,
-    /// Which menu is open, if any.
-    pub open: Option<UsageMenu>,
     /// The week under the pointer: `(row, week)`.
     ///
     /// One week at a time, because one label is drawn: the chart's top line
@@ -594,75 +585,29 @@ fn kind_row<T: 'static>(
     if !model.assets_known {
         body = body.child(hint("This server doesn't count styles and variables"));
     }
-    let shared = Rc::clone(state);
-    let button = div()
-        .id("usage-kind")
-        .debug_selector(|| "usage-kind".to_owned())
-        .flex()
-        .items_center()
-        .justify_between()
-        .px(px(8.0))
-        .py(px(6.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .child(model.kind.label())
-        .child("▾")
-        .on_click(cx.listener(move |_host, _event, _window, cx| {
-            let mut state = shared.borrow_mut();
-            state.open = if state.open == Some(UsageMenu::Kind) {
-                None
-            } else {
-                Some(UsageMenu::Kind)
-            };
-            cx.notify();
-        }));
-    body = body.child(button);
-    let open = state.borrow().open == Some(UsageMenu::Kind);
-    if open {
-        let mut list = column()
-            .gap_1()
-            .p(px(6.0))
-            .rounded_md()
-            .bg(rgb(theme::tokens_now().bg))
-            .border_1()
-            .border_color(rgb(theme::tokens_now().border));
-        for kind in UsageKind::ALL {
+    let options = UsageKind::ALL
+        .into_iter()
+        .map(|kind| {
             let shared = Rc::clone(state);
-            let key = kind.key();
-            let selected = kind == model.kind;
-            list = list.child(
-                div()
-                    .id(SharedString::from(format!("usage-kind-choice-{key}")))
-                    .debug_selector(move || format!("usage-kind-choice-{key}"))
-                    .px(px(6.0))
-                    .py(px(5.0))
-                    .rounded_sm()
-                    .text_xs()
-                    .text_color(rgb(if selected {
-                        theme::tokens_now().text
-                    } else {
-                        theme::tokens_now().text_secondary
-                    }))
-                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                    .cursor_pointer()
-                    .child(kind.label())
-                    .on_click(cx.listener(move |_host, _event, _window, cx| {
-                        let mut state = shared.borrow_mut();
-                        state.kind = kind;
-                        state.open = None;
-                        state.hovered = None;
-                        cx.notify();
-                    })),
-            );
-        }
-        body = body.child(list);
-    }
+            crate::engine::ui::option(
+                format!("usage-kind-choice-{}", kind.key()),
+                kind.label(),
+                move |_host: &mut T, cx| {
+                    let mut state = shared.borrow_mut();
+                    state.kind = kind;
+                    state.hovered = None;
+                    cx.notify();
+                },
+            )
+            .checked(kind == model.kind)
+        })
+        .collect();
+    body = body.child(crate::engine::ui::dropdown(
+        "usage-kind",
+        model.kind.label(),
+        options,
+        cx,
+    ));
     body
 }
 

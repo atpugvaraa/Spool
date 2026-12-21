@@ -50,6 +50,7 @@ use figcraft_doc::NodeId;
 use figcraft_engine::Session;
 use gpui::prelude::*;
 use gpui::{div, px, rgb, AnyElement, Context, SharedString};
+use gpui_component::Disableable as _;
 use serde_json::{json, Value};
 
 use crate::engine::ui::{self, Tone};
@@ -370,8 +371,6 @@ pub trait FindHost: Sized + 'static {
 pub struct FindState {
     /// The fields and the results.
     pub model: FindModel,
-    /// Whether the layer-type menu is open.
-    pub kind_menu: bool,
 }
 
 impl FindState {
@@ -464,7 +463,7 @@ fn button<T: FindHost>(
     on_click: impl Fn(&mut T, &mut Context<T>) + 'static,
     cx: &mut Context<T>,
 ) -> Button {
-    let button = ui::button(id, label.to_owned(), Tone::Quiet, enabled);
+    let button = ui::button(id, label.to_owned(), Tone::Quiet).disabled(!enabled);
     if enabled {
         button.on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)))
     } else {
@@ -603,7 +602,7 @@ pub fn find_dialog<T: FindHost>(
         let scope = session.borrow().ds().ok().map(|ds| (ds.uid, ds.page));
         state.borrow_mut().model.forget_stale(scope);
     }
-    let (find, replace, all_pages, text_only, kind, kind_menu, n, current, can_replace) = {
+    let (find, replace, all_pages, text_only, kind, n, current, can_replace) = {
         let state = state.borrow();
         let model = &state.model;
         (
@@ -612,7 +611,6 @@ pub fn find_dialog<T: FindHost>(
             model.all_pages,
             model.text_only,
             model.kind,
-            state.kind_menu,
             model.results.len(),
             model.current,
             !model.picked_text().is_empty(),
@@ -659,14 +657,6 @@ pub fn find_dialog<T: FindHost>(
             cx.notify();
         }
     };
-    let kind_toggle = {
-        let state = Rc::clone(state);
-        move |_: &mut T, cx: &mut Context<T>| {
-            let mut state = state.borrow_mut();
-            state.kind_menu = !state.kind_menu;
-            cx.notify();
-        }
-    };
     let find_click = {
         let state = Rc::clone(state);
         let session = Rc::clone(session);
@@ -706,14 +696,7 @@ pub fn find_dialog<T: FindHost>(
                     .child("Find and replace"),
             )
             .child(
-                div()
-                    .id("find-close")
-                    .debug_selector(|| "find-close".to_owned())
-                    .text_xs()
-                    .text_color(rgb(theme::tokens_now().text_tertiary))
-                    .cursor_pointer()
-                    .hover(|style| style.text_color(rgb(theme::tokens_now().text)))
-                    .child("×")
+                ui::glyph("find-close", "×")
                     .on_click(cx.listener(|host, _, _, cx| host.close_find(cx))),
             ),
     );
@@ -748,75 +731,23 @@ pub fn find_dialog<T: FindHost>(
             )),
     );
     // The layer type, in a menu of the engine's own types.
-    let mut kind_row = div().flex().flex_col().gap_1().child(
-        div()
-            .id("find-kind")
-            .debug_selector(|| "find-kind".to_owned())
-            .flex()
-            .items_center()
-            .justify_between()
-            .h(px(22.0))
-            .px(px(8.0))
-            .rounded_md()
-            .bg(rgb(theme::tokens_now().field))
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_secondary))
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .child(find_type_label(kind))
-            .child(if kind_menu { "▾" } else { "▸" })
-            .on_click(cx.listener(move |host, _, _, cx| kind_toggle(host, cx))),
-    );
-    if kind_menu {
-        let mut menu = div()
-            .id("find-kind-menu")
-            .debug_selector(|| "find-kind-menu".to_owned())
-            .flex()
-            .flex_col()
-            .gap(px(1.0))
-            .p(px(4.0))
-            .rounded_md()
-            .bg(rgb(theme::tokens_now().field))
-            .border_1()
-            .border_color(rgb(theme::tokens_now().border));
-        for (id, label) in FIND_TYPES {
-            let selected = kind == id;
-            let item_state = Rc::clone(state);
-            menu = menu.child(
-                div()
-                    .id(SharedString::from(format!("find-kind-{id}")))
-                    .debug_selector(move || format!("find-kind-{id}"))
-                    .px(px(6.0))
-                    .py(px(3.0))
-                    .rounded_sm()
-                    .text_xs()
-                    .text_color(rgb(if selected {
-                        theme::tokens_now().text
-                    } else {
-                        theme::tokens_now().text_secondary
-                    }))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                    .child(if selected {
-                        format!("✓ {label}")
-                    } else {
-                        label.to_owned()
-                    })
-                    .on_click(cx.listener(move |_host, _, _, cx| {
-                        let mut state = item_state.borrow_mut();
-                        if state.model.kind != id {
-                            state.model.kind = id;
-                            // Another layer type is another search: its results go.
-                            state.model.forget();
-                        }
-                        state.kind_menu = false;
-                        cx.notify();
-                    })),
-            );
-        }
-        kind_row = kind_row.child(menu);
-    }
-    card = card.child(kind_row);
+    let kinds = FIND_TYPES
+        .into_iter()
+        .map(|(id, label)| {
+            let state = Rc::clone(state);
+            ui::option(format!("find-kind-{id}"), label, move |_: &mut T, cx| {
+                let mut state = state.borrow_mut();
+                if state.model.kind != id {
+                    state.model.kind = id;
+                    // Another layer type is another search: its results go.
+                    state.model.forget();
+                }
+                cx.notify();
+            })
+            .checked(kind == id)
+        })
+        .collect();
+    card = card.child(ui::dropdown("find-kind", find_type_label(kind), kinds, cx));
     card = card.child(
         div()
             .flex()

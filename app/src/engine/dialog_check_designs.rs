@@ -22,8 +22,6 @@
 //!
 //! - **English strings.** Spool has no translation layer, so the words are the
 //!   English ones the source passes to `tr`.
-//! - **The match menu is a list under the row.** GPUI has no popup menu helper
-//!   here, so the matches open inline.
 //! - **No keyboard focus or tab stops.** GPUI's custom rows have no tab stop
 //!   here, so rows and buttons are clicked. The source's focus-on-open is not
 //!   ported.
@@ -38,6 +36,7 @@ use figcraft_doc::{Document, NodeId};
 use figcraft_engine::Session;
 use gpui::prelude::*;
 use gpui::{div, px, rgb, AnyElement, Context, SharedString};
+use gpui_component::Disableable as _;
 use serde_json::{json, Value};
 
 use crate::engine::ui::{self, Tone};
@@ -191,8 +190,6 @@ pub struct Shown {
     /// The file changed during a drag or a text preview: the rows wait to be
     /// listed again and nothing applies meanwhile.
     pub stale: bool,
-    /// The row whose match menu is open.
-    pub menu: Option<usize>,
 }
 
 impl Shown {
@@ -246,7 +243,6 @@ pub fn list_when_changed(session: &mut Session, shown: &mut Shown) -> Listing {
             if !same_view {
                 shown.rows.clear();
                 shown.listed = Weak::new();
-                shown.menu = None;
             }
         }
         return Listing::Waiting;
@@ -270,7 +266,6 @@ pub fn list_when_changed(session: &mut Session, shown: &mut Shown) -> Listing {
     }
     shown.rows = rows;
     shown.stale = false;
-    shown.menu = None;
     (shown.uid, shown.page, shown.listed) = (uid, page, listed);
     Listing::Listed
 }
@@ -339,12 +334,11 @@ struct RowView {
     picked_index: usize,
     matches: Vec<String>,
     near: bool,
-    menu: bool,
     left: bool,
 }
 
 impl RowView {
-    fn of(k: usize, row: &Row, left: bool, menu: bool) -> Self {
+    fn of(k: usize, row: &Row, left: bool) -> Self {
         let picked = row.picked_match();
         Self {
             k,
@@ -357,7 +351,6 @@ impl RowView {
             picked_index: row.picked(),
             matches: row.matches.iter().map(match_label).collect(),
             near: picked.is_some_and(|m| m["exact"] == false),
-            menu,
             left,
         }
     }
@@ -386,7 +379,7 @@ pub fn check_designs_dialog<T: CheckDesignsHost>(
             .rows
             .iter()
             .enumerate()
-            .map(|(k, r)| RowView::of(k, r, left[k], shown.menu == Some(k)))
+            .map(|(k, r)| RowView::of(k, r, left[k]))
             .collect();
         let mut nodes: Vec<NodeId> = shown.rows.iter().map(|r| r.node).collect();
         nodes.sort_unstable();
@@ -433,19 +426,13 @@ pub fn check_designs_dialog<T: CheckDesignsHost>(
             )
             .child({
                 let state = Rc::clone(state);
-                div()
-                    .id("check-designs-close-top")
-                    .debug_selector(|| "check-designs-close-top".to_owned())
-                    .text_xs()
-                    .text_color(rgb(theme::tokens_now().text_tertiary))
-                    .cursor_pointer()
-                    .hover(|style| style.text_color(rgb(theme::tokens_now().text)))
-                    .child("×")
-                    .on_click(cx.listener(move |host, _, _, cx| {
+                ui::glyph("check-designs-close-top", "×").on_click(cx.listener(
+                    move |host, _, _, cx| {
                         state.borrow_mut().open = false;
                         host.close_check_designs(cx);
                         cx.notify();
-                    }))
+                    },
+                ))
             }),
     );
     if stale {
@@ -574,7 +561,6 @@ fn draw_row<T: CheckDesignsHost>(
         picked_index,
         matches,
         near,
-        menu,
         left,
     } = view;
 
@@ -609,29 +595,30 @@ fn draw_row<T: CheckDesignsHost>(
         .child(name_el)
         .child(detail);
 
-    let match_button = div()
-        .id(SharedString::from(format!("check-designs-match-{k}")))
-        .debug_selector(move || format!("check-designs-match-{k}"))
-        .w(px(150.0))
-        .flex_none()
-        .truncate()
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .child(format!(
-            "{}{picked} {}",
-            if near { "≈ " } else { "" },
-            if menu { "▴" } else { "▾" }
-        ))
-        .on_click(cx.listener({
+    let options = matches
+        .iter()
+        .enumerate()
+        .map(|(i, label)| {
             let state = Rc::clone(state);
-            move |_host, _, _, cx| {
-                let mut shown = state.borrow_mut();
-                shown.menu = if shown.menu == Some(k) { None } else { Some(k) };
-                cx.notify();
-            }
-        }));
+            ui::option(
+                format!("check-designs-match-{k}-{i}"),
+                label.clone(),
+                move |_: &mut T, cx| {
+                    if let Some(row) = state.borrow_mut().rows.get_mut(k) {
+                        row.picked = i;
+                    }
+                    cx.notify();
+                },
+            )
+            .checked(i == picked_index)
+        })
+        .collect();
+    let match_button = div().w(px(150.0)).flex_none().child(ui::dropdown(
+        format!("check-designs-match-{k}"),
+        format!("{}{picked}", if near { "≈ " } else { "" }),
+        options,
+        cx,
+    ));
 
     let apply_click = {
         let state = Rc::clone(state);
@@ -662,7 +649,6 @@ fn draw_row<T: CheckDesignsHost>(
         .px(px(4.0))
         .py(px(3.0))
         .rounded_sm()
-        .when(menu, |row| row.bg(rgb(theme::tokens_now().selected_row)))
         .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .child(
             div()
@@ -674,53 +660,6 @@ fn draw_row<T: CheckDesignsHost>(
                 .child(match_button)
                 .child(apply_button),
         );
-    if menu {
-        let mut list = div()
-            .flex()
-            .flex_col()
-            .gap(px(1.0))
-            .p(px(4.0))
-            .rounded_md()
-            .bg(rgb(theme::tokens_now().field))
-            .border_1()
-            .border_color(rgb(theme::tokens_now().border));
-        for (i, label) in matches.iter().enumerate() {
-            let selected = i == picked_index;
-            list = list.child(
-                div()
-                    .id(SharedString::from(format!("check-designs-match-{k}-{i}")))
-                    .debug_selector(move || format!("check-designs-match-{k}-{i}"))
-                    .px(px(6.0))
-                    .py(px(3.0))
-                    .rounded_sm()
-                    .text_xs()
-                    .text_color(rgb(if selected {
-                        theme::tokens_now().text
-                    } else {
-                        theme::tokens_now().text_secondary
-                    }))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                    .child(if selected {
-                        format!("✓ {label}")
-                    } else {
-                        label.clone()
-                    })
-                    .on_click(cx.listener({
-                        let state = Rc::clone(state);
-                        move |_host, _, _, cx| {
-                            let mut shown = state.borrow_mut();
-                            if let Some(row) = shown.rows.get_mut(k) {
-                                row.picked = i;
-                            }
-                            shown.menu = None;
-                            cx.notify();
-                        }
-                    })),
-            );
-        }
-        row = row.child(list);
-    }
     if left {
         row = row.child(
             div()
@@ -745,7 +684,7 @@ fn button<T: CheckDesignsHost>(
     on_click: impl Fn(&mut T, &mut Context<T>) + 'static,
     cx: &mut Context<T>,
 ) -> Button {
-    let button = ui::button(id, label.to_owned(), Tone::Quiet, enabled);
+    let button = ui::button(id, label.to_owned(), Tone::Quiet).disabled(!enabled);
     if enabled {
         button.on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)))
     } else {
