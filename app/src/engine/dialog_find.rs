@@ -376,10 +376,7 @@ pub struct FindState {
 impl FindState {
     /// The state a dialog starts in, over a model.
     pub fn new(model: FindModel) -> Self {
-        Self {
-            model,
-            ..Self::default()
-        }
+        Self { model }
     }
 }
 
