@@ -10,6 +10,7 @@ Line count since the GPUI 0.3 move (`78c0eb11b`), `app/src` only:
 |---|---|---|---|
 | `07843599a` | +3,574 / −6,062 (net −2,488) | +2,951 / −5,646 (net −2,695) | |
 | `9987edbe6` | +4,221 / −7,361 (net −3,140) | +3,599 / −6,946 (net −3,347) | 347 → 231 |
+| `1e58f395b` | +4,895 / −9,056 (net −4,161) | since `9987edbe6`: +812 / −1,833 (net −1,021) | 231 → 179 |
 
 ## Done
 
@@ -43,6 +44,20 @@ Line count since the GPUI 0.3 move (`78c0eb11b`), `app/src` only:
 | Layout gap-mode menus | gpui-component `PopupMenu` | inspector | `0d1f2bfd1` |
 | Version and branch More menus | gpui-component `PopupMenu` | panel_versions | `b5178ce03` |
 | Preset categories, preset rows, New from selection | gpui-component `Accordion`, `ListItem`, `Button` | panel_frame_presets | `9987edbe6` |
+| Review fixes: no bool in `ui::button` (callers chain `.disabled`), five copies of a dialog `fn button` folded into `ui::action`, Versions rows shared as `Rc<[VersionRow]>` instead of copied per frame; host-less `free_option`/`free_dropdown`/`free_menu`, menu rows with `.hint` and `.mark` | (ui.rs) | ui, dialog_batch_rename, dialog_branch, dialog_menu_input, dialog_sampled_color, dialog_version_compare, panel_versions, and 40 `ui::button` callers | `7b2cdb47d` |
+| Layer-type, match and usage-kind menus; Find and Check designs close | gpui-component `PopupMenu`, `Button` | dialog_find, dialog_check_designs, panel_usage_chart | `eb4406827` |
+| Video layer list | gpui-component `PopupMenu` (host-less) | panel_proto_media | `1987b6d75` |
+| Getting started close, See all, search clear | gpui-component `Button` | home_projects | `378b40609` |
+| Tool flyouts (icon, check, name, shortcut) and the caret | gpui-component `PopupMenu` (`ui::menu_above`, `.mark`, `.hint`), `Button` | toolbar | `a17b3518b` |
+| Video seconds | Ely `Stepper` | panel_proto_media | `8ce2a769c` |
+| Alignment and order buttons; Distribute and Boolean menus (ArrangePanelState and its Escape rung removed) | gpui-component `Button`, `PopupMenu` | panel_arrange, inspector | `823f21938` |
+| Export, Import, File…, × and the export format menu | gpui-component `Button`, `PopupMenu` | dialog_variables | `1ef66046c` |
+| Side by side / Overlay, ✕, Resolve change, Close | gpui-component `ButtonGroup`, `Button` | panel_dev_compare | `fd6d10884` |
+| Variable collection picker | gpui-component `PopupMenu` | dialog_sampled_color | `6b469f237` |
+| Add effect, open, On/Off, remove | gpui-component `Button` | panel_effects | `87bc73e61` |
+| Library, variant, Find by drawing, Clear drawing, Download chips | gpui-component `Button` (selected) | panel_icons | `c57557b06` |
+| Layers and preset export buttons (dead `enabled` bool removed), print options, × | gpui-component `Button`, `Checkbox` | dialog_export | `d5da81bc5` |
+| Conflict Branch/Main picks; Side by side / Overlay | gpui-component `Radio`, `ButtonGroup` | dialog_branch | `1e58f395b` |
 
 ## Kept hand-drawn on purpose
 
@@ -62,10 +77,9 @@ Line count since the GPUI 0.3 move (`78c0eb11b`), `app/src` only:
 
 | File | What is still hand-drawn | Why it waits |
 |---|---|---|
-| toolbar | tool flyouts (icon, check, name, shortcut) | needs a menu row with an icon and a shortcut hint; the toolbar is high-coupling |
-| present_chrome | device and scale menus | the chrome is host-less (a callback sink); needs a menu that does not need a `Context<T>` |
-| typography_picker | font family list | a searchable popover; gpui-component's searchable Select is the candidate |
-| panel_devmode | annotation and resource buttons | their look follows the editing flag |
-| dialog_find, dialog_check_designs, panel_usage_chart, panel_proto_media | kind/match/usage chips | pressed-state chips; a ButtonGroup or `.selected` button fits |
-| home | getting-started close, see all, search clear | small buttons with a different selector shape |
-| swiftui-rs | more layouts | only where a row holds no hand-drawn absolute menu |
+| present_chrome | device and scale menus | they sit on the presenter's Escape ladder (notice, menu, comment mode, presentation), which a test pins; a self-closing menu changes that order |
+| typography_picker | font family list and filter menu | figcraft's spec, with tested arrow-key stepping and its own search field; gpui-component's searchable Select is the candidate |
+| TextDraft fields (20 files: panel_variables, panel_prototyping, panel_styles, typography_*, panel_markdown, panel_colorpicker, panel_export, panel_paints, panel_devmode, …) | fake text fields drawn from a draft string and a caret | one migration of its own to `ui::text_field`; Dev Mode's new note/resource fields are part of it |
+| panel_versions | the timeline rows | Ely's Timeline is display-only; the rows rename, select and open menus |
+| inspector, panel_variables, panel_colorpicker, panel_typography, panel_prototyping | remaining chips, steppers and rows (179 `cursor_pointer` left in app/src) | next passes, file by file |
+| dialog_branch | the split rail and change rows | rows carry hover-to-highlight on the canvas; the rail is a discrete slider |
