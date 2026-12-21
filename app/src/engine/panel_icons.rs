@@ -22,6 +22,8 @@ use gpui::{
 };
 use serde_json::{json, Value};
 
+use gpui_component::Selectable as _;
+
 use crate::engine::ui;
 use crate::theme;
 
@@ -244,28 +246,8 @@ fn sketch_controls<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
     };
     let toggle = {
         let state = Rc::clone(state);
-        div()
-            .id("icon-sketch-toggle")
-            .debug_selector(|| "icon-sketch-toggle".to_owned())
-            .h(px(20.0))
-            .px(px(6.0))
-            .rounded_md()
-            .flex()
-            .items_center()
-            .text_xs()
-            .text_color(rgb(if sketching {
-                theme::tokens_now().text
-            } else {
-                theme::tokens_now().text_tertiary
-            }))
-            .bg(rgb(if sketching {
-                theme::tokens_now().selected_row
-            } else {
-                theme::tokens_now().field
-            }))
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .child("Find by drawing")
+        ui::button("icon-sketch-toggle", "Find by drawing", ui::Tone::Quiet)
+            .selected(sketching)
             .on_click(cx.listener(move |_host, _, _, cx| {
                 let mut panel_state = state.borrow_mut();
                 panel_state.choice.sketching = !panel_state.choice.sketching;
@@ -275,26 +257,14 @@ fn sketch_controls<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
     };
     let clear = {
         let state = Rc::clone(state);
-        div()
-            .id("icon-sketch-clear")
-            .debug_selector(|| "icon-sketch-clear".to_owned())
-            .h(px(20.0))
-            .px(px(6.0))
-            .rounded_md()
-            .flex()
-            .items_center()
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_tertiary))
-            .bg(rgb(theme::tokens_now().field))
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .child("Clear drawing")
-            .on_click(cx.listener(move |_host, _, _, cx| {
+        ui::button("icon-sketch-clear", "Clear drawing", ui::Tone::Quiet).on_click(cx.listener(
+            move |_host, _, _, cx| {
                 let mut panel_state = state.borrow_mut();
                 panel_state.choice.strokes.clear();
                 panel_state.choice.drawing = false;
                 cx.notify();
-            }))
+            },
+        ))
     };
     let why = {
         let state = state.borrow();
@@ -404,28 +374,8 @@ fn library_picker<T: IconsHost>(
         let (id, name) = (lib.id, lib.name);
         let click_state = Rc::clone(state);
         row = row.child(
-            div()
-                .id(SharedString::from(format!("icon-library-{id}")))
-                .debug_selector(move || format!("icon-library-{id}"))
-                .h(px(20.0))
-                .px(px(6.0))
-                .rounded_md()
-                .flex()
-                .items_center()
-                .text_xs()
-                .text_color(rgb(if chosen == id {
-                    theme::tokens_now().text
-                } else {
-                    theme::tokens_now().text_tertiary
-                }))
-                .bg(rgb(if chosen == id {
-                    theme::tokens_now().selected_row
-                } else {
-                    theme::tokens_now().field
-                }))
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .child(name)
+            ui::button(format!("icon-library-{id}"), name, ui::Tone::Quiet)
+                .selected(chosen == id)
                 .on_click(cx.listener(move |_: &mut T, _, _, cx| {
                     click_state.borrow_mut().choice.library = id;
                     cx.notify();
@@ -454,32 +404,16 @@ fn variant_picker<T: IconsHost>(
         let variant = *variant;
         let click_state = Rc::clone(state);
         row = row.child(
-            div()
-                .id(SharedString::from(format!("icon-variant-{variant}")))
-                .debug_selector(move || format!("icon-variant-{variant}"))
-                .h(px(20.0))
-                .px(px(6.0))
-                .rounded_md()
-                .flex()
-                .items_center()
-                .text_xs()
-                .text_color(rgb(if chosen == variant {
-                    theme::tokens_now().text
-                } else {
-                    theme::tokens_now().text_tertiary
-                }))
-                .bg(rgb(if chosen == variant {
-                    theme::tokens_now().selected_row
-                } else {
-                    theme::tokens_now().field
-                }))
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .child(variant_label(variant))
-                .on_click(cx.listener(move |_: &mut T, _, _, cx| {
-                    click_state.borrow_mut().choice.variant = variant.to_owned();
-                    cx.notify();
-                })),
+            ui::button(
+                format!("icon-variant-{variant}"),
+                variant_label(variant),
+                ui::Tone::Quiet,
+            )
+            .selected(chosen == variant)
+            .on_click(cx.listener(move |_: &mut T, _, _, cx| {
+                click_state.borrow_mut().choice.variant = variant.to_owned();
+                cx.notify();
+            })),
         );
     }
     row
@@ -563,26 +497,15 @@ pub fn icons_panel<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> An
             }
             _ => {
                 let again = matches!(download, Some(figcraft_engine::fonts::Download::Failed(_)));
-                div()
-                    .id(SharedString::from(format!("icon-download-{id}")))
-                    .debug_selector(move || format!("icon-download-{id}"))
-                    .h(px(20.0))
-                    .px(px(6.0))
-                    .rounded_md()
-                    .flex()
-                    .items_center()
-                    .text_xs()
-                    .text_color(rgb(theme::tokens_now().text))
-                    .bg(rgb(theme::tokens_now().field))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                    .child(if again { "Try again" } else { "Download" })
-                    .on_click(
-                        cx.listener(move |host: &mut T, _, _, cx| {
-                            host.download_icon_library(id, cx)
-                        }),
-                    )
-                    .into_any_element()
+                ui::button(
+                    format!("icon-download-{id}"),
+                    if again { "Try again" } else { "Download" },
+                    ui::Tone::Quiet,
+                )
+                .on_click(
+                    cx.listener(move |host: &mut T, _, _, cx| host.download_icon_library(id, cx)),
+                )
+                .into_any_element()
             }
         };
         downloads = downloads.child(
