@@ -53,11 +53,13 @@
 //! position and a mixed selection has no agreed one to show. That asymmetry
 //! lives in [`Inspector::availability`], not in each row.
 
+use crate::engine::ui;
 use gpui::{
     div, prelude::*, px, rgb, AnyElement, App, Context, Div, Entity, FontWeight, IntoElement,
     Modifiers, MouseButton, Render, SharedString, Stateful, Window,
 };
-use gpui_component::Disableable as _;
+use gpui_component::button::Button;
+use gpui_component::{Disableable as _, Selectable as _};
 use serde_json::Value as JsonValue;
 
 use std::cell::{Cell, RefCell};
@@ -1950,24 +1952,12 @@ impl Inspector {
                     .child("Color profile"),
             )
             .child(
-                div()
-                    .id("color-profile-button")
-                    .debug_selector(|| "color-profile-button".to_owned())
-                    .h(px(22.0))
-                    .px(px(8.0))
-                    .rounded_md()
-                    .flex()
-                    .items_center()
-                    .text_xs()
-                    .text_color(rgb(theme::tokens_now().text))
-                    .bg(rgb(theme::tokens_now().field))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                    .child(profile.label().to_owned())
-                    .on_click(cx.listener(|this, _, _, cx| {
+                ui::button("color-profile-button", profile.label(), ui::Tone::Quiet).on_click(
+                    cx.listener(|this, _, _, cx| {
                         this.color_profile_asked = true;
                         cx.notify();
-                    })),
+                    }),
+                ),
             )
             .into_any_element()
     }
@@ -1990,24 +1980,15 @@ impl Inspector {
                     .child("Check designs"),
             )
             .child(
-                div()
-                    .id("check-designs-button")
-                    .debug_selector(|| "check-designs-button".to_owned())
-                    .h(px(22.0))
-                    .px(px(8.0))
-                    .rounded_md()
-                    .flex()
-                    .items_center()
-                    .text_xs()
-                    .text_color(rgb(theme::tokens_now().text))
-                    .bg(rgb(theme::tokens_now().field))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                    .child("Find hard-coded values")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.check_designs_asked = true;
-                        cx.notify();
-                    })),
+                ui::button(
+                    "check-designs-button",
+                    "Find hard-coded values",
+                    ui::Tone::Quiet,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.check_designs_asked = true;
+                    cx.notify();
+                })),
             )
             .into_any_element()
     }
@@ -3297,17 +3278,7 @@ impl Inspector {
 
     /// The button that opens the Variables window.
     fn open_variables_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .id("variables-open-window")
-            .debug_selector(|| "variables-open-window".to_owned())
-            .px(px(6.0))
-            .py(px(3.0))
-            .rounded_sm()
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_secondary))
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .child("⤢")
+        ui::glyph("variables-open-window", "⤢")
             .on_click(cx.listener(|this, _, _, cx| {
                 this.variables_dialog =
                     Some(Rc::new(RefCell::new(VariablesDialogState::default())));
@@ -5531,32 +5502,17 @@ impl Inspector {
     }
 
     /// The reset back to automatic grid placement, dimmed while nothing is anchored.
-    fn grid_auto(&self, anchored: bool, enabled: bool, cx: &mut Context<Self>) -> Stateful<Div> {
-        let mut chip = div()
-            .id("inspector-grid-auto")
-            .debug_selector(|| "inspector-grid-auto".to_owned())
-            .flex()
-            .items_center()
-            .justify_center()
+    fn grid_auto(&self, anchored: bool, enabled: bool, cx: &mut Context<Self>) -> Button {
+        let chip = ui::button("inspector-grid-auto", "Auto", ui::Tone::Quiet)
             .h(px(24.0))
-            .px(px(6.0))
-            .rounded_sm()
-            .bg(rgb(theme::tokens_now().bg))
-            .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_secondary))
-            .child("Auto");
+            .disabled(!(anchored && enabled));
         if anchored && enabled {
-            chip = chip
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.commit_layout(model::LayoutEdit::GridAuto, cx);
-                }));
+            chip.on_click(cx.listener(|this, _, _, cx| {
+                this.commit_layout(model::LayoutEdit::GridAuto, cx);
+            }))
         } else {
-            chip = chip.opacity(0.4);
+            chip
         }
-        chip
     }
 
     /// One grid track's sizing: its word, and a click for the next.
@@ -5691,43 +5647,24 @@ impl Inspector {
     }
 
     /// The proportion lock: with it on, resizing one side moves the other.
-    fn layout_link(
-        &self,
-        state: &LayoutState,
-        enabled: bool,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    fn layout_link(&self, state: &LayoutState, enabled: bool, cx: &mut Context<Self>) -> Button {
         let locked = state.constrain == Fold::One(true);
         let word = state.constrain.is_mixed().then_some(MIXED);
-        let mut chip = div()
-            .id("inspector-layout-link")
-            .debug_selector(|| "inspector-layout-link".to_owned())
-            .flex()
-            .items_center()
-            .justify_center()
-            .w(px(22.0))
-            .h(px(22.0))
-            .rounded_sm()
-            .bg(rgb(if locked {
-                theme::tokens_now().selected_row
-            } else {
-                theme::tokens_now().bg
-            }))
-            .text_xs()
-            .text_color(rgb(if locked {
-                theme::tokens_now().accent
-            } else {
-                theme::tokens_now().text_tertiary
-            }))
-            .child(word.unwrap_or("⛓"));
+        let chip = ui::button(
+            "inspector-layout-link",
+            word.unwrap_or("⛓"),
+            ui::Tone::Quiet,
+        )
+        .w(px(22.0))
+        .selected(locked)
+        .disabled(!enabled);
         if enabled {
-            chip = chip
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.commit_layout(model::LayoutEdit::ConstrainProportions(!locked), cx);
-                }));
+            chip.on_click(cx.listener(move |this, _, _, cx| {
+                this.commit_layout(model::LayoutEdit::ConstrainProportions(!locked), cx);
+            }))
+        } else {
+            chip
         }
-        chip
     }
 
     /// One axis's sizing: its letter, the mode it is in, and a click for the next.
@@ -6188,42 +6125,19 @@ impl Inspector {
         state: &LayoutState,
         selected: &[model::DesignObject],
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        // The reference's three marks: on, off, and the selection disagrees.
-        let mark = match state.clip {
-            Some(true) => "☑",
-            Some(false) => "☐",
-            None => "◩",
-        };
+    ) -> gpui_component::checkbox::Checkbox {
+        // On, off, or the selection disagrees (indeterminate).
         let next = !matches!(state.clip, Some(true));
         let ids: Vec<u64> = selected.iter().map(|object| object.id.0).collect();
-        div()
-            .id("inspector-layout-clip")
-            .debug_selector(|| "inspector-layout-clip".to_owned())
-            .flex()
-            .items_center()
-            .gap_2()
-            .cursor_pointer()
-            .child(
-                div()
-                    .w(px(14.0))
-                    .text_xs()
-                    .text_color(rgb(theme::tokens_now().text_secondary))
-                    .child(mark),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(theme::tokens_now().text_secondary))
-                    .child("Clip content"),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
+        ui::checkbox("inspector-layout-clip", "Clip content", state.clip).on_click(cx.listener(
+            move |this, _: &bool, _, cx| {
                 this.run(
                     "node.set",
                     serde_json::json!({ "ids": ids, "props": { "clip": next } }),
                     cx,
                 );
-            }))
+            },
+        ))
     }
 
     /// The alignment picker: the main axis across, the cross axis down.
