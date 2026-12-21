@@ -49,6 +49,7 @@ use gpui::{
 use serde_json::Value;
 
 use crate::engine::panel_versions::ago_long;
+use crate::engine::ui;
 use crate::theme;
 
 /// Width of the list of changes.
@@ -98,8 +99,6 @@ pub struct CompareView {
     pub version: Option<String>,
     /// The change row under the pointer (its layer is highlighted).
     hovered: Option<NodeId>,
-    /// Whether the version picker is open.
-    menu_open: bool,
     /// Whether the overlay slider is being dragged.
     dragging: bool,
     /// What the view shows, for one version of the document and one "before".
@@ -121,7 +120,6 @@ impl CompareView {
             split: 0.5,
             version,
             hovered: None,
-            menu_open: false,
             dragging: false,
             cache: None,
             versions: Vec::new(),
@@ -437,7 +435,6 @@ pub fn dev_compare_panel<T: CompareHost>(
     let versions = state.versions.clone();
     let ready = state.ready;
     let version_name = state.version_name.clone();
-    let menu_open = state.menu_open;
     let Some(cache) = state.cached() else {
         return div().into_any_element();
     };
@@ -474,23 +471,10 @@ pub fn dev_compare_panel<T: CompareHost>(
         &cache.cmp,
         &versions,
         version.as_deref(),
-        menu_open,
+        ready,
         view,
         cx,
     ));
-    if menu_open {
-        panel = panel.child(version_menu(
-            &versions,
-            version.as_deref(),
-            if ready {
-                DevStatus::ReadyForDev
-            } else {
-                DevStatus::None
-            },
-            view,
-            cx,
-        ));
-    }
     panel.into_any_element()
 }
 
@@ -1258,7 +1242,7 @@ fn footer<T: CompareHost>(
     cmp: &Comparison,
     versions: &[VersionRow],
     version: Option<&str>,
-    menu_open: bool,
+    ready: bool,
     view: &Rc<RefCell<CompareView>>,
     cx: &mut Context<T>,
 ) -> Div {
@@ -1284,38 +1268,12 @@ fn footer<T: CompareHost>(
             || "When marked ready".to_owned(),
             |(_, name, _)| name.clone(),
         );
-        let state = Rc::clone(view);
-        left = left.child(
-            div()
-                .id("compare-version")
-                .debug_selector(|| "compare-version".to_owned())
-                .w(px(220.0))
-                .h(px(26.0))
-                .px(px(8.0))
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .rounded(px(5.0))
-                .border_1()
-                .border_color(rgb(if menu_open { t.accent } else { t.border }))
-                .text_size(px(11.0))
-                .cursor_pointer()
-                .child(
-                    div()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(label),
-                )
-                .child("▾")
-                .on_click(cx.listener(move |_host, _event, _window, cx| {
-                    let mut state = state.borrow_mut();
-                    state.menu_open = !state.menu_open;
-                    drop(state);
-                    cx.notify();
-                })),
-        );
+        left = left.child(div().w(px(220.0)).child(ui::dropdown(
+            "compare-version",
+            label,
+            version_options(versions, version, ready, view),
+            cx,
+        )));
     }
     row = row.child(left);
     let mut right = div().flex().items_center().gap_2();
@@ -1370,104 +1328,46 @@ fn footer<T: CompareHost>(
     column.child(row)
 }
 
-/// The version picker, above the footer while it is open.
-fn version_menu<T: CompareHost>(
+/// The version picker's rows: the snapshot from when the layer was marked ready for dev, if it
+/// was, then the saved versions, each with how long ago it was saved.
+fn version_options<T: CompareHost>(
     versions: &[VersionRow],
     version: Option<&str>,
-    status: DevStatus,
+    ready: bool,
     view: &Rc<RefCell<CompareView>>,
-    cx: &mut Context<T>,
-) -> impl IntoElement {
-    let t = Theme::new();
-    let mut menu = div()
-        .id("compare-version-menu")
-        .debug_selector(|| "compare-version-menu".to_owned())
-        .absolute()
-        .bottom(px(BAR_H + 1.0))
-        .left(px(16.0))
-        .w(px(260.0))
-        .flex()
-        .flex_col()
-        .gap_1()
-        .rounded_sm()
-        .border_1()
-        .border_color(rgb(t.border))
-        .bg(rgb(theme::tokens_now().field))
-        .px(px(6.0))
-        .py(px(4.0));
-    if status == DevStatus::ReadyForDev {
-        menu = menu.child(version_option(
-            &t,
-            "When marked ready",
-            "",
+) -> Vec<ui::MenuOption<T>> {
+    let pick = |label: String, picked: bool, id: Option<String>| {
+        let state = Rc::clone(view);
+        ui::option(
+            format!(
+                "compare-version-option-{}",
+                id.as_deref().unwrap_or("ready")
+            ),
+            label,
+            move |_host: &mut T, cx| {
+                state.borrow_mut().version = id.clone();
+                cx.notify();
+            },
+        )
+        .checked(picked)
+    };
+    let mut options = Vec::new();
+    if ready {
+        options.push(pick(
+            "When marked ready".to_owned(),
             version.is_none(),
             None,
-            view,
-            cx,
         ));
     }
     let now = figcraft_engine::cmd::comment::now_secs();
     for (id, name, time) in versions {
-        menu = menu.child(version_option(
-            &t,
-            name,
-            &ago_long(now, *time),
+        options.push(pick(
+            format!("{name} · {}", ago_long(now, *time)),
             version == Some(id.as_str()),
             Some(id.clone()),
-            view,
-            cx,
         ));
     }
-    menu
-}
-
-/// One row of the version picker.
-fn version_option<T: CompareHost>(
-    t: &Theme,
-    label: &str,
-    detail: &str,
-    picked: bool,
-    version: Option<String>,
-    view: &Rc<RefCell<CompareView>>,
-    cx: &mut Context<T>,
-) -> impl IntoElement {
-    let state = Rc::clone(view);
-    let id = format!("compare-version-option-{label}");
-    div()
-        .id(SharedString::from(id.clone()))
-        .debug_selector(move || id.clone())
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .px(px(6.0))
-        .py(px(4.0))
-        .rounded_sm()
-        .text_size(px(11.0))
-        .cursor_pointer()
-        .when(picked, |d| d.bg(rgb(t.selected)))
-        .when(!picked, |d| d.hover(|style| style.bg(rgb(t.hover))))
-        .child(
-            div()
-                .flex_1()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .child(label.to_owned()),
-        )
-        .child(
-            div()
-                .text_size(px(10.0))
-                .text_color(rgb(t.text_muted))
-                .child(detail.to_owned()),
-        )
-        .on_click(cx.listener(move |_host, _event, _window, cx| {
-            let mut state = state.borrow_mut();
-            state.version = version.clone();
-            state.menu_open = false;
-            drop(state);
-            cx.notify();
-        }))
+    options
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1629,6 +1529,53 @@ mod tests {
             None,
             "and with no versions at all there is nothing to compare"
         );
+    }
+
+    struct PickerHost {
+        view: Rc<RefCell<CompareView>>,
+        versions: Vec<VersionRow>,
+    }
+
+    impl CompareHost for PickerHost {
+        fn run_compare_action(&mut self, _action: CompareAction, _cx: &mut Context<Self>) {}
+    }
+
+    impl gpui::Render for PickerHost {
+        fn render(&mut self, _: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let version = self.view.borrow().version.clone();
+            let options = version_options(&self.versions, version.as_deref(), true, &self.view);
+            div()
+                .w(px(220.0))
+                .child(ui::dropdown("compare-version", "Compare with", options, cx))
+        }
+    }
+
+    /// The version picker is gpui-component's menu: a row picks what the view compares with,
+    /// and the ready-for-dev row puts it back.
+    #[gpui::test]
+    fn the_version_menu_picks_what_is_compared(cx: &mut gpui::TestAppContext) {
+        let view = Rc::new(RefCell::new(CompareView::new(NodeId(1), None)));
+        let shared = Rc::clone(&view);
+        let (_root, window) = crate::engine::ui::test_window(cx, move |_, _| PickerHost {
+            view: shared,
+            versions: vec![("v1".to_owned(), "First".to_owned(), 1)],
+        });
+        let mut pick = |row: &'static str| {
+            window.run_until_parked();
+            let at = window
+                .debug_bounds("compare-version")
+                .expect("the picker")
+                .center();
+            window.simulate_click(at, gpui::Modifiers::none());
+            window.run_until_parked();
+            let at = window.debug_bounds(row).expect("the menu row").center();
+            window.simulate_click(at, gpui::Modifiers::none());
+            window.run_until_parked();
+        };
+        pick("compare-version-option-v1");
+        assert_eq!(view.borrow().version.as_deref(), Some("v1"));
+        pick("compare-version-option-ready");
+        assert_eq!(view.borrow().version, None);
     }
 
     #[test]
