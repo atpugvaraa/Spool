@@ -58,9 +58,6 @@ pub const FLYOUT_W: f32 = 16.0;
 pub const FLYOUT_GAP: f32 = 2.0;
 /// The mode switcher's marks: smaller than the tools'.
 pub const MODE_GLYPH: f32 = 14.0;
-/// A flyout's width and item height.
-pub const MENU_W: f32 = 220.0;
-pub const MENU_ITEM_H: f32 = 32.0;
 
 // ---------------------------------------------------------------------------
 // Groups
@@ -328,33 +325,15 @@ pub fn tooltip(tool: ToolId) -> String {
 // State
 // ---------------------------------------------------------------------------
 
-/// The toolbar's own state: which flyout is open, and which tool each group last showed.
+/// The toolbar's own state: which tool each group last showed (a flyout owns its open state).
 /// figcraft keeps the last one in egui temp data; it is a field here, because the toolbar is a
 /// view rather than a stateless `show_*` function.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ToolbarState {
-    pub open: Option<&'static str>,
     remembered: HashMap<&'static str, ToolId>,
 }
 
 impl ToolbarState {
-    /// Open `key`'s flyout, or close it when it is already open.
-    pub fn toggle_group(&mut self, key: &'static str) {
-        self.open = if self.open == Some(key) {
-            None
-        } else {
-            Some(key)
-        };
-    }
-
-    pub fn close_group(&mut self) {
-        self.open = None;
-    }
-
-    pub fn is_open(&self, key: &str) -> bool {
-        self.open == Some(key)
-    }
-
     /// Remember `tool` as `key`'s group's last choice, if the group has it.
     pub fn remember(&mut self, group: &Group, tool: ToolId) {
         if group.tools.contains(&tool) {
@@ -812,7 +791,6 @@ impl Toolbar {
                 .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
                     this.host.set_tool(tool);
-                    this.state.close_group();
                     cx.notify();
                 }));
         } else {
@@ -847,7 +825,6 @@ impl Toolbar {
             .cursor_pointer()
             .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
                 this.host.set_tool(tool);
-                this.state.close_group();
                 cx.notify();
             }))
             .child(
@@ -883,130 +860,50 @@ impl Toolbar {
             )
     }
 
-    /// The caret after a group's button: opens or closes its flyout.
-    fn flyout_caret(
-        &self,
-        group: &'static Group,
-        open: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let mut caret = div()
-            .id(SharedString::from(format!("toolbar-caret-{}", group.key)))
-            .flex()
-            .items_center()
-            .justify_center()
-            .w(px(FLYOUT_W))
-            .h(px(TOOL_CELL))
-            .rounded_sm()
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
-                this.state.toggle_group(group.key);
-                cx.notify();
-            }))
-            .child(Self::mark(
-                ToolMark::Chevron,
-                CARET,
-                theme::tokens_now().text_tertiary,
-            ));
-        if open {
-            caret = caret.bg(rgb(theme::tokens_now().hover));
-        }
-        caret
-    }
-
-    /// One flyout item: check, mark, name, shortcut. figcraft's `flyout` row.
-    fn flyout_item(
-        &self,
-        group: &'static Group,
-        tool: ToolId,
-        checked: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let shortcut = tool.shortcut();
-        let hint = if shortcut.is_empty() {
-            String::new()
-        } else {
-            pretty_shortcut(shortcut)
-        };
-        div()
-            .id(SharedString::from(format!(
-                "toolbar-flyout-{}-{}",
-                group.key,
-                tool.id()
-            )))
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .h(px(MENU_ITEM_H))
-            .px(px(8.0))
-            .rounded_sm()
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
-                this.state.remember(group, tool);
-                this.host.set_tool(tool);
-                this.state.close_group();
-                cx.notify();
-            }))
-            .child(Self::mark(
-                if checked {
-                    ToolMark::Check
-                } else {
-                    ToolMark::Blank
-                },
-                12.0,
-                theme::tokens_now().accent,
-            ))
-            .child(Self::mark(
-                ToolMark::of(tool),
-                16.0,
-                theme::tokens_now().text_secondary,
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(px(12.0))
-                    .text_color(rgb(theme::tokens_now().text))
-                    .child(tool.label()),
-            )
-            .child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(rgb(theme::tokens_now().text_tertiary))
-                    .child(hint),
-            )
-    }
-
-    /// A group's flyout above its button.
+    /// The caret after a group's button, opening its flyout above it: one row per tool
+    /// (check, mark, name, shortcut), on gpui-component's PopupMenu. figcraft's
+    /// `flyout_caret` and `flyout`.
     fn flyout(&self, group: &'static Group, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.host.active_tool();
-        let mut menu = div()
-            .absolute()
-            .left(px(0.0))
-            .bottom(px(TOOL_CELL + 8.0))
-            .flex()
-            .flex_col()
-            .w(px(MENU_W))
-            .p(px(8.0))
-            .bg(rgb(theme::tokens_now().field))
-            .border_1()
-            .border_color(rgb(theme::tokens_now().border))
-            .rounded_lg();
-        for &tool in group.tools {
-            menu = menu.child(self.flyout_item(group, tool, tool == active, cx));
-        }
+        let mut options: Vec<_> = group
+            .tools
+            .iter()
+            .map(|&tool| {
+                let shortcut = tool.shortcut();
+                let option = crate::engine::ui::option(
+                    format!("toolbar-flyout-{}-{}", group.key, tool.id()),
+                    tool.label(),
+                    move |this: &mut Self, cx| {
+                        this.state.remember(group, tool);
+                        this.host.set_tool(tool);
+                        cx.notify();
+                    },
+                )
+                .checked(tool == active)
+                .mark(move || {
+                    Self::mark(ToolMark::of(tool), 16.0, theme::tokens_now().text_secondary)
+                        .into_any_element()
+                });
+                if shortcut.is_empty() {
+                    option
+                } else {
+                    option.hint(pretty_shortcut(shortcut))
+                }
+            })
+            .collect();
         if group.options != Options::None {
-            menu = menu.child(
-                div()
-                    .px(px(8.0))
-                    .py(px(6.0))
-                    .text_size(px(11.0))
-                    .text_color(rgb(theme::tokens_now().text_tertiary))
-                    .child("Board options are not ported yet"),
-            );
+            options.push(crate::engine::ui::heading(
+                "Board options are not ported yet",
+            ));
         }
-        menu
+        let caret = crate::engine::ui::icon_button(
+            format!("toolbar-caret-{}", group.key),
+            FLYOUT_W,
+            Self::mark(ToolMark::Chevron, CARET, theme::tokens_now().text_tertiary),
+        )
+        .w(px(FLYOUT_W))
+        .h(px(TOOL_CELL));
+        crate::engine::ui::menu_above(caret, options, cx)
     }
 
     /// One group: its shown tool, its caret, and its flyout while open. figcraft's `group_cell`.
@@ -1019,7 +916,6 @@ impl Toolbar {
     ) -> impl IntoElement {
         let shown = self.state.shown(group, active);
         let in_group = group.tools.contains(&active);
-        let open = self.state.is_open(group.key);
         let mut cell = div().relative().flex().items_center().gap(px(FLYOUT_GAP));
         if group.stand {
             cell = cell.child(self.standing_button(shown, in_group, cx));
@@ -1027,9 +923,6 @@ impl Toolbar {
             cell = cell.child(self.tool_button(shown, in_group, context, cx));
         }
         if group.has_flyout() {
-            cell = cell.child(self.flyout_caret(group, open, cx));
-        }
-        if open {
             cell = cell.child(self.flyout(group, cx));
         }
         cell
@@ -1310,23 +1203,6 @@ mod tests {
     }
 
     #[test]
-    fn flyouts_open_close_and_remember() {
-        let mut state = ToolbarState::default();
-        assert!(!state.is_open("pen"));
-        state.toggle_group("pen");
-        assert!(state.is_open("pen"));
-        // Opening another closes the first: one flyout at a time.
-        state.toggle_group("shape");
-        assert!(!state.is_open("pen"));
-        assert!(state.is_open("shape"));
-        state.toggle_group("shape");
-        assert!(!state.is_open("shape"));
-        state.toggle_group("text");
-        state.close_group();
-        assert_eq!(state.open, None);
-    }
-
-    #[test]
     fn a_group_collapses_when_it_has_more_than_one_tool_or_options() {
         // One tool, no options: a plain button.
         assert!(!COMMENT.has_flyout());
@@ -1494,6 +1370,49 @@ mod tests {
             crate::engine::ui::test_window(cx, |_, _| Toolbar::new(Box::new(host)));
         draw(window, &view);
         assert!(window.debug_bounds("board-picker-trigger").is_none());
+    }
+
+    /// A group's caret opens its flyout, and a row of it picks that tool and remembers it.
+    #[gpui::test]
+    fn a_flyout_row_picks_its_tool(cx: &mut TestAppContext) {
+        let group = groups_for(ToolbarContext::DESIGN)
+            .iter()
+            .find(|group| group.tools.len() > 1)
+            .expect("a design file has a group with several tools");
+        let tool = group.tools[1];
+        let host = TestHost {
+            context: ToolbarContext::DESIGN,
+            active: ToolId::Move,
+            chosen: Vec::new(),
+            mode: Mode::Design,
+            actions: false,
+        };
+        let (view, window) =
+            crate::engine::ui::test_window(cx, |_, _| Toolbar::new(Box::new(host)));
+        // Through the window's own frame: the flyout is a popover.
+        view.update(window, |_, cx| cx.notify());
+        window.run_until_parked();
+        let caret = window
+            .debug_bounds(Box::leak(
+                format!("toolbar-caret-{}", group.key).into_boxed_str(),
+            ))
+            .expect("the group's caret is drawn");
+        window.simulate_click(caret.center(), Modifiers::none());
+        window.run_until_parked();
+        let row = format!("toolbar-flyout-{}-{}", group.key, tool.id());
+        let row = window
+            .debug_bounds(Box::leak(row.into_boxed_str()))
+            .expect("the flyout lists the group's tools");
+        window.simulate_click(row.center(), Modifiers::none());
+        window.run_until_parked();
+        let (active, shown) = view.read_with(window, |toolbar, _| {
+            (
+                toolbar.host().active_tool(),
+                toolbar.state.remembered(group),
+            )
+        });
+        assert_eq!(active, tool, "the row set the tool");
+        assert_eq!(shown, tool, "and the group remembers it");
     }
 
     #[gpui::test]

@@ -128,6 +128,8 @@ pub struct MenuOption<T> {
     kind: RowKind,
     run: OnPick<T>,
     free: Option<FreePick>,
+    hint: Option<SharedString>,
+    mark: Option<Rc<dyn Fn() -> gpui::AnyElement>>,
 }
 
 /// What a picked [`MenuOption`] runs: the host, with the window for a row that moves focus.
@@ -167,6 +169,8 @@ pub fn option_in_window<T>(
         kind: RowKind::Choice,
         run: Rc::new(run),
         free: None,
+        hint: None,
+        mark: None,
     }
 }
 
@@ -206,6 +210,18 @@ impl<T> MenuOption<T> {
         self
     }
 
+    /// Show `hint` (a shortcut, a count) at the row's right edge.
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
+    /// Draw `mark` (an icon) before the label.
+    pub fn mark(mut self, mark: impl Fn() -> gpui::AnyElement + 'static) -> Self {
+        self.mark = Some(Rc::new(mark));
+        self
+    }
+
     /// Draw the row muted and let it run nothing.
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
@@ -228,7 +244,17 @@ pub fn dropdown<T: 'static>(
         .w_full()
         .justify_between();
     let host = Some(cx.entity().downgrade());
-    measured(id.clone(), popup(trigger, options, None, Some(id), host))
+    measured(
+        id.clone(),
+        popup(
+            trigger,
+            options,
+            None,
+            Some(id),
+            host,
+            gpui::Anchor::TopLeft,
+        ),
+    )
 }
 
 /// [`dropdown`] for a surface with no host view: its rows are [`free_option`]s.
@@ -242,12 +268,22 @@ pub fn free_dropdown(
         .dropdown_caret(true)
         .w_full()
         .justify_between();
-    measured(id.clone(), popup(trigger, options, None, Some(id), None))
+    measured(
+        id.clone(),
+        popup(
+            trigger,
+            options,
+            None,
+            Some(id),
+            None,
+            gpui::Anchor::TopLeft,
+        ),
+    )
 }
 
 /// [`menu`] for a surface with no host view: its rows are [`free_option`]s.
 pub fn free_menu(trigger: Button, options: Vec<MenuOption<()>>) -> impl gpui::IntoElement {
-    popup(trigger, options, None, None, None)
+    popup(trigger, options, None, None, None, gpui::Anchor::TopLeft)
 }
 
 /// A [`dropdown`] that also runs `on_open` on the host each time its menu opens.
@@ -271,6 +307,7 @@ pub fn dropdown_with_open<T: 'static>(
             Some(Rc::new(on_open)),
             Some(id),
             Some(cx.entity().downgrade()),
+            gpui::Anchor::TopLeft,
         ),
     )
 }
@@ -281,7 +318,24 @@ pub fn menu<T: 'static>(
     options: Vec<MenuOption<T>>,
     cx: &mut gpui::Context<T>,
 ) -> impl gpui::IntoElement {
-    popup(trigger, options, None, None, Some(cx.entity().downgrade()))
+    popup(
+        trigger,
+        options,
+        None,
+        None,
+        Some(cx.entity().downgrade()),
+        gpui::Anchor::TopLeft,
+    )
+}
+
+/// [`menu`] opening upward from the trigger's top edge, for a bar at the window's bottom.
+pub fn menu_above<T: 'static>(
+    trigger: Button,
+    options: Vec<MenuOption<T>>,
+    cx: &mut gpui::Context<T>,
+) -> impl gpui::IntoElement {
+    let host = Some(cx.entity().downgrade());
+    popup(trigger, options, None, None, host, gpui::Anchor::BottomLeft)
 }
 
 /// [`menu`] that also runs `on_open` on the host as the menu opens.
@@ -297,6 +351,7 @@ pub fn menu_with_open<T: 'static>(
         Some(Rc::new(on_open)),
         None,
         Some(cx.entity().downgrade()),
+        gpui::Anchor::TopLeft,
     )
 }
 
@@ -335,13 +390,14 @@ fn popup<T: 'static>(
     on_open: Option<OnOpen<T>>,
     width_of: Option<SharedString>,
     host: Option<gpui::WeakEntity<T>>,
+    anchor: gpui::Anchor,
 ) -> gpui::AnyElement {
     use gpui::IntoElement;
     use gpui_component::menu::DropdownMenu;
     let opener = host.clone();
     let options = Rc::new(options);
     trigger
-        .dropdown_menu(move |mut menu, _window, _cx| {
+        .dropdown_menu_with_anchor(anchor, move |mut menu, _window, _cx| {
             let width = width_of
                 .as_ref()
                 .and_then(|id| WIDTHS.with(|widths| widths.borrow().get(id).copied()));
@@ -383,6 +439,8 @@ fn fill<T: 'static>(
         }
         let selector = option.id.clone();
         let label = option.label.clone();
+        let hint = option.hint.clone();
+        let mark = option.mark.clone();
         let run = Rc::clone(&option.run);
         let free = option.free.clone();
         let host = host.clone();
@@ -392,8 +450,17 @@ fn fill<T: 'static>(
                 div()
                     .debug_selector(move || selector.to_string())
                     .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap_2()
                     .text_xs()
-                    .child(label.clone())
+                    .children(mark.as_ref().map(|mark| mark()))
+                    .child(div().flex_1().child(label.clone()))
+                    .children(hint.clone().map(|hint| {
+                        div()
+                            .text_color(gpui::rgb(crate::theme::tokens_now().text_tertiary))
+                            .child(hint)
+                    }))
             })
             .checked(option.checked)
             .disabled(!option.enabled)
