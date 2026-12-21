@@ -275,22 +275,19 @@ impl ProtoMediaPanel {
             } else {
                 "Skip by"
             };
-            let minus_session = Rc::clone(&self.session);
-            let minus_slot = slot.clone();
-            let minus = ui::glyph("proto-media-minus", "-").on_click(move |_, window, _| {
-                if let Some(command) = set_video_secs(&minus_slot, dest, op, secs - 0.5) {
-                    run(&minus_session, &command);
-                    window.refresh();
-                }
-            });
-            let plus_session = Rc::clone(&self.session);
-            let plus_slot = slot.clone();
-            let plus = ui::glyph("proto-media-plus", "+").on_click(move |_, window, _| {
-                if let Some(command) = set_video_secs(&plus_slot, dest, op, secs + 0.5) {
-                    run(&plus_session, &command);
-                    window.refresh();
-                }
-            });
+            let session = Rc::clone(&self.session);
+            let slot = slot.clone();
+            // Ely's stepper: − and + by half a second, inside the engine's range.
+            let stepper = ely_core::forms::Stepper::new("proto-media-secs", secs)
+                .range(0.0, MAX_VIDEO_SECS)
+                .step(0.5)
+                .precision(1)
+                .on_change(move |secs, window, _| {
+                    if let Some(command) = set_video_secs(&slot, dest, op, secs) {
+                        run(&session, &command);
+                        window.refresh();
+                    }
+                });
             fields = fields.child(
                 div()
                     .h(px(32.0))
@@ -299,9 +296,8 @@ impl ProtoMediaPanel {
                     .items_center()
                     .gap_2()
                     .child(label)
-                    .child(minus)
-                    .child(format!("{secs:.1} s"))
-                    .child(plus),
+                    .child(stepper)
+                    .child("s"),
             );
         }
         fields.into_any_element()
