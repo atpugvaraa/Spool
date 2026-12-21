@@ -107,7 +107,7 @@ use figcraft_doc::{Document, Node, NodeId, NodeKind, VariableType, VariableValue
 use figcraft_engine::ViewState;
 use gpui::{
     canvas, div, point, prelude::*, px, rgb, rgba, size, AnyElement, Bounds, Context, Corners, Div,
-    Edges, Hsla, PaintQuad, PathBuilder, Pixels, Point as GPoint, SharedString, Stateful, Window,
+    Edges, Hsla, PaintQuad, PathBuilder, Pixels, Point as GPoint, SharedString, Window,
 };
 use serde_json::{json, Value};
 
@@ -2240,7 +2240,6 @@ fn flow_row<T: ProtoHost>(
     let name = flow.name.clone();
     let editing = is_editing(state, ProtoField::FlowName(start));
     let shown = match state.borrow().draft.as_ref() {
-        Some(draft) if draft.field == ProtoField::FlowName(start) => format!("{}|", draft.text),
         _ => name.clone(),
     };
     let draft = ProtoDraft {
@@ -2254,34 +2253,44 @@ fn flow_row<T: ProtoHost>(
         path: Vec::new(),
     };
     let shared = Rc::clone(state);
-    let field = div()
-        .id(SharedString::from(format!("proto-flow-name-{start}")))
-        .debug_selector(move || format!("proto-flow-name-{start}"))
-        .flex_1()
-        .text_xs()
-        .text_color(rgb(if editing {
-            theme::tokens_now().text
-        } else {
-            theme::tokens_now().text_secondary
-        }))
-        .border_1()
-        .border_color(rgb(if editing {
-            theme::tokens_now().accent
-        } else {
-            theme::BORDER_SOFT
-        }))
-        .rounded_sm()
-        .px(px(6.0))
-        .py(px(4.0))
-        .cursor_pointer()
-        .child(shown)
-        .on_click(cx.listener(move |_host, _event, _window, cx| {
-            {
-                let mut state = shared.borrow_mut();
-                state.draft = Some(draft.clone());
-            }
-            cx.notify();
-        }));
+    let field = if editing {
+        draft_input(
+            format!("proto-flow-name-{start}"),
+            &draft_text(state),
+            state,
+            cx,
+        )
+    } else {
+        div()
+            .id(SharedString::from(format!("proto-flow-name-{start}")))
+            .debug_selector(move || format!("proto-flow-name-{start}"))
+            .flex_1()
+            .text_xs()
+            .text_color(rgb(if editing {
+                theme::tokens_now().text
+            } else {
+                theme::tokens_now().text_secondary
+            }))
+            .border_1()
+            .border_color(rgb(if editing {
+                theme::tokens_now().accent
+            } else {
+                theme::BORDER_SOFT
+            }))
+            .rounded_sm()
+            .px(px(6.0))
+            .py(px(4.0))
+            .cursor_pointer()
+            .child(shown)
+            .on_click(cx.listener(move |_host, _event, _window, cx| {
+                {
+                    let mut state = shared.borrow_mut();
+                    state.draft = Some(draft.clone());
+                }
+                cx.notify();
+            }))
+            .into_any_element()
+    };
     div()
         .flex()
         .items_center()
@@ -2340,9 +2349,6 @@ fn flow_section<T: ProtoHost>(
         let description = flow.description.clone();
         let editing = is_editing(state, ProtoField::FlowDescription(start));
         let shown = match state.borrow().draft.as_ref() {
-            Some(draft) if draft.field == ProtoField::FlowDescription(start) => {
-                format!("{}|", draft.text)
-            }
             _ => {
                 if description.is_empty() {
                     "Add a description".to_owned()
@@ -2362,7 +2368,14 @@ fn flow_section<T: ProtoHost>(
             path: Vec::new(),
         };
         let shared = Rc::clone(state);
-        section = section.child(
+        section = section.child(if editing {
+            draft_input(
+                format!("proto-flow-description-{start}"),
+                &draft_text(state),
+                state,
+                cx,
+            )
+        } else {
             div()
                 .id(SharedString::from(format!(
                     "proto-flow-description-{start}"
@@ -2382,8 +2395,9 @@ fn flow_section<T: ProtoHost>(
                         state.draft = Some(draft.clone());
                     }
                     cx.notify();
-                })),
-        );
+                }))
+                .into_any_element()
+        });
     }
     section = section.child(note(FLOW_SOURCE_NOTE));
     section
@@ -4223,7 +4237,6 @@ fn settings_section<T: ProtoHost>(
     let background = settings.background.to_css_hex();
     let editing = is_editing(state, ProtoField::Background);
     let shown = match state.borrow().draft.as_ref() {
-        Some(draft) if draft.field == ProtoField::Background => format!("{}|", draft.text),
         _ => background.clone(),
     };
     let draft = ProtoDraft {
@@ -4243,7 +4256,9 @@ fn settings_section<T: ProtoHost>(
             .items_center()
             .gap_2()
             .child(swatch(settings.background))
-            .child(
+            .child(if editing {
+                draft_input("proto-background".to_owned(), &draft_text(state), state, cx)
+            } else {
                 div()
                     .id("proto-background")
                     .debug_selector(|| "proto-background".to_owned())
@@ -4271,8 +4286,9 @@ fn settings_section<T: ProtoHost>(
                             state.draft = Some(draft.clone());
                         }
                         cx.notify();
-                    })),
-            ),
+                    }))
+                    .into_any_element()
+            }),
     );
     section
 }
@@ -4639,6 +4655,46 @@ fn swatch(color: Color) -> Div {
         .bg(rgba(packed))
 }
 
+/// The open draft as gpui-component's Input: typing writes the draft, Enter
+/// commits through the panel's Enter path, Escape drops only the draft.
+fn draft_input<T: ProtoHost>(
+    selector: String,
+    text: &str,
+    state: &Rc<RefCell<ProtoPanelState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
+    ui::text_field(
+        selector,
+        text,
+        "",
+        move |_: &mut T, text, cx| {
+            if let Some(draft) = typed.borrow_mut().draft.as_mut() {
+                draft.text = text.to_owned();
+                draft.select_all = false;
+            }
+            cx.notify();
+        },
+        cx,
+    )
+    .on_enter(move |host: &mut T, cx| {
+        let action = entered
+            .borrow_mut()
+            .handle_key("enter", gpui::Modifiers::none());
+        if let Some(action) = action {
+            host.run_proto_action(action, cx);
+        }
+        cx.notify();
+    })
+    // Only the draft: the interaction stays open, as the ladder's first rung did.
+    .on_escape(move |_: &mut T, cx| {
+        escaped.borrow_mut().draft = None;
+        cx.notify();
+    })
+    .autofocus()
+    .into_any_element()
+}
+
 /// A typed field: the value, and a caret while it is being typed.
 fn typed_field<T: ProtoHost>(
     value: String,
@@ -4648,8 +4704,21 @@ fn typed_field<T: ProtoHost>(
     draft: ProtoDraft,
     state: &Rc<RefCell<ProtoPanelState>>,
     cx: &mut Context<T>,
-) -> Stateful<Div> {
+) -> AnyElement {
     let draft = ProtoDraft { path, ..draft };
+    // An open text draft is gpui-component's Input. A key trigger's field
+    // captures one key, not text, so it stays the prompt below.
+    let open = state
+        .borrow()
+        .draft
+        .as_ref()
+        .filter(|current| {
+            current.field == draft.field && !matches!(current.field, ProtoField::Key(_))
+        })
+        .map(|current| current.text.clone());
+    if let Some(text) = open {
+        return draft_input(selector, &text, state, cx);
+    }
     let shown = match state.borrow().draft.as_ref() {
         // A key trigger's field captures the next key: there is no buffer to
         // show and no caret, only the prompt.
@@ -4658,7 +4727,6 @@ fn typed_field<T: ProtoHost>(
         {
             "Press a key…".to_owned()
         }
-        Some(current) if current.field == draft.field => format!("{}|", current.text),
         _ => value,
     };
     let shared = Rc::clone(state);
@@ -4690,6 +4758,7 @@ fn typed_field<T: ProtoHost>(
             }
             cx.notify();
         }))
+        .into_any_element()
 }
 
 /// A row with a name and a typed value.
@@ -4725,6 +4794,16 @@ fn field_row<T: ProtoHost>(
 }
 
 /// Whether a field is being typed into.
+/// The open draft's text.
+fn draft_text(state: &Rc<RefCell<ProtoPanelState>>) -> String {
+    state
+        .borrow()
+        .draft
+        .as_ref()
+        .map(|draft| draft.text.clone())
+        .unwrap_or_default()
+}
+
 fn is_editing(state: &Rc<RefCell<ProtoPanelState>>, field: ProtoField) -> bool {
     state
         .borrow()
