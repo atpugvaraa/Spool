@@ -88,8 +88,11 @@ pub struct MenuOption<T> {
     checked: bool,
     enabled: bool,
     kind: RowKind,
-    run: OnOpen<T>,
+    run: OnPick<T>,
 }
+
+/// What a picked [`MenuOption`] runs: the host, with the window for a row that moves focus.
+type OnPick<T> = Rc<dyn Fn(&mut T, &mut gpui::Window, &mut gpui::Context<T>)>;
 
 /// What a [`MenuOption`] is.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -104,6 +107,15 @@ pub fn option<T>(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     run: impl Fn(&mut T, &mut gpui::Context<T>) + 'static,
+) -> MenuOption<T> {
+    option_in_window(id, label, move |host, _window, cx| run(host, cx))
+}
+
+/// [`option`] for a row whose action needs the window, such as one that moves the focus.
+pub fn option_in_window<T>(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    run: impl Fn(&mut T, &mut gpui::Window, &mut gpui::Context<T>) + 'static,
 ) -> MenuOption<T> {
     MenuOption {
         id: id.into(),
@@ -188,6 +200,16 @@ pub fn menu<T: 'static>(
     cx: &mut gpui::Context<T>,
 ) -> impl gpui::IntoElement {
     popup(trigger, options, None, None, cx)
+}
+
+/// [`menu`] that also runs `on_open` on the host as the menu opens.
+pub fn menu_with_open<T: 'static>(
+    trigger: Button,
+    options: Vec<MenuOption<T>>,
+    on_open: impl Fn(&mut T, &mut gpui::Context<T>) + 'static,
+    cx: &mut gpui::Context<T>,
+) -> impl gpui::IntoElement {
+    popup(trigger, options, Some(Rc::new(on_open)), None, cx)
 }
 
 thread_local! {
@@ -287,10 +309,10 @@ fn fill<T: 'static>(
             })
             .checked(option.checked)
             .disabled(!option.enabled)
-            .on_click(move |_, _window, cx| {
+            .on_click(move |_, window, cx| {
                 let run = Rc::clone(&run);
                 let _ = host.update(cx, |host, cx| {
-                    run(host, cx);
+                    run(host, window, cx);
                     cx.notify();
                 });
             }),

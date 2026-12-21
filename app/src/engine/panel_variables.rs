@@ -98,6 +98,7 @@ use super::panel_list_drag::{
     RowExtent,
 };
 use super::widget_combo_menu::ComboMenu;
+use crate::engine::ui::{self, Tone};
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
@@ -1921,54 +1922,15 @@ impl Default for VariableDraft {
     }
 }
 
-/// Which menu of the panel is open.
-///
-/// One menu at a time: a second one opening closes the first, which is what a
-/// menu that opens another does.
+/// Which of the panel's own menus is open: the bind flow, whose field menu
+/// leads to a second one, and the alpha slider. The other menus are
+/// gpui-component's and keep their own open state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VariablesMenu {
-    /// The actions on a collection.
-    Collection(String),
-    /// The actions on a mode.
-    Mode {
-        /// The collection the mode is in.
-        collection: String,
-        /// The mode.
-        mode: String,
-    },
-    /// The actions on a variable.
-    Variable(String),
-    /// The kinds of variable a new one can be.
-    CreateVariable,
-    /// The variables a value can become an alias of.
-    Alias {
-        /// The variable whose value is edited.
-        variable: String,
-        /// The mode it is edited in.
-        mode: String,
-    },
-    /// The actions on a group.
-    Group {
-        /// The collection the group is in.
-        collection: String,
-        /// The group's path.
-        group: String,
-    },
     /// The fields a variable can be bound to.
     BindField,
     /// The variables that fit a field.
     BindVariable(String),
-    /// The modes a collection can be set to on the selection.
-    SetMode(String),
-    /// The table's order.
-    Sort,
-    /// The easings a value can be: the variable and its mode.
-    Easing {
-        /// The variable whose value is edited.
-        variable: String,
-        /// The mode it is edited in.
-        mode: String,
-    },
     /// The alpha of a colour value: the variable and its mode.
     Alpha {
         /// The variable whose value is edited.
@@ -2903,18 +2865,12 @@ fn collection_row<T: VariablesHost>(
             cx.notify();
         }));
     // The way to change the collection: rename it, or delete it.
-    row = row.child(menu_button(
-        &format!("variables-collection-{}-menu", collection.id),
-        &format!("variables-collection-{}-menu", collection.id),
+    row = row.child(menu_trigger(
+        format!("variables-collection-{}-menu", collection.id),
+        collection_menu(model, collection, state),
         state,
-        VariablesMenu::Collection(collection.id.clone()),
         cx,
     ));
-    let collection_menu_open =
-        state.borrow().menu == Some(VariablesMenu::Collection(collection.id.clone()));
-    if collection_menu_open {
-        row = row.child(collection_menu(model, collection, state, cx));
-    }
     row.into_any_element()
 }
 
@@ -2923,43 +2879,30 @@ fn collection_menu<T: VariablesHost>(
     model: &VariablesModel,
     collection: &VariableCollection,
     state: &Rc<RefCell<VariablesPanelState>>,
-    cx: &mut Context<T>,
-) -> AnyElement {
-    let mut menu = menu_box();
+) -> Vec<ui::MenuOption<T>> {
+    let mut menu = MenuRows::default();
     let id = collection.id.clone();
     let name = collection.name.clone();
     let shared = Rc::clone(state);
-    menu = menu.child(
-        div()
-            .id(SharedString::from(format!(
-                "variables-collection-{}-rename",
-                collection.id
-            )))
-            .debug_selector(move || format!("variables-collection-{}-rename", collection.id))
-            .px(px(6.0))
-            .py(px(5.0))
-            .rounded_sm()
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_secondary))
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .child("Rename")
-            .on_click(cx.listener(move |host, _event, window, cx| {
-                shared.borrow_mut().menu = None;
-                open_rename(
-                    host,
-                    &shared,
-                    VariableDraft {
-                        field: VariableField::CollectionName,
-                        text: name.clone(),
-                        collection: Some(id.clone()),
-                        ..VariableDraft::default()
-                    },
-                    window,
-                    cx,
-                );
-            })),
-    );
+    menu = menu.child(ui::option_in_window(
+        format!("variables-collection-{}-rename", collection.id),
+        "Rename",
+        move |host: &mut T, window, cx| {
+            shared.borrow_mut().menu = None;
+            open_rename(
+                host,
+                &shared,
+                VariableDraft {
+                    field: VariableField::CollectionName,
+                    text: name.clone(),
+                    collection: Some(id.clone()),
+                    ..VariableDraft::default()
+                },
+                window,
+                cx,
+            );
+        },
+    ));
     // Where it is in the list decides whether it can move.
     if let Some(index) = model.collections.iter().position(|c| c.id == collection.id) {
         let before = |at: usize| model.collections.get(at).map(|c| c.id.clone());
@@ -2971,7 +2914,6 @@ fn collection_menu<T: VariablesHost>(
                     collection: collection.id.clone(),
                     before: before(index - 1),
                 },
-                cx,
             ));
         }
         if index + 1 < model.collections.len() {
@@ -2982,7 +2924,6 @@ fn collection_menu<T: VariablesHost>(
                     collection: collection.id.clone(),
                     before: before(index + 2),
                 },
-                cx,
             ));
         }
     }
@@ -2992,16 +2933,14 @@ fn collection_menu<T: VariablesHost>(
         VariablesAction::ExtendCollection {
             collection: collection.id.clone(),
         },
-        cx,
     ));
     let id = collection.id.clone();
     menu = menu.child(menu_item(
         &format!("variables-collection-{}-delete", collection.id),
         "Delete collection",
         VariablesAction::DeleteCollection { collection: id },
-        cx,
     ));
-    menu.into_any_element()
+    menu.0
 }
 
 /// The draft that renames group `group`: its last part edits, and every variable
@@ -3044,8 +2983,7 @@ fn group_menu<T: VariablesHost>(
     collection: &VariableCollection,
     group: &str,
     state: &Rc<RefCell<VariablesPanelState>>,
-    cx: &mut Context<T>,
-) -> AnyElement {
+) -> Vec<ui::MenuOption<T>> {
     let prefix = format!("{group}/");
     let members: Vec<&VariableEntry> = model
         .variables_in(&collection.id)
@@ -3053,32 +2991,20 @@ fn group_menu<T: VariablesHost>(
         .filter(|variable| variable.name.starts_with(&prefix))
         .collect();
     let variables: Vec<String> = members.iter().map(|variable| variable.id.clone()).collect();
-    let mut menu = menu_box();
+    let mut menu = MenuRows::default();
     // Renaming a group renames every variable under it, in one undo step.
     let shared = Rc::clone(state);
     let group = group.to_owned();
     let label = group.rsplit('/').next().unwrap_or(&group).to_owned();
-    let selector_group = group.clone();
     let rename_draft = group_rename_draft(model, collection, &group, &label);
-    menu = menu.child(
-        div()
-            .id(SharedString::from(format!(
-                "variables-group-{group}-rename"
-            )))
-            .debug_selector(move || format!("variables-group-{selector_group}-rename"))
-            .px(px(6.0))
-            .py(px(5.0))
-            .rounded_sm()
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_secondary))
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .child("Rename group")
-            .on_click(cx.listener(move |host, _event, window, cx| {
-                shared.borrow_mut().menu = None;
-                open_rename(host, &shared, rename_draft.clone(), window, cx);
-            })),
-    );
+    menu = menu.child(ui::option_in_window(
+        format!("variables-group-{group}-rename"),
+        "Rename group",
+        move |host: &mut T, window, cx| {
+            shared.borrow_mut().menu = None;
+            open_rename(host, &shared, rename_draft.clone(), window, cx);
+        },
+    ));
     let groups: Vec<String> = model
         .groups(&collection.id)
         .into_iter()
@@ -3100,7 +3026,6 @@ fn group_menu<T: VariablesHost>(
                 .map(|variable| (variable.id.clone(), variable.name.clone()))
                 .collect(),
         },
-        cx,
     ));
     // Where a drop would take it: the top level and the other groups.
     let onto = std::iter::once(String::new()).chain(groups.iter().cloned());
@@ -3126,7 +3051,6 @@ fn group_menu<T: VariablesHost>(
                 to,
                 moves,
             },
-            cx,
         ));
     }
     for (label, descending) in [("Sort A to Z", false), ("Sort Z to A", true)] {
@@ -3138,7 +3062,6 @@ fn group_menu<T: VariablesHost>(
                 group: group.clone(),
                 descending,
             },
-            cx,
         ));
     }
     menu = menu.child(menu_item(
@@ -3149,9 +3072,8 @@ fn group_menu<T: VariablesHost>(
             group: group.clone(),
             variables,
         },
-        cx,
     ));
-    menu.into_any_element()
+    menu.0
 }
 
 /// The groups of the collection that is shown, and the way to filter by one.
@@ -3410,38 +3332,12 @@ fn group_row<T: VariablesHost>(
         }));
     // A group can be renamed and deleted; "All variables" is not a group.
     if let Some(path) = group.as_deref() {
-        let shared = Rc::clone(state);
-        let collection_id = collection.id.clone();
-        let group_path = path.to_owned();
-        row = row.child(
-            div()
-                .id(SharedString::from(format!("variables-group-{key}-menu")))
-                .debug_selector(move || format!("variables-group-{menu_key}-menu"))
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_tertiary))
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .cursor_pointer()
-                .child("⋯")
-                .on_click(cx.listener(move |_host, _event, _window, cx| {
-                    {
-                        let mut state = shared.borrow_mut();
-                        state.menu = Some(VariablesMenu::Group {
-                            collection: collection_id.clone(),
-                            group: group_path.clone(),
-                        });
-                        state.draft = None;
-                    }
-                    cx.notify();
-                })),
-        );
-        let group_menu_open = state.borrow().menu
-            == Some(VariablesMenu::Group {
-                collection: collection.id.clone(),
-                group: path.to_owned(),
-            });
-        if group_menu_open {
-            row = row.child(group_menu(model, collection, path, state, cx));
-        }
+        row = row.child(menu_trigger(
+            format!("variables-group-{menu_key}-menu"),
+            group_menu(model, collection, path, state),
+            state,
+            cx,
+        ));
     }
     row.into_any_element()
 }
@@ -3454,7 +3350,6 @@ fn table<T: VariablesHost>(
     cx: &mut Context<T>,
 ) -> AnyElement {
     let mut column = div().flex().flex_col().gap_2();
-    let create_state = Rc::clone(state);
     column = column.child(
         div()
             .flex()
@@ -3462,39 +3357,19 @@ fn table<T: VariablesHost>(
             .gap_2()
             .child(div().flex_1().child(search_field(state, cx)))
             .child(sort_chip(collection, state, cx))
-            .child(
-                div()
-                    .id(SharedString::from("variables-create-variable-top"))
-                    .debug_selector(|| "variables-create-variable-top".to_owned())
-                    .px(px(6.0))
-                    .py(px(5.0))
-                    .rounded_sm()
-                    .bg(rgb(theme::tokens_now().bg))
-                    .text_xs()
-                    .text_color(rgb(theme::tokens_now().text_secondary))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                    .child("+ Create variable")
-                    .on_click(cx.listener(move |_host, _, _, cx| {
-                        {
-                            let mut state = create_state.borrow_mut();
-                            state.menu = if state.menu == Some(VariablesMenu::CreateVariable) {
-                                None
-                            } else {
-                                Some(VariablesMenu::CreateVariable)
-                            };
-                            state.draft = None;
-                        }
-                        cx.notify();
-                    })),
-            ),
+            .child(ui::menu_with_open(
+                ui::button(
+                    "variables-create-variable-top",
+                    "+ Create variable",
+                    Tone::Quiet,
+                    true,
+                )
+                .h(px(24.0)),
+                create_variable_menu(model, collection, state),
+                clear_draft(state),
+                cx,
+            )),
     );
-    if state.borrow().menu == Some(VariablesMenu::Sort) {
-        column = column.child(sort_menu(collection, state, cx));
-    }
-    if let Some(menu) = create_variable_menu(model, collection, state, cx) {
-        column = column.child(menu);
-    }
     column = column.child(modes_strip(model, collection, state, cx));
     {
         let groups: Vec<String> = model
@@ -3648,7 +3523,7 @@ fn table<T: VariablesHost>(
         },
     ));
     column = column.child(rows_column);
-    column = column.child(create_variable_row(state, cx));
+    column = column.child(create_variable_row(model, collection, state, cx));
     // A click on the empty space below the rows clears the selection, as the reference's does.
     let clear_state = Rc::clone(state);
     column = column.child(
@@ -3726,53 +3601,31 @@ fn sort_chip<T: VariablesHost>(
     let word = sort
         .as_ref()
         .map_or_else(|| "Custom".to_owned(), |sort| sort.label(collection));
-    let shared = Rc::clone(state);
-    div()
-        .id(SharedString::from("variables-sort"))
-        .debug_selector(|| "variables-sort".to_owned())
-        .px(px(6.0))
-        .py(px(5.0))
-        .rounded_sm()
-        .bg(rgb(theme::tokens_now().bg))
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .child(word)
-        .on_click(cx.listener(move |_host, _, _, cx| {
-            {
-                let mut state = shared.borrow_mut();
-                state.menu = if state.menu == Some(VariablesMenu::Sort) {
-                    None
-                } else {
-                    Some(VariablesMenu::Sort)
-                };
-            }
-            cx.notify();
-        }))
+    ui::menu(
+        ui::button("variables-sort", word, Tone::Quiet, true).h(px(24.0)),
+        sort_menu(collection, state),
+        cx,
+    )
 }
 
 /// The table's order: the stored one, by name, by a mode's values, or the other way round.
 fn sort_menu<T: VariablesHost>(
     collection: &VariableCollection,
     state: &Rc<RefCell<VariablesPanelState>>,
-    cx: &mut Context<T>,
-) -> AnyElement {
+) -> Vec<ui::MenuOption<T>> {
     let current = state.borrow().sort.clone();
-    let mut menu = menu_box();
+    let mut menu = MenuRows::default();
     menu = menu.child(sort_item(
         "variables-sort-custom",
         "Custom order",
         None,
         state,
-        cx,
     ));
     menu = menu.child(sort_item(
         "variables-sort-name",
         "Name",
         Some(Sort::NAME),
         state,
-        cx,
     ));
     for mode in &collection.modes {
         let sort = Sort {
@@ -3784,7 +3637,6 @@ fn sort_menu<T: VariablesHost>(
             &mode.name,
             Some(sort),
             state,
-            cx,
         ));
     }
     if let Some(sort) = &current {
@@ -3793,10 +3645,9 @@ fn sort_menu<T: VariablesHost>(
             "Reverse",
             Some(sort.reversed()),
             state,
-            cx,
         ));
     }
-    menu.into_any_element()
+    menu.0
 }
 
 /// One row of the sort menu: the order it sets, checked when it is the current one.
@@ -3805,35 +3656,18 @@ fn sort_item<T: VariablesHost>(
     label: &str,
     sort: Option<Sort>,
     state: &Rc<RefCell<VariablesPanelState>>,
-    cx: &mut Context<T>,
-) -> AnyElement {
+) -> ui::MenuOption<T> {
     let shared = Rc::clone(state);
     let checked = shared.borrow().sort == sort;
-    let debug = selector.to_owned();
-    div()
-        .id(SharedString::from(selector.to_owned()))
-        .debug_selector(move || debug.clone())
-        .px(px(6.0))
-        .py(px(5.0))
-        .rounded_sm()
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .cursor_pointer()
-        .child(if checked {
-            format!("✓ {label}")
-        } else {
-            format!("  {label}")
-        })
-        .on_click(cx.listener(move |_host, _, _, cx| {
-            {
-                let mut state = shared.borrow_mut();
-                state.sort = sort.clone();
-                state.menu = None;
-            }
+    ui::option(
+        selector.to_owned(),
+        label.to_owned(),
+        move |_host: &mut T, cx| {
+            shared.borrow_mut().sort = sort.clone();
             cx.notify();
-        }))
-        .into_any_element()
+        },
+    )
+    .checked(checked)
 }
 
 /// The modes: figcraft's header row, as a strip of the collection's modes.
@@ -3963,24 +3797,12 @@ fn modes_strip<T: VariablesHost>(
         }
         // The way to change the mode: rename it, duplicate it, move it, delete
         // it, or make it the default.
-        chip = chip.child(menu_button(
-            &format!("variables-mode-{}-menu", mode.id),
-            &format!("variables-mode-{}-menu", mode.id),
+        chip = chip.child(menu_trigger(
+            format!("variables-mode-{}-menu", mode.id),
+            mode_menu(collection, mode, index, state),
             state,
-            VariablesMenu::Mode {
-                collection: collection.id.clone(),
-                mode: mode.id.clone(),
-            },
             cx,
         ));
-        let mode_menu_open = state.borrow().menu
-            == Some(VariablesMenu::Mode {
-                collection: collection.id.clone(),
-                mode: mode.id.clone(),
-            });
-        if mode_menu_open {
-            chip = chip.child(mode_menu(collection, mode, index, state, cx));
-        }
         row = row.child(chip);
     }
     // The way to add a mode. An extended collection has the modes of the
@@ -4024,51 +3846,37 @@ fn mode_menu<T: VariablesHost>(
     mode: &VariableMode,
     index: usize,
     state: &Rc<RefCell<VariablesPanelState>>,
-    cx: &mut Context<T>,
-) -> AnyElement {
-    let mut menu = menu_box();
+) -> Vec<ui::MenuOption<T>> {
+    let mut menu = MenuRows::default();
     // An extended collection has the modes of the collection it extends, and
     // the engine refuses a mode edit on one.
     if !collection.modes_editable() {
-        return menu.into_any_element();
+        return menu.0;
     }
     let id = mode.id.clone();
     let name = mode.name.clone();
     let shared = Rc::clone(state);
     let collection_id = collection.id.clone();
-    let selector_mode = mode.id.clone();
-    menu = menu.child(
-        div()
-            .id(SharedString::from(format!(
-                "variables-mode-{}-rename",
-                mode.id
-            )))
-            .debug_selector(move || format!("variables-mode-{selector_mode}-rename"))
-            .px(px(6.0))
-            .py(px(5.0))
-            .rounded_sm()
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_secondary))
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .child("Rename mode")
-            .on_click(cx.listener(move |host, _event, window, cx| {
-                shared.borrow_mut().menu = None;
-                open_rename(
-                    host,
-                    &shared,
-                    VariableDraft {
-                        field: VariableField::ModeName,
-                        text: name.clone(),
-                        collection: Some(collection_id.clone()),
-                        mode: Some(id.clone()),
-                        ..VariableDraft::default()
-                    },
-                    window,
-                    cx,
-                );
-            })),
-    );
+    menu = menu.child(ui::option_in_window(
+        format!("variables-mode-{}-rename", mode.id),
+        "Rename mode",
+        move |host: &mut T, window, cx| {
+            shared.borrow_mut().menu = None;
+            open_rename(
+                host,
+                &shared,
+                VariableDraft {
+                    field: VariableField::ModeName,
+                    text: name.clone(),
+                    collection: Some(collection_id.clone()),
+                    mode: Some(id.clone()),
+                    ..VariableDraft::default()
+                },
+                window,
+                cx,
+            );
+        },
+    ));
     // Duplicating a mode copies its values, the way the engine's own
     // `variable.addMode {from}` does.
     let copy = unique_name(&format!("{} copy", mode.name), |name| {
@@ -4082,7 +3890,6 @@ fn mode_menu<T: VariablesHost>(
             name: copy,
             from: Some(mode.id.clone()),
         },
-        cx,
     ));
     let last = collection.modes.len().saturating_sub(1);
     if index > 0 {
@@ -4094,7 +3901,6 @@ fn mode_menu<T: VariablesHost>(
                 mode: mode.id.clone(),
                 to: 0,
             },
-            cx,
         ));
         menu = menu.child(menu_item(
             &format!("variables-mode-{}-left", mode.id),
@@ -4104,7 +3910,6 @@ fn mode_menu<T: VariablesHost>(
                 mode: mode.id.clone(),
                 to: index - 1,
             },
-            cx,
         ));
     }
     if index < last {
@@ -4116,7 +3921,6 @@ fn mode_menu<T: VariablesHost>(
                 mode: mode.id.clone(),
                 to: index + 1,
             },
-            cx,
         ));
     }
     if collection.modes.len() > 1 {
@@ -4127,10 +3931,9 @@ fn mode_menu<T: VariablesHost>(
                 collection: collection.id.clone(),
                 mode: mode.id.clone(),
             },
-            cx,
         ));
     }
-    menu.into_any_element()
+    menu.0
 }
 
 /// One variable: its name, its type, and its value in each mode.
@@ -4238,18 +4041,12 @@ fn variable_card<T: VariablesHost>(
     }
     // The variable's actions: edit it, rename it, reset its overrides,
     // duplicate it, delete it.
-    header = header.child(menu_button(
-        &format!("variables-row-{}-menu", variable.id),
-        &format!("variables-row-{}-menu", variable.id),
+    header = header.child(menu_trigger(
+        format!("variables-row-{}-menu", variable.id),
+        variable_menu(model, collection, variable, state),
         state,
-        VariablesMenu::Variable(variable.id.clone()),
         cx,
     ));
-    let variable_menu_open =
-        state.borrow().menu == Some(VariablesMenu::Variable(variable.id.clone()));
-    if variable_menu_open {
-        header = header.child(variable_menu(model, collection, variable, state, cx));
-    }
     card = card.child(header);
     for mode in &collection.modes {
         card = card.child(value_cell(model, variable, mode, state, cx));
@@ -4298,74 +4095,49 @@ fn variable_menu<T: VariablesHost>(
     collection: &VariableCollection,
     variable: &VariableEntry,
     state: &Rc<RefCell<VariablesPanelState>>,
-    cx: &mut Context<T>,
-) -> AnyElement {
-    let mut menu = menu_box();
+) -> Vec<ui::MenuOption<T>> {
+    let mut menu = MenuRows::default();
     // The variable's details.
     let id = variable.id.clone();
     let shared = Rc::clone(state);
-    menu = menu.child(
-        div()
-            .id(SharedString::from(format!(
-                "variables-row-{}-details",
-                variable.id
-            )))
-            .debug_selector(move || format!("variables-row-{}-details", variable.id))
-            .px(px(6.0))
-            .py(px(5.0))
-            .rounded_sm()
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_secondary))
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .child("Edit variable")
-            .on_click(cx.listener(move |_host, _event, _window, cx| {
-                {
-                    let mut state = shared.borrow_mut();
-                    state.menu = None;
-                    state.details = Some(id.clone());
-                }
-                cx.notify();
-            })),
-    );
+    menu = menu.child(ui::option_in_window(
+        format!("variables-row-{}-details", variable.id),
+        "Edit variable",
+        move |_host: &mut T, _window, cx| {
+            {
+                let mut state = shared.borrow_mut();
+                state.menu = None;
+                state.details = Some(id.clone());
+            }
+            cx.notify();
+        },
+    ));
     // Renaming: an inherited variable's name is the inherited one's.
     if !variable.inherited() {
         let name = variable.leaf().to_owned();
         let group = variable.group().to_owned();
         let shared = Rc::clone(state);
         let id = variable.id.clone();
-        menu = menu.child(
-            div()
-                .id(SharedString::from(format!(
-                    "variables-row-{}-rename",
-                    variable.id
-                )))
-                .debug_selector(move || format!("variables-row-{}-rename", variable.id))
-                .px(px(6.0))
-                .py(px(5.0))
-                .rounded_sm()
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_secondary))
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .cursor_pointer()
-                .child("Rename")
-                .on_click(cx.listener(move |host, _event, window, cx| {
-                    shared.borrow_mut().menu = None;
-                    open_rename(
-                        host,
-                        &shared,
-                        VariableDraft {
-                            field: VariableField::VariableName,
-                            text: name.clone(),
-                            variable: Some(id.clone()),
-                            group: (!group.is_empty()).then(|| group.clone()),
-                            ..VariableDraft::default()
-                        },
-                        window,
-                        cx,
-                    );
-                })),
-        );
+        menu = menu.child(ui::option_in_window(
+            format!("variables-row-{}-rename", variable.id),
+            "Rename",
+            move |host: &mut T, window, cx| {
+                shared.borrow_mut().menu = None;
+                open_rename(
+                    host,
+                    &shared,
+                    VariableDraft {
+                        field: VariableField::VariableName,
+                        text: name.clone(),
+                        variable: Some(id.clone()),
+                        group: (!group.is_empty()).then(|| group.clone()),
+                        ..VariableDraft::default()
+                    },
+                    window,
+                    cx,
+                );
+            },
+        ));
     }
     if !variable.overrides.is_empty() {
         menu = menu.child(menu_item(
@@ -4375,7 +4147,6 @@ fn variable_menu<T: VariablesHost>(
                 variable: variable.id.clone(),
                 mode: None,
             },
-            cx,
         ));
     }
     menu = menu.child(menu_item(
@@ -4384,7 +4155,6 @@ fn variable_menu<T: VariablesHost>(
         VariablesAction::DuplicateVariable {
             variable: variable.id.clone(),
         },
-        cx,
     ));
     // The rows a bulk menu acts on: the selection, when this row is part of several.
     let bulk: Vec<String> = {
@@ -4400,41 +4170,27 @@ fn variable_menu<T: VariablesHost>(
                 label: "Delete variables".to_owned(),
                 steps: VariablesModel::delete_steps(&bulk),
             },
-            cx,
         ));
         let shared = Rc::clone(state);
         let editing = bulk.clone();
         let selector = format!("variables-row-{}-bulk-edit", variable.id);
-        menu = menu.child(
-            div()
-                .id(SharedString::from(selector.clone()))
-                .debug_selector({
-                    let selector = selector.clone();
-                    move || selector.clone()
-                })
-                .px(px(6.0))
-                .py(px(5.0))
-                .rounded_sm()
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_secondary))
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .cursor_pointer()
-                .child("Edit variables")
-                .on_click(cx.listener(move |_host, _, _, cx| {
-                    {
-                        let mut state = shared.borrow_mut();
-                        state.bulk_edit = Some(editing.clone());
-                        state.menu = None;
-                    }
-                    cx.notify();
-                })),
-        );
+        menu = menu.child(ui::option_in_window(
+            selector.clone(),
+            "Edit variables",
+            move |_host: &mut T, _, cx| {
+                {
+                    let mut state = shared.borrow_mut();
+                    state.bulk_edit = Some(editing.clone());
+                    state.menu = None;
+                }
+                cx.notify();
+            },
+        ));
         if let Some(item) = new_group_item(
             model,
             &bulk,
             format!("variables-row-{}-bulk-new-group", variable.id),
             state,
-            cx,
         ) {
             menu = menu.child(item);
         }
@@ -4450,7 +4206,6 @@ fn variable_menu<T: VariablesHost>(
                     label: "Move variables".to_owned(),
                     steps,
                 },
-                cx,
             ));
         }
         let steps = model.move_steps(&bulk, None);
@@ -4462,7 +4217,6 @@ fn variable_menu<T: VariablesHost>(
                     label: "Move variables".to_owned(),
                     steps,
                 },
-                cx,
             ));
         }
         // The scopes: every supported property, hidden from pickers, or just one.
@@ -4473,7 +4227,6 @@ fn variable_menu<T: VariablesHost>(
                 label: "Change scope".to_owned(),
                 steps: model.scope_steps(&bulk, None),
             },
-            cx,
         ));
         menu = menu.child(menu_item(
             &format!("variables-row-{}-bulk-scope-none", variable.id),
@@ -4482,7 +4235,6 @@ fn variable_menu<T: VariablesHost>(
                 label: "Change scope".to_owned(),
                 steps: model.scope_steps(&bulk, Some(&[])),
             },
-            cx,
         ));
         for (scope, label) in model.bulk_scopes(&bulk) {
             menu = menu.child(menu_item(
@@ -4492,7 +4244,6 @@ fn variable_menu<T: VariablesHost>(
                     label: "Change scope".to_owned(),
                     steps: model.scope_steps(&bulk, Some(&[scope])),
                 },
-                cx,
             ));
         }
     }
@@ -4502,7 +4253,6 @@ fn variable_menu<T: VariablesHost>(
         std::slice::from_ref(&variable.id),
         format!("variables-row-{}-new-group", variable.id),
         state,
-        cx,
     ) {
         menu = menu.child(item);
     }
@@ -4526,7 +4276,6 @@ fn variable_menu<T: VariablesHost>(
                     variable: variable.id.clone(),
                     before,
                 },
-                cx,
             ));
         }
     }
@@ -4537,10 +4286,9 @@ fn variable_menu<T: VariablesHost>(
             VariablesAction::DeleteVariable {
                 variable: variable.id.clone(),
             },
-            cx,
         ));
     }
-    menu.into_any_element()
+    menu.0
 }
 
 /// The "Move to new group" item for `ids` (in table order): it makes a group
@@ -4551,44 +4299,32 @@ fn new_group_item<T: VariablesHost>(
     ids: &[String],
     selector: String,
     state: &Rc<RefCell<VariablesPanelState>>,
-    cx: &mut Context<T>,
-) -> Option<AnyElement> {
+) -> Option<ui::MenuOption<T>> {
     let (group, steps) = model.new_group(ids)?;
     let shared = Rc::clone(state);
     let moved = ids.to_vec();
-    let debug = selector.clone();
-    Some(
-        div()
-            .id(SharedString::from(selector))
-            .debug_selector(move || debug.clone())
-            .px(px(6.0))
-            .py(px(5.0))
-            .rounded_sm()
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_secondary))
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .child("Move to new group")
-            .on_click(cx.listener(move |host, _event, _window, cx| {
-                {
-                    let mut state = shared.borrow_mut();
-                    state.group = Some(group.clone());
-                    // The new names may not match the search, which would hide them.
-                    state.query.clear();
-                    state.selected = moved.clone();
-                    state.anchor = moved.first().cloned();
-                    state.menu = None;
-                }
-                host.run_variables_action(
-                    VariablesAction::Batch {
-                        label: "Move variables".to_owned(),
-                        steps: steps.clone(),
-                    },
-                    cx,
-                );
-            }))
-            .into_any_element(),
-    )
+    Some(ui::option_in_window(
+        selector,
+        "Move to new group",
+        move |host: &mut T, _window, cx| {
+            {
+                let mut state = shared.borrow_mut();
+                state.group = Some(group.clone());
+                // The new names may not match the search, which would hide them.
+                state.query.clear();
+                state.selected = moved.clone();
+                state.anchor = moved.first().cloned();
+                state.menu = None;
+            }
+            host.run_variables_action(
+                VariablesAction::Batch {
+                    label: "Move variables".to_owned(),
+                    steps: steps.clone(),
+                },
+                cx,
+            );
+        },
+    ))
 }
 
 /// The type marker before a variable's name.
@@ -4665,39 +4401,20 @@ fn value_cell<T: VariablesHost>(
                 .variable(target)
                 .map(|variable| variable.name.clone())
                 .unwrap_or_else(|| MISSING_VARIABLE.to_owned());
-            let selector = format!("variables-value-{}-{}", variable.id, mode.id);
             row = row.child(
-                div()
-                    .id(SharedString::from(selector.clone()))
-                    .debug_selector(move || selector.clone())
-                    .flex_1()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .px(px(6.0))
-                    .py(px(4.0))
-                    .rounded_md()
-                    .bg(rgb(theme::tokens_now().panel))
-                    .border_1()
-                    .border_color(rgb(theme::BORDER_SOFT))
-                    .text_color(rgb(theme::tokens_now().text))
-                    .cursor_pointer()
-                    .on_click({
-                        let shared = Rc::clone(state);
-                        let variable_id = variable.id.clone();
-                        let mode_id = mode.id.clone();
-                        cx.listener(move |_host, _event, _window, cx| {
-                            let mut state = shared.borrow_mut();
-                            state.menu = Some(VariablesMenu::Alias {
-                                variable: variable_id.clone(),
-                                mode: mode_id.clone(),
-                            });
-                            state.draft = None;
-                            cx.notify();
-                        })
-                    })
-                    .child("var")
-                    .child(name),
+                div().flex_1().child(ui::menu_with_open(
+                    ui::button(
+                        format!("variables-value-{}-{}", variable.id, mode.id),
+                        format!("var {name}"),
+                        Tone::Quiet,
+                        true,
+                    )
+                    .w_full()
+                    .justify_start(),
+                    alias_menu(model, variable, mode),
+                    clear_draft(state),
+                    cx,
+                )),
             );
             // Detach the alias: keep the value it resolves to now.
             let resolved = variable.resolved.get(&mode.id).cloned();
@@ -5120,53 +4837,28 @@ fn value_cell<T: VariablesHost>(
         // An easing picks from the reference's presets. A colour calculation
         // is shown, not edited: it is read-only in the reference too.
         VariableValue::Easing(easing) => {
-            let selector = format!("variables-value-{}-{}", variable.id, mode.id);
-            let easing_menu = VariablesMenu::Easing {
-                variable: variable.id.clone(),
-                mode: mode.id.clone(),
-            };
-            let open = state.borrow().menu.as_ref() == Some(&easing_menu);
-            let shared = Rc::clone(state);
-            row = row.child(
-                div()
-                    .id(SharedString::from(selector.clone()))
-                    .debug_selector(move || selector.clone())
-                    .flex_1()
-                    .px(px(6.0))
-                    .py(px(4.0))
-                    .rounded_md()
-                    .bg(rgb(theme::tokens_now().panel))
-                    .border_1()
-                    .border_color(rgb(theme::BORDER_SOFT))
-                    .text_color(rgb(theme::tokens_now().text_secondary))
-                    .cursor_pointer()
-                    .child(easing.label())
-                    .on_click(cx.listener(move |_host, _event, _window, cx| {
-                        let mut state = shared.borrow_mut();
-                        state.menu = if open {
-                            None
-                        } else {
-                            Some(easing_menu.clone())
-                        };
-                        cx.notify();
-                    })),
-            );
-            if open {
-                let mut menu = menu_box();
-                for (index, easing) in Easing::ALL.into_iter().enumerate() {
-                    menu = menu.child(menu_item(
+            let options = Easing::ALL
+                .into_iter()
+                .enumerate()
+                .map(|(index, choice)| {
+                    menu_item(
                         &format!("variables-easing-{}-{}-{index}", variable.id, mode.id),
-                        easing.label(),
+                        choice.label(),
                         VariablesAction::SetValue {
                             variable: variable.id.clone(),
                             mode: Some(mode.id.clone()),
-                            value: VariableValue::Easing(easing),
+                            value: VariableValue::Easing(choice),
                         },
-                        cx,
-                    ));
-                }
-                row = row.child(menu);
-            }
+                    )
+                    .checked(choice == *easing)
+                })
+                .collect();
+            row = row.child(div().flex_1().child(ui::dropdown(
+                format!("variables-value-{}-{}", variable.id, mode.id),
+                easing.label(),
+                options,
+                cx,
+            )));
         }
         VariableValue::ColorAlpha { .. } | VariableValue::ColorMix { .. } => {
             let shown = value.display_with(&|id| {
@@ -5221,48 +4913,13 @@ fn value_cell<T: VariablesHost>(
     // The way to make the value an alias of another variable. figcraft reveals
     // it on hover; Spool shows it, because a hover-only control cannot be
     // reached without a pointer.
-    let shared = Rc::clone(state);
-    let alias_variable = variable.id.clone();
-    let alias_mode = mode.id.clone();
-    let alias_selector = alias_variable.clone();
-    let alias_selector_mode = alias_mode.clone();
-    row = row.child(
-        div()
-            .id(SharedString::from(format!(
-                "variables-value-{}-{}-alias",
-                variable.id, mode.id
-            )))
-            .debug_selector(move || {
-                format!(
-                    "variables-value-{}-{}-alias",
-                    alias_selector, alias_selector_mode
-                )
-            })
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_tertiary))
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .child("var")
-            .on_click(cx.listener(move |_host, _event, _window, cx| {
-                {
-                    let mut state = shared.borrow_mut();
-                    state.menu = Some(VariablesMenu::Alias {
-                        variable: alias_variable.clone(),
-                        mode: alias_mode.clone(),
-                    });
-                    state.draft = None;
-                }
-                cx.notify();
-            })),
-    );
-    let alias_menu_open = state.borrow().menu
-        == Some(VariablesMenu::Alias {
-            variable: variable.id.clone(),
-            mode: mode.id.clone(),
-        });
-    if alias_menu_open {
-        row = row.child(alias_menu(model, variable, mode, cx));
-    }
+    row = row.child(menu_trigger_labelled(
+        format!("variables-value-{}-{}-alias", variable.id, mode.id),
+        "var",
+        alias_menu(model, variable, mode),
+        state,
+        cx,
+    ));
     // The way to put the inherited value back.
     if variable.overridden(&mode.id) {
         let variable_id = variable.id.clone();
@@ -5376,9 +5033,8 @@ fn alias_menu<T: VariablesHost>(
     model: &VariablesModel,
     variable: &VariableEntry,
     mode: &VariableMode,
-    cx: &mut Context<T>,
-) -> AnyElement {
-    let mut menu = menu_box();
+) -> Vec<ui::MenuOption<T>> {
+    let mut menu = MenuRows::default();
     let mut offered = false;
     let current = match variable.value_in(&mode.id) {
         Some(VariableValue::Alias(target)) => Some(target.as_str()),
@@ -5403,118 +5059,98 @@ fn alias_menu<T: VariablesHost>(
             &format!("variables-alias-{}", target.id),
             &picker_label(current, &target.id, &target.name),
             action,
-            cx,
         ));
     }
     if !offered {
         menu = menu.child(
-            div()
-                .px(px(6.0))
-                .py(px(5.0))
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_tertiary))
-                .child(empty_picker_message(model, &[variable.kind])),
+            ui::option(
+                "",
+                empty_picker_message(model, &[variable.kind]),
+                |_: &mut T, _| {},
+            )
+            .enabled(false),
         );
     }
-    menu.into_any_element()
+    menu.0
 }
 
-/// The way to make a new variable.
+/// The way to make a new variable: the menu of kinds, under the variables.
 fn create_variable_row<T: VariablesHost>(
+    model: &VariablesModel,
+    collection: &VariableCollection,
     state: &Rc<RefCell<VariablesPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let shared = Rc::clone(state);
     div()
-        .id(SharedString::from("variables-create-variable"))
-        .debug_selector(|| "variables-create-variable".to_owned())
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_tertiary))
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .cursor_pointer()
-        .child("+ Create variable")
-        .on_click(cx.listener(move |_host, _event, _window, cx| {
-            {
-                let mut state = shared.borrow_mut();
-                state.menu = Some(VariablesMenu::CreateVariable);
-                state.draft = None;
-            }
-            cx.notify();
-        }))
+        .child(ui::menu_with_open(
+            ui::button(
+                "variables-create-variable",
+                "+ Create variable",
+                Tone::Quiet,
+                true,
+            )
+            .h(px(24.0)),
+            create_variable_menu(model, collection, state),
+            clear_draft(state),
+            cx,
+        ))
         .into_any_element()
 }
 
 /// The kinds a new variable can be.
 ///
-/// One menu for both "+ Create variable" buttons: the header chip and the row
-/// below the variables open it, and it is drawn once, under the header. `None`
-/// when it is closed.
+/// The same rows for both "+ Create variable" buttons: the header chip and the
+/// row below the variables.
 fn create_variable_menu<T: VariablesHost>(
     model: &VariablesModel,
     collection: &VariableCollection,
     state: &Rc<RefCell<VariablesPanelState>>,
-    cx: &mut Context<T>,
-) -> Option<AnyElement> {
-    if state.borrow().menu != Some(VariablesMenu::CreateVariable) {
-        return None;
-    }
-    let mut menu = menu_box()
-        .id(SharedString::from("variables-create-variable-menu"))
-        .debug_selector(|| "variables-create-variable-menu".to_owned());
+) -> Vec<ui::MenuOption<T>> {
+    let mut menu = MenuRows::default();
     for kind in VARIABLE_TYPES {
         let name = model.next_variable_name(&collection.id, kind);
         let selector = format!("variables-create-variable-{}", kind.id());
         let shared = Rc::clone(state);
         let collection_id = collection.id.clone();
-        let debug = selector.clone();
         // Not `menu_item`: what it made is renamed at once, as the reference's
         // create does, and that needs the id the engine gives back.
-        menu = menu.child(
-            div()
-                .id(SharedString::from(selector))
-                .debug_selector(move || debug.clone())
-                .px(px(6.0))
-                .py(px(5.0))
-                .rounded_sm()
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_secondary))
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .cursor_pointer()
-                .child(kind_label(kind))
-                .on_click(cx.listener(move |host, _event, window, cx| {
-                    let answer = host.run_variables_action(
-                        VariablesAction::CreateVariable {
-                            collection: collection_id.clone(),
-                            name: name.clone(),
-                            kind,
-                            value: VariableValue::default_for(kind),
+        menu = menu.child(ui::option_in_window(
+            selector,
+            kind_label(kind),
+            move |host: &mut T, window, cx| {
+                let answer = host.run_variables_action(
+                    VariablesAction::CreateVariable {
+                        collection: collection_id.clone(),
+                        name: name.clone(),
+                        kind,
+                        value: VariableValue::default_for(kind),
+                    },
+                    cx,
+                );
+                let made = answer
+                    .as_ref()
+                    .and_then(|answer| answer["id"].as_str())
+                    .map(str::to_owned);
+                if let Some(made) = made {
+                    shared.borrow_mut().menu = None;
+                    open_rename(
+                        host,
+                        &shared,
+                        VariableDraft {
+                            field: VariableField::VariableName,
+                            text: name.clone(),
+                            variable: Some(made),
+                            collection: Some(collection_id.clone()),
+                            ..VariableDraft::default()
                         },
+                        window,
                         cx,
                     );
-                    let made = answer
-                        .as_ref()
-                        .and_then(|answer| answer["id"].as_str())
-                        .map(str::to_owned);
-                    if let Some(made) = made {
-                        shared.borrow_mut().menu = None;
-                        open_rename(
-                            host,
-                            &shared,
-                            VariableDraft {
-                                field: VariableField::VariableName,
-                                text: name.clone(),
-                                variable: Some(made),
-                                collection: Some(collection_id.clone()),
-                                ..VariableDraft::default()
-                            },
-                            window,
-                            cx,
-                        );
-                    }
-                })),
-        );
+                }
+            },
+        ));
     }
-    Some(menu.into_any_element())
+    menu.0
 }
 
 /// The empty state, word for word as figcraft says it.
@@ -6180,18 +5816,12 @@ fn collection_mode_row<T: VariablesHost>(
             .text_color(rgb(theme::tokens_now().text_secondary))
             .child(shown),
     );
-    row = row.child(menu_button(
-        &format!("variables-collection-mode-{}-menu", mode.collection),
-        &format!("variables-collection-mode-{}-menu", mode.collection),
+    row = row.child(menu_trigger(
+        format!("variables-collection-mode-{}-menu", mode.collection),
+        set_mode_menu(model, &mode.collection),
         state,
-        VariablesMenu::SetMode(mode.collection.clone()),
         cx,
     ));
-    let set_mode_menu_open =
-        state.borrow().menu == Some(VariablesMenu::SetMode(mode.collection.clone()));
-    if set_mode_menu_open {
-        row = row.child(set_mode_menu(model, &mode.collection, cx));
-    }
     row.into_any_element()
 }
 
@@ -6203,9 +5833,8 @@ fn collection_mode_row<T: VariablesHost>(
 fn set_mode_menu<T: VariablesHost>(
     model: &VariablesModel,
     collection: &str,
-    cx: &mut Context<T>,
-) -> AnyElement {
-    let mut menu = menu_box();
+) -> Vec<ui::MenuOption<T>> {
+    let mut menu = MenuRows::default();
     let ids = model.ids.clone();
     menu = menu.child(menu_item(
         &format!("variables-set-mode-{collection}-auto"),
@@ -6215,10 +5844,9 @@ fn set_mode_menu<T: VariablesHost>(
             collection: collection.to_owned(),
             mode: None,
         },
-        cx,
     ));
     let Some(chosen) = model.collection(collection) else {
-        return menu.into_any_element();
+        return menu.0;
     };
     for mode in &chosen.modes {
         menu = menu.child(menu_item(
@@ -6229,10 +5857,9 @@ fn set_mode_menu<T: VariablesHost>(
                 collection: chosen.id.clone(),
                 mode: Some(mode.id.clone()),
             },
-            cx,
         ));
     }
-    menu.into_any_element()
+    menu.0
 }
 
 /// A variable's details: its name, its description, and where it is offered.
@@ -6726,28 +6353,74 @@ fn menu_button<T: VariablesHost>(
         .into_any_element()
 }
 
-/// One choice in a menu.
+/// One choice in a menu: an action the engine runs.
 fn menu_item<T: VariablesHost>(
     selector: &str,
     label: &str,
     action: VariablesAction,
+) -> ui::MenuOption<T> {
+    ui::option(
+        selector.to_owned(),
+        label.to_owned(),
+        move |host: &mut T, cx| {
+            host.run_variables_action(action.clone(), cx);
+        },
+    )
+}
+
+/// A menu's rows, written the way the panel's menus add them.
+struct MenuRows<T>(Vec<ui::MenuOption<T>>);
+
+impl<T> Default for MenuRows<T> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<T> MenuRows<T> {
+    fn child(mut self, row: ui::MenuOption<T>) -> Self {
+        self.0.push(row);
+        self
+    }
+}
+
+/// What opening a menu does to the panel: a rename in progress is dropped, as it was
+/// when the panel drew its own menus.
+fn clear_draft<T: VariablesHost>(
+    state: &Rc<RefCell<VariablesPanelState>>,
+) -> impl Fn(&mut T, &mut Context<T>) + 'static {
+    let shared = Rc::clone(state);
+    move |_host, cx| {
+        shared.borrow_mut().draft = None;
+        cx.notify();
+    }
+}
+
+/// A "⋯" button that opens `options`, gpui-component's menu.
+fn menu_trigger<T: VariablesHost>(
+    id: String,
+    options: Vec<ui::MenuOption<T>>,
+    state: &Rc<RefCell<VariablesPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    div()
-        .id(SharedString::from(selector.to_owned()))
-        .debug_selector(move || selector.to_owned())
-        .px(px(6.0))
-        .py(px(5.0))
-        .rounded_sm()
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .cursor_pointer()
-        .child(label.to_owned())
-        .on_click(cx.listener(move |host, _event, _window, cx| {
-            host.run_variables_action(action.clone(), cx);
-        }))
-        .into_any_element()
+    menu_trigger_labelled(id, "⋯", options, state, cx)
+}
+
+/// [`menu_trigger`] with its own word on the button.
+fn menu_trigger_labelled<T: VariablesHost>(
+    id: String,
+    label: &'static str,
+    options: Vec<ui::MenuOption<T>>,
+    state: &Rc<RefCell<VariablesPanelState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    ui::menu_with_open(
+        ui::button(id, label, Tone::Quiet, true).h(px(20.0)),
+        options,
+        clear_draft(state),
+        cx,
+    )
+    .into_any_element()
 }
 
 /// The box every menu is drawn in.
@@ -6795,7 +6468,7 @@ mod tests {
 
     use figcraft_doc::{Collection, CollectionId, ModeId, NodeKind, Variables};
     use figcraft_engine::Session;
-    use gpui::{point, size, Entity, VisualTestContext};
+    use gpui::{Entity, VisualTestContext};
 
     // ── The engine's own model ───────────────────────────────────────────────
 
@@ -8160,11 +7833,7 @@ mod tests {
         ));
         let model = VariablesModel::read(&doc, &[id]);
         let (root, window) = open_section(cx, model);
-        draw(&root, window);
-        let menu = bounds(window, "variables-row-v1-menu");
-        window.simulate_click(menu.center(), gpui::Modifiers::none());
-        window.run_until_parked();
-        // The click selects the row it is on, so the multi-selection is set up after it.
+        // The selection comes first: the menu's rows are read as it opens.
         window.update(|_, cx| {
             root.update(cx, |host, cx| {
                 let mut state = host.state.borrow_mut();
@@ -8174,6 +7843,9 @@ mod tests {
             });
         });
         draw(&root, window);
+        let menu = bounds(window, "variables-row-v1-menu");
+        window.simulate_click(menu.center(), gpui::Modifiers::none());
+        window.run_until_parked();
         let item = bounds(window, "variables-row-v1-bulk-new-group");
         window.simulate_click(item.center(), gpui::Modifiers::none());
         window.run_until_parked();
@@ -8285,14 +7957,14 @@ mod tests {
     #[gpui::test]
     fn the_header_create_button_opens_the_kind_menu(cx: &mut gpui::TestAppContext) {
         // The chip in the table's header row opens the same kinds menu as the row
-        // below the variables, drawn once under the header.
+        // below the variables.
         let (doc, id) = document_with_variables();
         let model = VariablesModel::read(&doc, &[id]);
         let (root, window) = open_section(cx, model);
         draw(&root, window);
         assert!(
             window
-                .debug_bounds("variables-create-variable-menu")
+                .debug_bounds("variables-create-variable-color")
                 .is_none(),
             "the kind menu starts closed"
         );
@@ -8302,7 +7974,7 @@ mod tests {
         draw(&root, window);
         assert!(
             window
-                .debug_bounds("variables-create-variable-menu")
+                .debug_bounds("variables-create-variable-color")
                 .is_some(),
             "the header chip opens the kind menu"
         );
@@ -8314,9 +7986,6 @@ mod tests {
                 "the menu offers {kind:?}"
             );
         }
-        let menu =
-            window.update(|_, cx| root.read_with(cx, |host, _| host.state.borrow().menu.clone()));
-        assert_eq!(menu, Some(VariablesMenu::CreateVariable));
     }
 
     #[gpui::test]
@@ -8646,7 +8315,7 @@ mod tests {
         let mut state = VariablesPanelState::new();
         state.selected = vec!["v1".to_owned()];
         state.anchor = Some("v1".to_owned());
-        state.menu = Some(VariablesMenu::Sort);
+        state.menu = Some(VariablesMenu::BindField);
         state.draft = Some(VariableDraft::default());
         assert!(state.cancel(), "the draft first");
         assert!(state.draft.is_none() && state.menu.is_some());
@@ -8839,11 +8508,9 @@ mod tests {
 
     /// Draw the section in the window and settle.
     fn draw(root: &Entity<Host>, window: &mut VisualTestContext) {
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(320.0), px(900.0)),
-            |_, _| root.clone().into_any_element(),
-        );
+        // Through the window's own frame: a menu's popover needs the window's
+        // root to be the view.
+        root.update(window, |_, cx| cx.notify());
         window.run_until_parked();
     }
 

@@ -501,7 +501,7 @@ mod tests {
     use std::rc::Rc;
 
     use figcraft_engine::Session;
-    use gpui::{point, size, Modifiers, Render, TestAppContext, Window};
+    use gpui::{Modifiers, Render, TestAppContext, Window};
 
     use super::*;
     use crate::engine::canvas::EngineCanvas;
@@ -641,11 +641,7 @@ mod tests {
     #[gpui::test]
     fn the_window_frames_the_variables_section(cx: &mut TestAppContext) {
         let (root, window, _closed) = open(cx);
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(1200.0), px(900.0)),
-            |_, _| root.clone().into_any_element(),
-        );
+        root.update(window, |_, cx| cx.notify());
         window.run_until_parked();
         assert!(
             window.debug_bounds("variables-dialog").is_some(),
@@ -665,11 +661,7 @@ mod tests {
     #[gpui::test]
     fn the_close_asks_the_host(cx: &mut TestAppContext) {
         let (root, window, closed) = open(cx);
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(1200.0), px(900.0)),
-            |_, _| root.clone().into_any_element(),
-        );
+        root.update(window, |_, cx| cx.notify());
         window.run_until_parked();
         let close = window
             .debug_bounds("variables-dialog-close")
@@ -711,22 +703,14 @@ mod tests {
     #[gpui::test]
     fn export_and_import_go_through_the_engine(cx: &mut TestAppContext) {
         let (root, window, _closed) = open(cx);
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(1200.0), px(900.0)),
-            |_, _| root.clone().into_any_element(),
-        );
+        root.update(window, |_, cx| cx.notify());
         window.run_until_parked();
         let export = window
             .debug_bounds("variables-dialog-export")
             .expect("the window exports");
         window.simulate_click(export.center(), Modifiers::none());
         window.run_until_parked();
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(1200.0), px(900.0)),
-            |_, _| root.clone().into_any_element(),
-        );
+        root.update(window, |_, cx| cx.notify());
         window.run_until_parked();
         let json = window
             .debug_bounds("variables-dialog-export-json")
@@ -779,11 +763,7 @@ mod tests {
     fn a_file_path_imports_its_variables(cx: &mut TestAppContext) {
         // No file dialog exists, so the path is typed - and this window reads it.
         let (root, window, _closed) = open(cx);
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(1200.0), px(900.0)),
-            |_, _| root.clone().into_any_element(),
-        );
+        root.update(window, |_, cx| cx.notify());
         window.run_until_parked();
         let text = window.update(|_, cx| {
             root.read_with(cx, |host, cx| {
@@ -819,11 +799,7 @@ mod tests {
                     });
             })
         });
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(1200.0), px(900.0)),
-            |_, _| root.clone().into_any_element(),
-        );
+        root.update(window, |_, cx| cx.notify());
         window.run_until_parked();
         // The focus handle exists once the body is drawn, and is asked for after.
         let focus = window
@@ -869,11 +845,7 @@ mod tests {
         // reading the id the engine gives back.
         let (root, window, _closed) = open(cx);
         let draw = |window: &mut gpui::VisualTestContext| {
-            window.draw(
-                point(px(0.0), px(0.0)),
-                size(px(1200.0), px(900.0)),
-                |_, _| root.clone().into_any_element(),
-            );
+            root.update(window, |_, cx| cx.notify());
             window.run_until_parked();
         };
         draw(window);
@@ -919,22 +891,14 @@ mod tests {
                 "not variables at all".to_owned(),
             ));
         });
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(1200.0), px(900.0)),
-            |_, _| root.clone().into_any_element(),
-        );
+        root.update(window, |_, cx| cx.notify());
         window.run_until_parked();
         let import = window
             .debug_bounds("variables-dialog-import")
             .expect("the window imports");
         window.simulate_click(import.center(), Modifiers::none());
         window.run_until_parked();
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(1200.0), px(900.0)),
-            |_, _| root.clone().into_any_element(),
-        );
+        root.update(window, |_, cx| cx.notify());
         window.run_until_parked();
         assert!(
             window.debug_bounds("variables-dialog-message").is_some(),
@@ -946,22 +910,14 @@ mod tests {
     fn the_export_menu_offers_every_format(cx: &mut TestAppContext) {
         // The engine writes five formats; the window's menu is their only way in.
         let (root, window, _closed) = open(cx);
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(1200.0), px(900.0)),
-            |_, _| root.clone().into_any_element(),
-        );
+        root.update(window, |_, cx| cx.notify());
         window.run_until_parked();
         let export = window
             .debug_bounds("variables-dialog-export")
             .expect("the window exports");
         window.simulate_click(export.center(), Modifiers::none());
         window.run_until_parked();
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(1200.0), px(900.0)),
-            |_, _| root.clone().into_any_element(),
-        );
+        root.update(window, |_, cx| cx.notify());
         window.run_until_parked();
         for format in ["json", "dtcg", "css", "dart", "uno"] {
             assert!(
