@@ -42,6 +42,7 @@ use gpui::prelude::*;
 use gpui::{div, px, rgb, AnyElement, Context, Div, FocusHandle, SharedString, Stateful};
 use serde_json::{json, Value};
 
+use crate::engine::ui;
 use crate::theme;
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -851,40 +852,19 @@ fn choice_row<T: ExportHost>(
     row
 }
 
-/// A full-width outlined button; `enabled` decides whether it clicks.
+/// A full-width button.
 fn wide_button<T: ExportHost>(
     id: &'static str,
     label: String,
-    enabled: bool,
     on_click: impl Fn(&mut T, &mut Context<T>) + 'static,
     cx: &mut Context<T>,
-) -> Stateful<Div> {
-    let mut button = div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .flex()
-        .items_center()
-        .justify_center()
-        .mx(px(10.0))
-        .my(px(2.0))
-        .h(px(24.0))
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(theme::tokens_now().border))
-        .text_xs()
-        .text_color(rgb(if enabled {
-            theme::tokens_now().text
-        } else {
-            theme::tokens_now().text_tertiary
-        }))
-        .child(label);
-    if enabled {
-        button = button
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)));
-    }
-    button
+) -> impl IntoElement {
+    div().px(px(10.0)).py(px(2.0)).child(
+        ui::button(id, label, ui::Tone::Quiet)
+            .w_full()
+            .h(px(24.0))
+            .on_click(cx.listener(move |host, _, _, cx| on_click(host, cx))),
+    )
 }
 
 /// One draft field: its label, its text (with a caret while it is open), and
@@ -962,28 +942,19 @@ fn print_toggle_row<T: ExportHost>(
     print: &PrintSettings,
     state: &ExportHandle,
     cx: &mut Context<T>,
-) -> Stateful<Div> {
-    let on = toggle.value(print);
-    let id = format!("export-print-{}", toggle.id());
-    let debug = id.clone();
+) -> Div {
     let shared = Rc::clone(state);
-    div()
-        .id(SharedString::from(id))
-        .debug_selector(move || debug.clone())
-        .flex()
-        .items_center()
-        .gap_2()
-        .px(px(10.0))
-        .py(px(3.0))
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .cursor_pointer()
-        .child(if on { "☑" } else { "☐" })
-        .child(toggle.label())
-        .on_click(cx.listener(move |_host, _, _, cx| {
+    div().px(px(10.0)).py(px(3.0)).child(
+        ui::checkbox(
+            format!("export-print-{}", toggle.id()),
+            toggle.label(),
+            Some(toggle.value(print)),
+        )
+        .on_click(cx.listener(move |_host, _: &bool, _, cx| {
             toggle.flip(&mut shared.borrow_mut().model.print);
             cx.notify();
-        }))
+        })),
+    )
 }
 
 /// The Export dialog: the layers' own export settings, the one-off presets
@@ -1042,14 +1013,7 @@ pub fn export_dialog<T: ExportHost>(
                     .child(TITLE),
             )
             .child(
-                div()
-                    .id("export-close")
-                    .debug_selector(|| "export-close".to_owned())
-                    .text_xs()
-                    .text_color(rgb(theme::tokens_now().text_tertiary))
-                    .cursor_pointer()
-                    .hover(|style| style.text_color(rgb(theme::tokens_now().text)))
-                    .child("×")
+                ui::glyph("export-close", "×")
                     .on_click(cx.listener(|host, _, _, cx| host.close_export(cx))),
             ),
     );
@@ -1083,7 +1047,6 @@ pub fn export_dialog<T: ExportHost>(
         card = card.child(wide_button(
             "export-layers",
             layers_label(model.job_layers()),
-            true,
             export_layers,
             cx,
         ));
@@ -1169,13 +1132,7 @@ pub fn export_dialog<T: ExportHost>(
                 }
             }
         };
-        card = card.child(wide_button(
-            "export-one",
-            TITLE.to_owned(),
-            true,
-            export_one,
-            cx,
-        ));
+        card = card.child(wide_button("export-one", TITLE.to_owned(), export_one, cx));
     }
 
     // ── The PDF print options ─────────────────────────────────────────────
