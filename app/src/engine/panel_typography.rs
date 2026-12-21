@@ -2418,17 +2418,78 @@ struct TypedField {
 
 /// A field that can be typed into.
 ///
-/// The value is the field's own; the click opens the buffer, and the
-/// Inspector's key routing types into it.
+/// The value is the field's own; the click opens the buffer, and the open
+/// buffer is drawn as gpui-component's Input, which owns the typing from
+/// there.
 fn spacing_field<T: TypographyHost>(
     spec: TypedField,
     value: &str,
     model: &TypographyModel,
     state: &Rc<RefCell<TypographyPanelState>>,
     cx: &mut Context<T>,
-) -> impl IntoElement {
-    let shared = Rc::clone(state);
+) -> AnyElement {
     let selector = format!("{}-field", spec.id);
+    let draft_text = {
+        let state = state.borrow();
+        state
+            .draft
+            .as_ref()
+            .filter(|draft| draft.field == spec.field)
+            .map(|draft| draft.text.clone())
+    };
+    // The open draft is the field: typing writes the buffer, Enter commits
+    // through the section's Enter path and Escape gives it up.
+    if let Some(text) = draft_text {
+        let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
+        return div()
+            .flex()
+            .flex_1()
+            .items_center()
+            .gap_2()
+            .px(px(8.0))
+            .py(px(8.0))
+            .rounded_md()
+            .bg(rgb(theme::tokens_now().bg))
+            .border_1()
+            .border_color(rgb(theme::BORDER_SOFT))
+            .text_xs()
+            .child(
+                div()
+                    .text_color(rgb(theme::tokens_now().text_tertiary))
+                    .child(spec.label),
+            )
+            .child(
+                div().flex_1().child(
+                    ui::text_field(
+                        selector,
+                        &text,
+                        "",
+                        move |_: &mut T, text, cx| {
+                            if let Some(draft) = typed.borrow_mut().draft.as_mut() {
+                                draft.text = text.to_owned();
+                                draft.select_all = false;
+                            }
+                            cx.notify();
+                        },
+                        cx,
+                    )
+                    .on_enter(move |host: &mut T, cx| {
+                        let action = entered.borrow_mut().handle_key("enter");
+                        if let Some(action) = action {
+                            host.run_typography_action(action, cx);
+                        }
+                        cx.notify();
+                    })
+                    .on_escape(move |_: &mut T, cx| {
+                        escaped.borrow_mut().cancel();
+                        cx.notify();
+                    })
+                    .autofocus(),
+                ),
+            )
+            .into_any_element();
+    }
+    let shared = Rc::clone(state);
     let target = model.target();
     // The buffer starts as the value the field shows, so the text that is
     // already there is what the first keystroke replaces.
@@ -2449,6 +2510,7 @@ fn spacing_field<T: TypographyHost>(
             drop(state);
             cx.notify();
         }))
+        .into_any_element()
 }
 
 /// The action a segmented control runs when one of its cells is picked.
