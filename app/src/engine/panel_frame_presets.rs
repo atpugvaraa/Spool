@@ -185,6 +185,11 @@ impl FramePresetsState {
         let open = self.is_open(category);
         self.open.insert(category, !open);
     }
+
+    /// Open or close a category.
+    pub fn set_open(&mut self, category: &'static str, open: bool) {
+        self.open.insert(category, open);
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -264,14 +269,7 @@ pub fn section<T: FramePresetsHost>(
             .child("Frame"),
     );
     column = column.child(new_from_selection(model, cx));
-    for category in &model.categories {
-        column = column.child(category_row(category, state, cx));
-        if state.borrow().is_open(category.name) {
-            for preset in &category.presets {
-                column = column.child(preset_row(preset, cx));
-            }
-        }
-    }
+    column = column.child(category_list(model, state, cx));
     column.into_any_element()
 }
 
@@ -281,32 +279,18 @@ fn new_from_selection<T: FramePresetsHost>(
     cx: &mut Context<T>,
 ) -> impl IntoElement {
     let disabled = model.frame_selection_disabled;
-    let mut button = div()
-        .id("frame-new-from-selection")
-        .debug_selector(|| "frame-new-from-selection".to_owned())
-        .flex()
-        .items_center()
-        .w_full()
-        .px(px(10.0))
-        .py(px(6.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
-        .text_size(px(11.0))
-        .text_color(rgb(if disabled.is_some() {
-            theme::tokens_now().text_tertiary
-        } else {
-            theme::tokens_now().text
-        }))
-        .child("New from selection");
+    let mut button = crate::engine::ui::button(
+        "frame-new-from-selection",
+        "New from selection",
+        crate::engine::ui::Tone::Quiet,
+        disabled.is_none(),
+    )
+    .w_full()
+    .justify_start();
     if disabled.is_none() {
-        button = button
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .on_click(cx.listener(|host, _event, _window, cx| {
-                host.run_frame_preset_action(FramePresetAction::FrameSelection, cx);
-            }));
+        button = button.on_click(cx.listener(|host, _event, _window, cx| {
+            host.run_frame_preset_action(FramePresetAction::FrameSelection, cx);
+        }));
     }
     let mut block = div().flex().flex_col().gap_1().child(button);
     if let Some(reason) = disabled {
@@ -322,45 +306,47 @@ fn new_from_selection<T: FramePresetsHost>(
     block
 }
 
-/// One category: its chevron and name, the click that opens or closes it.
-fn category_row<T: FramePresetsHost>(
-    category: &PresetCategory,
+/// The categories, as gpui-component's Accordion: each one's title opens or closes it, and an
+/// open one lists its presets. Which are open is the panel's own state.
+fn category_list<T: FramePresetsHost>(
+    model: &FramePresetsModel,
     state: &Rc<RefCell<FramePresetsState>>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
-    let name = category.name;
-    let open = state.borrow().is_open(name);
+    let names: Vec<&'static str> = model.categories.iter().map(|c| c.name).collect();
     let shared = Rc::clone(state);
-    div()
-        .id(SharedString::from(format!("frame-preset-category-{name}")))
-        .debug_selector(move || format!("frame-preset-category-{name}"))
-        .flex()
-        .items_center()
-        .gap_1()
-        .w_full()
-        .h(px(32.0))
-        .px(px(8.0))
-        .rounded_md()
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .child(
-            div()
-                .w(px(10.0))
-                .text_size(px(10.0))
-                .text_color(rgb(theme::tokens_now().text_tertiary))
-                .child(if open { "▾" } else { "▸" }),
-        )
-        .child(
-            div()
-                .text_size(px(11.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(theme::tokens_now().text))
-                .child(name),
-        )
-        .on_click(cx.listener(move |_host, _event, _window, cx| {
-            shared.borrow_mut().toggle(name);
+    let mut accordion = gpui_component::accordion::Accordion::new("frame-preset-categories")
+        .multiple(true)
+        .on_toggle_click(cx.listener(move |_host, open: &[usize], _window, cx| {
+            let mut state = shared.borrow_mut();
+            for (index, name) in names.iter().enumerate() {
+                state.set_open(name, open.contains(&index));
+            }
             cx.notify();
-        }))
+        }));
+    for category in &model.categories {
+        let name = category.name;
+        let open = state.borrow().is_open(name);
+        let rows: Vec<_> = category
+            .presets
+            .iter()
+            .map(|preset| preset_row(preset, cx))
+            .collect();
+        accordion = accordion.item(|item| {
+            item.open(open)
+                .title(
+                    div()
+                        .id(SharedString::from(format!("frame-preset-category-{name}")))
+                        .debug_selector(move || format!("frame-preset-category-{name}"))
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(theme::tokens_now().text))
+                        .child(name),
+                )
+                .children(rows)
+        });
+    }
+    accordion
 }
 
 /// One preset: its name, its size, and the click that creates it.
@@ -371,30 +357,25 @@ fn preset_row<T: FramePresetsHost>(preset: &Preset, cx: &mut Context<T>) -> impl
         number_label(preset.width),
         number_label(preset.height)
     );
-    div()
-        .id(SharedString::from(format!("frame-preset-{name}")))
-        .debug_selector(move || format!("frame-preset-{name}"))
-        .flex()
-        .items_center()
-        .w_full()
-        .h(px(28.0))
-        .pl(px(26.0))
-        .pr(px(8.0))
-        .rounded_md()
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
+    crate::engine::ui::row(format!("frame-preset-{name}"), false)
         .child(
             div()
-                .flex_1()
-                .text_size(px(11.0))
-                .text_color(rgb(theme::tokens_now().text))
-                .child(name),
-        )
-        .child(
-            div()
-                .text_size(px(11.0))
-                .text_color(rgb(theme::tokens_now().text_secondary))
-                .child(size),
+                .flex()
+                .items_center()
+                .w_full()
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(11.0))
+                        .text_color(rgb(theme::tokens_now().text))
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(rgb(theme::tokens_now().text_secondary))
+                        .child(size),
+                ),
         )
         .on_click(cx.listener(move |host, _event, _window, cx| {
             host.run_frame_preset_action(FramePresetAction::CreatePreset(name), cx);
