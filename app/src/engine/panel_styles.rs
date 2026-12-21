@@ -1802,22 +1802,7 @@ fn binding_cell<T: StylesHost>(style: &StyleEntry, field: &str, cx: &mut Context
             let id = style.id.clone();
             let field = field.to_owned();
             let selector = format!("styles-binding-{field}");
-            div()
-                .id(SharedString::from(selector.clone()))
-                .debug_selector(move || selector.clone())
-                .flex()
-                .items_center()
-                .gap_1()
-                .px(px(6.0))
-                .py(px(3.0))
-                .rounded_sm()
-                .border_1()
-                .border_color(rgb(theme::BORDER_SOFT))
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_tertiary))
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .cursor_pointer()
-                .child("var")
+            crate::engine::ui::button(selector, "var", crate::engine::ui::Tone::Quiet)
                 .child(variable.to_owned())
                 .on_click(cx.listener(move |host, _event, _window, cx| {
                     host.run_styles_action(
