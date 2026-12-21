@@ -112,6 +112,9 @@ use gpui::{
 use serde_json::{json, Value};
 
 use crate::engine::canvas::{Palette, Viewport};
+use gpui_component::button::Button;
+use gpui_component::Selectable as _;
+
 use crate::engine::ui;
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
@@ -2427,7 +2430,7 @@ fn add_interaction_button<T: ProtoHost>(
     model: &ProtoModel,
     state: &Rc<RefCell<ProtoPanelState>>,
     cx: &mut Context<T>,
-) -> Stateful<Div> {
+) -> Button {
     let index = model.interactions.len();
     let node = model.ids.first().copied();
     let action = ProtoAction::AddInteraction {
@@ -2831,45 +2834,26 @@ fn interaction_editor<T: ProtoHost>(
                 let ids = model.targets.clone();
                 let transition = interaction.transition.with_direction(next);
                 row = row.child(
-                    div()
-                        .id(SharedString::from(format!(
-                            "proto-interaction-direction-{index}-{label}"
-                        )))
-                        .debug_selector(move || {
-                            format!("proto-interaction-direction-{index}-{label}")
-                        })
-                        .flex_1()
-                        .text_xs()
-                        .text_color(rgb(if active {
-                            theme::tokens_now().accent
-                        } else {
-                            theme::tokens_now().text_secondary
-                        }))
-                        .border_1()
-                        .border_color(rgb(if active {
-                            theme::tokens_now().accent
-                        } else {
-                            theme::BORDER_SOFT
-                        }))
-                        .rounded_sm()
-                        .px(px(4.0))
-                        .py(px(3.0))
-                        .text_center()
-                        .cursor_pointer()
-                        .child(label)
-                        .on_click(cx.listener(move |host, _event, _window, cx| {
-                            host.run_proto_action(
-                                ProtoAction::PatchInteraction {
-                                    ids: ids.clone(),
-                                    index,
-                                    patch: json!({
-                                        "transition":
-                                            serde_json::to_value(transition).unwrap_or(Value::Null)
-                                    }),
-                                },
-                                cx,
-                            );
-                        })),
+                    ui::button(
+                        format!("proto-interaction-direction-{index}-{label}"),
+                        label,
+                        ui::Tone::Quiet,
+                    )
+                    .flex_1()
+                    .selected(active)
+                    .on_click(cx.listener(move |host, _event, _window, cx| {
+                        host.run_proto_action(
+                            ProtoAction::PatchInteraction {
+                                ids: ids.clone(),
+                                index,
+                                patch: json!({
+                                    "transition":
+                                        serde_json::to_value(transition).unwrap_or(Value::Null)
+                                }),
+                            },
+                            cx,
+                        );
+                    })),
                 );
             }
             block = block.child(row);
@@ -4595,29 +4579,15 @@ fn action_button<T: ProtoHost>(
     selector: String,
     action: ProtoAction,
     cx: &mut Context<T>,
-) -> Stateful<Div> {
+) -> Button {
     action_button_look(label, &selector).on_click(cx.listener(move |host, _event, _window, cx| {
         host.run_proto_action(action.clone(), cx);
     }))
 }
 
 /// The look of a small button that runs a change.
-fn action_button_look(label: &str, selector: &str) -> Stateful<Div> {
-    let debug = selector.to_owned();
-    div()
-        .id(SharedString::from(selector.to_owned()))
-        .debug_selector(move || debug.clone())
-        .flex()
-        .items_center()
-        .justify_center()
-        .px(px(6.0))
-        .py(px(2.0))
-        .rounded_sm()
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .cursor_pointer()
-        .child(label.to_owned())
+fn action_button_look(label: &str, selector: &str) -> Button {
+    ui::glyph(selector.to_owned(), label.to_owned())
 }
 
 /// A label above a row.
