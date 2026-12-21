@@ -43,8 +43,6 @@ pub struct CompareView {
     pub comparison: Option<Comparison>,
     /// The frame the images show, and its renderings in the `from` and `to` documents.
     shots: Option<(NodeId, Option<Shot>, Option<Shot>)>,
-    /// Which version picker's menu is open.
-    picker: Option<Picker>,
 }
 
 impl CompareView {
@@ -59,7 +57,6 @@ impl CompareView {
             versions: Vec::new(),
             comparison: None,
             shots: None,
-            picker: None,
         }
     }
 
@@ -175,13 +172,6 @@ pub fn summary(cmp: &Comparison) -> String {
         cmp.changes.len(),
         &[("parts", &parts.join(", "))],
     )
-}
-
-/// Which version picker's menu is open.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Picker {
-    From,
-    To,
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -472,29 +462,43 @@ fn missing(label: &str, selector: &'static str) -> AnyElement {
         .into_any_element()
 }
 
-/// One row of a picker's menu.
-fn option<T: VersionCompareHost>(
-    index: usize,
-    text: &str,
-    chosen: bool,
-    on_click: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
-    cx: &mut Context<T>,
-) -> Stateful<Div> {
-    div()
-        .id(SharedString::from(format!("version-option-{index}")))
-        .debug_selector(move || format!("version-option-{index}"))
-        .px_2()
-        .py_1()
-        .text_xs()
-        .text_color(rgb(if chosen {
-            theme::tokens_now().text
-        } else {
-            theme::tokens_now().text_secondary
-        }))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .child(text.to_owned())
-        .on_click(cx.listener(move |host, _, window, cx| on_click(host, window, cx)))
+/// A version picker's rows: "Current version" and each saved version, with the chosen one
+/// checked. Picking a row hands it to `set` on the shared view.
+fn picker_options<T: VersionCompareHost>(
+    state: &VersionCompareHandle,
+    versions: &[VersionRow],
+    chosen: Option<&str>,
+    set: impl Fn(&mut CompareView, Option<String>) + 'static,
+) -> Vec<ui::MenuOption<T>> {
+    let set = Rc::new(set);
+    let current = Rc::clone(state);
+    let set_current = Rc::clone(&set);
+    let mut options = vec![ui::option(
+        "version-option-0",
+        "Current version",
+        move |_: &mut T, cx| {
+            set_current(&mut current.borrow_mut(), None);
+            cx.notify();
+        },
+    )
+    .checked(chosen.is_none())];
+    for (index, (id, name, _)) in versions.iter().enumerate() {
+        let shared = Rc::clone(state);
+        let set_side = Rc::clone(&set);
+        let chosen_id = id.clone();
+        options.push(
+            ui::option(
+                format!("version-option-{}", index + 1),
+                name.clone(),
+                move |_: &mut T, cx| {
+                    set_side(&mut shared.borrow_mut(), Some(chosen_id.clone()));
+                    cx.notify();
+                },
+            )
+            .checked(chosen == Some(id.as_str())),
+        );
+    }
+    options
 }
 
 /// The compare window: the summary, every changed layer with its properties,
@@ -509,7 +513,6 @@ pub fn version_compare_dialog<T: VersionCompareHost>(
     let view = state.borrow();
     let from_name = side_name(&view.versions, view.from.as_deref());
     let to_name = side_name(&view.versions, view.to.as_deref());
-    let picker = view.picker;
 
     let summary_line = view
         .comparison
@@ -538,22 +541,13 @@ pub fn version_compare_dialog<T: VersionCompareHost>(
             let id = change.id;
             let pick_state = Rc::clone(state);
             list = list.child(
-                div()
-                    .id(SharedString::from(format!("version-change-{}", id.0)))
-                    .debug_selector(move || format!("version-change-{}", id.0))
+                ui::row(format!("version-change-{}", id.0), chosen)
                     .px(px(16.0))
                     .py_1()
                     .flex()
                     .items_center()
                     .gap_2()
                     .text_xs()
-                    .text_color(rgb(if chosen {
-                        theme::tokens_now().text
-                    } else {
-                        theme::tokens_now().text_secondary
-                    }))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                     .child(
                         div()
                             .w(px(6.0))
@@ -585,74 +579,22 @@ pub fn version_compare_dialog<T: VersionCompareHost>(
         }
     }
 
-    let mut menu = picker.map(|which| {
-        let chosen = match which {
-            Picker::From => view.from.is_none(),
-            Picker::To => view.to.is_none(),
-        };
-        let current_state = Rc::clone(state);
-        let mut menu = div()
-            .id("version-compare-menu")
-            .debug_selector(|| "version-compare-menu".to_owned())
-            .flex()
-            .flex_col()
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
-            .bg(rgb(theme::tokens_now().field))
-            .child(option(
-                0,
-                "Current version",
-                chosen,
-                move |_: &mut T, _window: &mut Window, cx: &mut Context<T>| {
-                    let mut view = current_state.borrow_mut();
-                    match which {
-                        Picker::From => view.from = None,
-                        Picker::To => view.to = None,
-                    }
-                    view.picker = None;
-                    cx.notify();
-                },
-                cx,
-            ));
-        for (index, (id, name, _)) in view.versions.iter().enumerate() {
-            let chosen = match which {
-                Picker::From => view.from.as_deref() == Some(id.as_str()),
-                Picker::To => view.to.as_deref() == Some(id.as_str()),
-            };
-            let option_state = Rc::clone(state);
-            let chosen_id = id.clone();
-            menu = menu.child(option(
-                index + 1,
-                name,
-                chosen,
-                move |_: &mut T, _window: &mut Window, cx: &mut Context<T>| {
-                    let mut view = option_state.borrow_mut();
-                    match which {
-                        Picker::From => view.from = Some(chosen_id.clone()),
-                        Picker::To => view.to = Some(chosen_id.clone()),
-                    }
-                    view.picker = None;
-                    cx.notify();
-                },
-                cx,
-            ));
-        }
-        menu
-    });
-
-    let open_picker = |which: Picker| {
-        let state = Rc::clone(state);
-        move |_: &mut T, _window: &mut Window, cx: &mut Context<T>| {
-            let mut view = state.borrow_mut();
-            view.picker = if view.picker == Some(which) {
-                None
-            } else {
-                Some(which)
-            };
-            cx.notify();
-        }
-    };
+    let from_dropdown = ui::dropdown(
+        "version-compare-from",
+        from_name.clone(),
+        picker_options(state, &view.versions, view.from.as_deref(), |view, side| {
+            view.from = side;
+        }),
+        cx,
+    );
+    let to_dropdown = ui::dropdown(
+        "version-compare-to",
+        to_name.clone(),
+        picker_options(state, &view.versions, view.to.as_deref(), |view, side| {
+            view.to = side;
+        }),
+        cx,
+    );
     let close = |host: &mut T, _window: &mut Window, cx: &mut Context<T>| {
         host.close_version_compare(cx);
     };
@@ -714,21 +656,9 @@ pub fn version_compare_dialog<T: VersionCompareHost>(
                         .items_center()
                         .gap_2()
                         .child(label("From"))
-                        .child(ui::action(
-                            "version-compare-from",
-                            &from_name,
-                            Tone::Quiet,
-                            Some(open_picker(Picker::From)),
-                            cx,
-                        ))
+                        .child(div().w(px(170.0)).child(from_dropdown))
                         .child(label("To"))
-                        .child(ui::action(
-                            "version-compare-to",
-                            &to_name,
-                            Tone::Quiet,
-                            Some(open_picker(Picker::To)),
-                            cx,
-                        )),
+                        .child(div().w(px(170.0)).child(to_dropdown)),
                 )
                 .child(ui::action(
                     "version-compare-close",
@@ -738,7 +668,6 @@ pub fn version_compare_dialog<T: VersionCompareHost>(
                     cx,
                 )),
         )
-        .children(menu.take())
         .into_any_element()
 }
 
