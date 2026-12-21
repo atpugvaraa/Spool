@@ -887,7 +887,9 @@ mod tests {
         let (root, window) = crate::engine::ui::test_window(cx, |_, _| Host::new(view));
         draw(&root, window);
         click(window, "version-compare-from");
-        draw(&root, window);
+        // An open popover redraws through the root, not a fresh window.draw.
+        root.update(window, |_, cx| cx.notify());
+        window.run_until_parked();
         click(window, "version-option-1");
         assert_eq!(
             root.read_with(cx, |host, _| host.state.borrow().from.clone()),
