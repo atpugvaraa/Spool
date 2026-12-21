@@ -3548,14 +3548,17 @@ fn search_field<T: VariablesHost>(
         .as_ref()
         .filter(|draft| draft.field == VariableField::Search)
         .map(|draft| draft.text.clone());
-    let shown = draft.unwrap_or_else(|| {
+    if let Some(text) = draft {
+        return draft_field("variables-search".to_owned(), text, state, cx);
+    }
+    let shown = {
         let query = state.borrow().query.clone();
         if query.is_empty() {
             "Search".to_owned()
         } else {
             query
         }
-    });
+    };
     let shared = Rc::clone(state);
     div()
         .id(SharedString::from("variables-search"))
@@ -4441,6 +4444,7 @@ fn value_cell<T: VariablesHost>(
                         && draft.mode.as_deref() == Some(mode.id.as_str())
                 })
                 .map(|draft| draft.text.clone());
+            let typing = draft.clone();
             let shown = draft.unwrap_or_else(|| hex.clone());
             let shared = Rc::clone(state);
             let variable_id = variable.id.clone();
@@ -4497,7 +4501,9 @@ fn value_cell<T: VariablesHost>(
                         }))
                         .child(swatch(Some(*color))),
                 )
-                .child(
+                .child(if let Some(text) = typing.clone() {
+                    draft_field(selector.clone(), text, state, cx)
+                } else {
                     div()
                         .id(SharedString::from(selector.clone()))
                         .debug_selector(move || selector.clone())
@@ -4525,8 +4531,9 @@ fn value_cell<T: VariablesHost>(
                                 });
                             }
                             cx.notify();
-                        })),
-                )
+                        }))
+                        .into_any_element()
+                })
                 .child({
                     let shared = Rc::clone(state);
                     let variable_id = variable.id.clone();
@@ -4617,6 +4624,7 @@ fn value_cell<T: VariablesHost>(
                 .scrub
                 .clone()
                 .filter(|scrub| scrub.variable == variable.id && scrub.mode == mode.id);
+            let typing = draft.clone().filter(|_| scrubbing.is_none());
             let shown = match &scrubbing {
                 Some(scrub) => figcraft_doc::trim_num(scrub.value()),
                 None => draft.unwrap_or_else(|| text.clone()),
@@ -4633,7 +4641,9 @@ fn value_cell<T: VariablesHost>(
             let mode_id = mode.id.clone();
             let current = VariableValue::Number(*number);
             let from = *number;
-            row = row.child(
+            row = row.child(if let Some(text) = typing.clone() {
+                draft_field(selector.clone(), text, state, cx)
+            } else {
                 div()
                     .id(SharedString::from(selector.clone()))
                     .debug_selector(move || selector.clone())
@@ -4716,7 +4726,13 @@ fn value_cell<T: VariablesHost>(
                     .on_click(cx.listener(move |_host, _event, _window, cx| {
                         {
                             let mut state = shared.borrow_mut();
-                            if state.scrub_consumed {
+                            // A drag is not a click, whichever of the click and
+                            // the mouse-up the window delivers first.
+                            let dragged = state
+                                .scrub
+                                .as_ref()
+                                .is_some_and(|scrub| scrub.steps.round() != 0.0);
+                            if state.scrub_consumed || dragged {
                                 state.scrub_consumed = false;
                                 return;
                             }
@@ -4731,8 +4747,9 @@ fn value_cell<T: VariablesHost>(
                             });
                         }
                         cx.notify();
-                    })),
-            );
+                    }))
+                    .into_any_element()
+            });
         }
         VariableValue::String(text) => {
             let selector = format!("variables-value-{}-{}", variable.id, mode.id);
@@ -4746,12 +4763,15 @@ fn value_cell<T: VariablesHost>(
                         && draft.mode.as_deref() == Some(mode.id.as_str())
                 })
                 .map(|draft| draft.text.clone());
+            let typing = draft.clone();
             let shown = draft.unwrap_or_else(|| text.clone());
             let shared = Rc::clone(state);
             let variable_id = variable.id.clone();
             let mode_id = mode.id.clone();
             let current = VariableValue::String(text.clone());
-            row = row.child(
+            row = row.child(if let Some(text) = typing.clone() {
+                draft_field(selector.clone(), text, state, cx)
+            } else {
                 div()
                     .id(SharedString::from(selector.clone()))
                     .debug_selector(move || selector.clone())
@@ -4779,8 +4799,9 @@ fn value_cell<T: VariablesHost>(
                             });
                         }
                         cx.notify();
-                    })),
-            );
+                    }))
+                    .into_any_element()
+            });
         }
         VariableValue::Boolean(flag) => {
             let selector = format!("variables-value-{}-{}", variable.id, mode.id);
@@ -5481,6 +5502,7 @@ fn bind_variable_menu<T: VariablesHost>(
     };
     // The search field: its text while it is typed into, else the query or the hint.
     let search_state = Rc::clone(state);
+    let typing = draft.clone();
     let shown = draft.unwrap_or_else(|| {
         if query.is_empty() {
             "Search variables".to_owned()
@@ -5488,36 +5510,41 @@ fn bind_variable_menu<T: VariablesHost>(
             query.clone()
         }
     });
-    let search = div()
-        .id(SharedString::from("variables-picker-search"))
-        .debug_selector(|| "variables-picker-search".to_owned())
-        .flex()
-        .items_center()
-        .px(px(8.0))
-        .py(px(6.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
-        .text_xs()
-        .text_color(rgb(if query.is_empty() {
-            theme::tokens_now().text_tertiary
-        } else {
-            theme::tokens_now().text
-        }))
-        .cursor_text()
-        .child(shown)
-        .on_click(cx.listener(move |_host, _, _, cx| {
-            {
-                let mut state = search_state.borrow_mut();
-                state.draft = Some(VariableDraft {
-                    field: VariableField::PickerSearch,
-                    text: state.picker_query.clone(),
-                    ..VariableDraft::default()
-                });
-            }
-            cx.notify();
-        }));
+    let search: AnyElement = if let Some(text) = typing {
+        draft_field("variables-picker-search".to_owned(), text, state, cx)
+    } else {
+        div()
+            .id(SharedString::from("variables-picker-search"))
+            .debug_selector(|| "variables-picker-search".to_owned())
+            .flex()
+            .items_center()
+            .px(px(8.0))
+            .py(px(6.0))
+            .rounded_md()
+            .bg(rgb(theme::tokens_now().bg))
+            .border_1()
+            .border_color(rgb(theme::BORDER_SOFT))
+            .text_xs()
+            .text_color(rgb(if query.is_empty() {
+                theme::tokens_now().text_tertiary
+            } else {
+                theme::tokens_now().text
+            }))
+            .cursor_text()
+            .child(shown)
+            .on_click(cx.listener(move |_host, _, _, cx| {
+                {
+                    let mut state = search_state.borrow_mut();
+                    state.draft = Some(VariableDraft {
+                        field: VariableField::PickerSearch,
+                        text: state.picker_query.clone(),
+                        ..VariableDraft::default()
+                    });
+                }
+                cx.notify();
+            }))
+            .into_any_element()
+    };
     let mut list = div().flex().flex_col().gap_1();
     let groups = picker_groups(model, field, &query);
     if groups.is_empty() {
@@ -6122,65 +6149,43 @@ fn draft_field<T: VariablesHost>(
     text: String,
     state: &Rc<RefCell<VariablesPanelState>>,
     cx: &mut Context<T>,
-) -> gpui::Stateful<Div> {
-    let focus = focus_handle(state, cx);
-    let shared = Rc::clone(state);
-    let debug = selector.clone();
+) -> AnyElement {
+    let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
     div()
-        .id(SharedString::from(selector))
-        .debug_selector(move || debug.clone())
         .flex_1()
-        .px(px(2.0))
-        .py(px(1.0))
-        .rounded_sm()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::tokens_now().accent))
-        .text_color(rgb(theme::tokens_now().text))
-        .cursor_text()
-        .track_focus(&focus)
         // A click in the field is the field's, not the row's.
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(|_, _, cx| cx.stop_propagation())
-        .on_key_down(
-            cx.listener(move |host, event: &gpui::KeyDownEvent, _window, cx| {
-                // A chord is not a character: it belongs to the editor.
-                if event.keystroke.modifiers.platform
-                    || event.keystroke.modifiers.control
-                    || event.keystroke.modifiers.alt
-                {
-                    return;
-                }
-                let key = event.keystroke.key.as_str();
-                // The character the key produced, when the platform says which
-                // one it was. A named key keeps its name ("enter", "backspace");
-                // a key that is one character and carries none is that
-                // character.
-                let typed = event
-                    .keystroke
-                    .key_char
-                    .as_deref()
-                    .filter(|typed| typed.chars().count() == 1)
-                    .filter(|_| key.chars().count() == 1);
-                let key = match typed {
-                    Some(typed) => typed,
-                    None if key == "space" => " ",
-                    None => key,
-                };
-                let action = shared
+        .child(
+            ui::text_field(
+                selector,
+                &text,
+                "",
+                move |_: &mut T, text, cx| {
+                    if let Some(draft) = typed.borrow_mut().draft.as_mut() {
+                        draft.text = text.to_owned();
+                        draft.select_all = false;
+                    }
+                    cx.notify();
+                },
+                cx,
+            )
+            .on_enter(move |host: &mut T, cx| {
+                let action = entered
                     .borrow_mut()
-                    .handle_key(key, event.keystroke.modifiers);
+                    .handle_key("enter", gpui::Modifiers::none());
                 if let Some(action) = action {
                     host.run_variables_action(action, cx);
                 }
-                // Escape stays the ladder's: it is what cancels the draft.
-                if key != "escape" {
-                    cx.stop_propagation();
-                }
                 cx.notify();
-            }),
+            })
+            // Only the draft: the ladder's other rungs (menu, selection) stay.
+            .on_escape(move |_: &mut T, cx| {
+                escaped.borrow_mut().draft = None;
+                cx.notify();
+            })
+            .autofocus(),
         )
-        .child(text)
+        .into_any_element()
 }
 
 /// The button that opens a menu.
