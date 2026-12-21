@@ -1225,47 +1225,74 @@ fn search_field<T: StylesHost>(
     let draft = state
         .borrow()
         .draft
-        .as_ref()
+        .clone()
         .filter(|draft| draft.field == StyleField::Search)
-        .map(|draft| draft.text.clone());
-    let shown = draft.unwrap_or_else(|| {
+        .map(|draft| draft.text);
+    let Some(text) = draft else {
         let query = state.borrow().query.clone();
-        if query.is_empty() {
+        let shown = if query.is_empty() {
             "Search".to_owned()
         } else {
             query
-        }
-    });
-    let shared = Rc::clone(state);
-    div()
-        .id(SharedString::from("styles-search"))
-        .debug_selector(|| "styles-search".to_owned())
-        .flex()
-        .items_center()
-        .px(px(8.0))
-        .py(px(7.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .cursor_text()
-        .child(shown)
-        .on_click(cx.listener(move |_host, _event, _window, cx| {
-            {
-                let mut state = shared.borrow_mut();
-                state.draft = Some(StyleDraft {
-                    field: StyleField::Search,
-                    text: state.query.clone(),
-                    select_all: true,
-                    style: None,
-                    base: None,
-                });
+        };
+        let shared = Rc::clone(state);
+        return div()
+            .id(SharedString::from("styles-search"))
+            .debug_selector(|| "styles-search".to_owned())
+            .flex()
+            .items_center()
+            .px(px(8.0))
+            .py(px(7.0))
+            .rounded_md()
+            .bg(rgb(theme::tokens_now().bg))
+            .border_1()
+            .border_color(rgb(theme::BORDER_SOFT))
+            .text_xs()
+            .text_color(rgb(theme::tokens_now().text_secondary))
+            .cursor_text()
+            .child(shown)
+            .on_click(cx.listener(move |_host, _event, _window, cx| {
+                {
+                    let mut state = shared.borrow_mut();
+                    state.draft = Some(StyleDraft {
+                        field: StyleField::Search,
+                        text: state.query.clone(),
+                        select_all: true,
+                        style: None,
+                        base: None,
+                    });
+                }
+                cx.notify();
+            }))
+            .into_any_element();
+    };
+    let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
+    crate::engine::ui::text_field(
+        "styles-search",
+        &text,
+        "Search",
+        move |_: &mut T, typed_text, cx| {
+            if let Some(draft) = typed.borrow_mut().draft.as_mut() {
+                draft.text = typed_text.to_owned();
+                draft.select_all = false;
             }
             cx.notify();
-        }))
-        .into_any_element()
+        },
+        cx,
+    )
+    .on_enter(move |host: &mut T, cx| {
+        let action = entered.borrow_mut().handle_key("enter");
+        if let Some(action) = action {
+            host.run_styles_action(action, cx);
+        }
+        cx.notify();
+    })
+    .on_escape(move |_: &mut T, cx| {
+        escaped.borrow_mut().cancel();
+        cx.notify();
+    })
+    .autofocus()
+    .into_any_element()
 }
 
 /// The empty state, word for word as figcraft says it.
@@ -1924,14 +1951,10 @@ fn label_field<T: StylesHost>(
     let draft = state
         .borrow()
         .draft
-        .as_ref()
+        .clone()
         .filter(|draft| draft.field == field && draft.style.as_deref() == Some(style.as_str()))
-        .map(|draft| draft.text.clone());
-    let shown = draft.unwrap_or(value);
-    let shared = Rc::clone(state);
-    let seed = shown.clone();
-    let base_for_draft = base.clone();
-    div()
+        .map(|draft| draft.text);
+    let row = div()
         .id(SharedString::from(format!(
             "styles-field-{}",
             field_name(field)
@@ -1952,32 +1975,69 @@ fn label_field<T: StylesHost>(
             div()
                 .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child(label.to_owned()),
-        )
-        .child(
-            div()
-                .id(SharedString::from(format!(
-                    "styles-field-{}-value",
-                    field_name(field)
-                )))
-                .debug_selector(move || format!("styles-field-{}-value", field_name(field)))
-                .text_color(rgb(theme::tokens_now().text_secondary))
-                .cursor_text()
-                .child(shown),
-        )
-        .on_click(cx.listener(move |_host, _event, _window, cx| {
-            {
-                let mut state = shared.borrow_mut();
-                state.draft = Some(StyleDraft {
-                    field,
-                    text: seed.clone(),
-                    select_all: true,
-                    style: Some(style.clone()),
-                    base: base_for_draft.clone(),
-                });
-            }
-            cx.notify();
-        }))
-        .into_any_element()
+        );
+    let Some(text) = draft else {
+        let shared = Rc::clone(state);
+        let seed = value.clone();
+        let base_for_draft = base.clone();
+        return row
+            .child(
+                div()
+                    .id(SharedString::from(format!(
+                        "styles-field-{}-value",
+                        field_name(field)
+                    )))
+                    .debug_selector(move || format!("styles-field-{}-value", field_name(field)))
+                    .text_color(rgb(theme::tokens_now().text_secondary))
+                    .cursor_text()
+                    .child(value),
+            )
+            .on_click(cx.listener(move |_host, _event, _window, cx| {
+                {
+                    let mut state = shared.borrow_mut();
+                    state.draft = Some(StyleDraft {
+                        field,
+                        text: seed.clone(),
+                        select_all: true,
+                        style: Some(style.clone()),
+                        base: base_for_draft.clone(),
+                    });
+                }
+                cx.notify();
+            }))
+            .into_any_element();
+    };
+    let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
+    row.child(
+        div().flex_1().child(
+            crate::engine::ui::text_field(
+                format!("styles-field-{}-value", field_name(field)),
+                &text,
+                "",
+                move |_: &mut T, typed_text, cx| {
+                    if let Some(draft) = typed.borrow_mut().draft.as_mut() {
+                        draft.text = typed_text.to_owned();
+                        draft.select_all = false;
+                    }
+                    cx.notify();
+                },
+                cx,
+            )
+            .on_enter(move |host: &mut T, cx| {
+                let action = entered.borrow_mut().handle_key("enter");
+                if let Some(action) = action {
+                    host.run_styles_action(action, cx);
+                }
+                cx.notify();
+            })
+            .on_escape(move |_: &mut T, cx| {
+                escaped.borrow_mut().cancel();
+                cx.notify();
+            })
+            .autofocus(),
+        ),
+    )
+    .into_any_element()
 }
 
 /// The name of a field, for a selector.
