@@ -2938,20 +2938,17 @@ impl AppShell {
                                     .text_color(rgb(theme::tokens_now().text_tertiary))
                                     .child(time)
                                     .child(
-                                        div()
-                                            .id(SharedString::from(format!("alert-copy-{index}")))
-                                            .debug_selector(move || format!("alert-copy-{index}"))
-                                            .text_color(rgb(theme::tokens_now().accent))
-                                            .cursor_pointer()
-                                            .hover(|style| {
-                                                style.text_color(rgb(theme::tokens_now().text))
-                                            })
-                                            .child("Copy")
-                                            .on_click(cx.listener(move |_, _, _, cx| {
+                                        crate::engine::ui::glyph(
+                                            format!("alert-copy-{index}"),
+                                            "Copy",
+                                        )
+                                        .on_click(
+                                            cx.listener(move |_, _, _, cx| {
                                                 cx.write_to_clipboard(
                                                     gpui::ClipboardItem::new_string(copied.clone()),
                                                 );
-                                            })),
+                                            }),
+                                        ),
                                     ),
                             ),
                         ),

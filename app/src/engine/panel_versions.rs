@@ -1315,20 +1315,8 @@ fn more_button<T: VersionsHost>(
     // not borrowed from the frame.
     let menu_state = Rc::clone(state);
     let menu_rows = rows.to_vec();
-    div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(24.0))
-        .rounded_sm()
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_tertiary))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .child("⋯")
-        .on_click(cx.listener(move |host, _event, _window, cx| {
+    crate::engine::ui::glyph(selector.clone(), "⋯").on_click(cx.listener(
+        move |host, _event, _window, cx| {
             // The button is inside the row, and the row opens the version: the
             // button keeps the click to itself.
             cx.stop_propagation();
@@ -1339,7 +1327,8 @@ fn more_button<T: VersionsHost>(
                 host.run_version_command(command, cx);
             }
             cx.notify();
-        }))
+        },
+    ))
 }
 
 // ── Inline rows ────────────────────────────────────────────────────────────

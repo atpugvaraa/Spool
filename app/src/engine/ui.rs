@@ -45,6 +45,20 @@ pub fn button(
     }
 }
 
+/// A borderless 20 px button that shows one glyph or a short word (＋, ⊘, ‹, ×, Clear): the
+/// small actions in a panel's headers and rows. `id` is also its debug selector.
+pub fn glyph(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Button {
+    let id = id.into();
+    let selector = id.clone();
+    Button::new(id)
+        .label(label)
+        .ghost()
+        .xsmall()
+        .h(px(20.0))
+        .text_xs()
+        .debug_selector(move || selector.to_string())
+}
+
 /// A 12 px checkbox with its label. `state` is `None` when a selection disagrees: the box
 /// draws as mixed, and a click turns it on. `id` is also its debug selector.
 ///

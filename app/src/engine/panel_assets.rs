@@ -761,23 +761,12 @@ fn fill_row<T: AssetsHost>(model: &AssetsModel, cx: &mut Context<T>) -> AnyEleme
     if has_image {
         let ids = model.ids.clone();
         row = row.child(
-            div()
-                .id(SharedString::from("assets-fill-clear"))
-                .debug_selector(|| "assets-fill-clear".to_owned())
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(20.0))
-                .h(px(20.0))
-                .rounded_sm()
-                .text_color(rgb(theme::tokens_now().text_tertiary))
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .cursor_pointer()
-                .child("×")
-                .on_click(cx.listener(move |host, _event, _window, cx| {
+            crate::engine::ui::glyph("assets-fill-clear", "×").on_click(cx.listener(
+                move |host, _event, _window, cx| {
                     cx.stop_propagation();
                     host.run_assets_action(AssetsAction::Clear { ids: ids.clone() }, cx);
-                })),
+                },
+            )),
         );
     }
     row.into_any_element()
@@ -1081,20 +1070,8 @@ fn tile<T: AssetsHost>(model: &AssetsModel, image: &AssetEntry, cx: &mut Context
     let mode = model.default_mode();
     let place_selector = format!("assets-tile-{short}-place");
     column = column.child(
-        div()
-            .id(SharedString::from(place_selector.clone()))
-            .debug_selector(move || place_selector.clone())
-            .flex()
-            .items_center()
-            .justify_center()
-            .w(px(20.0))
-            .h(px(20.0))
-            .rounded_sm()
-            .text_color(rgb(theme::tokens_now().text_tertiary))
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .child("＋")
-            .on_click(cx.listener(move |host, _event, _window, cx| {
+        crate::engine::ui::glyph(place_selector.clone(), "＋").on_click(cx.listener(
+            move |host, _event, _window, cx| {
                 // The button is inside the tile, and the tile applies the
                 // image: without this the click would do both.
                 cx.stop_propagation();
@@ -1106,7 +1083,8 @@ fn tile<T: AssetsHost>(model: &AssetsModel, image: &AssetEntry, cx: &mut Context
                     },
                     cx,
                 );
-            })),
+            },
+        )),
     );
     column.into_any_element()
 }

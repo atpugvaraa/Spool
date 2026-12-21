@@ -2392,18 +2392,8 @@ fn path_row<T: TypographyHost>(
     let edit = TypographyEdit::RemoveFromPath;
     let remove = Rc::clone(&target);
     row = row.child(
-        div()
-            .id(SharedString::from("typography-remove-from-path"))
-            .debug_selector(|| "typography-remove-from-path".to_owned())
-            .px(px(7.0))
-            .py(px(5.0))
-            .rounded_sm()
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_secondary))
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .child("Remove from path")
-            .on_click(cx.listener(move |host, _event, _window, cx| {
+        crate::engine::ui::glyph("typography-remove-from-path", "Remove from path").on_click(
+            cx.listener(move |host, _event, _window, cx| {
                 host.run_typography_action(
                     TypographyAction::Edit {
                         edit: edit.clone(),
@@ -2411,7 +2401,8 @@ fn path_row<T: TypographyHost>(
                     },
                     cx,
                 );
-            })),
+            }),
+        ),
     );
     row.into_any_element()
 }

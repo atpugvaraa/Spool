@@ -1068,20 +1068,8 @@ fn slot_row<T: StylesHost>(
         let ids = model.ids.clone();
         let which = slot.key();
         row = row.child(
-            div()
-                .id(SharedString::from(format!("styles-slot-{which}-detach")))
-                .debug_selector(move || format!("styles-slot-{which}-detach"))
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(20.0))
-                .h(px(20.0))
-                .rounded_sm()
-                .text_color(rgb(theme::tokens_now().text_tertiary))
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .cursor_pointer()
-                .child("×")
-                .on_click(cx.listener(move |host, _event, _window, cx| {
+            crate::engine::ui::glyph(format!("styles-slot-{which}-detach"), "×").on_click(
+                cx.listener(move |host, _event, _window, cx| {
                     cx.stop_propagation();
                     host.run_styles_action(
                         StylesAction::Detach {
@@ -1090,7 +1078,8 @@ fn slot_row<T: StylesHost>(
                         },
                         cx,
                     );
-                })),
+                }),
+            ),
         );
     }
     row.into_any_element()
@@ -1176,15 +1165,8 @@ fn listing_header<T: StylesHost>(
         let name = model.next_name(slot);
         let clicked = ids.clone();
         header = header.child(
-            div()
-                .id(SharedString::from("styles-picker-create"))
-                .debug_selector(|| "styles-picker-create".to_owned())
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_tertiary))
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .cursor_pointer()
-                .child("＋")
-                .on_click(cx.listener(move |host, _event, _window, cx| {
+            crate::engine::ui::glyph("styles-picker-create", "＋").on_click(cx.listener(
+                move |host, _event, _window, cx| {
                     host.run_styles_action(
                         StylesAction::Create {
                             ids: clicked.clone(),
@@ -1193,7 +1175,8 @@ fn listing_header<T: StylesHost>(
                         },
                         cx,
                     );
-                })),
+                },
+            )),
         );
     }
     // The detach button, when there is something to detach.
@@ -1202,15 +1185,8 @@ fn listing_header<T: StylesHost>(
         let ids = model.ids.clone();
         let which = slot.key();
         header = header.child(
-            div()
-                .id(SharedString::from("styles-picker-detach"))
-                .debug_selector(|| "styles-picker-detach".to_owned())
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_tertiary))
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .cursor_pointer()
-                .child("⊘")
-                .on_click(cx.listener(move |host, _event, _window, cx| {
+            crate::engine::ui::glyph("styles-picker-detach", "⊘").on_click(cx.listener(
+                move |host, _event, _window, cx| {
                     host.run_styles_action(
                         StylesAction::Detach {
                             ids: ids.clone(),
@@ -1218,7 +1194,8 @@ fn listing_header<T: StylesHost>(
                         },
                         cx,
                     );
-                })),
+                },
+            )),
         );
     }
     // The view toggle, for the slots whose styles show as a grid.
@@ -1226,21 +1203,15 @@ fn listing_header<T: StylesHost>(
         let shared = Rc::clone(state);
         let grid = state.borrow().grid;
         header = header.child(
-            div()
-                .id(SharedString::from("styles-picker-view"))
-                .debug_selector(|| "styles-picker-view".to_owned())
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_tertiary))
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .cursor_pointer()
-                .child(if grid { "☰" } else { "▦" })
-                .on_click(cx.listener(move |_host, _event, _window, cx| {
+            crate::engine::ui::glyph("styles-picker-view", if grid { "☰" } else { "▦" }).on_click(
+                cx.listener(move |_host, _event, _window, cx| {
                     {
                         let mut state = shared.borrow_mut();
                         state.grid = !state.grid;
                     }
                     cx.notify();
-                })),
+                }),
+            ),
         );
     }
     header.into_any_element()
@@ -1446,20 +1417,8 @@ fn style_row<T: StylesHost>(
         let name = style.name.clone();
         let description = style.description.clone();
         row = row.child(
-            div()
-                .id(SharedString::from(format!("styles-row-{}-edit", style.id)))
-                .debug_selector(move || format!("styles-row-{}-edit", style.id))
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(20.0))
-                .h(px(20.0))
-                .rounded_sm()
-                .text_color(rgb(theme::tokens_now().text_tertiary))
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .cursor_pointer()
-                .child("✎")
-                .on_click(cx.listener(move |_host, _event, _window, cx| {
+            crate::engine::ui::glyph(format!("styles-row-{}-edit", style.id), "✎").on_click(
+                cx.listener(move |_host, _event, _window, cx| {
                     // The button is inside the row, and the row applies the
                     // style: without this the click would do both.
                     cx.stop_propagation();
@@ -1472,7 +1431,8 @@ fn style_row<T: StylesHost>(
                         });
                     }
                     cx.notify();
-                })),
+                }),
+            ),
         );
     }
     // The click that applies the style.
@@ -1688,22 +1648,16 @@ fn editor_header<T: StylesHost>(
         .items_center()
         .gap_2()
         .child(
-            div()
-                .id(SharedString::from("styles-editor-back"))
-                .debug_selector(|| "styles-editor-back".to_owned())
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_tertiary))
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .cursor_pointer()
-                .child("‹")
-                .on_click(cx.listener(move |_host, _event, _window, cx| {
+            crate::engine::ui::glyph("styles-editor-back", "‹").on_click(cx.listener(
+                move |_host, _event, _window, cx| {
                     {
                         let mut state = shared.borrow_mut();
                         state.editing = None;
                         state.draft = None;
                     }
                     cx.notify();
-                })),
+                },
+            )),
         )
         .child(
             div()
@@ -2068,59 +2022,41 @@ fn editor_actions<T: StylesHost>(
         let from = *from;
         let id = editing.id.clone();
         row = row.child(
-            div()
-                .id(SharedString::from("styles-editor-update"))
-                .debug_selector(|| "styles-editor-update".to_owned())
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .px(px(8.0))
-                .py(px(7.0))
-                .rounded_md()
-                .border_1()
-                .border_color(rgb(theme::tokens_now().border))
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_secondary))
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .cursor_pointer()
-                .child("Update from selection")
-                .on_click(cx.listener(move |host, _event, _window, cx| {
-                    host.run_styles_action(
-                        StylesAction::UpdateFromSelection {
-                            style: id.clone(),
-                            from,
-                        },
-                        cx,
-                    );
-                })),
+            crate::engine::ui::button(
+                "styles-editor-update",
+                "Update from selection",
+                crate::engine::ui::Tone::Quiet,
+                true,
+            )
+            .flex_1()
+            .on_click(cx.listener(move |host, _event, _window, cx| {
+                host.run_styles_action(
+                    StylesAction::UpdateFromSelection {
+                        style: id.clone(),
+                        from,
+                    },
+                    cx,
+                );
+            })),
         );
     }
     let shared = Rc::clone(state);
     let id = editing.id.clone();
     row = row.child(
-        div()
-            .id(SharedString::from("styles-editor-delete"))
-            .debug_selector(|| "styles-editor-delete".to_owned())
-            .flex_1()
-            .items_center()
-            .justify_center()
-            .px(px(8.0))
-            .py(px(7.0))
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(theme::tokens_now().border))
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_secondary))
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .child("Delete")
-            .on_click(cx.listener(move |host, _event, _window, cx| {
-                {
-                    let mut state = shared.borrow_mut();
-                    state.editing = None;
-                }
-                host.run_styles_action(StylesAction::Delete { style: id.clone() }, cx);
-            })),
+        crate::engine::ui::button(
+            "styles-editor-delete",
+            "Delete",
+            crate::engine::ui::Tone::Quiet,
+            true,
+        )
+        .flex_1()
+        .on_click(cx.listener(move |host, _event, _window, cx| {
+            {
+                let mut state = shared.borrow_mut();
+                state.editing = None;
+            }
+            host.run_styles_action(StylesAction::Delete { style: id.clone() }, cx);
+        })),
     );
     row.into_any_element()
 }

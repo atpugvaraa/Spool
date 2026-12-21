@@ -2617,22 +2617,16 @@ fn collections_block<T: VariablesHost>(
             })),
     );
     header = header.child(
-        div()
-            .id(SharedString::from("variables-create-collection"))
-            .debug_selector(|| "variables-create-collection".to_owned())
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_tertiary))
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .child("＋")
-            .on_click(cx.listener(move |host, _event, _window, cx| {
+        crate::engine::ui::glyph("variables-create-collection", "＋").on_click(cx.listener(
+            move |host, _event, _window, cx| {
                 host.run_variables_action(
                     VariablesAction::CreateCollection {
                         name: new_name.clone(),
                     },
                     cx,
                 );
-            })),
+            },
+        )),
     );
     column = column.child(header);
     let move_state = Rc::clone(state);
@@ -3811,15 +3805,8 @@ fn modes_strip<T: VariablesHost>(
         let collection_id = collection.id.clone();
         let new_name = model.next_mode_name(&collection_id);
         row = row.child(
-            div()
-                .id(SharedString::from("variables-add-mode"))
-                .debug_selector(|| "variables-add-mode".to_owned())
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_tertiary))
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .cursor_pointer()
-                .child("＋")
-                .on_click(cx.listener(move |host, _event, _window, cx| {
+            crate::engine::ui::glyph("variables-add-mode", "＋").on_click(cx.listener(
+                move |host, _event, _window, cx| {
                     host.run_variables_action(
                         VariablesAction::AddMode {
                             collection: collection_id.clone(),
@@ -3828,7 +3815,8 @@ fn modes_strip<T: VariablesHost>(
                         },
                         cx,
                     );
-                })),
+                },
+            )),
         );
     }
     row.into_any_element()
@@ -4422,29 +4410,20 @@ fn value_cell<T: VariablesHost>(
                 let variable_id = variable.id.clone();
                 let mode_id = mode.id.clone();
                 row = row.child(
-                    div()
-                        .id(SharedString::from(format!(
-                            "variables-value-{}-{}-detach",
-                            variable.id, mode.id
-                        )))
-                        .debug_selector(move || {
-                            format!("variables-value-{}-{}-detach", variable.id, mode.id)
-                        })
-                        .text_xs()
-                        .text_color(rgb(theme::tokens_now().text_tertiary))
-                        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                        .cursor_pointer()
-                        .child("⊘")
-                        .on_click(cx.listener(move |host, _event, _window, cx| {
-                            host.run_variables_action(
-                                VariablesAction::SetValue {
-                                    variable: variable_id.clone(),
-                                    mode: Some(mode_id.clone()),
-                                    value: resolved.clone(),
-                                },
-                                cx,
-                            );
-                        })),
+                    crate::engine::ui::glyph(
+                        format!("variables-value-{}-{}-detach", variable.id, mode.id),
+                        "⊘",
+                    )
+                    .on_click(cx.listener(move |host, _event, _window, cx| {
+                        host.run_variables_action(
+                            VariablesAction::SetValue {
+                                variable: variable_id.clone(),
+                                mode: Some(mode_id.clone()),
+                                value: resolved.clone(),
+                            },
+                            cx,
+                        );
+                    })),
                 );
             }
         }
@@ -4883,29 +4862,20 @@ fn value_cell<T: VariablesHost>(
                 let variable_id = variable.id.clone();
                 let mode_id = mode.id.clone();
                 row = row.child(
-                    div()
-                        .id(SharedString::from(format!(
-                            "variables-value-{}-{}-detach",
-                            variable.id, mode.id
-                        )))
-                        .debug_selector(move || {
-                            format!("variables-value-{}-{}-detach", variable.id, mode.id)
-                        })
-                        .text_xs()
-                        .text_color(rgb(theme::tokens_now().text_tertiary))
-                        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                        .cursor_pointer()
-                        .child("⊘")
-                        .on_click(cx.listener(move |host, _event, _window, cx| {
-                            host.run_variables_action(
-                                VariablesAction::SetValue {
-                                    variable: variable_id.clone(),
-                                    mode: Some(mode_id.clone()),
-                                    value: resolved.clone(),
-                                },
-                                cx,
-                            );
-                        })),
+                    crate::engine::ui::glyph(
+                        format!("variables-value-{}-{}-detach", variable.id, mode.id),
+                        "⊘",
+                    )
+                    .on_click(cx.listener(move |host, _event, _window, cx| {
+                        host.run_variables_action(
+                            VariablesAction::SetValue {
+                                variable: variable_id.clone(),
+                                mode: Some(mode_id.clone()),
+                                value: resolved.clone(),
+                            },
+                            cx,
+                        );
+                    })),
                 );
             }
         }
@@ -4925,28 +4895,19 @@ fn value_cell<T: VariablesHost>(
         let variable_id = variable.id.clone();
         let mode_id = mode.id.clone();
         row = row.child(
-            div()
-                .id(SharedString::from(format!(
-                    "variables-value-{}-{}-reset",
-                    variable.id, mode.id
-                )))
-                .debug_selector(move || {
-                    format!("variables-value-{}-{}-reset", variable.id, mode.id)
-                })
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_tertiary))
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .cursor_pointer()
-                .child("↺")
-                .on_click(cx.listener(move |host, _event, _window, cx| {
-                    host.run_variables_action(
-                        VariablesAction::ResetOverride {
-                            variable: variable_id.clone(),
-                            mode: Some(mode_id.clone()),
-                        },
-                        cx,
-                    );
-                })),
+            crate::engine::ui::glyph(
+                format!("variables-value-{}-{}-reset", variable.id, mode.id),
+                "↺",
+            )
+            .on_click(cx.listener(move |host, _event, _window, cx| {
+                host.run_variables_action(
+                    VariablesAction::ResetOverride {
+                        variable: variable_id.clone(),
+                        mode: Some(mode_id.clone()),
+                    },
+                    cx,
+                );
+            })),
         );
     }
     row.into_any_element()
@@ -5167,14 +5128,7 @@ fn empty_state<T: VariablesHost>(model: &VariablesModel, cx: &mut Context<T>) ->
     );
     let new_name = model.next_collection_name();
     column = column.child(
-        div()
-            .id(SharedString::from("variables-empty-create-collection"))
-            .debug_selector(|| "variables-empty-create-collection".to_owned())
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_tertiary))
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .child("Create collection")
+        crate::engine::ui::glyph("variables-empty-create-collection", "Create collection")
             .on_click(cx.listener(move |host, _event, _window, cx| {
                 host.run_variables_action(
                     VariablesAction::CreateCollection {
@@ -5212,22 +5166,19 @@ fn selection_block<T: VariablesHost>(
         column = column.child(binding_row(model, binding, state, cx));
     }
     let shared = Rc::clone(state);
-    let mut bind = div()
-        .id(SharedString::from("variables-bind-variable"))
-        .debug_selector(|| "variables-bind-variable".to_owned())
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_tertiary))
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .cursor_pointer()
-        .child("+ Bind a variable")
-        .on_click(cx.listener(move |_host, _event, _window, cx| {
-            {
-                let mut state = shared.borrow_mut();
-                state.menu = Some(VariablesMenu::BindField);
-                state.draft = None;
-            }
-            cx.notify();
-        }));
+    // The menu is the button's sibling, not its child: a Button takes every click inside it.
+    let mut bind = div().relative().child(
+        crate::engine::ui::glyph("variables-bind-variable", "+ Bind a variable").on_click(
+            cx.listener(move |_host, _event, _window, cx| {
+                {
+                    let mut state = shared.borrow_mut();
+                    state.menu = Some(VariablesMenu::BindField);
+                    state.draft = None;
+                }
+                cx.notify();
+            }),
+        ),
+    );
     let bind_field_menu_open = state.borrow().menu == Some(VariablesMenu::BindField);
     if bind_field_menu_open {
         bind = bind.child(bind_field_menu(model, state, cx));
@@ -5728,17 +5679,7 @@ fn binding_row<T: VariablesHost>(
         let ids = model.ids.clone();
         let field = binding.field.clone();
         row = row.child(
-            div()
-                .id(SharedString::from(format!(
-                    "variables-binding-{}-unbind",
-                    binding.field
-                )))
-                .debug_selector(move || format!("variables-binding-{}-unbind", binding.field))
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_tertiary))
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .cursor_pointer()
-                .child("×")
+            crate::engine::ui::glyph(format!("variables-binding-{}-unbind", binding.field), "×")
                 .on_click(cx.listener(move |host, _event, _window, cx| {
                     host.run_variables_action(
                         VariablesAction::Bind {
@@ -5878,19 +5819,7 @@ fn details<T: VariablesHost>(
             .justify_between()
             .child(caption("Edit variable"))
             .child(
-                div()
-                    .id(SharedString::from(format!(
-                        "variables-details-{}-close",
-                        variable.id
-                    )))
-                    .debug_selector(move || format!("variables-details-{}-close", variable.id))
-                    .px(px(4.0))
-                    .rounded_sm()
-                    .text_xs()
-                    .text_color(rgb(theme::tokens_now().text_tertiary))
-                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                    .cursor_pointer()
-                    .child("×")
+                crate::engine::ui::glyph(format!("variables-details-{}-close", variable.id), "×")
                     .on_click(cx.listener(move |_host, _event, _window, cx| {
                         close_state.borrow_mut().details = None;
                         cx.notify();
