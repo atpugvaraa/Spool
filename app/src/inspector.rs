@@ -72,7 +72,7 @@ use crate::engine::panel_a11y::{
     self as panel_a11y, A11yAction, A11yHost, A11yModel, A11yPanelState,
 };
 use crate::engine::panel_arrange::{
-    self as panel_arrange, ArrangeAction, ArrangeHost, ArrangeModel, ArrangePanelState,
+    self as panel_arrange, ArrangeAction, ArrangeHost, ArrangeModel,
 };
 use crate::engine::panel_assets::{
     self as panel_assets, AssetsAction, AssetsHost, AssetsModel, AssetsPanelState,
@@ -1798,8 +1798,6 @@ pub struct Inspector {
     devmode_state: Rc<RefCell<DevPanelState>>,
     /// The Accessibility section's state: what is being typed into the name.
     a11y_state: Rc<RefCell<A11yPanelState>>,
-    /// The Arrange section's state: which of its menus is open.
-    arrange_state: Rc<RefCell<ArrangePanelState>>,
     /// The Prototype tab's own state: which menu is open, what is being typed
     /// into it, and which interaction's editor is open.
     prototyping_state: Rc<RefCell<ProtoPanelState>>,
@@ -1877,7 +1875,6 @@ impl Inspector {
             devmode_state: Rc::new(RefCell::new(DevPanelState::new())),
             comments_state: Rc::new(RefCell::new(CommentsPanelState::new())),
             a11y_state: Rc::new(RefCell::new(A11yPanelState::default())),
-            arrange_state: Rc::new(RefCell::new(ArrangePanelState::default())),
             assets_state: Rc::new(RefCell::new(AssetsPanelState::default())),
             property_row: None,
             property_copy: None,
@@ -2140,9 +2137,6 @@ impl Inspector {
     pub fn is_busy(&self) -> bool {
         self.field_is_open()
             || self.scrub.is_some()
-            // The Arrange menu's entries are not text fields, but a menu being
-            // worked in still owns the Escape ladder.
-            || self.arrange_state.borrow().is_busy()
             // Its dropdowns and popovers.
             || self.menu.is_some()
             || self.layout_settings.is_some()
@@ -2285,11 +2279,6 @@ impl Inspector {
         }
         let a11y_cancelled = self.a11y_state.borrow_mut().cancel();
         if a11y_cancelled {
-            cx.notify();
-            return true;
-        }
-        let arrange_cancelled = self.arrange_state.borrow_mut().cancel();
-        if arrange_cancelled {
             cx.notify();
             return true;
         }
@@ -2959,8 +2948,7 @@ impl Inspector {
             };
             panel_arrange::selected_arrange(doc, &session.selection())
         });
-        let state = self.arrange_state.clone();
-        panel_arrange::section(&model, &state, cx).into_any_element()
+        panel_arrange::section(&model, cx).into_any_element()
     }
 
     /// Run an arrange change through the engine.

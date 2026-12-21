@@ -71,17 +71,16 @@
 //! - **The keyboard shortcuts.** The engine's keymap already binds
 //!   `align.left` and the rest; this panel does not rebind them.
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use figcraft_doc::{BoolOp, Document, NodeId};
 use figcraft_engine::{booleans, cmd::arrange as engine_arrange, cmd::edit as engine_edit};
 use gpui::{
     div, px, rgb, svg, AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Svg,
+    ParentElement, SharedString, Stateful, Styled, Svg,
 };
+use gpui_component::{Disableable as _, Sizable as _};
 use serde_json::{json, Value};
 
+use crate::engine::ui;
 use crate::inspector::Availability;
 use crate::theme;
 
@@ -566,53 +565,6 @@ fn ids_params(ids: &[NodeId]) -> Value {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// The panel's own state
-// ═══════════════════════════════════════════════════════════════════════════
-
-/// Which menu of the surface is open.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ArrangeMenu {
-    /// The distribute and tidy menu.
-    Distribute,
-    /// The boolean operations menu.
-    Boolean,
-}
-
-/// The panel's own state.
-///
-/// The state is a cell the surface that hosts the panel owns, so a menu stays
-/// open across repaints while the panel itself stays a function.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ArrangePanelState {
-    /// Which menu is open, if any.
-    pub open: Option<ArrangeMenu>,
-}
-
-impl ArrangePanelState {
-    /// The state a section starts in.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Whether the section is part-way through something.
-    ///
-    /// Read-only, and kept in step with [`Self::cancel`]: the editor's Escape
-    /// ladder reads this to decide which rung is on top, and only then asks
-    /// the section to act on it.
-    pub fn is_busy(&self) -> bool {
-        self.open.is_some()
-    }
-
-    /// Give up whatever the section was part-way through.
-    ///
-    /// Returns whether anything was given up, so the ladder knows the key was
-    /// consumed.
-    pub fn cancel(&mut self) -> bool {
-        self.open.take().is_some()
-    }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
 // The panel
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -628,15 +580,11 @@ pub trait ArrangeHost: Sized + 'static {
 
 /// The Arrange section, as an element.
 ///
-/// Everything it needs is passed in: the model to show, the panel's own state,
-/// and the surface that runs the changes. It returns an element, so the
+/// Everything it needs is passed in: the model to show and the surface that runs
+/// the changes. Its menus are gpui-component's and keep their own open state. It returns an element, so the
 /// Inspector can put it in a section of its own and a test can put it in a
 /// window on its own.
-pub fn section<T: ArrangeHost>(
-    model: &ArrangeModel,
-    state: &Rc<RefCell<ArrangePanelState>>,
-    cx: &mut Context<T>,
-) -> AnyElement {
+pub fn section<T: ArrangeHost>(model: &ArrangeModel, cx: &mut Context<T>) -> AnyElement {
     let mut column = div().flex().flex_col().gap_3().px(px(14.0)).py(px(12.0));
 
     // Nothing selected: there is nothing to align, order or combine, and
@@ -657,9 +605,9 @@ pub fn section<T: ArrangeHost>(
     }
 
     column = column.child(alignment_row(model, cx));
-    column = column.child(distribute_row(model, state, cx));
+    column = column.child(distribute_row(model, cx));
     column = column.child(order_row(model, cx));
-    column = column.child(boolean_row(model, state, cx));
+    column = column.child(boolean_row(model, cx));
     column.into_any_element()
 }
 
@@ -694,41 +642,32 @@ fn align_button<T: ArrangeHost>(
         ids: model.ids.clone(),
         alignment,
     };
-    let mut button = div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
-        .flex_1()
-        .flex()
-        .items_center()
-        .gap_1()
-        .h(px(26.0))
-        .px(px(6.0))
-        .rounded_sm()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::tokens_now().border))
-        .child(icon(
-            alignment.icon(),
-            14.0,
-            theme::tokens_now().text_secondary,
-        ))
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_secondary))
-                .child(alignment.short_label()),
-        );
+    let button = labelled(
+        selector,
+        icon(alignment.icon(), 14.0, theme::tokens_now().text_secondary),
+        alignment.short_label(),
+    )
+    .flex_1()
+    .disabled(!model.align.is_editable());
     if model.align.is_editable() {
-        button = button
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .on_click(cx.listener(move |host, _event, _window, cx| {
-                host.run_arrange_action(action.clone(), cx);
-            }));
+        button.on_click(cx.listener(move |host, _event, _window, cx| {
+            host.run_arrange_action(action.clone(), cx);
+        }))
     } else {
-        button = button.cursor_default().opacity(0.5);
+        button
     }
-    button
+}
+
+/// A button with an icon before its label, on gpui-component's Button.
+fn labelled(id: String, icon: Svg, label: &'static str) -> gpui_component::button::Button {
+    let selector = id.clone();
+    gpui_component::button::Button::new(SharedString::from(id))
+        .outline()
+        .small()
+        .h(px(26.0))
+        .text_xs()
+        .debug_selector(move || selector.clone())
+        .child(div().flex().items_center().gap_1().child(icon).child(label))
 }
 
 /// The distribute row: the button that opens the spacing menu.
@@ -737,127 +676,57 @@ fn align_button<T: ArrangeHost>(
 /// when more than two layers are selected. Spool shows it whenever the
 /// selection can be tidied and says what each of its three commands needs,
 /// because a control that is hidden cannot say why it is missing.
-fn distribute_row<T: ArrangeHost>(
-    model: &ArrangeModel,
-    state: &Rc<RefCell<ArrangePanelState>>,
-    cx: &mut Context<T>,
-) -> impl IntoElement {
-    let mut column = div().flex().flex_col().gap_2();
-    let selector = "arrange-distribute".to_owned();
-    let open = state.borrow().open == Some(ArrangeMenu::Distribute);
-    let mut button = div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
-        .flex()
-        .items_center()
-        .gap_2()
-        .h(px(26.0))
-        .px(px(8.0))
-        .rounded_sm()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::tokens_now().border))
-        .child(icon(
+fn distribute_row<T: ArrangeHost>(model: &ArrangeModel, cx: &mut Context<T>) -> impl IntoElement {
+    let trigger = labelled(
+        "arrange-distribute".to_owned(),
+        icon(
             ArrangeIcon::DistributeHorizontal,
             14.0,
             theme::tokens_now().text_secondary,
-        ))
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_secondary))
-                .child("Distribute and tidy"),
-        );
-    if model.distribute.is_editable() {
-        let shared = Rc::clone(state);
-        button = button
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .on_click(cx.listener(move |_host, _event, _window, cx| {
-                {
-                    let mut state = shared.borrow_mut();
-                    state.open = if state.open == Some(ArrangeMenu::Distribute) {
-                        None
-                    } else {
-                        Some(ArrangeMenu::Distribute)
-                    };
-                }
-                cx.notify();
-            }));
-    } else {
-        button = button.cursor_default().opacity(0.5);
-    }
-    column = column.child(button);
-    if open {
-        column = column.child(distribute_menu(model, cx));
-    }
-    if let Some(reason) = model.distribute.reason() {
-        column = column.child(note("distribute", reason));
-    }
-    column
-}
-
-/// The spacing menu: the three commands that space a selection out.
-fn distribute_menu<T: ArrangeHost>(model: &ArrangeModel, cx: &mut Context<T>) -> impl IntoElement {
-    let mut menu = div()
-        .flex()
-        .flex_col()
-        .rounded_sm()
-        .border_1()
-        .border_color(rgb(theme::tokens_now().border))
-        .bg(rgb(theme::tokens_now().panel))
-        .px(px(6.0))
-        .py(px(4.0));
+        ),
+        "Distribute and tidy",
+    )
+    .disabled(!model.distribute.is_editable());
+    let mut options = Vec::new();
     for spacing in Spacing::ALL {
         let availability = match spacing {
             Spacing::Horizontal => model.distribute_horizontal,
             Spacing::Vertical => model.distribute_vertical,
             Spacing::Tidy => model.tidy,
         };
-        menu = menu.child(spacing_entry(spacing, availability, model, cx));
+        let action = ArrangeAction::Spacing {
+            ids: model.ids.clone(),
+            spacing,
+        };
+        options.push(
+            ui::option(
+                format!("arrange-distribute-{}", spacing.command()),
+                spacing.label(),
+                move |host: &mut T, cx| host.run_arrange_action(action.clone(), cx),
+            )
+            .enabled(availability.is_editable()),
+        );
+        // A disabled entry says why it is disabled, in words, under itself.
+        if let Some(reason) = availability.reason() {
+            options.push(
+                ui::option(
+                    format!("arrange-note-spacing-{}", spacing.command()),
+                    reason,
+                    |_: &mut T, _| {},
+                )
+                .enabled(false),
+            );
+        }
     }
-    menu
-}
-
-/// One entry of the spacing menu.
-fn spacing_entry<T: ArrangeHost>(
-    spacing: Spacing,
-    availability: Availability,
-    model: &ArrangeModel,
-    cx: &mut Context<T>,
-) -> impl IntoElement {
-    let selector = format!("arrange-distribute-{}", spacing.command());
-    let action = ArrangeAction::Spacing {
-        ids: model.ids.clone(),
-        spacing,
-    };
-    let mut entry = div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
+    let mut column = div()
         .flex()
         .flex_col()
-        .gap_1()
-        .px(px(6.0))
-        .py(px(4.0))
-        .rounded_sm()
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .child(spacing.label().to_owned());
-    if availability.is_editable() {
-        entry = entry
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .on_click(cx.listener(move |host, _event, _window, cx| {
-                host.run_arrange_action(action.clone(), cx);
-            }));
-    } else {
-        entry = entry.cursor_default().opacity(0.5);
+        .gap_2()
+        .child(ui::menu(trigger, options, cx));
+    if let Some(reason) = model.distribute.reason() {
+        column = column.child(note("distribute", reason));
     }
-    // A disabled entry says why it is disabled, in words, under itself.
-    if let Some(reason) = availability.reason() {
-        entry = entry.child(note(&format!("spacing-{}", spacing.command()), reason));
-    }
-    entry
+    column
 }
 
 /// The order row: the four commands that move a selection among its
@@ -889,40 +758,21 @@ fn order_button<T: ArrangeHost>(
         ids: model.ids.clone(),
         order,
     };
-    let mut button = div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
+    let button = ui::button(selector, order.label(), ui::Tone::Quiet)
         .flex_1()
-        .flex()
-        .items_center()
         .h(px(26.0))
-        .px(px(8.0))
-        .rounded_sm()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::tokens_now().border))
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .child(order.label().to_owned());
+        .disabled(!model.order.is_editable());
     if model.order.is_editable() {
-        button = button
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .on_click(cx.listener(move |host, _event, _window, cx| {
-                host.run_arrange_action(action.clone(), cx);
-            }));
+        button.on_click(cx.listener(move |host, _event, _window, cx| {
+            host.run_arrange_action(action.clone(), cx);
+        }))
     } else {
-        button = button.cursor_default().opacity(0.5);
+        button
     }
-    button
 }
 
 /// The boolean row: the operation in use, and the button that changes it.
-fn boolean_row<T: ArrangeHost>(
-    model: &ArrangeModel,
-    state: &Rc<RefCell<ArrangePanelState>>,
-    cx: &mut Context<T>,
-) -> impl IntoElement {
+fn boolean_row<T: ArrangeHost>(model: &ArrangeModel, cx: &mut Context<T>) -> impl IntoElement {
     let mut column = div().flex().flex_col().gap_2();
     column = column.child(sublabel("Boolean"));
 
@@ -936,54 +786,17 @@ fn boolean_row<T: ArrangeHost>(
     };
     column = column.child(read_only("Operation", &shown));
 
-    let selector = "arrange-boolean".to_owned();
-    let open = state.borrow().open == Some(ArrangeMenu::Boolean);
-    let mut button = div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
-        .flex()
-        .items_center()
-        .gap_2()
-        .h(px(26.0))
-        .px(px(8.0))
-        .rounded_sm()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::tokens_now().border))
-        .child(icon(
+    let trigger = labelled(
+        "arrange-boolean".to_owned(),
+        icon(
             boolean_icon(model.boolean_value),
             14.0,
             theme::tokens_now().text_secondary,
-        ))
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_secondary))
-                .child("Boolean groups"),
-        );
-    if model.boolean.is_editable() {
-        let shared = Rc::clone(state);
-        button = button
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .on_click(cx.listener(move |_host, _event, _window, cx| {
-                {
-                    let mut state = shared.borrow_mut();
-                    state.open = if state.open == Some(ArrangeMenu::Boolean) {
-                        None
-                    } else {
-                        Some(ArrangeMenu::Boolean)
-                    };
-                }
-                cx.notify();
-            }));
-    } else {
-        button = button.cursor_default().opacity(0.5);
-    }
-    column = column.child(button);
-    if open {
-        column = column.child(boolean_menu(model, cx));
-    }
+        ),
+        "Boolean groups",
+    )
+    .disabled(!model.boolean.is_editable());
+    column = column.child(ui::menu(trigger, boolean_menu(model), cx));
     if let Some(reason) = model.boolean.reason() {
         column = column.child(note("boolean", reason));
     }
@@ -1007,98 +820,44 @@ fn boolean_icon(value: BooleanValue) -> ArrangeIcon {
     }
 }
 
-/// The boolean menu: the four operations and the flattening.
-fn boolean_menu<T: ArrangeHost>(model: &ArrangeModel, cx: &mut Context<T>) -> impl IntoElement {
-    let mut menu = div()
-        .flex()
-        .flex_col()
-        .rounded_sm()
-        .border_1()
-        .border_color(rgb(theme::tokens_now().border))
-        .bg(rgb(theme::tokens_now().panel))
-        .px(px(6.0))
-        .py(px(4.0));
-    for operation in [
+/// The boolean menu: the four operations, each with its icon, and the flattening.
+fn boolean_menu<T: ArrangeHost>(model: &ArrangeModel) -> Vec<ui::MenuOption<T>> {
+    let mut options: Vec<_> = [
         BoolOp::Union,
         BoolOp::Subtract,
         BoolOp::Intersect,
         BoolOp::Exclude,
-    ] {
-        menu = menu.child(boolean_entry(operation, model, cx));
-    }
-    menu = menu.child(flatten_entry(model, cx));
-    menu
-}
-
-/// One entry of the boolean menu.
-fn boolean_entry<T: ArrangeHost>(
-    operation: BoolOp,
-    model: &ArrangeModel,
-    cx: &mut Context<T>,
-) -> impl IntoElement {
-    let selector = format!("arrange-bool-{}", boolean_command(operation));
-    let action = ArrangeAction::Boolean {
-        ids: model.ids.clone(),
-        operation,
-    };
-    let mut entry = div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
-        .flex()
-        .items_center()
-        .gap_2()
-        .px(px(6.0))
-        .py(px(4.0))
-        .rounded_sm()
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .child(icon(
-            operation_icon(operation),
-            12.0,
-            theme::tokens_now().text_secondary,
-        ))
-        .child(operation.label().to_owned());
-    if model.boolean.is_editable() {
-        entry = entry
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .on_click(cx.listener(move |host, _event, _window, cx| {
-                host.run_arrange_action(action.clone(), cx);
-            }));
-    } else {
-        entry = entry.cursor_default().opacity(0.5);
-    }
-    entry
-}
-
-/// The flattening entry of the boolean menu.
-fn flatten_entry<T: ArrangeHost>(model: &ArrangeModel, cx: &mut Context<T>) -> impl IntoElement {
-    let selector = "arrange-bool-flatten".to_owned();
+    ]
+    .into_iter()
+    .map(|operation| {
+        let action = ArrangeAction::Boolean {
+            ids: model.ids.clone(),
+            operation,
+        };
+        ui::option(
+            format!("arrange-bool-{}", boolean_command(operation)),
+            operation.label(),
+            move |host: &mut T, cx| host.run_arrange_action(action.clone(), cx),
+        )
+        .mark(move || {
+            icon(
+                operation_icon(operation),
+                12.0,
+                theme::tokens_now().text_secondary,
+            )
+            .into_any_element()
+        })
+    })
+    .collect();
     let action = ArrangeAction::Flatten {
         ids: model.ids.clone(),
     };
-    let mut entry = div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
-        .flex()
-        .items_center()
-        .px(px(6.0))
-        .py(px(4.0))
-        .rounded_sm()
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .child("Flatten");
-    if model.boolean.is_editable() {
-        entry = entry
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .on_click(cx.listener(move |host, _event, _window, cx| {
-                host.run_arrange_action(action.clone(), cx);
-            }));
-    } else {
-        entry = entry.cursor_default().opacity(0.5);
-    }
-    entry
+    options.push(ui::option(
+        "arrange-bool-flatten",
+        "Flatten",
+        move |host: &mut T, cx| host.run_arrange_action(action.clone(), cx),
+    ));
+    options
 }
 
 /// The icon a boolean operation carries.
@@ -1306,7 +1065,7 @@ mod tests {
     use super::*;
     use figcraft_doc::NodeKind;
     use figcraft_engine::{find_command, params::id_of, Session};
-    use gpui::{point, size, Entity, Modifiers, Render, TestAppContext, VisualTestContext};
+    use gpui::{Entity, Modifiers, Render, TestAppContext, VisualTestContext};
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -1865,19 +1624,6 @@ mod tests {
         );
     }
 
-    // ── The panel's own state ──────────────────────────────────────────────
-
-    #[test]
-    fn the_panel_state_remembers_which_menu_is_open() {
-        let mut state = ArrangePanelState::new();
-        assert!(!state.is_busy(), "nothing is open to begin with");
-        state.open = Some(ArrangeMenu::Distribute);
-        assert!(state.is_busy(), "a menu is open");
-        assert!(state.cancel(), "the escape was the section's");
-        assert!(!state.is_busy());
-        assert!(!state.cancel(), "and the next one is not");
-    }
-
     // ── The icons ──────────────────────────────────────────────────────────
 
     #[test]
@@ -1918,7 +1664,6 @@ mod tests {
     /// what the section asked for, and does what it is asked.
     struct Host {
         model: ArrangeModel,
-        state: Rc<RefCell<ArrangePanelState>>,
         asked: Rc<RefCell<Vec<ArrangeAction>>>,
     }
 
@@ -1926,7 +1671,6 @@ mod tests {
         fn new(model: ArrangeModel) -> Self {
             Self {
                 model,
-                state: Rc::new(RefCell::new(ArrangePanelState::new())),
                 asked: Rc::new(RefCell::new(Vec::new())),
             }
         }
@@ -1946,8 +1690,7 @@ mod tests {
             cx: &mut Context<Self>,
         ) -> impl IntoElement {
             let model = self.model.clone();
-            let state = Rc::clone(&self.state);
-            section(&model, &state, cx)
+            section(&model, cx)
         }
     }
 
@@ -1961,11 +1704,8 @@ mod tests {
 
     /// Draw the section in a window and settle.
     fn draw(root: &Entity<Host>, window: &mut VisualTestContext) {
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(320.0), px(1000.0)),
-            |_, _| root.clone().into_any_element(),
-        );
+        // Through the window's own frame: the menus are popovers.
+        root.update(window, |_, cx| cx.notify());
         window.run_until_parked();
     }
 
