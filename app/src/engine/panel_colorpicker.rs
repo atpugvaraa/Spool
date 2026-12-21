@@ -1535,27 +1535,16 @@ fn header<T: ColorHost>(
                         .child(word.to_owned()),
                 ),
         )
-        .child(
-            div()
-                .id("color-picker-close")
-                .debug_selector(|| "color-picker-close".to_owned())
-                .px(px(6.0))
-                .py(px(3.0))
-                .rounded_sm()
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_tertiary))
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .cursor_pointer()
-                .child("✕")
-                .on_click(cx.listener(move |host, _event, _window, cx| {
-                    let was_dragging = closing.borrow().drag.is_some();
-                    closing.borrow_mut().close();
-                    if was_dragging {
-                        host.commit_color_gesture(cx);
-                    }
-                    cx.notify();
-                })),
-        )
+        .child(ui::glyph("color-picker-close", "✕").on_click(cx.listener(
+            move |host, _event, _window, cx| {
+                let was_dragging = closing.borrow().drag.is_some();
+                closing.borrow_mut().close();
+                if was_dragging {
+                    host.commit_color_gesture(cx);
+                }
+                cx.notify();
+            },
+        )))
 }
 
 /// The saturation and brightness square.
@@ -2242,8 +2231,31 @@ fn kind_row<T: ColorHost>(
     target: &PaintTarget,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
+    use gpui_component::{Disableable as _, Selectable as _};
+
     let current = PaintKindChoice::of(&target.paint);
-    let mut row = div().flex().flex_wrap().items_center().gap_1();
+    let ids = model.ids.clone();
+    let picking = target.clone();
+    let mut group = gpui_component::button::ButtonGroup::new("color-picker-kind").on_click(
+        cx.listener(move |host, picked: &Vec<usize>, _window, cx| {
+            let Some(choice) = picked
+                .last()
+                .and_then(|index| PaintKindChoice::ALL.get(*index))
+            else {
+                return;
+            };
+            let choice = *choice;
+            if choice == current {
+                return;
+            }
+            let Some(kind) = choice.switched(&picking.paint) else {
+                return;
+            };
+            let mut paint = picking.paint.clone();
+            paint.kind = kind;
+            write_paint(host, &picking, paint, &ids, cx);
+        }),
+    );
     for choice in PaintKindChoice::ALL {
         let active = choice == current;
         let next = match choice {
@@ -2257,41 +2269,13 @@ fn kind_row<T: ColorHost>(
             _ => choice.switched(&target.paint),
         };
         let enabled = active || next.is_some();
-        let selector = format!("color-picker-kind-{}", choice.slug());
-        let target = target.clone();
-        let ids = model.ids.clone();
-        let mut tab = div()
-            .id(SharedString::from(selector.clone()))
-            .debug_selector(move || selector.clone())
-            .flex()
-            .items_center()
-            .gap_1()
-            .px(px(6.0))
-            .py(px(4.0))
-            .rounded_sm()
-            .text_xs()
-            .bg(rgb(if active {
-                theme::tokens_now().hover
-            } else {
-                theme::tokens_now().bg
-            }))
-            .border_1()
-            .border_color(rgb(if active {
-                theme::tokens_now().accent
-            } else {
-                theme::BORDER_SOFT
-            }))
-            .text_color(rgb(if enabled {
-                theme::tokens_now().text_secondary
-            } else {
-                theme::tokens_now().text_tertiary
-            }))
-            .when(enabled, |style| {
-                style
-                    .cursor_pointer()
-                    .hover(|hover| hover.bg(rgb(theme::tokens_now().hover)))
-            })
-            .child(choice.label());
+        let mut tab = ui::button(
+            format!("color-picker-kind-{}", choice.slug()),
+            choice.label(),
+            ui::Tone::Quiet,
+        )
+        .selected(active)
+        .disabled(!enabled);
         if let Some(reason) = choice.unavailable().filter(|_| !enabled) {
             tab = tab.child(
                 div()
@@ -2299,19 +2283,9 @@ fn kind_row<T: ColorHost>(
                     .child(format!("· {reason}")),
             );
         }
-        row = row.child(tab.on_click(cx.listener(move |host, _event, _window, cx| {
-            if active {
-                return;
-            }
-            let Some(kind) = choice.switched(&target.paint) else {
-                return;
-            };
-            let mut paint = target.paint.clone();
-            paint.kind = kind;
-            write_paint(host, &target, paint, &ids, cx);
-        })));
+        group = group.child(tab);
     }
-    row
+    group
 }
 
 /// The paint's blend mode, with the reference's menu.
@@ -2549,18 +2523,8 @@ fn scale_row<T: ColorHost>(
     let rotating = {
         let target = target.clone();
         let ids = model.ids.clone();
-        div()
-            .id("color-picker-image-rotate")
-            .debug_selector(|| "color-picker-image-rotate".to_owned())
-            .px(px(6.0))
-            .py(px(3.0))
-            .rounded_sm()
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_secondary))
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .child("↻")
-            .on_click(cx.listener(move |host, _event, _window, cx| {
+        ui::glyph("color-picker-image-rotate", "↻").on_click(cx.listener(
+            move |host, _event, _window, cx| {
                 let Some(mut image) = target.image().cloned() else {
                     return;
                 };
@@ -2571,7 +2535,8 @@ fn scale_row<T: ColorHost>(
                     image.crop = None;
                 }
                 write_image(host, &target, image, &ids, cx);
-            }))
+            },
+        ))
     };
     div()
         .flex()
@@ -2711,22 +2676,13 @@ fn presets_row<T: ColorHost>(
         let target = target.clone();
         let ids = model.ids.clone();
         let image = image.clone();
-        div()
-            .id("color-picker-image-reset")
-            .debug_selector(|| "color-picker-image-reset".to_owned())
-            .px(px(6.0))
-            .py(px(3.0))
-            .rounded_sm()
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_secondary))
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .cursor_pointer()
-            .child("Reset")
-            .on_click(cx.listener(move |host, _event, _window, cx| {
+        ui::glyph("color-picker-image-reset", "Reset").on_click(cx.listener(
+            move |host, _event, _window, cx| {
                 let mut next = image.clone();
                 next.filters = ImageFilters::NONE.in_model(next.filters.model);
                 write_image(host, &target, next, &ids, cx);
-            }))
+            },
+        ))
     };
     let mut column = div().flex().flex_col().gap_1().child(
         div()
@@ -2781,41 +2737,35 @@ fn preset_name_row<T: ColorHost>(
                 })),
         )
         .child(
-            div()
-                .id("color-picker-image-preset-save-button")
-                .debug_selector(|| "color-picker-image-preset-save-button".to_owned())
-                .px(px(6.0))
-                .py(px(3.0))
-                .rounded_sm()
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_secondary))
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .cursor_pointer()
-                .child("Save")
-                .on_click(cx.listener(move |host, _event, _window, cx| {
-                    // Read the name before taking the draft: an empty name must
-                    // leave the field open so it can be corrected.
-                    let name = saving
-                        .borrow()
-                        .preset
-                        .as_ref()
-                        .map(|draft| draft.text.trim().to_owned())
-                        .unwrap_or_default();
-                    if name.is_empty() {
-                        return;
-                    }
-                    let Some(draft) = saving.borrow_mut().preset.take() else {
-                        return;
-                    };
-                    host.run_color_action(
-                        ColorAction::SaveImagePreset {
-                            name,
-                            filters: draft.filters,
-                        },
-                        cx,
-                    );
-                    cx.notify();
-                })),
+            ui::button(
+                "color-picker-image-preset-save-button",
+                "Save",
+                ui::Tone::Quiet,
+            )
+            .on_click(cx.listener(move |host, _event, _window, cx| {
+                // Read the name before taking the draft: an empty name must
+                // leave the field open so it can be corrected.
+                let name = saving
+                    .borrow()
+                    .preset
+                    .as_ref()
+                    .map(|draft| draft.text.trim().to_owned())
+                    .unwrap_or_default();
+                if name.is_empty() {
+                    return;
+                }
+                let Some(draft) = saving.borrow_mut().preset.take() else {
+                    return;
+                };
+                host.run_color_action(
+                    ColorAction::SaveImagePreset {
+                        name,
+                        filters: draft.filters,
+                    },
+                    cx,
+                );
+                cx.notify();
+            })),
         )
 }
 
@@ -3221,17 +3171,7 @@ fn gradient_action<T: ColorHost>(
     on_click: impl Fn(&mut T, &mut Context<T>) + 'static,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
-    div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .px(px(6.0))
-        .py(px(3.0))
-        .rounded_sm()
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .cursor_pointer()
-        .child(label)
+    ui::button(id, label, ui::Tone::Quiet)
         .on_click(cx.listener(move |host, _event, _window, cx| on_click(host, cx)))
 }
 
