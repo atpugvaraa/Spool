@@ -15,12 +15,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use figcraft_doc::{DevStatus, Document, Node, NodeId, NodeKind, SECTION_COLORS};
-use gpui::{
-    div, prelude::*, px, rgb, AnyElement, Context, FocusHandle, KeyDownEvent, SharedString,
-};
+use gpui::{div, prelude::*, px, rgb, AnyElement, Context, SharedString};
 use serde_json::{json, Value};
 
-use crate::inspector::draft::{KeyOutcome, TextDraft};
+use crate::engine::ui;
 use crate::theme;
 
 pub use figcraft_engine::devinspect::has_status;
@@ -230,12 +228,8 @@ pub trait SectionHost: Sized + 'static {
 /// The panel's own state. Presentation only: never in the document.
 #[derive(Default)]
 pub struct SectionPanelState {
-    /// Whether the status menu is open.
-    status_open: bool,
     /// The reason being typed for a Resolve.
-    reason: Option<TextDraft>,
-    /// The keyboard focus the reason field takes.
-    reason_focus: Option<FocusHandle>,
+    reason: String,
 }
 
 /// Draw the Section controls.
@@ -262,7 +256,7 @@ pub fn section_panel<T: SectionHost>(
         body = body.child(hide_contents_row(panel, cx));
     }
     if !panel.single_frame {
-        body = body.child(status_row(panel, state, cx));
+        body = body.child(status_row(panel, cx));
     }
     if panel.changed {
         body = body.child(resolve_row(panel, state, cx));
@@ -277,23 +271,15 @@ pub fn section_panel<T: SectionHost>(
     if !panel.single_frame {
         let ids = panel.ids.clone();
         body = body.child(
-            div()
-                .id(SharedString::from("section-resize-to-fit"))
-                .flex()
-                .items_center()
-                .justify_center()
-                .px(px(8.0))
-                .py(px(6.0))
-                .rounded_md()
-                .bg(rgb(theme::tokens_now().field))
-                .cursor_pointer()
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text))
-                .hover(|style| style.bg(rgb(theme::BORDER_SOFT)))
-                .on_click(cx.listener(move |host, _, _, cx| {
-                    host.run_section_action(SectionAction::resize_to_fit(&ids), cx);
-                }))
-                .child("Resize to fit"),
+            ui::button(
+                "section-resize-to-fit",
+                "Resize to fit",
+                ui::Tone::Quiet,
+                true,
+            )
+            .on_click(cx.listener(move |host, _, _, cx| {
+                host.run_section_action(SectionAction::resize_to_fit(&ids), cx);
+            })),
         );
     }
     body = body.child(
@@ -342,37 +328,35 @@ fn color_row<T: SectionHost>(panel: &SectionPanel, cx: &mut Context<T>) -> AnyEl
 /// The hide-contents toggle.
 fn hide_contents_row<T: SectionHost>(panel: &SectionPanel, cx: &mut Context<T>) -> AnyElement {
     let ids = panel.ids.clone();
-    let hidden = panel.hidden;
-    div()
-        .id(SharedString::from("section-hide-contents"))
-        .flex()
-        .items_center()
-        .gap_2()
-        .cursor_pointer()
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text))
-        .on_click(cx.listener(move |host, _, _, cx| {
-            let action = if hidden {
-                SectionAction::show_contents(&ids)
-            } else {
+    ui::checkbox("section-hide-contents", "Hide contents", Some(panel.hidden))
+        .on_click(cx.listener(move |host, hide: &bool, _, cx| {
+            let action = if *hide {
                 SectionAction::hide_contents(&ids)
+            } else {
+                SectionAction::show_contents(&ids)
             };
             host.run_section_action(action, cx);
         }))
-        .child(if hidden { "☑" } else { "☐" })
-        .child("Hide contents")
         .into_any_element()
 }
 
-/// The handoff status control, with its menu open in place.
-fn status_row<T: SectionHost>(
-    panel: &SectionPanel,
-    state: &Rc<RefCell<SectionPanelState>>,
-    cx: &mut Context<T>,
-) -> AnyElement {
-    let open = state.borrow().status_open;
-    let toggle = Rc::clone(state);
-    let mut column = div()
+/// The handoff status, picked from a menu with the current one checked.
+fn status_row<T: SectionHost>(panel: &SectionPanel, cx: &mut Context<T>) -> AnyElement {
+    let options = DevStatus::ALL
+        .into_iter()
+        .map(|status| {
+            let ids = panel.ids.clone();
+            ui::option(
+                format!("section-status-{}", status.id()),
+                status.label(),
+                move |host: &mut T, cx| {
+                    host.run_section_action(SectionAction::set_status(&ids, status), cx)
+                },
+            )
+            .checked(panel.status == Some(status))
+        })
+        .collect();
+    div()
         .flex()
         .flex_col()
         .gap_1()
@@ -382,181 +366,43 @@ fn status_row<T: SectionHost>(
                 .text_color(rgb(theme::tokens_now().text_tertiary))
                 .child("Status"),
         )
-        .child(
-            div()
-                .id(SharedString::from("section-status"))
-                .flex()
-                .items_center()
-                .justify_between()
-                .px(px(8.0))
-                .py(px(6.0))
-                .rounded_md()
-                .bg(rgb(theme::tokens_now().bg))
-                .border_1()
-                .border_color(rgb(theme::BORDER_SOFT))
-                .cursor_pointer()
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text))
-                .on_click(cx.listener(move |_host, _, _, cx| {
-                    let mut state = toggle.borrow_mut();
-                    state.status_open = !state.status_open;
-                    drop(state);
-                    cx.notify();
-                }))
-                .child(SharedString::from(panel.status_label.clone()))
-                .child(if open { "−" } else { "＋" }),
-        );
-    if open {
-        for status in DevStatus::ALL {
-            let current = panel.status == Some(status);
-            let ids = panel.ids.clone();
-            let close = Rc::clone(state);
-            column = column.child(
-                div()
-                    .id(SharedString::from(format!(
-                        "section-status-{}",
-                        status.id()
-                    )))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px(px(8.0))
-                    .py(px(4.0))
-                    .rounded_md()
-                    .cursor_pointer()
-                    .text_xs()
-                    .text_color(rgb(theme::tokens_now().text))
-                    .hover(|style| style.bg(rgb(theme::tokens_now().field)))
-                    .on_click(cx.listener(move |host, _, _, cx| {
-                        host.run_section_action(SectionAction::set_status(&ids, status), cx);
-                        close.borrow_mut().status_open = false;
-                        cx.notify();
-                    }))
-                    .child(if current { "✓" } else { "" })
-                    .child(SharedString::from(status.label())),
-            );
-        }
-    }
-    column.into_any_element()
+        .child(ui::dropdown(
+            "section-status",
+            panel.status_label.clone(),
+            options,
+            cx,
+        ))
+        .into_any_element()
 }
 
-/// The reason field and Resolve, for a status changed since marked ready.
+/// The reason field and Resolve, for a status changed since marked ready. Enter in the field
+/// resolves, as the button does.
 fn resolve_row<T: SectionHost>(
     panel: &SectionPanel,
     state: &Rc<RefCell<SectionPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let focus = {
-        let mut state = state.borrow_mut();
-        state
-            .reason_focus
-            .get_or_insert_with(|| cx.focus_handle())
-            .clone()
-    };
-    let shown = {
-        let mut state = state.borrow_mut();
-        state
-            .reason
-            .get_or_insert_with(|| TextDraft::new(String::new()))
-            .text()
-            .to_owned()
-    };
-    let hint = shown.is_empty();
-    let ids = panel.ids.clone();
-    let typing = Rc::clone(state);
-    let field = div()
-        .id(SharedString::from("section-reason"))
-        .flex()
-        .items_center()
-        .px(px(8.0))
-        .py(px(6.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
-        .text_xs()
-        .text_color(if hint {
-            rgb(theme::tokens_now().text_tertiary)
-        } else {
-            rgb(theme::tokens_now().text_secondary)
-        })
-        .cursor_text()
-        .track_focus(&focus)
-        .on_key_down(cx.listener(move |host, event: &KeyDownEvent, _window, cx| {
-            let key = event.keystroke.key.as_str();
-            // Enter resolves; the typed reason stays a draft until then.
-            if key == "enter" || key == "return" {
-                let reason = typing
-                    .borrow_mut()
-                    .reason
-                    .take()
-                    .map(|draft| draft.text().to_owned())
-                    .unwrap_or_default();
-                host.run_section_action(SectionAction::resolve(&ids, &reason), cx);
-                cx.notify();
-                return;
-            }
-            // A shortcut is not text: it belongs to the editor.
-            if event.keystroke.modifiers.control || event.keystroke.modifiers.platform {
-                return;
-            }
-            let mut state = typing.borrow_mut();
-            let Some(draft) = state.reason.as_mut() else {
-                return;
-            };
-            let typed = event
-                .keystroke
-                .key_char
-                .as_deref()
-                .filter(|typed| typed.chars().count() == 1);
-            let handled = match typed {
-                Some(typed) => {
-                    draft.insert(typed);
-                    true
-                }
-                None if key == "space" => {
-                    draft.insert(" ");
-                    true
-                }
-                None => matches!(draft.handle_field_key(key), KeyOutcome::Consumed),
-            };
-            drop(state);
-            if handled {
-                cx.notify();
-                cx.stop_propagation();
-            }
-        }))
-        .child(if hint {
-            "Why it changed".to_owned()
-        } else {
-            shown
-        });
-    let resolving = Rc::clone(state);
-    let ids = panel.ids.clone();
-    let button = div()
-        .id(SharedString::from("section-resolve"))
-        .flex()
-        .items_center()
-        .justify_center()
-        .px(px(8.0))
-        .py(px(6.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().field))
-        .cursor_pointer()
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text))
-        .hover(|style| style.bg(rgb(theme::BORDER_SOFT)))
-        .on_click(cx.listener(move |host, _, _, cx| {
-            let reason = resolving
-                .borrow_mut()
-                .reason
-                .take()
-                .map(|draft| draft.text().to_owned())
-                .unwrap_or_default();
+    let resolve = {
+        let state = Rc::clone(state);
+        let ids = panel.ids.clone();
+        move |host: &mut T, cx: &mut Context<T>| {
+            let reason = std::mem::take(&mut state.borrow_mut().reason);
             host.run_section_action(SectionAction::resolve(&ids, &reason), cx);
             cx.notify();
-        }))
-        .child("Resolve");
+        }
+    };
+    let typing = Rc::clone(state);
+    let shown = state.borrow().reason.clone();
+    let field = ui::text_field(
+        "section-reason",
+        &shown,
+        "Why it changed",
+        move |_: &mut T, text: &str, _| typing.borrow_mut().reason = text.to_owned(),
+        cx,
+    )
+    .on_enter(resolve.clone());
+    let button = ui::button("section-resolve", "Resolve", ui::Tone::Quiet, true)
+        .on_click(cx.listener(move |host, _, _, cx| resolve(host, cx)));
     div()
         .flex()
         .flex_col()
@@ -700,5 +546,56 @@ mod tests {
         let (command, params) = action.command().expect("a command");
         assert_eq!(command, "object.resizeToFit");
         assert_eq!(params["ids"], json!(ids));
+    }
+
+    /// A host that draws the panel and records what it asks the engine for.
+    struct Host {
+        panel: SectionPanel,
+        state: Rc<RefCell<SectionPanelState>>,
+        asked: Vec<SectionAction>,
+    }
+
+    impl SectionHost for Host {
+        fn run_section_action(&mut self, action: SectionAction, _: &mut Context<Self>) {
+            self.asked.push(action);
+        }
+    }
+
+    impl gpui::Render for Host {
+        fn render(&mut self, _: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let state = Rc::clone(&self.state);
+            div()
+                .w(px(240.0))
+                .children(section_panel(Some(&self.panel.clone()), &state, cx))
+        }
+    }
+
+    /// The panel's controls are drawn and Resolve asks the engine to resolve the change.
+    #[gpui::test]
+    fn resolve_in_the_window_runs_the_resolve_command(cx: &mut gpui::TestAppContext) {
+        let (mut doc, ids) = document_with_frames(1);
+        let node = doc.node_mut(ids[0]).expect("the node");
+        node.dev_status = DevStatus::ReadyForDev;
+        node.dev_changed = true;
+        let panel = SectionPanel::read(&doc, &ids).expect("a panel");
+        let (root, window) = crate::engine::ui::test_window(cx, |_, _| Host {
+            panel,
+            state: Rc::new(RefCell::new(SectionPanelState::default())),
+            asked: Vec::new(),
+        });
+        root.update(window, |_, cx| cx.notify());
+        window.run_until_parked();
+        assert!(window.debug_bounds("section-reason").is_some());
+        let button = window
+            .debug_bounds("section-resolve")
+            .expect("the Resolve button");
+        window.simulate_click(button.center(), gpui::Modifiers::none());
+        window.run_until_parked();
+        let asked = root.read_with(window, |host, _| host.asked.clone());
+        let command = asked
+            .first()
+            .and_then(SectionAction::command)
+            .map(|c| c.0.to_owned());
+        assert_eq!(command.as_deref(), Some("dev.resolveChange"));
     }
 }
