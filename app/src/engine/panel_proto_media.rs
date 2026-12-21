@@ -33,6 +33,7 @@ use gpui::{div, prelude::*, px, rgb, AnyElement, Hsla, SharedString};
 use serde_json::{json, Value};
 
 use super::panel_proto_editor::{ProtoCommand, Slot};
+use super::ui;
 
 // ---------------------------------------------------------------------------
 // The model
@@ -156,29 +157,17 @@ pub fn set_video_dest(slot: &Slot, dest: NodeId, op: VideoOp, secs: f64) -> Prot
 // The panel
 // ---------------------------------------------------------------------------
 
-/// What the panel remembers between frames.
-#[derive(Clone, Debug, Default)]
-pub struct ProtoMediaState {
-    /// The action whose video layer list is open, if any.
-    pub open: Option<Slot>,
-}
-
 /// The Prototype tab's video controls, over the one session.
 #[derive(Clone)]
 pub struct ProtoMediaPanel {
     /// The engine, shared with the rest of the editor.
     session: Rc<RefCell<Session>>,
-    /// The dropdown open between frames.
-    state: Rc<RefCell<ProtoMediaState>>,
 }
 
 impl ProtoMediaPanel {
     /// A panel reading `session`.
     pub fn new(session: Rc<RefCell<Session>>) -> Self {
-        Self {
-            session,
-            state: Rc::new(RefCell::new(ProtoMediaState::default())),
-        }
+        Self { session }
     }
 
     /// Playback of the selected layers' video fills in a presented prototype,
@@ -258,70 +247,28 @@ impl ProtoMediaPanel {
                 .collect::<Vec<_>>();
             (name, layers)
         };
-        let is_open = self.state.borrow().open.as_ref() == Some(slot);
-        let toggle_state = Rc::clone(&self.state);
-        let toggle_slot = slot.clone();
-        let button = div()
-            .id(SharedString::from(format!(
-                "proto-media-toggle-{}-{}",
-                slot.node, slot.k
-            )))
-            .h(px(32.0))
-            .w_full()
-            .px_2()
-            .flex()
-            .items_center()
-            .cursor_pointer()
-            .border_1()
-            .border_color(accent().alpha(0.5))
-            .rounded_md()
-            .child(name)
-            .on_click(move |_, window, _| {
-                let mut state = toggle_state.borrow_mut();
-                state.open = if state.open.as_ref() == Some(&toggle_slot) {
-                    None
-                } else {
-                    Some(toggle_slot.clone())
-                };
-                drop(state);
-                window.refresh();
-            });
+        let options = layers
+            .into_iter()
+            .map(|(d, n)| {
+                let session = Rc::clone(&self.session);
+                let slot = slot.clone();
+                ui::free_option(format!("proto-media-layer-{d}"), n, move |_, _| {
+                    run(&session, &set_video_dest(&slot, d, op, secs));
+                })
+                .checked(d == dest)
+            })
+            .collect();
         let mut fields = div()
             .flex()
             .flex_col()
             .w_full()
             .gap_1()
             .child(sublabels("Video"))
-            .child(button);
-        if is_open {
-            let mut menu = div()
-                .flex()
-                .flex_col()
-                .w_full()
-                .border_1()
-                .border_color(accent().alpha(0.4))
-                .rounded_md();
-            for (d, n) in layers {
-                let session = Rc::clone(&self.session);
-                let open = Rc::clone(&self.state);
-                let slot = slot.clone();
-                let mark = if d == dest { format!("✓ {n}") } else { n };
-                menu = menu.child(
-                    div()
-                        .id(SharedString::from(format!("proto-media-layer-{d}")))
-                        .px_2()
-                        .py_1()
-                        .cursor_pointer()
-                        .child(mark)
-                        .on_click(move |_, window, _| {
-                            run(&session, &set_video_dest(&slot, d, op, secs));
-                            open.borrow_mut().open = None;
-                            window.refresh();
-                        }),
-                );
-            }
-            fields = fields.child(menu);
-        }
+            .child(ui::free_dropdown(
+                format!("proto-media-toggle-{}-{}", slot.node, slot.k),
+                name,
+                options,
+            ));
         if op.takes_secs() {
             let label = if op == VideoOp::SkipTo {
                 "Time"
@@ -330,30 +277,20 @@ impl ProtoMediaPanel {
             };
             let minus_session = Rc::clone(&self.session);
             let minus_slot = slot.clone();
-            let minus = div()
-                .id("proto-media-minus")
-                .px_2()
-                .cursor_pointer()
-                .child("-")
-                .on_click(move |_, window, _| {
-                    if let Some(command) = set_video_secs(&minus_slot, dest, op, secs - 0.5) {
-                        run(&minus_session, &command);
-                        window.refresh();
-                    }
-                });
+            let minus = ui::glyph("proto-media-minus", "-").on_click(move |_, window, _| {
+                if let Some(command) = set_video_secs(&minus_slot, dest, op, secs - 0.5) {
+                    run(&minus_session, &command);
+                    window.refresh();
+                }
+            });
             let plus_session = Rc::clone(&self.session);
             let plus_slot = slot.clone();
-            let plus = div()
-                .id("proto-media-plus")
-                .px_2()
-                .cursor_pointer()
-                .child("+")
-                .on_click(move |_, window, _| {
-                    if let Some(command) = set_video_secs(&plus_slot, dest, op, secs + 0.5) {
-                        run(&plus_session, &command);
-                        window.refresh();
-                    }
-                });
+            let plus = ui::glyph("proto-media-plus", "+").on_click(move |_, window, _| {
+                if let Some(command) = set_video_secs(&plus_slot, dest, op, secs + 0.5) {
+                    run(&plus_session, &command);
+                    window.refresh();
+                }
+            });
             fields = fields.child(
                 div()
                     .h(px(32.0))
