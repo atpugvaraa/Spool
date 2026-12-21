@@ -1406,7 +1406,8 @@ fn form_row<T: VersionsHost>(
     fields
 }
 
-/// One form field: its value, a caret while it has the cursor, or the hint.
+/// One form field, on gpui-component's Input: typing writes the field's draft,
+/// Enter goes through the form's own key path, and Escape gives the form up.
 fn form_field<T: VersionsHost>(
     form: &VersionForm,
     field: FormField,
@@ -1415,21 +1416,13 @@ fn form_field<T: VersionsHost>(
     state: &Rc<RefCell<VersionsPanelState>>,
     rows: &Rc<[VersionRow]>,
     cx: &mut Context<T>,
-) -> impl IntoElement {
+) -> AnyElement {
     let (text, focused) = match field {
         FormField::Name => (form.name.text(), form.focus == FormField::Name),
         FormField::Description => (
             form.description.text(),
             form.focus == FormField::Description,
         ),
-    };
-    let empty = text.is_empty();
-    let shown = if empty {
-        hint.to_owned()
-    } else if focused {
-        format!("{text}|")
-    } else {
-        text.to_owned()
     };
     let selector = format!(
         "{selector_prefix}-{}",
@@ -1438,28 +1431,48 @@ fn form_field<T: VersionsHost>(
             FormField::Description => "description",
         }
     );
-    div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
-        .px(px(8.0))
-        .py(px(5.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(if focused {
-            theme::tokens_now().accent
-        } else {
-            theme::tokens_now().border
-        }))
-        .text_xs()
-        .text_color(rgb(if empty {
-            theme::tokens_now().text_tertiary
-        } else {
-            theme::tokens_now().text
-        }))
-        .cursor_text()
-        .child(shown)
-        .on_click(cx.listener(click(state, rows, VersionAction::Focus(field))))
+    let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
+    let enter_rows = Rc::clone(rows);
+    let element = ui::text_field(
+        selector,
+        text,
+        hint,
+        move |_: &mut T, text, cx| {
+            if let Some(form) = typed.borrow_mut().form.as_mut() {
+                form.focus = field;
+                match field {
+                    FormField::Name => form.name.set_text(text),
+                    FormField::Description => form.description.set_text(text),
+                }
+            }
+            cx.notify();
+        },
+        cx,
+    )
+    .on_enter(move |host: &mut T, cx| {
+        let command = {
+            let mut state = entered.borrow_mut();
+            if let Some(form) = state.form.as_mut() {
+                form.focus = field;
+            }
+            state
+                .handle_key("enter")
+                .and_then(|action| state.apply(action, &enter_rows))
+        };
+        if let Some(command) = command {
+            host.run_version_command(command, cx);
+        }
+        cx.notify();
+    })
+    .on_escape(move |_: &mut T, cx| {
+        escaped.borrow_mut().cancel();
+        cx.notify();
+    });
+    if focused {
+        element.autofocus().into_any_element()
+    } else {
+        element.into_any_element()
+    }
 }
 
 // ── Small pieces ───────────────────────────────────────────────────────────
