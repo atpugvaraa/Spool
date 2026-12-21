@@ -98,6 +98,8 @@ use super::panel_list_drag::{
     RowExtent,
 };
 use super::widget_combo_menu::ComboMenu;
+use gpui_component::Selectable as _;
+
 use crate::engine::ui::{self, Tone};
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
@@ -5230,20 +5232,13 @@ fn bulk_details<T: VariablesHost>(
                 1 => "Edit 1 variable".to_owned(),
                 count => format!("Edit {count} variables"),
             })
-            .child(
-                div()
-                    .id("variables-bulk-close")
-                    .debug_selector(|| "variables-bulk-close".to_owned())
-                    .cursor_pointer()
-                    .child("×")
-                    .on_click({
-                        let close = Rc::clone(state);
-                        cx.listener(move |_host, _, _, cx| {
-                            close.borrow_mut().bulk_edit = None;
-                            cx.notify();
-                        })
-                    }),
-            ),
+            .child(ui::glyph("variables-bulk-close", "×").on_click({
+                let close = Rc::clone(state);
+                cx.listener(move |_host, _, _, cx| {
+                    close.borrow_mut().bulk_edit = None;
+                    cx.notify();
+                })
+            })),
     );
     // Two tabs, as the reference's window: the details, and the scopes.
     let tab = state.borrow().bulk_tab;
@@ -5334,25 +5329,8 @@ fn bulk_tab<T: VariablesHost>(
 ) -> AnyElement {
     let open = state.borrow().bulk_tab == index;
     let shared = Rc::clone(state);
-    div()
-        .id(selector)
-        .debug_selector(move || selector.to_owned())
-        .px(px(6.0))
-        .py(px(3.0))
-        .rounded_sm()
-        .text_xs()
-        .cursor_pointer()
-        .bg(rgb(if open {
-            theme::tokens_now().selected_row
-        } else {
-            theme::tokens_now().panel
-        }))
-        .text_color(rgb(if open {
-            theme::tokens_now().accent
-        } else {
-            theme::tokens_now().text_secondary
-        }))
-        .child(label)
+    ui::button(selector, label, ui::Tone::Quiet)
+        .selected(open)
         .on_click(cx.listener(move |_host, _event, _window, cx| {
             shared.borrow_mut().bulk_tab = index;
             cx.notify();
@@ -5852,33 +5830,20 @@ fn details<T: VariablesHost>(
     let variable_id = variable.id.clone();
     let hidden = variable.hidden_from_publishing;
     column = column.child(
-        div()
-            .id(SharedString::from(format!(
-                "variables-details-{}-hidden",
-                variable.id
-            )))
-            .debug_selector(move || format!("variables-details-{}-hidden", variable.id))
-            .flex()
-            .items_center()
-            .gap_2()
-            .px(px(6.0))
-            .py(px(5.0))
-            .rounded_md()
-            .bg(rgb(theme::tokens_now().panel))
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_secondary))
-            .cursor_pointer()
-            .child(if hidden { "☑" } else { "☐" })
-            .child("Hide from publishing")
-            .on_click(cx.listener(move |host, _event, _window, cx| {
-                host.run_variables_action(
-                    VariablesAction::SetHiddenFromPublishing {
-                        variable: variable_id.clone(),
-                        hidden: !hidden,
-                    },
-                    cx,
-                );
-            })),
+        ui::checkbox(
+            format!("variables-details-{}-hidden", variable.id),
+            "Hide from publishing",
+            Some(hidden),
+        )
+        .on_click(cx.listener(move |host, _event, _window, cx| {
+            host.run_variables_action(
+                VariablesAction::SetHiddenFromPublishing {
+                    variable: variable_id.clone(),
+                    hidden: !hidden,
+                },
+                cx,
+            );
+        })),
     );
     // The names code uses for it, per platform.
     column = column.child(caption("Code syntax"));
@@ -5908,34 +5873,21 @@ fn details<T: VariablesHost>(
         let all = variable.scopes.is_none();
         let variable_id = variable.id.clone();
         column = column.child(
-            div()
-                .id(SharedString::from(format!(
-                    "variables-details-{}-scopes-all",
-                    variable.id
-                )))
-                .debug_selector(move || format!("variables-details-{}-scopes-all", variable.id))
-                .flex()
-                .items_center()
-                .gap_2()
-                .px(px(6.0))
-                .py(px(5.0))
-                .rounded_md()
-                .bg(rgb(theme::tokens_now().panel))
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_secondary))
-                .cursor_pointer()
-                .child(if all { "☑" } else { "☐" })
-                .child("All supported properties")
-                .on_click(cx.listener(move |host, _event, _window, cx| {
-                    let scopes = if all { Some(Vec::new()) } else { None };
-                    host.run_variables_action(
-                        VariablesAction::SetScopes {
-                            variable: variable_id.clone(),
-                            scopes,
-                        },
-                        cx,
-                    );
-                })),
+            ui::checkbox(
+                format!("variables-details-{}-scopes-all", variable.id),
+                "All supported properties",
+                Some(all),
+            )
+            .on_click(cx.listener(move |host, _event, _window, cx| {
+                let scopes = if all { Some(Vec::new()) } else { None };
+                host.run_variables_action(
+                    VariablesAction::SetScopes {
+                        variable: variable_id.clone(),
+                        scopes,
+                    },
+                    cx,
+                );
+            })),
         );
         for (scope, label) in scopes {
             let on = variable
@@ -5955,41 +5907,29 @@ fn details<T: VariablesHost>(
                     .collect()
             });
             column = column.child(
-                div()
-                    .id(SharedString::from(format!(
+                ui::checkbox(
+                    format!(
                         "variables-details-{}-scope-{}",
-                        variable.id, scope
-                    )))
-                    .debug_selector(move || {
-                        format!(
-                            "variables-details-{}-scope-{}",
-                            selector_variable, selector_scope
-                        )
-                    })
-                    .pl(px(16.0))
-                    .pr(px(6.0))
-                    .py(px(4.0))
-                    .rounded_md()
-                    .text_xs()
-                    .text_color(rgb(theme::tokens_now().text_secondary))
-                    .cursor_pointer()
-                    .child(if on { "☑" } else { "☐" })
-                    .child(label.to_owned())
-                    .on_click(cx.listener(move |host, _event, _window, cx| {
-                        let mut list = current.clone();
-                        if on {
-                            list.retain(|id| id != &scope);
-                        } else {
-                            list.push(scope.clone());
-                        }
-                        host.run_variables_action(
-                            VariablesAction::SetScopes {
-                                variable: variable_id.clone(),
-                                scopes: Some(list),
-                            },
-                            cx,
-                        );
-                    })),
+                        selector_variable, selector_scope
+                    ),
+                    label.to_owned(),
+                    Some(on),
+                )
+                .on_click(cx.listener(move |host, _event, _window, cx| {
+                    let mut list = current.clone();
+                    if on {
+                        list.retain(|id| id != &scope);
+                    } else {
+                        list.push(scope.clone());
+                    }
+                    host.run_variables_action(
+                        VariablesAction::SetScopes {
+                            variable: variable_id.clone(),
+                            scopes: Some(list),
+                        },
+                        cx,
+                    );
+                })),
             );
         }
     }
