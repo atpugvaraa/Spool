@@ -7253,54 +7253,34 @@ fn segmented(
                 .child(state),
         );
     }
+    // gpui-component's segmented buttons. Each option keeps `{prefix}-{index}` as its id and
+    // debug selector, so a test still says which choice it clicks; an option not offered is a
+    // disabled button, which takes no click.
+    use gpui_component::Selectable as _;
+    let mut group =
+        gpui_component::button::ButtonGroup::new(SharedString::from(format!("{prefix}-group")))
+            .on_click(cx.listener(
+                move |this: &mut Inspector, picked: &Vec<usize>, _, cx: &mut Context<Inspector>| {
+                    if let Some(&index) = picked.last() {
+                        action(index, this, cx);
+                    }
+                },
+            ));
     for (index, (label, offered)) in labels.iter().enumerate() {
-        let pressed = selected == Some(index);
-        let enabled = *offered;
-        // `action` is `Copy` and captures nothing, so every option below can
-        // move its own copy into its own listener without sharing one.
-        let option = div()
-            .id(SharedString::from(format!("{prefix}-{index}")))
-            // A test looks an option up by the control's name and the option's
-            // index, so a test can say which choice it is clicking. A no-op in
-            // a release build.
-            .debug_selector(|| format!("{prefix}-{index}"))
-            .flex()
-            .items_center()
-            .justify_center()
-            .py(px(7.0))
-            .px(px(8.0))
-            .rounded_sm()
-            .bg(rgb(if pressed {
-                theme::tokens_now().selected_row
-            } else {
-                theme::tokens_now().bg
-            }))
-            .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
-            .text_xs()
-            .text_color(rgb(if pressed {
-                theme::tokens_now().accent
-            } else {
-                theme::tokens_now().text_secondary
-            }))
-            .child(*label);
-        let option = if grow { option.flex_1() } else { option };
-        let option = if enabled {
-            option
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        } else {
-            option.cursor_default().opacity(0.55)
-        };
-        row = row.child(option.on_click(cx.listener(
-            move |this: &mut Inspector, _: &gpui::ClickEvent, _, cx: &mut Context<Inspector>| {
-                if enabled {
-                    action(index, this, cx);
-                }
-            },
-        )));
+        let option = crate::engine::ui::button(
+            format!("{prefix}-{index}"),
+            *label,
+            crate::engine::ui::Tone::Quiet,
+            *offered,
+        )
+        .selected(selected == Some(index));
+        group = group.child(if grow { option.flex_1() } else { option });
     }
-    row
+    if grow {
+        row.flex_1().child(group.flex_1())
+    } else {
+        row.child(group)
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
