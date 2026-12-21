@@ -49,6 +49,8 @@ use gpui::{
 use serde_json::Value;
 
 use crate::engine::panel_versions::ago_long;
+use gpui_component::{Disableable as _, Selectable as _};
+
 use crate::engine::ui;
 use crate::theme;
 
@@ -489,8 +491,6 @@ struct Theme {
     border: u32,
     text: u32,
     text_secondary: u32,
-    text_muted: u32,
-    field: u32,
     hover: u32,
     selected: u32,
     accent: u32,
@@ -506,8 +506,6 @@ impl Theme {
             border: theme::tokens_now().border,
             text: theme::tokens_now().text,
             text_secondary: theme::tokens_now().text_secondary,
-            text_muted: theme::tokens_now().text_tertiary,
-            field: theme::tokens_now().field,
             hover: theme::tokens_now().hover,
             selected: theme::tokens_now().selected_row,
             accent: theme::tokens_now().accent,
@@ -563,56 +561,32 @@ fn header<T: CompareHost>(
         );
     row = row.child(div().flex_1());
     // Side by side / overlay, as a two-way switch left of the close button.
-    for option in [Mode::SideBySide, Mode::Overlay] {
-        let on = mode == option;
-        let state = Rc::clone(view);
-        let label = option.label();
-        row = row.child(
-            div()
-                .id(SharedString::from(format!("compare-mode-{label}")))
-                .debug_selector(move || format!("compare-mode-{label}"))
-                .h(px(24.0))
-                .px(px(10.0))
-                .flex()
-                .items_center()
-                .rounded(px(5.0))
-                .text_size(px(11.0))
-                .cursor_pointer()
-                .when(on, |d| {
-                    d.bg(rgb(t.field))
-                        .border_1()
-                        .border_color(rgb(t.border))
-                        .text_color(rgb(t.text))
-                })
-                .when(!on, |d| {
-                    d.text_color(rgb(t.text_secondary))
-                        .hover(|style| style.bg(rgb(t.hover)))
-                })
-                .child(label)
-                .on_click(cx.listener(move |_host, _event, _window, cx| {
-                    state.borrow_mut().mode = option;
-                    cx.notify();
-                })),
+    let modes = [Mode::SideBySide, Mode::Overlay];
+    let state = Rc::clone(view);
+    let mut switch = gpui_component::button::ButtonGroup::new("compare-mode").on_click(
+        cx.listener(move |_host, picked: &Vec<usize>, _, cx| {
+            if let Some(&index) = picked.last() {
+                state.borrow_mut().mode = modes[index];
+                cx.notify();
+            }
+        }),
+    );
+    for option in modes {
+        switch = switch.child(
+            ui::button(
+                format!("compare-mode-{}", option.label()),
+                option.label(),
+                ui::Tone::Quiet,
+            )
+            .selected(mode == option),
         );
     }
-    row = row.child(
-        div()
-            .id("compare-close")
-            .debug_selector(|| "compare-close".to_owned())
-            .size(px(24.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(5.0))
-            .text_size(px(13.0))
-            .text_color(rgb(t.text_secondary))
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(t.hover)))
-            .child("✕")
-            .on_click(cx.listener(move |host, _event, _window, cx| {
-                host.run_compare_action(CompareAction::Close, cx);
-            })),
-    );
+    row = row.child(switch);
+    row = row.child(ui::glyph("compare-close", "✕").on_click(cx.listener(
+        move |host, _event, _window, cx| {
+            host.run_compare_action(CompareAction::Close, cx);
+        },
+    )));
     row
 }
 
@@ -1279,50 +1253,22 @@ fn footer<T: CompareHost>(
     let mut right = div().flex().items_center().gap_2();
     if version.is_none() {
         let enabled = cmp.changed;
-        right = right.child(
-            div()
-                .id("compare-resolve")
-                .debug_selector(|| "compare-resolve".to_owned())
-                .h(px(26.0))
-                .px(px(10.0))
-                .flex()
-                .items_center()
-                .rounded(px(5.0))
-                .border_1()
-                .border_color(rgb(t.border))
-                .text_size(px(11.0))
-                .when(enabled, |d| {
-                    d.text_color(rgb(t.text))
-                        .cursor_pointer()
-                        .hover(|style| style.bg(rgb(t.hover)))
-                })
-                .when(!enabled, |d| d.text_color(rgb(t.text_muted)))
-                .child("Resolve change")
-                .when(enabled, |d| {
-                    d.on_click(cx.listener(move |host, _event, _window, cx| {
-                        host.run_compare_action(CompareAction::Resolve, cx);
-                    }))
-                }),
-        );
+        let resolve =
+            ui::button("compare-resolve", "Resolve change", ui::Tone::Quiet).disabled(!enabled);
+        right = right.child(if enabled {
+            resolve.on_click(cx.listener(move |host, _event, _window, cx| {
+                host.run_compare_action(CompareAction::Resolve, cx);
+            }))
+        } else {
+            resolve
+        });
     }
     right = right.child(
-        div()
-            .id("compare-close-footer")
-            .debug_selector(|| "compare-close-footer".to_owned())
-            .h(px(26.0))
-            .px(px(10.0))
-            .flex()
-            .items_center()
-            .rounded(px(5.0))
-            .border_1()
-            .border_color(rgb(t.border))
-            .text_size(px(11.0))
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(t.hover)))
-            .child("Close")
-            .on_click(cx.listener(move |host, _event, _window, cx| {
+        ui::button("compare-close-footer", "Close", ui::Tone::Quiet).on_click(cx.listener(
+            move |host, _event, _window, cx| {
                 host.run_compare_action(CompareAction::Close, cx);
-            })),
+            },
+        )),
     );
     row = row.child(right);
     column.child(row)
