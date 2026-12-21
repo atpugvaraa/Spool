@@ -681,41 +681,77 @@ fn size_field<T: ExportHost>(
         Fold::Unset => NOT_SET.to_owned(),
         Fold::Mixed => MIXED.to_owned(),
     };
-    let shown = field_text(state, ExportField::Size(index), value_text.clone());
-    let editing = is_editing(state, ExportField::Size(index));
-    // Typing into the field replaces the size; the chevron beside it picks
-    // one of the presets instead.
-    let draft = ExportDraft {
-        field: ExportField::Size(index),
-        text: current.unwrap_or_default(),
-        ids: model.ids.clone(),
-        select_all: true,
+    let open = state
+        .borrow()
+        .draft
+        .clone()
+        .filter(|draft| draft.field == ExportField::Size(index));
+    let Some(open) = open else {
+        // Typing into the field replaces the size; the chevron beside it picks
+        // one of the presets instead.
+        let draft = ExportDraft {
+            field: ExportField::Size(index),
+            text: current.unwrap_or_default(),
+            ids: model.ids.clone(),
+            select_all: true,
+        };
+        let shared = Rc::clone(state);
+        let field = field_box(
+            value_text.clone(),
+            Some(78.0),
+            format!("export-size-value-{index}-{value_text}"),
+        )
+        .id(SharedString::from(format!("export-size-{index}")))
+        .debug_selector(move || format!("export-size-{index}"))
+        .on_click(cx.listener(move |_host, _event, _window, cx| {
+            {
+                let mut state = shared.borrow_mut();
+                state.open = None;
+                state.draft = Some(draft.clone());
+            }
+            cx.notify();
+        }));
+        // The chevron picks one of the presets. gpui-component's button keeps the click, so the
+        // field's own click (which opens the editor) does not run as well.
+        let chevron = crate::engine::ui::menu(
+            crate::engine::ui::glyph(format!("export-size-menu-{index}"), "▾"),
+            size_menu(model, row),
+            cx,
+        );
+        return field.child(chevron).into_any_element();
     };
-    let shared = Rc::clone(state);
-    let field = field_box(
-        shown,
-        Some(78.0),
-        editing,
-        format!("export-size-value-{index}-{value_text}"),
-    )
-    .id(SharedString::from(format!("export-size-{index}")))
-    .debug_selector(move || format!("export-size-{index}"))
-    .on_click(cx.listener(move |_host, _event, _window, cx| {
-        {
-            let mut state = shared.borrow_mut();
-            state.open = None;
-            state.draft = Some(draft.clone());
-        }
-        cx.notify();
-    }));
-    // The chevron picks one of the presets. gpui-component's button keeps the click, so the
-    // field's own click (which opens the editor) does not run as well.
-    let chevron = crate::engine::ui::menu(
-        crate::engine::ui::glyph(format!("export-size-menu-{index}"), "▾"),
-        size_menu(model, row),
-        cx,
-    );
-    field.child(chevron)
+    let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
+    div()
+        .w(px(78.0))
+        .flex_none()
+        .child(
+            crate::engine::ui::text_field(
+                format!("export-size-{index}"),
+                &open.text,
+                "",
+                move |_: &mut T, text, cx| {
+                    if let Some(draft) = typed.borrow_mut().draft.as_mut() {
+                        draft.text = text.to_owned();
+                        draft.select_all = false;
+                    }
+                    cx.notify();
+                },
+                cx,
+            )
+            .on_enter(move |host: &mut T, cx| {
+                let action = entered.borrow_mut().handle_key("enter");
+                if let Some(action) = action {
+                    host.run_export_action(action, cx);
+                }
+                cx.notify();
+            })
+            .on_escape(move |_: &mut T, cx| {
+                escaped.borrow_mut().cancel();
+                cx.notify();
+            })
+            .autofocus(),
+        )
+        .into_any_element()
 }
 
 /// The suffix field: what the exported file's name gets after the layer's.
@@ -735,31 +771,67 @@ fn suffix_field<T: ExportHost>(
         Fold::Unset => NOT_SET.to_owned(),
         Fold::Mixed => MIXED.to_owned(),
     };
-    let shown = field_text(state, ExportField::Suffix(index), value_text.clone());
-    let editing = is_editing(state, ExportField::Suffix(index));
-    let draft = ExportDraft {
-        field: ExportField::Suffix(index),
-        text: current.unwrap_or_default(),
-        ids: model.ids.clone(),
-        select_all: true,
+    let open = state
+        .borrow()
+        .draft
+        .clone()
+        .filter(|draft| draft.field == ExportField::Suffix(index));
+    let Some(open) = open else {
+        let draft = ExportDraft {
+            field: ExportField::Suffix(index),
+            text: current.unwrap_or_default(),
+            ids: model.ids.clone(),
+            select_all: true,
+        };
+        let shared = Rc::clone(state);
+        return field_box(
+            value_text.clone(),
+            None,
+            format!("export-suffix-value-{index}-{value_text}"),
+        )
+        .id(SharedString::from(format!("export-suffix-{index}")))
+        .debug_selector(move || format!("export-suffix-{index}"))
+        .on_click(cx.listener(move |_host, _event, _window, cx| {
+            {
+                let mut state = shared.borrow_mut();
+                state.open = None;
+                state.draft = Some(draft.clone());
+            }
+            cx.notify();
+        }))
+        .into_any_element();
     };
-    let shared = Rc::clone(state);
-    field_box(
-        shown,
-        None,
-        editing,
-        format!("export-suffix-value-{index}-{value_text}"),
-    )
-    .id(SharedString::from(format!("export-suffix-{index}")))
-    .debug_selector(move || format!("export-suffix-{index}"))
-    .on_click(cx.listener(move |_host, _event, _window, cx| {
-        {
-            let mut state = shared.borrow_mut();
-            state.open = None;
-            state.draft = Some(draft.clone());
-        }
-        cx.notify();
-    }))
+    let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
+    div()
+        .flex_1()
+        .child(
+            crate::engine::ui::text_field(
+                format!("export-suffix-{index}"),
+                &open.text,
+                "",
+                move |_: &mut T, text, cx| {
+                    if let Some(draft) = typed.borrow_mut().draft.as_mut() {
+                        draft.text = text.to_owned();
+                        draft.select_all = false;
+                    }
+                    cx.notify();
+                },
+                cx,
+            )
+            .on_enter(move |host: &mut T, cx| {
+                let action = entered.borrow_mut().handle_key("enter");
+                if let Some(action) = action {
+                    host.run_export_action(action, cx);
+                }
+                cx.notify();
+            })
+            .on_escape(move |_: &mut T, cx| {
+                escaped.borrow_mut().cancel();
+                cx.notify();
+            })
+            .autofocus(),
+        )
+        .into_any_element()
 }
 
 /// The format field: the file format, picked from a list. The wrapper's selector names the
@@ -1046,31 +1118,71 @@ fn bleed_field<T: ExportHost>(
         Fold::Unset => NOT_SET.to_owned(),
         Fold::Mixed => MIXED.to_owned(),
     };
-    let shown = field_text(state, ExportField::Bleed(index), value_text.clone());
-    let editing = is_editing(state, ExportField::Bleed(index));
-    let draft = ExportDraft {
-        field: ExportField::Bleed(index),
-        text: current.unwrap_or_default(),
-        ids: model.ids.clone(),
-        select_all: true,
-    };
-    let shared = Rc::clone(state);
-    let field = field_box(
-        shown,
-        None,
-        editing,
-        format!("export-bleed-value-{index}-{value_text}"),
-    )
-    .id(SharedString::from(format!("export-bleed-{index}")))
-    .debug_selector(move || format!("export-bleed-{index}"))
-    .on_click(cx.listener(move |_host, _event, _window, cx| {
-        {
-            let mut state = shared.borrow_mut();
-            state.open = None;
-            state.draft = Some(draft.clone());
+    let open = state
+        .borrow()
+        .draft
+        .clone()
+        .filter(|draft| draft.field == ExportField::Bleed(index));
+    let field: AnyElement = match open {
+        Some(open) => {
+            let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
+            div()
+                .flex_1()
+                .child(
+                    crate::engine::ui::text_field(
+                        format!("export-bleed-{index}"),
+                        &open.text,
+                        "",
+                        move |_: &mut T, text, cx| {
+                            if let Some(draft) = typed.borrow_mut().draft.as_mut() {
+                                draft.text = text.to_owned();
+                                draft.select_all = false;
+                            }
+                            cx.notify();
+                        },
+                        cx,
+                    )
+                    .on_enter(move |host: &mut T, cx| {
+                        let action = entered.borrow_mut().handle_key("enter");
+                        if let Some(action) = action {
+                            host.run_export_action(action, cx);
+                        }
+                        cx.notify();
+                    })
+                    .on_escape(move |_: &mut T, cx| {
+                        escaped.borrow_mut().cancel();
+                        cx.notify();
+                    })
+                    .autofocus(),
+                )
+                .into_any_element()
         }
-        cx.notify();
-    }));
+        None => {
+            let draft = ExportDraft {
+                field: ExportField::Bleed(index),
+                text: current.unwrap_or_default(),
+                ids: model.ids.clone(),
+                select_all: true,
+            };
+            let shared = Rc::clone(state);
+            field_box(
+                value_text.clone(),
+                None,
+                format!("export-bleed-value-{index}-{value_text}"),
+            )
+            .id(SharedString::from(format!("export-bleed-{index}")))
+            .debug_selector(move || format!("export-bleed-{index}"))
+            .on_click(cx.listener(move |_host, _event, _window, cx| {
+                {
+                    let mut state = shared.borrow_mut();
+                    state.open = None;
+                    state.draft = Some(draft.clone());
+                }
+                cx.notify();
+            }))
+            .into_any_element()
+        }
+    };
     div()
         .flex()
         .items_center()
@@ -1187,7 +1299,7 @@ fn menu_box() -> Div {
 ///
 /// `value_selector` names the element that draws the value, so a test can ask
 /// what the section *shows* rather than which function drew it.
-fn field_box(text: String, width: Option<f32>, editing: bool, value_selector: String) -> Div {
+fn field_box(text: String, width: Option<f32>, value_selector: String) -> Div {
     let value = div()
         .id(SharedString::from(value_selector.clone()))
         .debug_selector(move || value_selector.clone())
@@ -1204,35 +1316,13 @@ fn field_box(text: String, width: Option<f32>, editing: bool, value_selector: St
         .rounded_md()
         .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(if editing {
-            theme::tokens_now().accent
-        } else {
-            theme::BORDER_SOFT
-        }))
+        .border_color(rgb(theme::BORDER_SOFT))
         .text_xs()
         .child(value);
     match width {
         Some(width) => field.w(px(width)).flex_none(),
         None => field,
     }
-}
-
-/// What a field shows: the text being typed, or the value.
-fn field_text(state: &Rc<RefCell<ExportPanelState>>, field: ExportField, value: String) -> String {
-    let state = state.borrow();
-    match state.draft.as_ref() {
-        Some(draft) if draft.field == field => format!("{}|", draft.text),
-        _ => value,
-    }
-}
-
-/// Whether a field is being typed into.
-fn is_editing(state: &Rc<RefCell<ExportPanelState>>, field: ExportField) -> bool {
-    state
-        .borrow()
-        .draft
-        .as_ref()
-        .is_some_and(|draft| draft.field == field)
 }
 
 /// A line of text under a control.
