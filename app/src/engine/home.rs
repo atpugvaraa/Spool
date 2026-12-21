@@ -1028,26 +1028,19 @@ where
                         .child(tr("Getting started")),
                 )
                 .child(
-                    div()
-                        .id("home-getting-started-close")
-                        .debug_selector(|| "home-getting-started-close".to_owned())
-                        .w(px(24.0))
-                        .h(px(24.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_md()
-                        .cursor_pointer()
-                        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                        .on_click(cx.listener(move |_host, _, _, cx| {
-                            state.borrow_mut().getting_started_dismissed = true;
-                            cx.notify();
-                        }))
-                        .child(icons::icon(
+                    ui::icon_button(
+                        "home-getting-started-close",
+                        24.0,
+                        icons::icon(
                             Icon::Close,
                             12.0,
                             rgb(theme::tokens_now().text_tertiary).into(),
-                        )),
+                        ),
+                    )
+                    .on_click(cx.listener(move |_host, _, _, cx| {
+                        state.borrow_mut().getting_started_dismissed = true;
+                        cx.notify();
+                    })),
                 ),
         )
         .child(tips)
@@ -1247,29 +1240,20 @@ fn template_card<T: HomeHost>(template: &'static Template, cx: &mut Context<T>) 
 }
 
 /// The button that shows the Templates section.
-fn see_all_templates<T>(cx: &mut Context<T>) -> Stateful<Div>
+fn see_all_templates<T>(cx: &mut Context<T>) -> gpui_component::button::Button
 where
     T: HomeHost,
 {
-    div()
-        .id("home-templates-see-all")
-        .debug_selector(|| "home-templates-see-all".to_owned())
-        .h(px(28.0))
-        .w(px(140.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().field))
-        .text_size(px(12.0))
-        .text_color(rgb(theme::tokens_now().text))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .on_click(cx.listener(|host, _, _, cx| {
-            Action::ShowSection(Section::Templates).apply(host, cx);
-            cx.notify();
-        }))
-        .child("See all templates")
+    ui::button(
+        "home-templates-see-all",
+        "See all templates",
+        ui::Tone::Quiet,
+    )
+    .w(px(140.0))
+    .on_click(cx.listener(|host, _, _, cx| {
+        Action::ShowSection(Section::Templates).apply(host, cx);
+        cx.notify();
+    }))
 }
 
 /// A command's shortcut as this platform writes it, as the keymap has it now.
@@ -1300,26 +1284,13 @@ where
                 .child("Try another search, or browse all projects."),
         )
         .child(
-            div()
-                .id("home-search-clear")
-                .debug_selector(|| "home-search-clear".to_owned())
+            ui::button("home-search-clear", "Show all projects", ui::Tone::Quiet)
                 .mt(px(8.0))
                 .w(px(140.0))
-                .h(px(26.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_md()
-                .bg(rgb(theme::tokens_now().field))
-                .text_size(px(12.0))
-                .text_color(rgb(theme::tokens_now().text))
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .on_click(cx.listener(|host, _, _, cx| {
                     Action::Search(String::new()).apply(host, cx);
                     cx.notify();
-                }))
-                .child("Show all projects"),
+                })),
         )
 }
 
