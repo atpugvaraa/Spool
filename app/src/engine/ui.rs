@@ -602,6 +602,11 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// Count a field that is not a [`TextField`] (a textarea) in [`text_field_has_focus`].
+pub fn register_field(focus: &gpui::FocusHandle) {
+    FIELDS.with(|fields| fields.borrow_mut().push(focus.downgrade()));
+}
+
 /// Whether a [`TextField`] has the keyboard. The shell's key table asks first: a typed
 /// key belongs to the field, never to a tool shortcut or a hand-routed draft.
 pub fn text_field_has_focus(window: &gpui::Window) -> bool {

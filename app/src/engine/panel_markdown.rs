@@ -21,12 +21,13 @@ use std::rc::Rc;
 
 use figcraft_doc::{Document, NodeId};
 use gpui::{
-    div, prelude::*, px, rgb, AnyElement, Context, FocusHandle, KeyDownEvent, SharedString,
-    Subscription, Window,
+    div, prelude::*, px, rgb, AnyElement, Context, Entity, FocusHandle, SharedString, Subscription,
+    Window,
 };
+use gpui_component::input::{Escape, InputEvent, Textarea, TextareaState};
 use serde_json::{json, Value};
 
-use crate::inspector::draft::{KeyOutcome, TextDraft};
+use crate::inspector::draft::TextDraft;
 use crate::theme;
 
 /// The hint shown in an empty source field. figcraft's own words.
@@ -141,6 +142,10 @@ struct MarkdownDraft {
 pub struct MarkdownPanelState {
     /// The keyboard focus the source field takes.
     focus: Option<FocusHandle>,
+    /// gpui-component's textarea, and its change subscription.
+    input: Option<(Entity<TextareaState>, Subscription)>,
+    /// The document drawn last: a change opens its draft against it.
+    current: Option<(NodeId, String)>,
     /// A focus request waiting for the next render.
     focus_requested: bool,
     /// The source being typed, if any.
@@ -176,107 +181,38 @@ pub fn markdown_section<T: MarkdownHost>(
     cx: &mut Context<T>,
 ) -> Option<AnyElement> {
     let document = document?;
-    let focus = focus_of(state, cx);
+    let input = input_of(state, window, cx);
+    let focus = focus_of(state, &input, cx);
     watch_blur(state, &focus, window, cx);
     focus_if_asked(state, &focus, window, cx);
 
-    let shown = {
-        let state = state.borrow();
-        state
-            .draft
-            .as_ref()
-            .map(|draft| draft.text.text().to_owned())
-            .unwrap_or_else(|| document.source.clone())
+    let draft_open = {
+        let mut state = state.borrow_mut();
+        state.current = Some((document.node, document.source.clone()));
+        state.draft.is_some()
     };
-    let hint = shown.is_empty();
-    let text = if hint { HINT.to_owned() } else { shown };
-
-    let node = document.node;
-    let source = document.source.clone();
+    // No draft: the field shows the document's own source.
+    if !draft_open && input.read(cx).value() != document.source {
+        let source = document.source.clone();
+        input.update(cx, |input, cx| input.set_value(source, window, cx));
+    }
     let shared = Rc::clone(state);
+    let reset = input.clone();
     let field = div()
         .id(SharedString::from("markdown-field"))
         .debug_selector(|| "markdown-field".to_owned())
-        .flex()
-        .flex_col()
-        .px(px(8.0))
-        .py(px(6.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
-        .text_xs()
-        .text_color(if hint {
-            rgb(theme::tokens_now().text_tertiary)
-        } else {
-            rgb(theme::tokens_now().text_secondary)
+        // Escape gives the draft up: the field shows the document's source again.
+        .on_action(move |_: &Escape, window, cx| {
+            let draft = shared.borrow_mut().draft.take();
+            if let Some(draft) = draft {
+                reset.update(cx, |input, cx| input.set_value(draft.original, window, cx));
+            }
         })
-        .cursor_text()
-        .min_h(px(document.rows() as f32 * LINE_HEIGHT))
-        .track_focus(&focus)
-        .on_key_down(
-            cx.listener(move |_host, event: &KeyDownEvent, _window, cx| {
-                let key = event.keystroke.key.as_str();
-                // Escape gives the draft up: the field shows the document's own
-                // source again, and the next key starts a new draft.
-                if key == "escape" {
-                    let cancelled = shared.borrow_mut().draft.take().is_some();
-                    if cancelled {
-                        cx.notify();
-                        cx.stop_propagation();
-                    }
-                    return;
-                }
-                // A shortcut is not text: it belongs to the editor.
-                if event.keystroke.modifiers.control || event.keystroke.modifiers.platform {
-                    return;
-                }
-                let mut state = shared.borrow_mut();
-                if state.draft.is_none() {
-                    state.draft = Some(MarkdownDraft {
-                        node,
-                        original: source.clone(),
-                        text: TextDraft::new(source.clone()),
-                    });
-                }
-                let Some(draft) = state.draft.as_mut() else {
-                    return;
-                };
-                // The character the key produced, when the platform says which
-                // one it was. One character: a key that produces a word or a
-                // shortcut is not text.
-                let typed = event
-                    .keystroke
-                    .key_char
-                    .as_deref()
-                    .filter(|typed| typed.chars().count() == 1);
-                let handled = match key {
-                    "enter" | "return" => {
-                        draft.text.insert("\n");
-                        true
-                    }
-                    _ => match typed {
-                        Some(typed) => {
-                            draft.text.insert(typed);
-                            true
-                        }
-                        // A space whose key carries no character is still a
-                        // space: the named key has a longer name than that.
-                        None if key == "space" => {
-                            draft.text.insert(" ");
-                            true
-                        }
-                        None => matches!(draft.text.handle_field_key(key), KeyOutcome::Consumed),
-                    },
-                };
-                drop(state);
-                if handled {
-                    cx.notify();
-                    cx.stop_propagation();
-                }
-            }),
-        )
-        .child(text);
+        .child(
+            Textarea::new(&input)
+                .h(px(document.rows() as f32 * LINE_HEIGHT))
+                .text_xs(),
+        );
 
     Some(
         div()
@@ -306,10 +242,57 @@ pub fn markdown_section<T: MarkdownHost>(
 /// user had.
 fn focus_of<T: MarkdownHost>(
     state: &Rc<RefCell<MarkdownPanelState>>,
+    input: &Entity<TextareaState>,
     cx: &mut Context<T>,
 ) -> FocusHandle {
     let mut state = state.borrow_mut();
-    state.focus.get_or_insert_with(|| cx.focus_handle()).clone()
+    state
+        .focus
+        .get_or_insert_with(|| gpui::Focusable::focus_handle(input.read(cx), cx))
+        .clone()
+}
+
+/// gpui-component's textarea, made once: its changes write the draft.
+fn input_of<T: MarkdownHost>(
+    state: &Rc<RefCell<MarkdownPanelState>>,
+    window: &mut Window,
+    cx: &mut Context<T>,
+) -> Entity<TextareaState> {
+    if let Some((input, _)) = state.borrow().input.as_ref() {
+        return input.clone();
+    }
+    let input = cx.new(|cx| TextareaState::new(window, cx).placeholder(HINT));
+    input.update(cx, |input, _| input.set_clean_on_escape(false));
+    crate::engine::ui::register_field(&gpui::Focusable::focus_handle(input.read(cx), cx));
+    let shared = Rc::clone(state);
+    let events = cx.subscribe(&input, move |_host, input, event: &InputEvent, cx| {
+        if !matches!(event, InputEvent::Change) {
+            return;
+        }
+        let text = input.read(cx).value().to_string();
+        let mut state = shared.borrow_mut();
+        if state.draft.is_none() {
+            let Some((node, source)) = state.current.clone() else {
+                return;
+            };
+            // A change that only shows the document's own source is not typing.
+            if text == source {
+                return;
+            }
+            state.draft = Some(MarkdownDraft {
+                node,
+                original: source,
+                text: TextDraft::new(String::new()),
+            });
+        }
+        if let Some(draft) = state.draft.as_mut() {
+            draft.text.set_text(text);
+        }
+        drop(state);
+        cx.notify();
+    });
+    state.borrow_mut().input = Some((input.clone(), events));
+    input
 }
 
 /// Keep the field's blur listener alive in the state.
