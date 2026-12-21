@@ -758,21 +758,15 @@ where
         .child(subheading("Open files"));
     for document in &model.open {
         let index = document.index;
-        let debug = format!("home-open-doc-{index}");
         out = out.child(
-            div()
-                .id(SharedString::from(debug.clone()))
-                .debug_selector(move || debug.clone())
+            ui::row(format!("home-open-doc-{index}"), false)
                 .flex()
                 .items_center()
                 .gap(px(8.0))
                 .h(px(36.0))
                 .px(px(8.0))
-                .rounded_md()
                 .text_size(px(12.0))
                 .text_color(rgb(theme::tokens_now().text))
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                 .child(icons::icon(
                     if document.board {
                         Icon::Board
