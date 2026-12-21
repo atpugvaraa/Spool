@@ -45,9 +45,10 @@ use figcraft_engine::Session;
 use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Div, FontWeight, SharedString};
 use serde_json::{json, Value};
 
-use crate::engine::ui::MenuOption;
+use crate::engine::ui::{self, MenuOption};
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::theme;
+use gpui_component::{Disableable as _, Selectable as _};
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Dates
@@ -718,24 +719,10 @@ fn icon_button<T: VersionsHost>(
     state: &Rc<RefCell<VersionsPanelState>>,
     rows: &Rc<[VersionRow]>,
     cx: &mut Context<T>,
-) -> impl IntoElement {
-    let mut button = div()
-        .id(selector)
-        .debug_selector(move || selector.to_owned())
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(24.0))
-        .rounded_md()
-        .text_sm()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .on_click(cx.listener(click(state, rows, action)));
-    if active {
-        button = button.bg(rgb(theme::tokens_now().hover));
-    }
-    button.child(glyph)
+) -> gpui_component::button::Button {
+    ui::glyph(selector, glyph)
+        .selected(active)
+        .on_click(cx.listener(click(state, rows, action)))
 }
 
 // ── Branches ───────────────────────────────────────────────────────────────
@@ -1491,36 +1478,15 @@ fn button<T: VersionsHost>(
     state: &Rc<RefCell<VersionsPanelState>>,
     rows: &Rc<[VersionRow]>,
     cx: &mut Context<T>,
-) -> impl IntoElement {
-    let mut button = div()
-        .id(selector)
-        .debug_selector(move || selector.to_owned())
-        .px(px(10.0))
-        .py(px(5.0))
-        .rounded_md()
-        .text_xs()
-        .text_color(rgb(if primary {
-            theme::tokens_now().text
-        } else {
-            theme::tokens_now().text_secondary
-        }))
-        .bg(rgb(if primary {
-            theme::tokens_now().selected_row
-        } else {
-            theme::tokens_now().bg
-        }))
-        .border_1()
-        .border_color(rgb(theme::tokens_now().border))
-        .child(label);
-    if enabled {
-        button = button
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .on_click(cx.listener(click(state, rows, action)));
+) -> gpui_component::button::Button {
+    let tone = if primary {
+        ui::Tone::Primary
     } else {
-        button = button.opacity(0.5);
-    }
-    button
+        ui::Tone::Quiet
+    };
+    ui::button(selector, label, tone)
+        .disabled(!enabled)
+        .on_click(cx.listener(click(state, rows, action)))
 }
 
 /// One item of a row's More menu: picking it runs the action through the panel's state.
