@@ -1347,43 +1347,95 @@ fn annotations_section<T: DevHost>(
         .as_ref()
         .is_some_and(|draft| draft.field.is_new_note(id));
     let shown = match state.borrow().draft.as_ref() {
-        Some(draft) if draft.field.is_new_note(id) => format!("{}|", draft.text),
         _ => "Add an annotation for developers".to_owned(),
     };
     let shared = Rc::clone(state);
-    let field = div()
-        .id(SharedString::from("devmode-annotation-new"))
-        .debug_selector(|| "devmode-annotation-new".to_owned())
-        .text_xs()
-        .text_color(rgb(if editing {
-            theme::tokens_now().text
-        } else {
-            theme::tokens_now().text_tertiary
-        }))
-        .border_1()
-        .border_color(rgb(if editing {
-            theme::tokens_now().accent
-        } else {
-            theme::BORDER_SOFT
-        }))
-        .rounded_sm()
-        .px(px(6.0))
-        .py(px(4.0))
-        .cursor_pointer()
-        .child(shown)
-        .on_click(cx.listener(move |_host, _event, _window, cx| {
-            {
-                let mut state = shared.borrow_mut();
-                state.draft = Some(DevDraft {
-                    field: DevField::NewNote { id },
-                    text: String::new(),
-                    select_all: false,
-                });
-            }
-            cx.notify();
-        }));
+    let field: AnyElement = if editing {
+        draft_input(
+            "devmode-annotation-new",
+            "Add an annotation for developers",
+            state,
+            cx,
+        )
+    } else {
+        div()
+            .id(SharedString::from("devmode-annotation-new"))
+            .debug_selector(|| "devmode-annotation-new".to_owned())
+            .text_xs()
+            .text_color(rgb(if editing {
+                theme::tokens_now().text
+            } else {
+                theme::tokens_now().text_tertiary
+            }))
+            .border_1()
+            .border_color(rgb(if editing {
+                theme::tokens_now().accent
+            } else {
+                theme::BORDER_SOFT
+            }))
+            .rounded_sm()
+            .px(px(6.0))
+            .py(px(4.0))
+            .cursor_pointer()
+            .child(shown)
+            .on_click(cx.listener(move |_host, _event, _window, cx| {
+                {
+                    let mut state = shared.borrow_mut();
+                    state.draft = Some(DevDraft {
+                        field: DevField::NewNote { id },
+                        text: String::new(),
+                        select_all: false,
+                    });
+                }
+                cx.notify();
+            }))
+            .into_any_element()
+    };
     section = section.child(field);
     section
+}
+
+/// The open draft as gpui-component's Input: typing writes the draft, Enter
+/// commits through the panel's Enter path, Escape gives the draft up.
+fn draft_input<T: DevHost>(
+    selector: impl Into<SharedString>,
+    placeholder: &'static str,
+    state: &Rc<RefCell<DevPanelState>>,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let text = state
+        .borrow()
+        .draft
+        .as_ref()
+        .map(|draft| draft.text.clone())
+        .unwrap_or_default();
+    let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
+    ui::text_field(
+        selector,
+        &text,
+        placeholder,
+        move |_: &mut T, text, cx| {
+            if let Some(draft) = typed.borrow_mut().draft.as_mut() {
+                draft.text = text.to_owned();
+                draft.select_all = false;
+            }
+            cx.notify();
+        },
+        cx,
+    )
+    .on_enter(move |host: &mut T, cx| {
+        let action = entered.borrow_mut().handle_key("enter");
+        if let Some(action) = action {
+            host.run_dev_action(action, cx);
+        }
+        cx.notify();
+    })
+    .on_escape(move |_: &mut T, cx| {
+        escaped.borrow_mut().cancel();
+        cx.notify();
+    })
+    .autofocus()
+    .into_any_element()
 }
 
 /// One annotation: its number, its note, and the way to remove it.
@@ -1401,7 +1453,6 @@ fn annotation_row<T: DevHost>(
         .as_ref()
         .is_some_and(|draft| draft.field.is_note(id, index));
     let shown = match state.borrow().draft.as_ref() {
-        Some(draft) if draft.field.is_note(id, index) => format!("{}|", draft.text),
         _ => {
             if annotation.label.trim().is_empty() {
                 "Add a note for developers".to_owned()
@@ -1412,38 +1463,48 @@ fn annotation_row<T: DevHost>(
     };
     let shared = Rc::clone(state);
     let text = annotation.label.clone();
-    let field = div()
-        .id(SharedString::from(format!("devmode-annotation-{index}")))
-        .debug_selector(move || format!("devmode-annotation-{index}"))
-        .flex_1()
-        .text_xs()
-        .text_color(rgb(if editing {
-            theme::tokens_now().text
-        } else {
-            theme::tokens_now().text_secondary
-        }))
-        .border_1()
-        .border_color(rgb(if editing {
-            theme::tokens_now().accent
-        } else {
-            theme::BORDER_SOFT
-        }))
-        .rounded_sm()
-        .px(px(6.0))
-        .py(px(4.0))
-        .cursor_pointer()
-        .child(shown)
-        .on_click(cx.listener(move |_host, _event, _window, cx| {
-            {
-                let mut state = shared.borrow_mut();
-                state.draft = Some(DevDraft {
-                    field: DevField::Note { id, index },
-                    text: text.clone(),
-                    select_all: true,
-                });
-            }
-            cx.notify();
-        }));
+    let field: AnyElement = if editing {
+        draft_input(
+            format!("devmode-annotation-{index}"),
+            "Add a note for developers",
+            state,
+            cx,
+        )
+    } else {
+        div()
+            .id(SharedString::from(format!("devmode-annotation-{index}")))
+            .debug_selector(move || format!("devmode-annotation-{index}"))
+            .flex_1()
+            .text_xs()
+            .text_color(rgb(if editing {
+                theme::tokens_now().text
+            } else {
+                theme::tokens_now().text_secondary
+            }))
+            .border_1()
+            .border_color(rgb(if editing {
+                theme::tokens_now().accent
+            } else {
+                theme::BORDER_SOFT
+            }))
+            .rounded_sm()
+            .px(px(6.0))
+            .py(px(4.0))
+            .cursor_pointer()
+            .child(shown)
+            .on_click(cx.listener(move |_host, _event, _window, cx| {
+                {
+                    let mut state = shared.borrow_mut();
+                    state.draft = Some(DevDraft {
+                        field: DevField::Note { id, index },
+                        text: text.clone(),
+                        select_all: true,
+                    });
+                }
+                cx.notify();
+            }))
+            .into_any_element()
+    };
     div()
         .flex()
         .items_center()
@@ -1563,41 +1624,50 @@ fn dev_resources_section<T: DevHost>(
         .as_ref()
         .is_some_and(|draft| draft.field.is_new_resource(id));
     let shown = match state.borrow().draft.as_ref() {
-        Some(draft) if draft.field.is_new_resource(id) => format!("{}|", draft.text),
         _ => "Paste a link (https://…)".to_owned(),
     };
     let shared = Rc::clone(state);
-    let field = div()
-        .id(SharedString::from("devmode-resource-new"))
-        .debug_selector(|| "devmode-resource-new".to_owned())
-        .text_xs()
-        .text_color(rgb(if editing {
-            theme::tokens_now().text
-        } else {
-            theme::tokens_now().text_tertiary
-        }))
-        .border_1()
-        .border_color(rgb(if editing {
-            theme::tokens_now().accent
-        } else {
-            theme::BORDER_SOFT
-        }))
-        .rounded_sm()
-        .px(px(6.0))
-        .py(px(4.0))
-        .cursor_pointer()
-        .child(shown)
-        .on_click(cx.listener(move |_host, _event, _window, cx| {
-            {
-                let mut state = shared.borrow_mut();
-                state.draft = Some(DevDraft {
-                    field: DevField::NewResource { id },
-                    text: String::new(),
-                    select_all: false,
-                });
-            }
-            cx.notify();
-        }));
+    let field: AnyElement = if editing {
+        draft_input(
+            "devmode-resource-new",
+            "Paste a link (https://…)",
+            state,
+            cx,
+        )
+    } else {
+        div()
+            .id(SharedString::from("devmode-resource-new"))
+            .debug_selector(|| "devmode-resource-new".to_owned())
+            .text_xs()
+            .text_color(rgb(if editing {
+                theme::tokens_now().text
+            } else {
+                theme::tokens_now().text_tertiary
+            }))
+            .border_1()
+            .border_color(rgb(if editing {
+                theme::tokens_now().accent
+            } else {
+                theme::BORDER_SOFT
+            }))
+            .rounded_sm()
+            .px(px(6.0))
+            .py(px(4.0))
+            .cursor_pointer()
+            .child(shown)
+            .on_click(cx.listener(move |_host, _event, _window, cx| {
+                {
+                    let mut state = shared.borrow_mut();
+                    state.draft = Some(DevDraft {
+                        field: DevField::NewResource { id },
+                        text: String::new(),
+                        select_all: false,
+                    });
+                }
+                cx.notify();
+            }))
+            .into_any_element()
+    };
     section = section.child(field);
     section
 }
