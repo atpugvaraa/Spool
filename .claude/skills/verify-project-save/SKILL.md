@@ -154,8 +154,8 @@ Harness: `app/src/project_save_properties.rs`, hooked in as
 `#[path = "project_save_properties.rs"] mod save_properties;` in `project_save.rs`.
 `proptest` is an app dev-dependency (workspace version).
 
-**Sync commit: `da2225b66`.** The checks were last confirmed to describe the functions
-above at this commit. If `git log da2225b66..HEAD -- app/src/project_save.rs` shows
+**Sync commit: `d56aa72b7`.** The checks were last confirmed to describe the functions
+above at this commit. If `git log d56aa72b7..HEAD -- app/src/project_save.rs` shows
 changes to a covered function, re-read it against the properties and the
 "Not covered" list, rerun the checks, and re-prove any property you touched with a
 break. Only then move the sync commit forward to the new HEAD. Moving it without that
