@@ -23,22 +23,20 @@ Why proptest and not a proof tool: Kani, the Rust model checker, would have to c
 the `Spool` crate, including GPUI's native macOS dependencies. It is not installed, and
 the crate is impractical to build under it. The functions under check are pure string
 code, so dense generated inputs find their bugs cheaply. Both findings below were found
-this way.
+this way, and are fixed.
 
 ## Run it
 
-From the repo root (`--include-ignored` runs the two findings too):
+From the repo root:
 
 ```sh
-cargo test --offline -p Spool save_properties -- --include-ignored
+cargo test --offline -p Spool save_properties
 ```
 
 The first build of the test binary takes a few minutes; the checks themselves take
-under a second. The normal suite (`cargo test --offline`) runs every check except the
-two `#[ignore]`d findings.
+under a second. The normal suite (`cargo test --offline`) runs every check.
 
-**Expected result until the findings are fixed:** 6 checks pass and 3 fail: `a3_*`,
-`a5_an_insertion_*` and `a5_render_html_*`. Anything else is new.
+**Expected result:** all 9 checks pass. Any failure is new.
 
 ## The properties
 
@@ -46,9 +44,9 @@ two `#[ignore]`d findings.
 |---|---|---|---|
 | A1 | No edit, no change. | `apply_replacements` | passes |
 | A2 | Edits planned from one parse land exactly where planned; every other byte is copied. Plans have non-overlapping spans (touching allowed) and insertions not inside, or at the start of, a span. | `apply_replacements` | passes |
-| A3 | Whatever spans arrive, nothing before the first span or after the last one is touched. | `apply_replacements` | **finding** |
+| A3 | Whatever spans arrive, nothing before the first span or after the last one is touched. | `apply_replacements` | passes (was a finding) |
 | A4 | Two writes to one span resolve to the one asked for last. | `apply_replacements` | passes |
-| A5 | An insertion at the start of a replaced span is written next to it, not overwritten. Also checked through `render_html`. | `apply_replacements`, `render_html` | **finding** |
+| A5 | An insertion at the start of a replaced span is written next to it, not overwritten. Also checked through `render_html`. | `apply_replacements`, `render_html` | passes (was a finding) |
 | M1 | An inline `style` with no edits comes back byte for byte. | `merge_inline_declarations` | passes |
 | M2 | Saving the same edits twice writes nothing the second time. | `merge_inline_declarations` | passes |
 | M3 | Declarations the edit does not name survive verbatim and in order (blank and unknown segments included). Edited ones read back their new value and keep the author's spacing. | `merge_inline_declarations`, `parse_inline_segments` | passes |
@@ -77,7 +75,7 @@ two `#[ignore]`d findings.
 The fixture tests in `project_save.rs` `mod tests` cover these end to end on real
 projects, but only for the cases someone wrote.
 
-## Findings (open)
+## Findings (fixed)
 
 1. **A3: the overlap guard does not guard.** `apply_replacements` documents that "a
    span that partially overlaps another is skipped". It sorts spans by start,
@@ -103,9 +101,9 @@ projects, but only for the cases someone wrote.
      node as `unknown-node` and does not plan it. `render_html` itself accepts the
      plan.
 
-Both findings are `#[ignore]`d tests with the finding as the reason, so the normal
-suite stays green. When one is fixed, remove its `#[ignore]` so it guards from then on,
-and update the table and this list.
+Both are fixed: `apply_replacements` now writes in one front-to-back pass over the
+original and skips any edit that starts before the end of one already written. Their
+tests run in the normal suite and guard from then on.
 
 ## Reading a failure
 

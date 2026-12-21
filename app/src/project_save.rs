@@ -67,7 +67,6 @@
 //!   bind against the source it is writing, so it cannot leave a project that
 //!   no longer opens.
 
-use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -2462,47 +2461,44 @@ fn escape_text(text: &str) -> String {
 
 /// Splice replacements into a file's bytes.
 ///
-/// One primitive for every write, because every write has the same two hazards.
-/// Back to front, so an earlier replacement cannot shift a later one's offsets.
-/// And deduplicated by span, so two edits to one span resolve to the one asked
-/// for last instead of both being written into the same place.
+/// One primitive for every write. Deduplicated by span, so two edits to one
+/// span resolve to the one asked for last instead of both being written into
+/// the same place. Then one pass front to back over the original: offsets are
+/// always the original's, so no splice can shift another.
 ///
-/// A span that partially overlaps another is skipped. Spans resolved from a
-/// single parse of one file cannot overlap, so that would mean ranges from two
-/// revisions were applied to one file — and splicing them anyway would corrupt
-/// it. Skipping is a guard, not a policy.
+/// An edit that starts before the end of one already written is skipped: a
+/// span overlapping an applied span, or an insertion inside a replaced one
+/// (the replacement takes those bytes, and what was to be inserted there with
+/// them). Spans resolved from a single parse of one file cannot overlap, so an
+/// overlap means ranges from two revisions; splicing them anyway would corrupt
+/// the file. An insertion at a span's start lands before its replacement.
 fn apply_replacements<I>(original: &str, replacements: I) -> String
 where
     I: IntoIterator<Item = (ByteRange, String)>,
 {
-    // Keyed by the span's two ends rather than by the range itself: two ranges
-    // are the same span exactly when their ends are, and a `Range` is not
-    // ordered, so a map keyed by one could not dedupe at all.
+    // Keyed by the span's two ends: a `Range` is not ordered. The key order is
+    // also the write order: by start, and an insertion (`start == end`) before
+    // a span at the same start.
     let mut by_span: BTreeMap<(usize, usize), String> = BTreeMap::new();
     for (range, value) in replacements {
         by_span.insert((range.start, range.end), value);
     }
-    let mut ordered: Vec<(ByteRange, String)> = by_span
-        .into_iter()
-        .map(|((start, end), value)| (start..end, value))
-        .collect();
-    ordered.sort_by_key(|(span, _)| Reverse(span.start));
 
-    let mut out = original.to_owned();
-    let mut lowest_applied: Option<usize> = None;
-    for (range, value) in ordered {
-        if !out.is_char_boundary(range.start) || !out.is_char_boundary(range.end) {
+    let mut out = String::with_capacity(original.len());
+    let mut copied = 0;
+    for ((start, end), value) in by_span {
+        if start < copied
+            || end < start
+            || !original.is_char_boundary(start)
+            || !original.is_char_boundary(end)
+        {
             continue;
         }
-        // An insertion is empty, so it can never overlap anything.
-        if !range.is_empty() && lowest_applied.is_some_and(|end| range.end > end) {
-            continue;
-        }
-        out.replace_range(range.clone(), &value);
-        if !range.is_empty() {
-            lowest_applied = Some(range.end);
-        }
+        out.push_str(&original[copied..start]);
+        out.push_str(&value);
+        copied = end;
     }
+    out.push_str(&original[copied..]);
     out
 }
 

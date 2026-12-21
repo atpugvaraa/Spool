@@ -222,15 +222,11 @@ proptest! {
         prop_assert_eq!(out, reference_splice(&original, &spans, &inserts));
     }
 
-    /// A3 (finding): whatever spans arrive, nothing before the first or after
-    /// the last is touched. `apply_replacements` documents that a span
-    /// overlapping an applied one is skipped, but its guard compares against
-    /// the applied span's END (`lowest_applied = Some(range.end)`), not its
-    /// start, so nested and partially overlapping spans are both spliced into
-    /// shifted bytes. Ignored so the suite stays green; the verify skill runs
-    /// it with `--include-ignored`.
+    /// A3: whatever spans arrive, nothing before the first or after the last
+    /// is touched. Was a finding: the overlap guard compared against an applied
+    /// span's end, not its start, so nested and partly overlapping spans were
+    /// spliced into shifted bytes.
     #[test]
-    #[ignore = "finding: the overlap guard in apply_replacements lets overlapping spans through (see verify-project-save)"]
     fn a3_bytes_outside_every_span_survive((original, spans) in any_plan()) {
         let out = apply_replacements(&original, spans.clone());
         let lo = spans.iter().map(|(r, _)| r.start).min().unwrap_or(original.len());
@@ -308,21 +304,20 @@ proptest! {
         }
     }
 
-    /// A5 (finding): an insertion at the start of a replaced span is written
-    /// next to it. `apply_replacements` documents "An insertion is empty, so it
-    /// can never overlap anything", but it applies the insertion first and the
-    /// span's later `replace_range` then covers the inserted text instead of
-    /// the original bytes. Ignored so the suite stays green; the verify skill
-    /// runs it with `--include-ignored`.
+    /// A5: an insertion at the start of a replaced span is written before the
+    /// replacement. Was a finding: the insertion was applied first and the
+    /// span's later splice covered it instead of the original bytes.
     #[test]
-    #[ignore = "finding: an insertion at a replaced span's start is overwritten (see verify-project-save)"]
     fn a5_an_insertion_at_a_spans_start_survives(
-        (original, start, end) in text().prop_flat_map(|t| {
+        // A non-empty span by construction: filtering equal picks rejects too
+        // many cases on short files.
+        (original, start, end) in text().prop_filter("a non-empty file", |t| !t.is_empty()).prop_flat_map(|t| {
             let points = boundaries(&t);
             let n = points.len();
-            (Just(t), Just(points), 0..n, 0..n)
-                .prop_filter("a non-empty span", |(_, _, a, b)| a != b)
-                .prop_map(|(t, p, a, b)| (t, p[a.min(b)], p[a.max(b)]))
+            (Just(t), Just(points), 0..n, 0..n).prop_map(|(t, p, a, b)| {
+                let (a, b) = if a == b { (0, p.len() - 1) } else { (a.min(b), a.max(b)) };
+                (t, p[a], p[b])
+            })
         }),
         inserted in "[xyz]{1,3}",
         replaced in value(),
@@ -336,15 +331,13 @@ proptest! {
     }
 }
 
-/// The A5 finding through `render_html`: a `style` attribute to add to an
+/// A5 through `render_html`: a `style` attribute to add to an
 /// element (an insertion at its start tag's `>`) inside an element being
-/// removed. The removal should take the whole element; instead the removal's
-/// splice covers the inserted attribute and leaves the element's last bytes.
+/// removed. The removal takes the whole element, the insertion with it.
 ///
 /// Planning drops edits to a removed node (`unknown-node`), so `save_project`
 /// is not known to build this plan; `render_html` itself accepts it.
 #[test]
-#[ignore = "finding: a removal over an inserted style attribute leaves bytes behind (see verify-project-save)"]
 fn a5_render_html_removal_over_a_style_insertion() {
     let original = r#"<div data-spool-id="a"><p data-spool-id="b">x</p></div>"#;
     let p_start = original.find("<p").expect("p is there");
