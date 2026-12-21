@@ -71,6 +71,10 @@ Line count since the GPUI 0.3 move (`78c0eb11b`), `app/src` only:
 | Add topic | gpui-component `Button` | panel_mind_outline | `cef62674a` (helper) |
 | Design-map toggle, scale chips | gpui-component `Button`, `ButtonGroup` | panel_assets | `3054221dc` (helper) |
 | Axis reset; segmented rows, settings chip, family trigger, size presets, feature toggles | gpui-component `Button`, `ButtonGroup`, `Checkbox` | typography_axes, panel_typography | `ee0723f13`, `8a69e744c` (helper) |
+| TextDraft fields: a11y (the pattern), Dev Mode notes/resources, prototyping, assets search, variables (search, picker search, value cells), versions form, scale, typography fields/spacing/axes/panel, export, paints, selection colors, stroke, styles, color picker | gpui-component `Input` (`ui::text_field`, which keeps focus away from the shell's shortcuts) | panel_a11y, panel_devmode, panel_prototyping, panel_assets, panel_variables, panel_versions, panel_scale, typography_*, panel_typography, panel_export, panel_paints, panel_selection_colors, panel_stroke, panel_styles, panel_colorpicker | `d1ba121fa`, `4edc74f5c`, `c0a999fe5`, `e355b05eb`, `a9682001c`, helpers `bee8a05de`…`fa7421b32` |
+| Markdown source | gpui-component `Textarea` | panel_markdown | `4b361c0a7` |
+| Inspector X/Y/W/H and spacing numbers | gpui-component `NumberInput` (`ui::text_field(..).on_step`) | inspector | `5ad1dba38` |
+| Pure flex rows and columns (76 in 30 files) | swiftui-rs `HStack::overflow_visible`, `VStack::stretch` (added to the fork, `d99701d`) | 30 panels and dialogs | `fee403007`, `5eceb5d95` |
 
 ## Kept hand-drawn on purpose
 
@@ -83,8 +87,8 @@ Line count since the GPUI 0.3 move (`78c0eb11b`), `app/src` only:
 - Chips and buttons whose look carries state (a pressed chip, an editing flag, a selected tab):
   converted only where the prebuilt component can show that state (`.selected`).
 - Export's advanced options: checkboxes that must stay open while toggled, so not a menu.
-- Rows that hold a hand-drawn absolute menu are not swiftui-rs stacks: an `HStack` clips its
-  overflow.
+- Containers with an id, handler or more styling stay divs (a stack has none of those), and so
+  do plain rows that rely on stretch alignment (`HStack` has no stretch).
 
 ## To do
 
@@ -92,7 +96,6 @@ Line count since the GPUI 0.3 move (`78c0eb11b`), `app/src` only:
 |---|---|---|
 | present_chrome | device and scale menus | they sit on the presenter's Escape ladder (notice, menu, comment mode, presentation), which a test pins; a self-closing menu changes that order |
 | typography_picker | font family list and filter menu | figcraft's spec, with tested arrow-key stepping and its own search field; gpui-component's searchable Select is the candidate |
-| TextDraft fields (20 files: panel_variables, panel_prototyping, panel_styles, typography_*, panel_markdown, panel_colorpicker, panel_export, panel_paints, panel_devmode, …) | fake text fields drawn from a draft string and a caret | one migration of its own to `ui::text_field`; Dev Mode's new note/resource fields are part of it |
 | panel_versions | the timeline rows | Ely's Timeline is display-only; the rows rename, select and open menus |
 | inspector, panel_variables, panel_colorpicker, panel_typography, panel_prototyping | remaining chips, steppers and rows (143 `cursor_pointer` left in app/src) | next passes, file by file |
 | dialog_branch | the split rail and change rows | rows carry hover-to-highlight on the canvas; the rail is a discrete slider |
