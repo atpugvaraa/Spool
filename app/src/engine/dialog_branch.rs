@@ -17,14 +17,16 @@ use figcraft_engine::branches::{self, BranchState, Review, Side, SideChanges};
 use figcraft_engine::devcompare::ChangeKind;
 use figcraft_engine::Session;
 use gpui::{
-    div, img, prelude::*, px, rgb, AnyElement, Context, Div, InteractiveElement, IntoElement,
-    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
+    div, img, prelude::*, px, rgb, AnyElement, Context, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 use serde_json::{json, Value};
 
 use super::dialog_version_compare::{split_at, SplitGhost};
 use super::i18n::{trf, trn};
 use super::panel_dev_compare::{Mode, Shot};
+use gpui_component::{Selectable as _, Sizable as _};
+
 use crate::engine::ui::{self, Tone};
 use crate::theme;
 
@@ -123,44 +125,23 @@ pub trait BranchHost: Sized + 'static {
 /// The shared state a surface holds for the review.
 pub type BranchHandle = Rc<RefCell<ReviewView>>;
 
-/// One choice: a filled dot when on, its label, and the click that takes it.
+/// One choice: gpui-component's Radio, its label, and the click that takes it.
 fn radio<T: BranchHost>(
     id: SharedString,
     on: bool,
-    label: &str,
+    label: String,
     on_click: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
     cx: &mut Context<T>,
-) -> Stateful<Div> {
-    let debug = id.clone();
-    div()
-        .id(id)
-        .debug_selector(move || debug.to_string())
-        .flex()
-        .items_center()
-        .gap_1()
-        .px(px(28.0))
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .cursor_pointer()
-        .child(
-            div()
-                .w(px(8.0))
-                .h(px(8.0))
-                .rounded_full()
-                .border_1()
-                .border_color(rgb(if on {
-                    theme::tokens_now().accent
-                } else {
-                    theme::BORDER_SOFT
-                }))
-                .bg(rgb(if on {
-                    theme::tokens_now().accent
-                } else {
-                    theme::tokens_now().bg
-                })),
-        )
-        .child(label.to_owned())
-        .on_click(cx.listener(move |host, _, window, cx| on_click(host, window, cx)))
+) -> impl IntoElement {
+    let selector = id.clone();
+    div().px(px(28.0)).child(
+        gpui_component::radio::Radio::new(id)
+            .checked(on)
+            .label(label)
+            .xsmall()
+            .debug_selector(move || selector.to_string())
+            .on_click(cx.listener(move |host, _: &bool, window, cx| on_click(host, window, cx))),
+    )
 }
 
 /// One line of muted text.
@@ -319,36 +300,27 @@ fn shot_image(shot: &Shot, side: &'static str, w: f32, h: f32) -> AnyElement {
 fn mode_row<T: BranchHost>(state: &BranchHandle, cx: &mut Context<T>) -> AnyElement {
     let mode = state.borrow().mode;
     let mut row = div().flex().items_center().gap_2();
-    for m in [Mode::SideBySide, Mode::Overlay] {
-        let chosen = mode == m;
-        let next = Rc::clone(state);
-        let selector = format!("branch-mode-{}", m.label());
-        row = row.child(
-            div()
-                .id(SharedString::from(selector.clone()))
-                .debug_selector(move || selector.clone())
-                .px(px(8.0))
-                .py(px(3.0))
-                .rounded_md()
-                .text_xs()
-                .cursor_pointer()
-                .text_color(rgb(if chosen {
-                    theme::tokens_now().text
-                } else {
-                    theme::tokens_now().text_secondary
-                }))
-                .bg(rgb(if chosen {
-                    theme::tokens_now().selected_row
-                } else {
-                    theme::tokens_now().field
-                }))
-                .child(m.label())
-                .on_click(cx.listener(move |_host, _, _, cx| {
-                    next.borrow_mut().mode = m;
-                    cx.notify();
-                })),
+    let modes = [Mode::SideBySide, Mode::Overlay];
+    let next = Rc::clone(state);
+    let mut group = gpui_component::button::ButtonGroup::new("branch-mode").on_click(cx.listener(
+        move |_host, picked: &Vec<usize>, _, cx| {
+            if let Some(&index) = picked.last() {
+                next.borrow_mut().mode = modes[index];
+                cx.notify();
+            }
+        },
+    ));
+    for m in modes {
+        group = group.child(
+            ui::button(
+                format!("branch-mode-{}", m.label()),
+                m.label(),
+                ui::Tone::Quiet,
+            )
+            .selected(mode == m),
         );
     }
+    row = row.child(group);
     row.into_any_element()
 }
 
@@ -527,7 +499,7 @@ pub fn branch_review_dialog<T: BranchHost>(
                 list = list.child(radio(
                     SharedString::from(format!("branch-pick-{}-{side_name}", conflict.key)),
                     picked,
-                    &format!("{side_name}: {value}"),
+                    format!("{side_name}: {value}"),
                     move |_: &mut T, _window: &mut Window, cx: &mut Context<T>| {
                         pick_state.borrow_mut().picks.insert(key.clone(), side);
                         cx.notify();
