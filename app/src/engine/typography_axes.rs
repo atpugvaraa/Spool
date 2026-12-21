@@ -57,6 +57,7 @@ use crate::theme;
 use super::panel_typography::{
     typography_command, TypographyEdit, TypographyModel, TypographyTarget, MIXED, NOT_SET,
 };
+use super::ui;
 
 /// The callback a track runs when an axis changes.
 type AxisAction<T> = Rc<dyn Fn(AxisChange, &mut T, &mut Context<T>)>;
@@ -455,17 +456,11 @@ pub fn axes<T: 'static>(
     if model.has_variations {
         let action = Rc::clone(&action);
         column = column.child(
-            div()
-                .id("ty-axis-reset")
-                .debug_selector(|| "ty-axis-reset".to_owned())
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().accent))
-                .cursor_pointer()
-                .hover(|style| style.text_color(rgb(theme::tokens_now().text)))
-                .child("Reset to style")
-                .on_click(cx.listener(move |host, _: &gpui::ClickEvent, _window, cx| {
+            ui::glyph("ty-axis-reset", "Reset to style").on_click(cx.listener(
+                move |host, _: &gpui::ClickEvent, _window, cx| {
                     action(AxisChange::Reset, host, cx);
-                })),
+                },
+            )),
         );
     }
     column
