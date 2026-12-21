@@ -62,3 +62,5 @@ tree-sitter-html = "0.23.2"
 # build, but a dev-dependency is only in the graph for `cargo test`.
 [dev-dependencies]
 gpui = { version = "=0.3.0", features = ["test-support"] }
+# Generated-input checks of the save path (src/project_save_properties.rs).
+proptest = { workspace = true }

@@ -2528,6 +2528,12 @@ fn write_if_changed(
     outcome.written.push(path.to_path_buf());
     Ok(())
 }
+// Generated-input checks of the byte-for-byte save promise; see
+// .claude/skills/verify-project-save/SKILL.md.
+#[cfg(test)]
+#[path = "project_save_properties.rs"]
+mod save_properties;
+
 #[cfg(test)]
 mod tests {
     use super::*;
