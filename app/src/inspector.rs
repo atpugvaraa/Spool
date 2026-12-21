@@ -57,6 +57,7 @@ use gpui::{
     div, prelude::*, px, rgb, AnyElement, App, Context, Div, Entity, FontWeight, IntoElement,
     Modifiers, MouseButton, Render, SharedString, Stateful, Window,
 };
+use gpui_component::Disableable as _;
 use serde_json::Value as JsonValue;
 
 use std::cell::{Cell, RefCell};
@@ -6564,8 +6565,8 @@ impl Inspector {
                 selector,
                 label.to_owned(),
                 crate::engine::ui::Tone::Quiet,
-                false,
             )
+            .disabled(true)
             .w_full()
             .into_any_element();
         }
@@ -7198,8 +7199,8 @@ fn segmented(
             format!("{prefix}-{index}"),
             *label,
             crate::engine::ui::Tone::Quiet,
-            *offered,
         )
+        .disabled(!*offered)
         .selected(selected == Some(index));
         group = group.child(if grow { option.flex_1() } else { option });
     }

@@ -193,8 +193,7 @@ fn button<T: ColorProfileHost>(
     on_click: impl Fn(&mut T, &mut Context<T>) + 'static,
     cx: &mut Context<T>,
 ) -> Button {
-    ui::button(id, label, tone, true)
-        .on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)))
+    ui::button(id, label, tone).on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)))
 }
 
 /// The colour profile of the file: its current profile, the two profiles to

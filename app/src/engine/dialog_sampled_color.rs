@@ -21,7 +21,6 @@ use serde_json::{json, Value};
 use super::panel_variables::unique_name;
 use crate::engine::ui::{self, Tone};
 use crate::theme;
-use gpui_component::button::Button;
 
 /// The window's state: the colour, what to make of it and its name.
 #[derive(Clone, Debug, PartialEq)]
@@ -147,23 +146,6 @@ impl SampledColorState {
 
 /// The shared state a surface holds for the window.
 pub type SampledColorHandle = Rc<RefCell<SampledColorState>>;
-
-/// One small text button: quiet until hovered, dimmed when it has no action.
-fn button<T: SampledColorHost>(
-    id: &'static str,
-    label: &str,
-    tone: Tone,
-    on_click: Option<impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static>,
-    cx: &mut Context<T>,
-) -> Button {
-    let button = ui::button(id, label.to_owned(), tone, on_click.is_some());
-    match on_click {
-        Some(on_click) => {
-            button.on_click(cx.listener(move |host, _, window, cx| on_click(host, window, cx)))
-        }
-        None => button,
-    }
-}
 
 /// One choice: a filled dot when on, its label, and the click that takes it.
 fn radio<T: SampledColorHost>(
@@ -463,14 +445,14 @@ pub fn sampled_color_dialog<T: SampledColorHost>(
                 .items_center()
                 .justify_end()
                 .gap_2()
-                .child(button(
+                .child(ui::action(
                     "sampled-cancel",
                     "Cancel",
                     Tone::Quiet,
                     Some(cancel),
                     cx,
                 ))
-                .child(button(
+                .child(ui::action(
                     "sampled-create",
                     "Create",
                     Tone::Primary,

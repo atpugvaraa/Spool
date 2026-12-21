@@ -9,7 +9,7 @@ use std::rc::Rc;
 use gpui::{px, InteractiveElement, SharedString, Styled};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
-use gpui_component::{Disableable, Sizable};
+use gpui_component::{Disableable as _, Sizable};
 
 /// How loudly a button asks to be pressed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,14 +22,9 @@ pub enum Tone {
 
 /// A 22 px push button. `id` is also its debug selector, the name the window tests click it by.
 ///
-/// The caller attaches `on_click` only when the button is enabled: gpui-component keeps a
-/// disabled button's click handler wired, and a disabled button must do nothing.
-pub fn button(
-    id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    tone: Tone,
-    enabled: bool,
-) -> Button {
+/// Dim it with gpui-component's `.disabled(true)`, and attach `on_click` only when it is
+/// enabled: gpui-component keeps a disabled button's click handler wired.
+pub fn button(id: impl Into<SharedString>, label: impl Into<SharedString>, tone: Tone) -> Button {
     let id = id.into();
     let selector = id.clone();
     let button = Button::new(id)
@@ -37,11 +32,27 @@ pub fn button(
         .small()
         .h(px(22.0))
         .text_xs()
-        .disabled(!enabled)
         .debug_selector(move || selector.to_string());
     match tone {
         Tone::Quiet => button.secondary(),
         Tone::Primary => button.primary(),
+    }
+}
+
+/// A [`button`] wired to `on_click`, or dimmed and inert when there is nothing to run.
+pub fn action<T: 'static>(
+    id: impl Into<SharedString>,
+    label: &str,
+    tone: Tone,
+    on_click: Option<impl Fn(&mut T, &mut gpui::Window, &mut gpui::Context<T>) + 'static>,
+    cx: &mut gpui::Context<T>,
+) -> Button {
+    let button = button(id, label.to_owned(), tone).disabled(on_click.is_none());
+    match on_click {
+        Some(on_click) => {
+            button.on_click(cx.listener(move |host, _, window, cx| on_click(host, window, cx)))
+        }
+        None => button,
     }
 }
 
@@ -116,10 +127,14 @@ pub struct MenuOption<T> {
     enabled: bool,
     kind: RowKind,
     run: OnPick<T>,
+    free: Option<FreePick>,
 }
 
 /// What a picked [`MenuOption`] runs: the host, with the window for a row that moves focus.
 type OnPick<T> = Rc<dyn Fn(&mut T, &mut gpui::Window, &mut gpui::Context<T>)>;
+
+/// What a picked [`free_option`] runs: no host, only the window and the app.
+type FreePick = Rc<dyn Fn(&mut gpui::Window, &mut gpui::App)>;
 
 /// What a [`MenuOption`] is.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -151,6 +166,20 @@ pub fn option_in_window<T>(
         enabled: true,
         kind: RowKind::Choice,
         run: Rc::new(run),
+        free: None,
+    }
+}
+
+/// A row for a surface with no host view (a callback-driven bar, a panel that holds only
+/// shared state): picking it runs `run` with the window and the app.
+pub fn free_option(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    run: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+) -> MenuOption<()> {
+    MenuOption {
+        free: Some(Rc::new(run)),
+        ..option(id, label, |_, _| {})
     }
 }
 
@@ -194,11 +223,31 @@ pub fn dropdown<T: 'static>(
     cx: &mut gpui::Context<T>,
 ) -> impl gpui::IntoElement {
     let id = id.into();
-    let trigger = button(id.clone(), label, Tone::Quiet, true)
+    let trigger = button(id.clone(), label, Tone::Quiet)
         .dropdown_caret(true)
         .w_full()
         .justify_between();
-    measured(id.clone(), popup(trigger, options, None, Some(id), cx))
+    let host = Some(cx.entity().downgrade());
+    measured(id.clone(), popup(trigger, options, None, Some(id), host))
+}
+
+/// [`dropdown`] for a surface with no host view: its rows are [`free_option`]s.
+pub fn free_dropdown(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    options: Vec<MenuOption<()>>,
+) -> impl gpui::IntoElement {
+    let id = id.into();
+    let trigger = button(id.clone(), label, Tone::Quiet)
+        .dropdown_caret(true)
+        .w_full()
+        .justify_between();
+    measured(id.clone(), popup(trigger, options, None, Some(id), None))
+}
+
+/// [`menu`] for a surface with no host view: its rows are [`free_option`]s.
+pub fn free_menu(trigger: Button, options: Vec<MenuOption<()>>) -> impl gpui::IntoElement {
+    popup(trigger, options, None, None, None)
 }
 
 /// A [`dropdown`] that also runs `on_open` on the host each time its menu opens.
@@ -210,13 +259,19 @@ pub fn dropdown_with_open<T: 'static>(
     cx: &mut gpui::Context<T>,
 ) -> impl gpui::IntoElement {
     let id = id.into();
-    let trigger = button(id.clone(), label, Tone::Quiet, true)
+    let trigger = button(id.clone(), label, Tone::Quiet)
         .dropdown_caret(true)
         .w_full()
         .justify_between();
     measured(
         id.clone(),
-        popup(trigger, options, Some(Rc::new(on_open)), Some(id), cx),
+        popup(
+            trigger,
+            options,
+            Some(Rc::new(on_open)),
+            Some(id),
+            Some(cx.entity().downgrade()),
+        ),
     )
 }
 
@@ -226,7 +281,7 @@ pub fn menu<T: 'static>(
     options: Vec<MenuOption<T>>,
     cx: &mut gpui::Context<T>,
 ) -> impl gpui::IntoElement {
-    popup(trigger, options, None, None, cx)
+    popup(trigger, options, None, None, Some(cx.entity().downgrade()))
 }
 
 /// [`menu`] that also runs `on_open` on the host as the menu opens.
@@ -236,7 +291,13 @@ pub fn menu_with_open<T: 'static>(
     on_open: impl Fn(&mut T, &mut gpui::Context<T>) + 'static,
     cx: &mut gpui::Context<T>,
 ) -> impl gpui::IntoElement {
-    popup(trigger, options, Some(Rc::new(on_open)), None, cx)
+    popup(
+        trigger,
+        options,
+        Some(Rc::new(on_open)),
+        None,
+        Some(cx.entity().downgrade()),
+    )
 }
 
 thread_local! {
@@ -267,17 +328,16 @@ fn measured(id: SharedString, trigger: gpui::AnyElement) -> gpui::Div {
 /// Code a menu runs on its host: an option when picked, a drop-down when it opens.
 type OnOpen<T> = Rc<dyn Fn(&mut T, &mut gpui::Context<T>)>;
 
-/// The menu [`menu`] and [`dropdown_with_open`] build.
+/// The menu every drop-down builds. `host` is `None` for [`free_option`] rows.
 fn popup<T: 'static>(
     trigger: Button,
     options: Vec<MenuOption<T>>,
     on_open: Option<OnOpen<T>>,
     width_of: Option<SharedString>,
-    cx: &mut gpui::Context<T>,
+    host: Option<gpui::WeakEntity<T>>,
 ) -> gpui::AnyElement {
     use gpui::IntoElement;
     use gpui_component::menu::DropdownMenu;
-    let host = cx.entity().downgrade();
     let opener = host.clone();
     let options = Rc::new(options);
     trigger
@@ -291,7 +351,7 @@ fn popup<T: 'static>(
             fill(menu, &options, &host)
         })
         .on_open_change(move |open, _window, cx| {
-            if let (true, Some(on_open)) = (*open, on_open.as_ref()) {
+            if let (true, Some(on_open), Some(opener)) = (*open, on_open.as_ref(), &opener) {
                 let _ = opener.update(cx, |host, cx| {
                     on_open(host, cx);
                     cx.notify();
@@ -305,7 +365,7 @@ fn popup<T: 'static>(
 fn fill<T: 'static>(
     mut menu: gpui_component::menu::PopupMenu,
     options: &[MenuOption<T>],
-    host: &gpui::WeakEntity<T>,
+    host: &Option<gpui::WeakEntity<T>>,
 ) -> gpui_component::menu::PopupMenu {
     use gpui::{div, ParentElement};
     use gpui_component::menu::PopupMenuItem;
@@ -324,6 +384,7 @@ fn fill<T: 'static>(
         let selector = option.id.clone();
         let label = option.label.clone();
         let run = Rc::clone(&option.run);
+        let free = option.free.clone();
         let host = host.clone();
         menu = menu.item(
             PopupMenuItem::element(move |_, _| {
@@ -337,11 +398,16 @@ fn fill<T: 'static>(
             .checked(option.checked)
             .disabled(!option.enabled)
             .on_click(move |_, window, cx| {
-                let run = Rc::clone(&run);
-                let _ = host.update(cx, |host, cx| {
-                    run(host, window, cx);
-                    cx.notify();
-                });
+                if let Some(free) = &free {
+                    free(window, cx);
+                    window.refresh();
+                } else if let Some(host) = &host {
+                    let run = Rc::clone(&run);
+                    let _ = host.update(cx, |host, cx| {
+                        run(host, window, cx);
+                        cx.notify();
+                    });
+                }
             }),
         );
     }
@@ -358,7 +424,7 @@ pub fn context_menu<T: 'static, E>(
 where
     E: gpui_component::menu::ContextMenuExt + gpui::ParentElement + Styled + 'static,
 {
-    let host = cx.entity().downgrade();
+    let host = Some(cx.entity().downgrade());
     let options = Rc::new(options);
     element.context_menu(move |menu, _window, _cx| fill(menu, &options, &host))
 }

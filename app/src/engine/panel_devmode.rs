@@ -1845,19 +1845,14 @@ fn categories_section<T: DevHost>(
             })
             .collect();
         let swatch = ui::menu(
-            ui::button(
-                format!("devmode-category-color-{id}"),
-                "",
-                ui::Tone::Quiet,
-                true,
-            )
-            .w(px(22.0))
-            .child(
-                div()
-                    .size(px(14.0))
-                    .rounded_sm()
-                    .bg(rgba(rgba_of_hex(&category.color))),
-            ),
+            ui::button(format!("devmode-category-color-{id}"), "", ui::Tone::Quiet)
+                .w(px(22.0))
+                .child(
+                    div()
+                        .size(px(14.0))
+                        .rounded_sm()
+                        .bg(rgba(rgba_of_hex(&category.color))),
+                ),
             options,
             cx,
         );

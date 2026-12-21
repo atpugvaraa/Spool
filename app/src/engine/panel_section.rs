@@ -271,15 +271,11 @@ pub fn section_panel<T: SectionHost>(
     if !panel.single_frame {
         let ids = panel.ids.clone();
         body = body.child(
-            ui::button(
-                "section-resize-to-fit",
-                "Resize to fit",
-                ui::Tone::Quiet,
-                true,
-            )
-            .on_click(cx.listener(move |host, _, _, cx| {
-                host.run_section_action(SectionAction::resize_to_fit(&ids), cx);
-            })),
+            ui::button("section-resize-to-fit", "Resize to fit", ui::Tone::Quiet).on_click(
+                cx.listener(move |host, _, _, cx| {
+                    host.run_section_action(SectionAction::resize_to_fit(&ids), cx);
+                }),
+            ),
         );
     }
     body = body.child(
@@ -401,7 +397,7 @@ fn resolve_row<T: SectionHost>(
         cx,
     )
     .on_enter(resolve.clone());
-    let button = ui::button("section-resolve", "Resolve", ui::Tone::Quiet, true)
+    let button = ui::button("section-resolve", "Resolve", ui::Tone::Quiet)
         .on_click(cx.listener(move |host, _, _, cx| resolve(host, cx)));
     div()
         .flex()

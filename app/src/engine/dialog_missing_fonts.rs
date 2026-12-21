@@ -457,7 +457,7 @@ fn button<T: MissingFontsHost>(
     on_click: impl Fn(&mut T, &mut Context<T>) + 'static,
     cx: &mut Context<T>,
 ) -> Button {
-    ui::button(id, label.to_owned(), Tone::Quiet, true)
+    ui::button(id, label.to_owned(), Tone::Quiet)
         .on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)))
 }
 

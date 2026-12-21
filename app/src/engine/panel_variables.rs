@@ -3356,7 +3356,6 @@ fn table<T: VariablesHost>(
                     "variables-create-variable-top",
                     "+ Create variable",
                     Tone::Quiet,
-                    true,
                 )
                 .h(px(24.0)),
                 create_variable_menu(model, collection, state),
@@ -3596,7 +3595,7 @@ fn sort_chip<T: VariablesHost>(
         .as_ref()
         .map_or_else(|| "Custom".to_owned(), |sort| sort.label(collection));
     ui::menu(
-        ui::button("variables-sort", word, Tone::Quiet, true).h(px(24.0)),
+        ui::button("variables-sort", word, Tone::Quiet).h(px(24.0)),
         sort_menu(collection, state),
         cx,
     )
@@ -4395,7 +4394,6 @@ fn value_cell<T: VariablesHost>(
                         format!("variables-value-{}-{}", variable.id, mode.id),
                         format!("var {name}"),
                         Tone::Quiet,
-                        true,
                     )
                     .w_full()
                     .justify_start(),
@@ -5048,7 +5046,6 @@ fn create_variable_row<T: VariablesHost>(
                 "variables-create-variable",
                 "+ Create variable",
                 Tone::Quiet,
-                true,
             )
             .h(px(24.0)),
             create_variable_menu(model, collection, state),
@@ -6344,7 +6341,7 @@ fn menu_trigger_labelled<T: VariablesHost>(
     cx: &mut Context<T>,
 ) -> AnyElement {
     ui::menu_with_open(
-        ui::button(id, label, Tone::Quiet, true).h(px(20.0)),
+        ui::button(id, label, Tone::Quiet).h(px(20.0)),
         options,
         clear_draft(state),
         cx,

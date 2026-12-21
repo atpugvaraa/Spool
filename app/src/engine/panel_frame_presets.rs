@@ -38,6 +38,7 @@ use std::rc::Rc;
 use figcraft_doc::{Document, NodeId, NodeKind};
 use figcraft_engine::cmd::create::FRAME_PRESETS;
 use gpui::{div, prelude::*, px, rgb, AnyElement, Context, FontWeight, SharedString};
+use gpui_component::Disableable as _;
 use serde_json::{json, Value};
 
 use crate::theme;
@@ -283,8 +284,8 @@ fn new_from_selection<T: FramePresetsHost>(
         "frame-new-from-selection",
         "New from selection",
         crate::engine::ui::Tone::Quiet,
-        disabled.is_none(),
     )
+    .disabled(disabled.is_some())
     .w_full()
     .justify_start();
     if disabled.is_none() {

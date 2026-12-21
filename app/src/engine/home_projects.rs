@@ -39,6 +39,7 @@ use gpui::{
     div, prelude::*, px, rgb, svg, AnyElement, ClickEvent, Context, Div, FocusHandle, FontWeight,
     IntoElement, KeyDownEvent, SharedString, Stateful,
 };
+use gpui_component::Disableable as _;
 
 use crate::engine::home_recents::{self, FileMark, Shown, Sort, SortKey, Stat};
 use crate::engine::ui::{self, TextField, Tone};
@@ -806,7 +807,8 @@ fn button<T: ProjectsHost>(
         Emphasis::Primary => Tone::Primary,
         Emphasis::Quiet | Emphasis::Chosen => Tone::Quiet,
     };
-    let button = ui::button(id, text, tone, enabled)
+    let button = ui::button(id, text, tone)
+        .disabled(!enabled)
         .h(px(26.0))
         .selected(emphasis == Emphasis::Chosen);
     if enabled {
@@ -1005,13 +1007,7 @@ fn header<T: ProjectsHost>(
         }
         let options = menu_options(model, state, Menu::Folder(id.clone()));
         title_row = title_row.child(ui::menu(
-            ui::button(
-                format!("home-projects-folder-menu-{id}"),
-                "▾",
-                Tone::Quiet,
-                true,
-            )
-            .h(px(24.0)),
+            ui::button(format!("home-projects-folder-menu-{id}"), "▾", Tone::Quiet).h(px(24.0)),
             options,
             cx,
         ));
@@ -1102,7 +1098,6 @@ fn toolbar<T: ProjectsHost>(
             "home-projects-sort",
             sort.key.label().to_string(),
             Tone::Quiet,
-            true,
         )
         .h(px(26.0))
         .dropdown_caret(true),
@@ -1110,14 +1105,9 @@ fn toolbar<T: ProjectsHost>(
         cx,
     ));
     row = row.child(ui::menu(
-        ui::button(
-            "home-projects-kind",
-            kind.label().to_string(),
-            Tone::Quiet,
-            true,
-        )
-        .h(px(26.0))
-        .dropdown_caret(true),
+        ui::button("home-projects-kind", kind.label().to_string(), Tone::Quiet)
+            .h(px(26.0))
+            .dropdown_caret(true),
         menu_options(model, state, Menu::Kind),
         cx,
     ));

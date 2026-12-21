@@ -27,7 +27,6 @@ use super::i18n::{tr, trn};
 use super::panel_dev_compare::{kind_color, Mode, Shot};
 use crate::engine::ui::{self, Tone};
 use crate::theme;
-use gpui_component::button::Button;
 
 /// The open compare window. A side is a saved version's id, or `None` for the current file.
 pub struct CompareView {
@@ -197,23 +196,6 @@ pub trait VersionCompareHost: Sized + 'static {
 
 /// The shared state a surface holds for the window.
 pub type VersionCompareHandle = Rc<RefCell<CompareView>>;
-
-/// One small text button: quiet until hovered, dimmed when it has no action.
-fn button<T: VersionCompareHost>(
-    id: SharedString,
-    label: &str,
-    tone: Tone,
-    on_click: Option<impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static>,
-    cx: &mut Context<T>,
-) -> Button {
-    let button = ui::button(id, label.to_owned(), tone, on_click.is_some());
-    match on_click {
-        Some(on_click) => {
-            button.on_click(cx.listener(move |host, _, window, cx| on_click(host, window, cx)))
-        }
-        None => button,
-    }
-}
 
 /// One line of muted text.
 fn note(text: &str) -> AnyElement {
@@ -732,24 +714,24 @@ pub fn version_compare_dialog<T: VersionCompareHost>(
                         .items_center()
                         .gap_2()
                         .child(label("From"))
-                        .child(button(
-                            "version-compare-from".into(),
+                        .child(ui::action(
+                            "version-compare-from",
                             &from_name,
                             Tone::Quiet,
                             Some(open_picker(Picker::From)),
                             cx,
                         ))
                         .child(label("To"))
-                        .child(button(
-                            "version-compare-to".into(),
+                        .child(ui::action(
+                            "version-compare-to",
                             &to_name,
                             Tone::Quiet,
                             Some(open_picker(Picker::To)),
                             cx,
                         )),
                 )
-                .child(button(
-                    "version-compare-close".into(),
+                .child(ui::action(
+                    "version-compare-close",
                     "Close",
                     Tone::Quiet,
                     Some(close),

@@ -27,7 +27,6 @@ use super::i18n::{trf, trn};
 use super::panel_dev_compare::{Mode, Shot};
 use crate::engine::ui::{self, Tone};
 use crate::theme;
-use gpui_component::button::Button;
 
 /// The open review dialog.
 pub struct ReviewView {
@@ -123,23 +122,6 @@ pub trait BranchHost: Sized + 'static {
 
 /// The shared state a surface holds for the review.
 pub type BranchHandle = Rc<RefCell<ReviewView>>;
-
-/// One small text button: quiet until hovered, dimmed when it has no action.
-fn button<T: BranchHost>(
-    id: SharedString,
-    label: &str,
-    tone: Tone,
-    on_click: Option<impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static>,
-    cx: &mut Context<T>,
-) -> Button {
-    let button = ui::button(id, label.to_owned(), tone, on_click.is_some());
-    match on_click {
-        Some(on_click) => {
-            button.on_click(cx.listener(move |host, _, window, cx| on_click(host, window, cx)))
-        }
-        None => button,
-    }
-}
 
 /// One choice: a filled dot when on, its label, and the click that takes it.
 fn radio<T: BranchHost>(
@@ -740,22 +722,22 @@ pub fn branch_review_dialog<T: BranchHost>(
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(button(
-                            "branch-close".into(),
+                        .child(ui::action(
+                            "branch-close",
                             "Close",
                             Tone::Quiet,
                             Some(close),
                             cx,
                         ))
-                        .child(button(
-                            "branch-update".into(),
+                        .child(ui::action(
+                            "branch-update",
                             "Update from main",
                             Tone::Quiet,
                             (ready && main_changed).then_some(update),
                             cx,
                         ))
-                        .child(button(
-                            "branch-merge".into(),
+                        .child(ui::action(
+                            "branch-merge",
                             "Merge into main",
                             Tone::Primary,
                             ready.then_some(merge),
@@ -830,8 +812,8 @@ pub fn branch_banner<T: BranchHost>(banner: &Banner, cx: &mut Context<T>) -> Any
                 .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(banner.text()),
         )
-        .child(button(
-            "branch-banner-review".into(),
+        .child(ui::action(
+            "branch-banner-review",
             "Review and merge",
             Tone::Primary,
             banner.active.then_some(review),

@@ -564,7 +564,7 @@ fn choice<T: CreditsHost>(
     cx: &mut Context<T>,
 ) -> gpui_component::button::Button {
     use gpui_component::Selectable as _;
-    crate::engine::ui::button(id, label, crate::engine::ui::Tone::Quiet, true)
+    crate::engine::ui::button(id, label, crate::engine::ui::Tone::Quiet)
         .selected(active)
         .on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)))
 }
@@ -715,7 +715,6 @@ fn toolbar<T: CreditsHost>(state: &CreditsHandle, view: View, cx: &mut Context<T
                 "credits-sort",
                 format!("{long} ▾"),
                 crate::engine::ui::Tone::Quiet,
-                true,
             ),
             sort_options(state, view),
             cx,
@@ -1069,7 +1068,7 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
-    use gpui::{point, size, Entity, Render, VisualTestContext};
+    use gpui::{Entity, Render, VisualTestContext};
 
     fn c(
         login: &'static str,

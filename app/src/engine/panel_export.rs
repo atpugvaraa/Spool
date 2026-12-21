@@ -800,7 +800,6 @@ fn options_button<T: ExportHost>(
         format!("export-options-{index}"),
         "⋯",
         crate::engine::ui::Tone::Quiet,
-        true,
     )
     .on_click(cx.listener(move |_host, _event, _window, cx| {
         {
@@ -831,7 +830,6 @@ fn remove_button<T: ExportHost>(
         format!("export-remove-{index}"),
         "−",
         crate::engine::ui::Tone::Quiet,
-        true,
     )
     .on_click(cx.listener(move |host, _event, _window, cx| {
         host.run_export_action(action.clone(), cx);
@@ -1255,7 +1253,7 @@ mod tests {
     use super::*;
     use figcraft_doc::{NodeKind, TextData};
     use figcraft_engine::Session;
-    use gpui::{point, size, Entity, IntoElement, Render, TestAppContext, VisualTestContext};
+    use gpui::{Entity, IntoElement, Render, TestAppContext, VisualTestContext};
     use std::cell::RefCell;
     use std::rc::Rc;
 

@@ -47,7 +47,6 @@ use serde_json::{json, Value};
 
 use crate::engine::ui::{self, Tone};
 use crate::theme;
-use gpui_component::button::Button;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // The words and the limits
@@ -253,26 +252,6 @@ fn run_rename<T: BatchRenameHost>(host: &mut T, state: &BatchRenameHandle, cx: &
     host.close_batch_rename(cx);
 }
 
-/// One small text button: quiet until hovered, dimmed when it has no action.
-///
-/// `on_click` is the action, or `None` for a disabled button: a button with
-/// nothing to do says so by having nothing to call, not by a flag.
-fn button<T: BatchRenameHost>(
-    id: &'static str,
-    label: &str,
-    tone: Tone,
-    on_click: Option<impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static>,
-    cx: &mut Context<T>,
-) -> Button {
-    let button = ui::button(id, label.to_owned(), tone, on_click.is_some());
-    match on_click {
-        Some(on_click) => {
-            button.on_click(cx.listener(move |host, _, window, cx| on_click(host, window, cx)))
-        }
-        None => button,
-    }
-}
-
 /// Rename layers: Match, Rename to with buttons for the current name and
 /// numbers, where numbers start, a preview of the first new names, then one
 /// `object.batchRename` through the host.
@@ -380,7 +359,7 @@ pub fn batch_rename_dialog<T: BatchRenameHost>(
         ("batch-rename-number-down", "Number ↓", "$N"),
     ] {
         let state = Rc::clone(state);
-        codes = codes.child(button(
+        codes = codes.child(ui::action(
             id,
             label,
             Tone::Quiet,
@@ -489,7 +468,7 @@ pub fn batch_rename_dialog<T: BatchRenameHost>(
                     .flex()
                     .items_center()
                     .gap_1()
-                    .child(button(
+                    .child(ui::action(
                         "batch-rename-start-down",
                         "−",
                         Tone::Quiet,
@@ -497,7 +476,7 @@ pub fn batch_rename_dialog<T: BatchRenameHost>(
                         cx,
                     ))
                     .child(start_field)
-                    .child(button(
+                    .child(ui::action(
                         "batch-rename-start-up",
                         "+",
                         Tone::Quiet,
@@ -562,14 +541,14 @@ pub fn batch_rename_dialog<T: BatchRenameHost>(
             .items_center()
             .justify_end()
             .gap_2()
-            .child(button(
+            .child(ui::action(
                 "batch-rename-cancel",
                 "Cancel",
                 Tone::Quiet,
                 Some(cancel),
                 cx,
             ))
-            .child(button(
+            .child(ui::action(
                 "batch-rename-apply",
                 "Rename",
                 Tone::Primary,

@@ -2026,7 +2026,6 @@ fn editor_actions<T: StylesHost>(
                 "styles-editor-update",
                 "Update from selection",
                 crate::engine::ui::Tone::Quiet,
-                true,
             )
             .flex_1()
             .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -2047,7 +2046,6 @@ fn editor_actions<T: StylesHost>(
             "styles-editor-delete",
             "Delete",
             crate::engine::ui::Tone::Quiet,
-            true,
         )
         .flex_1()
         .on_click(cx.listener(move |host, _event, _window, cx| {

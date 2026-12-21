@@ -18,7 +18,6 @@ use serde_json::{json, Value};
 
 use crate::engine::ui::{self, Tone};
 use crate::theme;
-use gpui_component::button::Button;
 
 /// Values collected by a menu or Actions command before dispatching it to the engine.
 #[derive(Clone, Debug, PartialEq)]
@@ -144,23 +143,6 @@ impl MenuInputState {
 
 /// The shared state a surface holds for the window.
 pub type MenuInputHandle = Rc<RefCell<MenuInputState>>;
-
-/// One small text button: quiet until hovered, dimmed when it has no action.
-fn button<T: MenuInputHost>(
-    id: SharedString,
-    label: &str,
-    tone: Tone,
-    on_click: Option<impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static>,
-    cx: &mut Context<T>,
-) -> Button {
-    let button = ui::button(id, label.to_owned(), tone, on_click.is_some());
-    match on_click {
-        Some(on_click) => {
-            button.on_click(cx.listener(move |host, _, window, cx| on_click(host, window, cx)))
-        }
-        None => button,
-    }
-}
 
 /// One line of muted text.
 fn label(text: &str) -> AnyElement {
@@ -291,8 +273,8 @@ pub fn menu_input_dialog<T: MenuInputHost>(
                         .on_enter(entered)
                         .autofocus(),
                 )
-                .child(button(
-                    "menu-input-link-done".into(),
+                .child(ui::action(
+                    "menu-input-link-done",
                     "Done",
                     Tone::Primary,
                     ready.then_some(done),
@@ -328,7 +310,7 @@ pub fn menu_input_dialog<T: MenuInputHost>(
                         .on_enter(entered)
                         .autofocus(),
                 )
-                .child(button(
+                .child(ui::action(
                     SharedString::from(format!("{id}-run")),
                     label,
                     Tone::Primary,
@@ -350,7 +332,7 @@ pub fn menu_input_dialog<T: MenuInputHost>(
             } else {
                 let mut list = div().flex().flex_col().gap_1();
                 for (i, (id, name)) in pages.into_iter().enumerate() {
-                    list = list.child(button(
+                    list = list.child(ui::action(
                         SharedString::from(format!("menu-input-page-{i}")),
                         &name,
                         Tone::Quiet,
@@ -394,7 +376,7 @@ pub fn menu_input_dialog<T: MenuInputHost>(
                         .overflow_y_scroll()
                         .child(label("Animate the selected frame's layers to the frame:"));
                     for (i, (id, name)) in frames.into_iter().enumerate() {
-                        list = list.child(button(
+                        list = list.child(ui::action(
                             SharedString::from(format!("menu-input-frame-{i}")),
                             &name,
                             Tone::Quiet,

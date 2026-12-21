@@ -4360,7 +4360,7 @@ fn add_action_button<T: ProtoHost>(
             ))
         })
         .collect();
-    let trigger = ui::button(selector, "+ Action", ui::Tone::Quiet, true);
+    let trigger = ui::button(selector, "+ Action", ui::Tone::Quiet);
     ui::menu(trigger, options, cx).into_any_element()
 }
 /// The value a literal field starts at when the action has none of its kind.

@@ -716,7 +716,7 @@ fn header<T: CommentsHost>(
             .child("Comments"),
     );
     row = row.child(ui::menu(
-        ui::button("comments-menu", "⋯", Tone::Quiet, true).h(px(20.0)),
+        ui::button("comments-menu", "⋯", Tone::Quiet).h(px(20.0)),
         header_options(state),
         cx,
     ));
@@ -975,7 +975,7 @@ fn thread_row<T: CommentsHost>(
     // The actions on the thread. The button is inside the row, and the row
     // opens the thread: the button keeps the click to itself.
     row = row.child(div().flex().justify_end().child(ui::menu(
-        ui::button(format!("comments-thread-{id}-menu"), "⋯", Tone::Quiet, true).h(px(20.0)),
+        ui::button(format!("comments-thread-{id}-menu"), "⋯", Tone::Quiet).h(px(20.0)),
         thread_options(model, thread),
         cx,
     )));

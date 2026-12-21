@@ -152,8 +152,9 @@ impl BranchRow {
 /// being previewed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct VersionsModel {
-    /// The history, oldest first: the engine's own order.
-    pub rows: Vec<VersionRow>,
+    /// The history, oldest first: the engine's own order. Shared, so a click handler keeps
+    /// a handle to it instead of a copy.
+    pub rows: Rc<[VersionRow]>,
     /// The branches of the file shown, in the engine's order.
     pub branches: Vec<BranchRow>,
     /// The id of the version shown on the canvas in place of the document.
@@ -169,7 +170,7 @@ impl VersionsModel {
         let Ok(ds) = session.ds() else {
             return Self::default();
         };
-        let rows = ds
+        let rows: Vec<VersionRow> = ds
             .versions
             .iter()
             .map(|v| VersionRow {
@@ -199,7 +200,7 @@ impl VersionsModel {
             .unwrap_or_default();
         let previewing = ds.preview.as_ref().map(|p| p.id.clone());
         Self {
-            rows,
+            rows: rows.into(),
             branches,
             previewing,
         }
@@ -715,7 +716,7 @@ fn icon_button<T: VersionsHost>(
     active: bool,
     action: VersionAction,
     state: &Rc<RefCell<VersionsPanelState>>,
-    rows: &[VersionRow],
+    rows: &Rc<[VersionRow]>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
     let mut button = div()
@@ -794,7 +795,7 @@ fn section_header<T: VersionsHost>(
     selector: &'static str,
     action: VersionAction,
     state: &Rc<RefCell<VersionsPanelState>>,
-    rows: &[VersionRow],
+    rows: &Rc<[VersionRow]>,
     cx: &mut Context<T>,
 ) -> Div {
     div()
@@ -834,7 +835,7 @@ fn section_header<T: VersionsHost>(
 fn branch_row<T: VersionsHost>(
     branch: &BranchRow,
     state: &Rc<RefCell<VersionsPanelState>>,
-    rows: &[VersionRow],
+    rows: &Rc<[VersionRow]>,
     cx: &mut Context<T>,
     now: u64,
 ) -> Div {
@@ -893,7 +894,7 @@ fn branch_row<T: VersionsHost>(
 fn branch_menu<T: VersionsHost>(
     branch: &BranchRow,
     state: &Rc<RefCell<VersionsPanelState>>,
-    rows: &[VersionRow],
+    rows: &Rc<[VersionRow]>,
 ) -> Vec<MenuOption<T>> {
     let id = branch.id.clone();
     let mut menu = Vec::new();
@@ -1106,7 +1107,7 @@ fn autosave_group<T: VersionsHost>(
     open: bool,
     last: bool,
     state: &Rc<RefCell<VersionsPanelState>>,
-    rows: &[VersionRow],
+    rows: &Rc<[VersionRow]>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
     let selector = format!("autosave-group-{group_id}");
@@ -1150,7 +1151,7 @@ fn version_row<T: VersionsHost>(
     last: bool,
     previewing: bool,
     state: &Rc<RefCell<VersionsPanelState>>,
-    rows: &[VersionRow],
+    rows: &Rc<[VersionRow]>,
     cx: &mut Context<T>,
     now: u64,
 ) -> Div {
@@ -1229,7 +1230,7 @@ fn version_menu<T: VersionsHost>(
     row: &VersionRow,
     previous: Option<&str>,
     state: &Rc<RefCell<VersionsPanelState>>,
-    rows: &[VersionRow],
+    rows: &Rc<[VersionRow]>,
 ) -> Vec<MenuOption<T>> {
     let id = row.id.clone();
     let mut menu = Vec::new();
@@ -1310,7 +1311,7 @@ fn inline_row(last: bool, inner: Div) -> Div {
 fn confirm_row<T: VersionsHost>(
     row: &VersionRow,
     state: &Rc<RefCell<VersionsPanelState>>,
-    rows: &[VersionRow],
+    rows: &Rc<[VersionRow]>,
     cx: &mut Context<T>,
 ) -> Div {
     let mut confirm = column().gap_2();
@@ -1358,7 +1359,7 @@ fn form_row<T: VersionsHost>(
     selector_prefix: &'static str,
     indent: f32,
     state: &Rc<RefCell<VersionsPanelState>>,
-    rows: &[VersionRow],
+    rows: &Rc<[VersionRow]>,
     cx: &mut Context<T>,
 ) -> Div {
     let mut fields = column().gap_2().pl(px(indent)).pr(px(16.0)).py(px(4.0));
@@ -1425,7 +1426,7 @@ fn form_field<T: VersionsHost>(
     hint: &'static str,
     selector_prefix: &'static str,
     state: &Rc<RefCell<VersionsPanelState>>,
-    rows: &[VersionRow],
+    rows: &Rc<[VersionRow]>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
     let (text, focused) = match field {
@@ -1488,7 +1489,7 @@ fn button<T: VersionsHost>(
     enabled: bool,
     action: VersionAction,
     state: &Rc<RefCell<VersionsPanelState>>,
-    rows: &[VersionRow],
+    rows: &Rc<[VersionRow]>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
     let mut button = div()
@@ -1528,10 +1529,10 @@ fn menu_item<T: VersionsHost>(
     label: &'static str,
     action: VersionAction,
     state: &Rc<RefCell<VersionsPanelState>>,
-    rows: &[VersionRow],
+    rows: &Rc<[VersionRow]>,
 ) -> MenuOption<T> {
     let state = Rc::clone(state);
-    let rows = rows.to_vec();
+    let rows = Rc::clone(rows);
     crate::engine::ui::option(selector, label, move |host: &mut T, cx| {
         let command = state.borrow_mut().apply(action.clone(), &rows);
         if let Some(command) = command {
@@ -1568,11 +1569,11 @@ fn column() -> Div {
 /// then run the command it asked for.
 fn click<T: VersionsHost>(
     state: &Rc<RefCell<VersionsPanelState>>,
-    rows: &[VersionRow],
+    rows: &Rc<[VersionRow]>,
     action: VersionAction,
 ) -> impl Fn(&mut T, &gpui::ClickEvent, &mut gpui::Window, &mut Context<T>) + 'static {
     let state = Rc::clone(state);
-    let rows = rows.to_vec();
+    let rows = Rc::clone(rows);
     move |host, _event, _window, cx| {
         let command = state.borrow_mut().apply(action.clone(), &rows);
         if let Some(command) = command {

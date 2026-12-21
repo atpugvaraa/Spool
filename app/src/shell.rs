@@ -2,6 +2,7 @@ use gpui::{
     div, prelude::*, px, rgb, App, Context, Entity, FocusHandle, Modifiers, Render, Role,
     SharedString, Subscription, Window,
 };
+use gpui_component::Disableable as _;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -2669,7 +2670,7 @@ impl AppShell {
                     .child(tilde(&prompt.folder)),
             )
             .child(
-                ui::button("new-project-choose", "Choose…", Tone::Quiet, true)
+                ui::button("new-project-choose", "Choose…", Tone::Quiet)
                     .on_click(cx.listener(|shell, _, _, cx| shell.choose_new_project_folder(cx))),
             );
         let note = match (&prompt.error, &made) {
@@ -2688,16 +2689,16 @@ impl AppShell {
             .justify_end()
             .gap_2()
             .child(
-                ui::button("new-project-cancel", "Cancel", Tone::Quiet, true).on_click(
-                    cx.listener(|shell, _, _, cx| {
+                ui::button("new-project-cancel", "Cancel", Tone::Quiet).on_click(cx.listener(
+                    |shell, _, _, cx| {
                         shell.new_project = None;
                         cx.notify();
-                    }),
-                ),
+                    },
+                )),
             )
             .child({
-                let create =
-                    ui::button("new-project-create", "Create", Tone::Primary, made.is_ok());
+                let create = ui::button("new-project-create", "Create", Tone::Primary)
+                    .disabled(made.is_err());
                 if made.is_ok() {
                     create.on_click(cx.listener(|shell, _, _, cx| shell.commit_new_project(cx)))
                 } else {

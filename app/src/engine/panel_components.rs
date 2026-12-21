@@ -1584,7 +1584,6 @@ fn instance_section<T: ComponentsHost>(
             format!("components-menu-{MORE_INSTANCE_ACTIONS}"),
             MORE_INSTANCE_ACTIONS,
             ui::Tone::Quiet,
-            true,
         )
         .dropdown_caret(true),
         options(menu_entries),
