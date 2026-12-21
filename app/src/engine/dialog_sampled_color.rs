@@ -14,7 +14,7 @@ use figcraft_doc::Document;
 use figcraft_engine::Session;
 use gpui::{
     div, px, rgb, AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
+    Stateful, StatefulInteractiveElement, Styled, Window,
 };
 use serde_json::{json, Value};
 
@@ -130,17 +130,12 @@ pub trait SampledColorHost: Sized + 'static {
 pub struct SampledColorState {
     /// The colour, what to make and its name.
     pub model: SampledColor,
-    /// Whether the collection menu is open.
-    collection_open: bool,
 }
 
 impl SampledColorState {
     /// The state a window starts in, over a model.
     pub fn new(model: SampledColor) -> Self {
-        Self {
-            model,
-            collection_open: false,
-        }
+        Self { model }
     }
 }
 
@@ -215,104 +210,54 @@ fn collection_picker<T: SampledColorHost>(
     collections: &[(String, String)],
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let (shown, open) = {
+    let (shown, current) = {
         let state = state.borrow();
-        let shown = state
-            .model
-            .collection
+        let current = state.model.collection.clone();
+        let shown = current
             .as_ref()
             .and_then(|id| collections.iter().find(|c| &c.0 == id))
             .map_or_else(|| "New collection".to_owned(), |c| c.1.clone());
-        (shown, state.collection_open)
+        (shown, current)
     };
-    let toggle = {
-        let state = Rc::clone(state);
-        move |_: &mut T, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<T>| {
-            let mut state = state.borrow_mut();
-            state.collection_open = !state.collection_open;
-            cx.notify();
-        }
-    };
-    let picker = div()
+    let mut options: Vec<_> = collections
+        .iter()
+        .enumerate()
+        .map(|(i, (id, label))| {
+            let state = Rc::clone(state);
+            let chosen = id.clone();
+            ui::option(
+                format!("sampled-collection-{i}"),
+                label.clone(),
+                move |_: &mut T, cx| {
+                    state.borrow_mut().model.collection = Some(chosen.clone());
+                    cx.notify();
+                },
+            )
+            .checked(current.as_ref() == Some(id))
+        })
+        .collect();
+    let new_state = Rc::clone(state);
+    options.push(
+        ui::option(
+            "sampled-collection-new",
+            "New collection",
+            move |_: &mut T, cx| {
+                new_state.borrow_mut().model.collection = None;
+                cx.notify();
+            },
+        )
+        .checked(current.is_none()),
+    );
+    div()
         .id("sampled-collection")
         .debug_selector(|| "sampled-collection".to_owned())
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .id("sampled-collection-toggle")
-                .debug_selector(|| "sampled-collection-toggle".to_owned())
-                .h(px(24.0))
-                .px(px(8.0))
-                .flex()
-                .items_center()
-                .justify_between()
-                .rounded_md()
-                .bg(rgb(theme::tokens_now().bg))
-                .border_1()
-                .border_color(rgb(theme::BORDER_SOFT))
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text))
-                .cursor_pointer()
-                .child(shown)
-                .child("\u{25be}")
-                .on_click(cx.listener(toggle)),
-        );
-    if !open {
-        return picker.into_any_element();
-    }
-    let mut menu = div()
-        .id("sampled-collection-menu")
-        .debug_selector(|| "sampled-collection-menu".to_owned())
-        .flex()
-        .flex_col()
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
-        .bg(rgb(theme::tokens_now().field));
-    for (i, (id, label)) in collections.iter().enumerate() {
-        let state = Rc::clone(state);
-        let chosen = id.clone();
-        menu = menu.child(
-            div()
-                .id(SharedString::from(format!("sampled-collection-{i}")))
-                .debug_selector(move || format!("sampled-collection-{i}"))
-                .px_2()
-                .py_1()
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text))
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .child(label.clone())
-                .on_click(cx.listener(move |_: &mut T, _, _, cx| {
-                    let mut state = state.borrow_mut();
-                    state.model.collection = Some(chosen.clone());
-                    state.collection_open = false;
-                    cx.notify();
-                })),
-        );
-    }
-    let new_state = Rc::clone(state);
-    menu = menu.child(
-        div()
-            .id("sampled-collection-new")
-            .debug_selector(|| "sampled-collection-new".to_owned())
-            .px_2()
-            .py_1()
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_tertiary))
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-            .child("New collection")
-            .on_click(cx.listener(move |_: &mut T, _, _, cx| {
-                let mut state = new_state.borrow_mut();
-                state.model.collection = None;
-                state.collection_open = false;
-                cx.notify();
-            })),
-    );
-    picker.child(menu).into_any_element()
+        .child(ui::dropdown(
+            "sampled-collection-toggle",
+            shown,
+            options,
+            cx,
+        ))
+        .into_any_element()
 }
 
 /// Create from color: the swatch, Style or Variable, the name, a variable's
