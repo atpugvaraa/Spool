@@ -411,8 +411,6 @@ pub struct CreditsState {
     pub tab: CreditsTab,
     /// The Contributors view: names, sort, direction and list style.
     pub view: View,
-    /// Whether the sort menu is open.
-    pub sort_menu: bool,
 }
 
 impl CreditsState {
@@ -429,7 +427,6 @@ impl CreditsState {
     /// Close the dialog, and the menu it had open.
     pub fn hide(&mut self) {
         self.open = false;
-        self.sort_menu = false;
     }
 
     /// Whether the dialog is open.
@@ -558,90 +555,43 @@ fn note(text: &'static str) -> Div {
         .child(text)
 }
 
-/// One small text button: quiet until hovered, lit when it is the choice.
+/// One small text button, pressed when it is the choice.
 fn choice<T: CreditsHost>(
     id: SharedString,
     label: String,
     active: bool,
     on_click: impl Fn(&mut T, &mut Context<T>) + 'static,
     cx: &mut Context<T>,
-) -> Stateful<Div> {
-    let debug = id.clone();
-    div()
-        .id(id)
-        .debug_selector(move || debug.to_string())
-        .h(px(22.0))
-        .px(px(8.0))
-        .rounded_md()
-        .flex()
-        .items_center()
-        .text_size(px(TEXT_PX))
-        .text_color(rgb(if active {
-            theme::tokens_now().text
-        } else {
-            theme::tokens_now().text_secondary
-        }))
-        .bg(rgb(if active {
-            theme::tokens_now().hover
-        } else {
-            theme::tokens_now().field
-        }))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .child(label)
+) -> gpui_component::button::Button {
+    use gpui_component::Selectable as _;
+    crate::engine::ui::button(id, label, crate::engine::ui::Tone::Quiet, true)
+        .selected(active)
         .on_click(cx.listener(move |host, _, _, cx| on_click(host, cx)))
 }
 
-/// One tab of the strip: the current one highlighted.
+/// One tab of the strip: the current one pressed.
 fn tab_button<T: CreditsHost>(
     tab: CreditsTab,
     active: bool,
     state: &CreditsHandle,
     cx: &mut Context<T>,
-) -> Stateful<Div> {
+) -> gpui_component::button::Button {
     let shared = Rc::clone(state);
-    let id = format!("credits-tab-{}", tab.label());
-    let debug = id.clone();
-    let mut button = div()
-        .id(SharedString::from(id))
-        .debug_selector(move || debug.clone())
-        .h(px(24.0))
-        .px(px(8.0))
-        .rounded_md()
-        .flex()
-        .items_center()
-        .text_size(px(12.0))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(rgb(if active {
-            theme::tokens_now().text
-        } else {
-            theme::tokens_now().text_secondary
-        }))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .child(tab.label().to_owned())
-        .on_click(cx.listener(move |_host, _, _, cx| {
-            let mut state = shared.borrow_mut();
-            state.tab = tab;
-            state.sort_menu = false;
+    choice(
+        SharedString::from(format!("credits-tab-{}", tab.label())),
+        tab.label().to_owned(),
+        active,
+        move |_host, cx| {
+            shared.borrow_mut().tab = tab;
             cx.notify();
-        }));
-    if active {
-        button = button.bg(rgb(theme::tokens_now().hover));
-    }
-    button
+        },
+        cx,
+    )
 }
 
 /// The dialog's close button.
-fn close_button<T: CreditsHost>(cx: &mut Context<T>) -> Stateful<Div> {
-    div()
-        .id("credits-close")
-        .debug_selector(|| "credits-close".to_owned())
-        .text_size(px(12.0))
-        .text_color(rgb(theme::tokens_now().text_tertiary))
-        .cursor_pointer()
-        .hover(|style| style.text_color(rgb(theme::tokens_now().text)))
-        .child("×")
+fn close_button<T: CreditsHost>(cx: &mut Context<T>) -> gpui_component::button::Button {
+    crate::engine::ui::glyph("credits-close", "×")
         .on_click(cx.listener(|host, _, _, cx| host.close_credits(cx)))
 }
 
@@ -712,17 +662,11 @@ fn contributors_body<T: CreditsHost>(
     window: &mut Window,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let (view, sort_menu) = {
-        let state = state.borrow();
-        (state.view, state.sort_menu)
-    };
+    let view = state.borrow().view;
     let list = sorted(CONTRIBUTORS, view.names, view.key, view.ascending);
 
     let mut body = div().flex().flex_col().gap_2();
-    body = body.child(toolbar(state, view, sort_menu, cx));
-    if sort_menu {
-        body = body.child(sort_menu_box(state, view, cx));
-    }
+    body = body.child(toolbar(state, view, cx));
     body = body.child(
         div()
             .debug_selector(|| "credits-counts".to_owned())
@@ -746,12 +690,7 @@ fn contributors_body<T: CreditsHost>(
 }
 
 /// The Contributors toolbar: names, sort, direction, and list style.
-fn toolbar<T: CreditsHost>(
-    state: &CreditsHandle,
-    view: View,
-    sort_menu: bool,
-    cx: &mut Context<T>,
-) -> Div {
+fn toolbar<T: CreditsHost>(state: &CreditsHandle, view: View, cx: &mut Context<T>) -> Div {
     let mut bar = div().flex().flex_wrap().items_center().gap_1();
     bar = bar.child(toolbar_label("Show"));
     for mode in NameMode::ALL {
@@ -770,17 +709,15 @@ fn toolbar<T: CreditsHost>(
     bar = bar.child(div().w(px(8.0)));
     bar = bar.child(toolbar_label("Sort"));
     {
-        let shared = Rc::clone(state);
         let (long, _) = view.key.label();
-        bar = bar.child(choice(
-            "credits-sort".into(),
-            format!("{long} {}", if sort_menu { "▾" } else { "▸" }),
-            sort_menu,
-            move |_host, cx| {
-                let mut state = shared.borrow_mut();
-                state.sort_menu = !state.sort_menu;
-                cx.notify();
-            },
+        bar = bar.child(crate::engine::ui::menu(
+            crate::engine::ui::button(
+                "credits-sort",
+                format!("{long} ▾"),
+                crate::engine::ui::Tone::Quiet,
+                true,
+            ),
+            sort_options(state, view),
             cx,
         ));
     }
@@ -815,58 +752,30 @@ fn toolbar<T: CreditsHost>(
     bar
 }
 
-/// The sort menu: every key, the current one checked.
-fn sort_menu_box<T: CreditsHost>(
+/// The sort menu's rows: every key, the current one checked. Picking one sorts by it in its
+/// natural direction.
+fn sort_options<T: CreditsHost>(
     state: &CreditsHandle,
     view: View,
-    cx: &mut Context<T>,
-) -> Stateful<Div> {
-    let mut menu = div()
-        .id("credits-sort-menu")
-        .debug_selector(|| "credits-sort-menu".to_owned())
-        .flex()
-        .flex_col()
-        .gap(px(1.0))
-        .p(px(4.0))
-        .rounded_md()
-        .bg(rgb(theme::tokens_now().field))
-        .border_1()
-        .border_color(rgb(theme::tokens_now().border));
-    for key in SortKey::ALL {
-        let shared = Rc::clone(state);
-        let (long, short) = key.label();
-        let id = format!("credits-sort-{short}");
-        let debug = id.clone();
-        menu = menu.child(
-            div()
-                .id(SharedString::from(id))
-                .debug_selector(move || debug.clone())
-                .px(px(6.0))
-                .py(px(3.0))
-                .rounded_sm()
-                .text_size(px(TEXT_PX))
-                .text_color(rgb(if key == view.key {
-                    theme::tokens_now().text
-                } else {
-                    theme::tokens_now().text_secondary
-                }))
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .child(if key == view.key {
-                    format!("✓ {long}")
-                } else {
-                    long.to_owned()
-                })
-                .on_click(cx.listener(move |_host, _, _, cx| {
+) -> Vec<crate::engine::ui::MenuOption<T>> {
+    SortKey::ALL
+        .into_iter()
+        .map(|key| {
+            let shared = Rc::clone(state);
+            let (long, short) = key.label();
+            crate::engine::ui::option(
+                format!("credits-sort-{short}"),
+                long,
+                move |_: &mut T, cx| {
                     let mut state = shared.borrow_mut();
                     state.view.key = key;
                     state.view.ascending = key.default_ascending();
-                    state.sort_menu = false;
                     cx.notify();
-                })),
-        );
-    }
-    menu
+                },
+            )
+            .checked(key == view.key)
+        })
+        .collect()
 }
 
 /// One contributor's name, linked to their GitHub profile.
@@ -1421,11 +1330,8 @@ mod tests {
 
     /// Draw the dialog in the window and settle.
     fn draw(root: &Entity<Host>, window: &mut VisualTestContext) {
-        window.draw(
-            point(px(0.0), px(0.0)),
-            size(px(900.0), px(900.0)),
-            |_, _| root.clone().into_any_element(),
-        );
+        // Through the window's own frame: a popover menu needs the window's root to be the view.
+        root.update(window, |_, cx| cx.notify());
         window.run_until_parked();
     }
 
@@ -1554,19 +1460,20 @@ mod tests {
         let (root, window) = open(cx);
         draw(&root, window);
         click(&root, window, "credits-sort");
-        assert!(bounds(window, "credits-sort-menu").size.height > px(0.0));
-
         click(&root, window, "credits-sort-Commits");
-        let (key, ascending, menu) = host(window, &root, |host| {
+        let (key, ascending) = host(window, &root, |host| {
             let state = host.state.borrow();
-            (state.view.key, state.view.ascending, state.sort_menu)
+            (state.view.key, state.view.ascending)
         });
         assert_eq!(
-            (key, ascending, menu),
-            (SortKey::Commits, false, false),
-            "the key takes its natural direction, and the menu closes"
+            (key, ascending),
+            (SortKey::Commits, false),
+            "the key takes its natural direction"
         );
-        assert!(window.debug_bounds("credits-sort-menu").is_none());
+        assert!(
+            window.debug_bounds("credits-sort-Commits").is_none(),
+            "and the menu closes"
+        );
     }
 
     #[gpui::test]
