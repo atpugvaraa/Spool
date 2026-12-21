@@ -28,14 +28,14 @@ use std::rc::Rc;
 
 use figcraft_engine::Session;
 use gpui::{
-    div, prelude::*, px, rgb, AnyElement, Context, FocusHandle, IntoElement, ParentElement,
-    SharedString, Styled,
+    div, prelude::*, px, rgb, AnyElement, Context, FocusHandle, IntoElement, ParentElement, Styled,
 };
 use serde_json::Value;
 
 use super::panel_variables::{
     self as panel_variables, VariablesHost, VariablesModel, VariablesPanelState,
 };
+use crate::engine::ui;
 use crate::theme;
 
 /// The Variables window's shared state.
@@ -45,8 +45,6 @@ pub struct VariablesDialogState {
     pub panel: Rc<RefCell<VariablesPanelState>>,
     /// The keyboard focus, held while a field is being typed into.
     pub focus: Option<FocusHandle>,
-    /// Whether the export format menu is open.
-    pub export_open: bool,
     /// What the last export or import did not do, shown under the header until
     /// the next one.
     pub message: Option<String>,
@@ -184,75 +182,39 @@ pub fn variables_dialog<T: VariablesDialogHost>(
     // The window's own commands: the whole file out to the clipboard in one of
     // the engine's formats, or in from it (there is no file picker to ask for a
     // path).
-    let toggle_state = Rc::clone(state);
-    let export = cx.listener(move |_this, _, _, cx| {
-        let mut state = toggle_state.borrow_mut();
-        state.export_open = !state.export_open;
-        cx.notify();
-    });
-    let export_menu = state.borrow().export_open.then(|| {
-        let mut menu = div()
-            .id("variables-dialog-export-menu")
-            .debug_selector(|| "variables-dialog-export-menu".to_owned())
-            .absolute()
-            .top(px(24.0))
-            .right(px(0.0))
-            .flex()
-            .flex_col()
-            .w(px(200.0))
-            .p(px(4.0))
-            .rounded_md()
-            .bg(rgb(theme::tokens_now().field))
-            .border_1()
-            .border_color(rgb(theme::tokens_now().border))
-            .shadow_lg();
-        for (label, format) in [
-            ("Variables JSON", "json"),
-            ("Design tokens (DTCG)", "dtcg"),
-            ("CSS custom properties", "css"),
-            ("Dart constants", "dart"),
-            ("Uno theme resources", "uno"),
-        ] {
-            let entry_state = Rc::clone(state);
-            menu = menu.child(
-                div()
-                    .id(SharedString::from(format!(
-                        "variables-dialog-export-{format}"
-                    )))
-                    .debug_selector(move || format!("variables-dialog-export-{format}"))
-                    .px(px(8.0))
-                    .py(px(4.0))
-                    .rounded_sm()
-                    .text_xs()
-                    .text_color(rgb(theme::tokens_now().text_secondary))
-                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                    .cursor_pointer()
-                    .child(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        entry_state.borrow_mut().export_open = false;
-                        let answer = this.run_variables_command(
-                            "variable.export",
-                            serde_json::json!({ "format": format }),
-                            cx,
-                        );
-                        match answer.as_ref().and_then(|answer| answer["text"].as_str()) {
-                            Some(text) => {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                    text.to_owned(),
-                                ));
-                                entry_state.borrow_mut().message = None;
-                            }
-                            None => {
-                                entry_state.borrow_mut().message =
-                                    Some("Couldn't export the variables.".to_owned());
-                            }
-                        }
-                        cx.notify();
-                    })),
-            );
-        }
-        menu
-    });
+    let export_options = [
+        ("Variables JSON", "json"),
+        ("Design tokens (DTCG)", "dtcg"),
+        ("CSS custom properties", "css"),
+        ("Dart constants", "dart"),
+        ("Uno theme resources", "uno"),
+    ]
+    .into_iter()
+    .map(|(label, format)| {
+        let entry_state = Rc::clone(state);
+        ui::option(
+            format!("variables-dialog-export-{format}"),
+            label,
+            move |this: &mut T, cx| {
+                let answer = this.run_variables_command(
+                    "variable.export",
+                    serde_json::json!({ "format": format }),
+                    cx,
+                );
+                match answer.as_ref().and_then(|answer| answer["text"].as_str()) {
+                    Some(text) => {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
+                        entry_state.borrow_mut().message = None;
+                    }
+                    None => {
+                        entry_state.borrow_mut().message =
+                            Some("Couldn't export the variables.".to_owned());
+                    }
+                }
+            },
+        )
+    })
+    .collect();
     let import_state = Rc::clone(state);
     let import = cx.listener(move |this, _, _, cx| {
         let text = clipboard_text(cx);
@@ -288,53 +250,16 @@ pub fn variables_dialog<T: VariablesDialogHost>(
                 .flex()
                 .items_center()
                 .gap_1()
-                .child(
-                    div()
-                        .relative()
-                        .child(
-                            div()
-                                .id("variables-dialog-export")
-                                .debug_selector(|| "variables-dialog-export".to_owned())
-                                .px(px(6.0))
-                                .py(px(3.0))
-                                .rounded_sm()
-                                .cursor_pointer()
-                                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                                .text_xs()
-                                .text_color(rgb(theme::tokens_now().text_secondary))
-                                .child("Export")
-                                .on_click(export),
-                        )
-                        .children(export_menu),
-                )
-                .child(
-                    div()
-                        .id("variables-dialog-import")
-                        .debug_selector(|| "variables-dialog-import".to_owned())
-                        .px(px(6.0))
-                        .py(px(3.0))
-                        .rounded_sm()
-                        .cursor_pointer()
-                        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                        .text_xs()
-                        .text_color(rgb(theme::tokens_now().text_secondary))
-                        .child("Import")
-                        .on_click(import),
-                )
+                .child(ui::menu(
+                    ui::glyph("variables-dialog-export", "Export"),
+                    export_options,
+                    cx,
+                ))
+                .child(ui::glyph("variables-dialog-import", "Import").on_click(import))
                 .child({
                     let file_state = Rc::clone(state);
-                    div()
-                        .id("variables-dialog-import-file")
-                        .debug_selector(|| "variables-dialog-import-file".to_owned())
-                        .px(px(6.0))
-                        .py(px(3.0))
-                        .rounded_sm()
-                        .cursor_pointer()
-                        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                        .text_xs()
-                        .text_color(rgb(theme::tokens_now().text_secondary))
-                        .child("File…")
-                        .on_click(cx.listener(move |_this, _, _, cx| {
+                    ui::glyph("variables-dialog-import-file", "File…").on_click(cx.listener(
+                        move |_this, _, _, cx| {
                             file_state.borrow_mut().panel.borrow_mut().draft =
                                 Some(panel_variables::VariableDraft {
                                     field: panel_variables::VariableField::ImportPath,
@@ -342,24 +267,10 @@ pub fn variables_dialog<T: VariablesDialogHost>(
                                     ..panel_variables::VariableDraft::default()
                                 });
                             cx.notify();
-                        }))
+                        },
+                    ))
                 })
-                .child(
-                    div()
-                        .id("variables-dialog-close")
-                        .debug_selector(|| "variables-dialog-close".to_owned())
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .w(px(20.0))
-                        .h(px(20.0))
-                        .rounded_sm()
-                        .cursor_pointer()
-                        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                        .text_color(rgb(theme::tokens_now().text_secondary))
-                        .child("×")
-                        .on_click(close),
-                ),
+                .child(ui::glyph("variables-dialog-close", "×").on_click(close)),
         );
 
     // A key goes to the open draft first; what it commits runs on the host.
@@ -384,7 +295,6 @@ pub fn variables_dialog<T: VariablesDialogHost>(
                 // Escape gives up what the window has open before it goes further.
                 DialogKey::Escape => {
                     let cancelled = key_panel.borrow_mut().cancel();
-                    key_state.borrow_mut().export_open = false;
                     if cancelled {
                         cx.stop_propagation();
                     }
