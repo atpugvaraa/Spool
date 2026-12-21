@@ -288,8 +288,6 @@ pub struct TabsState {
     pub drag: Option<TabDrag>,
     /// The tab being renamed, if any.
     pub rename: Option<TabRename>,
-    /// The list of every open tab is open.
-    pub overflow_open: bool,
 }
 
 impl TabsState {
@@ -376,12 +374,6 @@ impl TabsState {
     pub fn take_rename(&mut self) -> Option<TabRename> {
         self.rename.take()
     }
-
-    /// Open or close the overflow list; whether it is now open.
-    pub fn toggle_overflow(&mut self) -> bool {
-        self.overflow_open = !self.overflow_open;
-        self.overflow_open
-    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -432,16 +424,10 @@ pub fn tabs_strip<T: TabsHost>(
     // ponytail: the reference shows the chevron only when the tabs overflow; the
     // strip does not measure itself, so it shows once they pass ~1000 pt.
     let wide: f32 = model.tabs.iter().map(preferred_width).sum();
-    if wide > 1000.0 || state.borrow().overflow_open {
-        bar = bar.child(overflow_button(state, cx));
+    if wide > 1000.0 {
+        bar = bar.child(overflow_button(model, cx));
     }
-
-    let mut strip = div().flex().flex_col().w_full();
-    strip = strip.child(bar);
-    if state.borrow().overflow_open {
-        strip = strip.child(overflow_list(model, state, cx));
-    }
-    strip
+    div().flex().flex_col().w_full().child(bar)
 }
 
 /// One document tab: its mark, its name, its unsaved dot and its close
@@ -604,107 +590,50 @@ fn tab_element<T: TabsHost>(
 
 /// The new-tab button after the last tab.
 fn new_tab_button<T: TabsHost>(cx: &mut Context<T>) -> impl IntoElement {
-    div()
-        .id("tab-new")
-        .debug_selector(|| "tab-new".to_owned())
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(BAR_BUTTON))
-        .ml(px(6.0))
-        .rounded(px(5.0))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .on_click(cx.listener(|host, _event, _window, cx| {
-            host.run_tab_command(TabAction::New.command(), cx);
-        }))
-        .child(crate::engine::icons::icon(
+    crate::engine::ui::icon_button(
+        "tab-new",
+        BAR_BUTTON,
+        crate::engine::icons::icon(
             crate::engine::icons::Icon::Plus,
             20.0,
             rgb(theme::tokens_now().icon).into(),
-        ))
+        ),
+    )
+    .flex_none()
+    .ml(px(6.0))
+    .on_click(cx.listener(|host, _event, _window, cx| {
+        host.run_tab_command(TabAction::New.command(), cx);
+    }))
 }
 
-/// The chevron that opens the list of every open tab.
-fn overflow_button<T: TabsHost>(
-    state: &Rc<RefCell<TabsState>>,
-    cx: &mut Context<T>,
-) -> impl IntoElement {
-    let open = state.borrow().overflow_open;
-    let toggle_state = Rc::clone(state);
-    let mut button = div()
-        .id("tab-overflow")
-        .debug_selector(|| "tab-overflow".to_owned())
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(BAR_BUTTON))
-        .rounded_md()
-        .text_sm()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-        .on_click(cx.listener(move |_host, _event, _window, cx| {
-            toggle_state.borrow_mut().toggle_overflow();
-            cx.notify();
-        }));
-    if open {
-        button = button.bg(rgb(theme::tokens_now().hover));
-    }
-    button.child("▾")
-}
-
-/// The list of every open tab, for the tabs the strip has scrolled past.
-fn overflow_list<T: TabsHost>(
-    model: &TabsModel,
-    state: &Rc<RefCell<TabsState>>,
-    cx: &mut Context<T>,
-) -> impl IntoElement {
-    let mut list = div()
-        .id("tab-overflow-list")
-        .debug_selector(|| "tab-overflow-list".to_owned())
-        .flex()
-        .flex_col()
-        .w_full()
-        .max_h(px(400.0))
-        .overflow_y_scroll()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_b_1()
-        .border_color(rgb(theme::tokens_now().border));
-    for (index, tab) in model.tabs.iter().enumerate() {
-        let selector = format!("tab-overflow-{}", tab.id);
-        let row_state = Rc::clone(state);
-        let label = if tab.dirty {
-            format!("{} •", tab.title)
-        } else {
-            tab.title.clone()
-        };
-        let check = if tab.active { "✓" } else { " " };
-        list = list.child(
-            div()
-                .id(SharedString::from(selector.clone()))
-                .debug_selector(move || selector.clone())
-                .flex()
-                .items_center()
-                .gap_2()
-                .px(px(12.0))
-                .py(px(5.0))
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text))
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .on_click(cx.listener(move |host, _event, _window, cx| {
-                    row_state.borrow_mut().overflow_open = false;
-                    host.run_tab_command(TabAction::Switch(index).command(), cx);
-                    cx.notify();
-                }))
-                .child(check)
-                .child(label),
-        );
-    }
-    list
+/// The chevron that opens a menu of every open tab, for the tabs the strip has scrolled past.
+/// The active tab is checked, and an unsaved one carries its dot.
+fn overflow_button<T: TabsHost>(model: &TabsModel, cx: &mut Context<T>) -> impl IntoElement {
+    let options = model
+        .tabs
+        .iter()
+        .enumerate()
+        .map(|(index, tab)| {
+            let label = if tab.dirty {
+                format!("{} •", tab.title)
+            } else {
+                tab.title.clone()
+            };
+            crate::engine::ui::option(
+                format!("tab-overflow-{}", tab.id),
+                label,
+                move |host: &mut T, cx| {
+                    host.run_tab_command(TabAction::Switch(index).command(), cx)
+                },
+            )
+            .checked(tab.active)
+        })
+        .collect();
+    crate::engine::ui::menu(
+        crate::engine::ui::glyph("tab-overflow", "▾").flex_none(),
+        options,
+        cx,
+    )
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -855,8 +784,5 @@ mod tests {
             })
         );
         assert_eq!(state.rename_text(), None);
-
-        assert!(state.toggle_overflow());
-        assert!(!state.toggle_overflow());
     }
 }

@@ -59,6 +59,19 @@ pub fn glyph(id: impl Into<SharedString>, label: impl Into<SharedString>) -> But
         .debug_selector(move || selector.to_string())
 }
 
+/// A borderless square button that shows `icon` (one of Spool's own icons), `size` points
+/// across. `id` is also its debug selector.
+pub fn icon_button(id: impl Into<SharedString>, size: f32, icon: impl gpui::IntoElement) -> Button {
+    use gpui::ParentElement;
+    let id = id.into();
+    let selector = id.clone();
+    Button::new(id)
+        .ghost()
+        .size(px(size))
+        .child(icon)
+        .debug_selector(move || selector.to_string())
+}
+
 /// A 12 px checkbox with its label. `state` is `None` when a selection disagrees: the box
 /// draws as mixed, and a click turns it on. `id` is also its debug selector.
 ///
