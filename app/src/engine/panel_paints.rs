@@ -35,11 +35,12 @@
 use figcraft_doc::color::{BlendMode, Color as EngineColor, Paint, PaintKind};
 use figcraft_doc::{Document, Node, NodeId};
 use figcraft_engine::cmd::lists::{moved_index, removed_index};
-use gpui::{div, prelude::*, px, rgb, rgba, Context, Hsla, SharedString};
+use gpui::{div, prelude::*, px, rgb, rgba, AnyElement, Context, Hsla, SharedString};
 use serde_json::{Map, Value as JsonValue};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::engine::ui;
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
@@ -723,13 +724,11 @@ fn paint_row<T: PaintsHost>(
         // paint's own opacity folded in.
         gpui_color(color.with_alpha(color.a * (row.opacity as f32 / 100.0)))
     });
-    let drafting = state
+    let open = state
         .borrow()
         .draft
-        .as_ref()
-        .filter(|draft| draft.index == index)
-        .map(|draft| draft.text.clone());
-    let opacity_text = drafting.unwrap_or_else(|| format!("{}%", row.opacity));
+        .clone()
+        .filter(|draft| draft.index == index);
 
     let mut element = div()
         .flex()
@@ -785,27 +784,66 @@ fn paint_row<T: PaintsHost>(
 
     // The opacity, in per cent: a click starts typing a new one.
     let opacity_selector = format!("paint-{}-{}-opacity", slot.slug(), index);
-    let editing = state.clone();
-    element = element.child(
-        div()
-            .id(SharedString::from(opacity_selector.clone()))
-            .debug_selector(move || opacity_selector.clone())
-            .w(px(44.0))
-            .px(px(5.0))
-            .py(px(3.0))
-            .rounded_sm()
-            .bg(rgb(theme::tokens_now().bg))
-            .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
-            .text_xs()
-            .text_color(rgb(theme::tokens_now().text_secondary))
-            .cursor_text()
-            .child(opacity_text)
-            .on_click(cx.listener(move |_host, _, _, cx| {
-                editing.borrow_mut().begin_opacity(index, opacity);
-                cx.notify();
-            })),
-    );
+    let opacity_control: AnyElement = match open {
+        Some(open) => {
+            let (typed, entered, escaped) =
+                (Rc::clone(&state), Rc::clone(&state), Rc::clone(&state));
+            let action_ids = ids.clone();
+            div()
+                .w(px(44.0))
+                .child(
+                    ui::text_field(
+                        opacity_selector.clone(),
+                        &open.text,
+                        "",
+                        move |_: &mut T, text, cx| {
+                            if let Some(draft) = typed.borrow_mut().draft.as_mut() {
+                                draft.text = text.to_owned();
+                                draft.select_all = false;
+                            }
+                            cx.notify();
+                        },
+                        cx,
+                    )
+                    .on_enter(move |host: &mut T, cx| {
+                        let action = entered.borrow_mut().handle_key("enter", slot, &action_ids);
+                        if let Some(action) = action {
+                            host.run_paint_action(action, cx);
+                        }
+                        cx.notify();
+                    })
+                    .on_escape(move |_: &mut T, cx| {
+                        escaped.borrow_mut().cancel();
+                        cx.notify();
+                    })
+                    .autofocus(),
+                )
+                .into_any_element()
+        }
+        None => {
+            let editing = state.clone();
+            div()
+                .id(SharedString::from(opacity_selector.clone()))
+                .debug_selector(move || opacity_selector.clone())
+                .w(px(44.0))
+                .px(px(5.0))
+                .py(px(3.0))
+                .rounded_sm()
+                .bg(rgb(theme::tokens_now().bg))
+                .border_1()
+                .border_color(rgb(theme::BORDER_SOFT))
+                .text_xs()
+                .text_color(rgb(theme::tokens_now().text_secondary))
+                .cursor_text()
+                .child(format!("{}%", row.opacity))
+                .on_click(cx.listener(move |_host, _, _, cx| {
+                    editing.borrow_mut().begin_opacity(index, opacity);
+                    cx.notify();
+                }))
+                .into_any_element()
+        }
+    };
+    element = element.child(opacity_control);
 
     // The eye: whether the paint is drawn.
     let eye_selector = format!("paint-{}-{}-visibility", slot.slug(), index);
