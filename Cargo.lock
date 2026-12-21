@@ -8124,7 +8124,7 @@ dependencies = [
 [[package]]
 name = "swiftui-rs"
 version = "0.1.0"
-source = "git+https://github.com/atpugvaraa/swiftui-rs?rev=354cdedf50e0b7b8ed552a14aebf8f6aad8a3910#354cdedf50e0b7b8ed552a14aebf8f6aad8a3910"
+source = "git+https://github.com/atpugvaraa/swiftui-rs?rev=d99701da52cefc45933044fd6a67cb161b1a2b55#d99701da52cefc45933044fd6a67cb161b1a2b55"
 dependencies = [
  "gpui",
  "gpui-component",
