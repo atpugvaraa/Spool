@@ -39,6 +39,7 @@ use gpui::{
 };
 use serde_json::{json, Value};
 
+use crate::engine::ui;
 use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
@@ -482,6 +483,11 @@ fn factor_row<T: ScaleHost>(
 }
 
 /// The one field Enter commits: a factor, typed over the shown `1`.
+///
+/// Open, it is gpui-component's Input: typing writes the draft, Enter runs the
+/// batch [`commands`] describes, and Escape gives the factor up and hands the
+/// canvas back to Move, as figcraft's field does. Closed, it stays the row's
+/// click target that opens the draft.
 fn factor_field<T: ScaleHost>(
     model: &ScaleModel,
     state: &Rc<RefCell<ScalePanelState>>,
@@ -489,12 +495,45 @@ fn factor_field<T: ScaleHost>(
     text: String,
     open: bool,
     cx: &mut Context<T>,
-) -> impl IntoElement {
+) -> AnyElement {
+    let model = *model;
+    if open {
+        let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
+        let committed = Rc::clone(state);
+        return ui::text_field(
+            "scale-factor",
+            &text,
+            "1",
+            move |_: &mut T, text, cx| {
+                if let Some(draft) = typed.borrow_mut().factor.as_mut() {
+                    draft.set_text(text);
+                }
+                cx.notify();
+            },
+            cx,
+        )
+        .on_enter(move |host: &mut T, cx| {
+            let outcome = entered.borrow_mut().factor_key("enter");
+            if let FactorKey::Commit(text) = outcome {
+                commit_factor(host, model, &committed, &text, cx);
+            }
+            cx.notify();
+        })
+        .on_escape(move |host: &mut T, cx| {
+            let outcome = escaped.borrow_mut().factor_key("escape");
+            if outcome == FactorKey::Cancel {
+                let (id, params) = ScaleCommand::MoveTool.command(&host.scale_selection(cx));
+                host.run_scale_command(id, params, cx);
+            }
+            cx.notify();
+        })
+        .autofocus()
+        .into_any_element();
+    }
     let click_state = Rc::clone(state);
     let key_state = Rc::clone(state);
     let click_focus = focus.clone();
     let key_focus = focus.clone();
-    let model = *model;
     div()
         .id("scale-factor")
         .debug_selector(|| "scale-factor".to_owned())
@@ -531,6 +570,7 @@ fn factor_field<T: ScaleHost>(
         .on_key_down(cx.listener(move |host, event: &KeyDownEvent, _window, cx| {
             on_factor_key(host, model, &key_state, event, cx);
         }))
+        .into_any_element()
 }
 
 /// One keystroke in the factor field: the draft's grammar, then its meaning.
