@@ -1852,47 +1852,80 @@ fn field_box<T: ColorHost>(
     cx: &mut Context<T>,
 ) -> impl IntoElement {
     let text = field_text(current, field, model.working);
-    let shown_text = text.clone();
     let draft = state
         .borrow()
         .draft
-        .as_ref()
+        .clone()
         .filter(|draft| draft.field == field)
-        .map(|draft| draft.text.clone());
-    let shown = draft.unwrap_or_else(|| {
-        let suffix = field.suffix();
-        if suffix.is_empty() {
-            shown_text
-        } else {
-            format!("{shown_text}{suffix}")
-        }
-    });
+        .map(|draft| draft.text);
     let selector = format!("color-picker-field-{}", field.slug());
-    let drafting = state.clone();
+    let Some(draft_text) = draft else {
+        let shown_text = text.clone();
+        let shown = {
+            let suffix = field.suffix();
+            if suffix.is_empty() {
+                shown_text
+            } else {
+                format!("{shown_text}{suffix}")
+            }
+        };
+        let drafting = state.clone();
+        return div()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
+            .min_w(px(32.0))
+            .px(px(6.0))
+            .py(px(5.0))
+            .rounded_sm()
+            .bg(rgb(theme::tokens_now().bg))
+            .border_1()
+            .border_color(rgb(theme::BORDER_SOFT))
+            .text_xs()
+            .text_color(rgb(theme::tokens_now().text_secondary))
+            .cursor_text()
+            .child(shown)
+            .on_click(cx.listener(move |_host, _event, _window, cx| {
+                let mut state = drafting.borrow_mut();
+                state.draft = Some(ColorDraft {
+                    field,
+                    text: text.clone(),
+                    select_all: true,
+                });
+                drop(state);
+                cx.notify();
+            }))
+            .into_any_element();
+    };
+    let (typed, entered, escaped) = (Rc::clone(&state), Rc::clone(&state), Rc::clone(&state));
     div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
         .min_w(px(32.0))
-        .px(px(6.0))
-        .py(px(5.0))
-        .rounded_sm()
-        .bg(rgb(theme::tokens_now().bg))
-        .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
-        .text_xs()
-        .text_color(rgb(theme::tokens_now().text_secondary))
-        .cursor_text()
-        .child(shown)
-        .on_click(cx.listener(move |_host, _event, _window, cx| {
-            let mut state = drafting.borrow_mut();
-            state.draft = Some(ColorDraft {
-                field,
-                text: text.clone(),
-                select_all: true,
-            });
-            drop(state);
-            cx.notify();
-        }))
+        .child(
+            ui::text_field(
+                selector,
+                &draft_text,
+                "",
+                move |_: &mut T, typed_text, cx| {
+                    if let Some(draft) = typed.borrow_mut().draft.as_mut() {
+                        draft.text = typed_text.to_owned();
+                        draft.select_all = false;
+                    }
+                    cx.notify();
+                },
+                cx,
+            )
+            .on_enter(move |host: &mut T, cx| {
+                let action = entered.borrow_mut().handle_key("enter");
+                if let Some(action) = action {
+                    host.run_color_action(action, cx);
+                }
+                cx.notify();
+            })
+            .on_escape(move |_: &mut T, cx| {
+                escaped.borrow_mut().cancel();
+                cx.notify();
+            }),
+        )
+        .into_any_element()
 }
 
 /// A row of swatches: the document's colours, or the recent ones.
@@ -2708,33 +2741,39 @@ fn preset_name_row<T: ColorHost>(
     state: Rc<RefCell<ColorPickerState>>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
-    let selecting = state.clone();
     let saving = state.clone();
+    let (typed, entered, escaped) = (Rc::clone(&state), Rc::clone(&state), Rc::clone(&state));
     div()
         .flex()
         .items_center()
         .gap_2()
         .child(
-            div()
-                .id("color-picker-image-preset-name")
-                .debug_selector(|| "color-picker-image-preset-name".to_owned())
-                .min_w(px(96.0))
-                .px(px(6.0))
-                .py(px(5.0))
-                .rounded_sm()
-                .bg(rgb(theme::tokens_now().bg))
-                .border_1()
-                .border_color(rgb(theme::BORDER_SOFT))
-                .text_xs()
-                .text_color(rgb(theme::tokens_now().text_secondary))
-                .cursor_text()
-                .child(draft.text)
-                .on_click(cx.listener(move |_host, _event, _window, cx| {
-                    if let Some(draft) = selecting.borrow_mut().preset.as_mut() {
-                        draft.select_all = true;
+            div().min_w(px(96.0)).child(
+                ui::text_field(
+                    "color-picker-image-preset-name",
+                    &draft.text,
+                    "",
+                    move |_: &mut T, text, cx| {
+                        if let Some(draft) = typed.borrow_mut().preset.as_mut() {
+                            draft.text = text.to_owned();
+                            draft.select_all = false;
+                        }
+                        cx.notify();
+                    },
+                    cx,
+                )
+                .on_enter(move |host: &mut T, cx| {
+                    let action = entered.borrow_mut().handle_key("enter");
+                    if let Some(action) = action {
+                        host.run_color_action(action, cx);
                     }
                     cx.notify();
-                })),
+                })
+                .on_escape(move |_: &mut T, cx| {
+                    escaped.borrow_mut().cancel();
+                    cx.notify();
+                }),
+            ),
         )
         .child(
             ui::button(
