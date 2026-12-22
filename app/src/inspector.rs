@@ -4678,6 +4678,7 @@ impl Inspector {
                     div()
                         .flex()
                         .items_center()
+                        .flex_1()
                         .gap_2()
                         .child(
                             div()
@@ -4736,11 +4737,7 @@ impl Inspector {
             .cursor_pointer()
             .child(object.name.clone())
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.rename = Some(RenameSession {
-                    id,
-                    buffer: String::new(),
-                });
-                cx.notify();
+                this.open_rename(id, cx);
             }))
             .into_any_element()
     }
@@ -6711,11 +6708,9 @@ fn number_editor(
                 this.edit = None;
                 cx.notify();
             })
-            .on_step(|this: &mut Inspector, up, shift, cx| {
+            .on_step(|this: &mut Inspector, by, cx| {
                 if let Some(edit) = this.edit.as_mut() {
-                    let step = if shift { 10.0 } else { 1.0 };
-                    // Canvas y grows downwards, so up subtracts.
-                    edit.nudge(if up { -step } else { step });
+                    edit.nudge(by);
                 }
                 cx.notify();
             })

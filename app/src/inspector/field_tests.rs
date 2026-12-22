@@ -480,6 +480,26 @@ fn a_number_field_takes_the_number_the_user_types(cx: &mut TestAppContext) {
     );
 }
 
+/// Up adds one and Shift+Up adds ten, and the same the other way.
+#[gpui::test]
+fn the_arrow_keys_step_a_number_field(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    select_a_frame(&shell, window);
+    let id = frame_id(&shell, window).expect("the frame is in the document");
+    let before = layer_x(&shell, window, id).expect("the frame has an x");
+    let selector = format!("inspector-{}-x", id.0).leak();
+    let field = window
+        .debug_bounds(selector)
+        .expect("the position section shows the X field");
+    double_click(window, field.center());
+    window.run_until_parked();
+    redraw(&shell, window);
+
+    window.simulate_keystrokes("up up shift-up down shift-down shift-up enter");
+
+    assert_eq!(layer_x(&shell, window, id), Some(before + 11.0));
+}
+
 /// An edit typed into a number field (`+10`) applies to the value the field shows.
 #[gpui::test]
 fn a_number_field_takes_an_edit_from_the_value_it_shows(cx: &mut TestAppContext) {
@@ -515,6 +535,15 @@ fn a_layer_can_be_renamed(cx: &mut TestAppContext) {
     let id = frame_id(&shell, window).expect("the frame is in the document");
 
     window.simulate_keystrokes("f2");
+    redraw(&shell, window);
+    let field = window
+        .debug_bounds(format!("rename-{}", id.0).leak())
+        .expect("the name is a field");
+    assert!(
+        field.size.width > gpui::px(100.0),
+        "the field has room for a name: {:?}",
+        field.size.width
+    );
     window.simulate_keystrokes("h e r o enter");
 
     assert_eq!(

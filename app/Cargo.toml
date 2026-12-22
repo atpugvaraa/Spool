@@ -31,6 +31,8 @@ gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
 # GPUI Kit; swiftui-rs (a fork of Allui by Philip Kluz) writes views as SwiftUI-style stacks
 # over it. Both build on the GPUI above. swiftui-rs is pinned by rev like any git dependency.
 gpui-component = "1.0.0"
+# gpui-component's own base: only for the text actions it does not export (Shift+Up/Down).
+gpui-base = { version = "1.0.0", default-features = false }
 # The icons gpui-component draws (a checkbox's check, a select's chevron), served to GPUI.
 gpui-kit-assets = "1.0.0"
 swiftui-rs = { git = "https://github.com/atpugvaraa/swiftui-rs", rev = "d99701da52cefc45933044fd6a67cb161b1a2b55" }

@@ -536,8 +536,8 @@ pub fn test_window<V: gpui::Render + 'static>(
 
 type OnChange<T> = std::rc::Rc<dyn Fn(&mut T, &str, &mut gpui::Context<T>)>;
 type OnEnter<T> = std::rc::Rc<dyn Fn(&mut T, &mut gpui::Context<T>)>;
-/// An arrow key in a number field: `up`, and whether Shift was held.
-type OnStep<T> = std::rc::Rc<dyn Fn(&mut T, bool, bool, &mut gpui::Context<T>)>;
+/// Up or Down in a number field, as steps: one, or ten with Shift.
+type OnStep<T> = std::rc::Rc<dyn Fn(&mut T, f32, &mut gpui::Context<T>)>;
 
 /// A one-line text field on gpui-component's Input. The host's model keeps the text: each
 /// change is handed to `on_change`, and a model the host changed itself is put back in the
@@ -593,11 +593,14 @@ impl<T: 'static> TextField<T> {
         self
     }
 
-    /// A number field (gpui-component's NumberInput): the arrow keys step through `on_step`
-    /// (`up`, Shift held) instead of moving the caret.
+    /// A number field: Up and Down step the value instead of moving the caret, by one or, with
+    /// Shift, by ten. It draws no frame of its own, for a row that already has one.
+    ///
+    /// Not gpui-component's NumberInput: that one steps by itself and leaves Shift+Up to the
+    /// text selection.
     pub fn on_step(
         mut self,
-        on_step: impl Fn(&mut T, bool, bool, &mut gpui::Context<T>) + 'static,
+        on_step: impl Fn(&mut T, f32, &mut gpui::Context<T>) + 'static,
     ) -> Self {
         self.on_step = Some(std::rc::Rc::new(on_step));
         self
@@ -683,18 +686,15 @@ struct FieldState<T: 'static> {
     host: gpui::WeakEntity<T>,
     on_change: Option<OnChange<T>>,
     on_enter: Option<OnEnter<T>>,
-    on_step: Option<OnStep<T>>,
     _events: gpui::Subscription,
-    _steps: gpui::Subscription,
 }
 
 impl<T: 'static> gpui::RenderOnce for TextField<T> {
     fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl gpui::IntoElement {
         use gpui::prelude::FluentBuilder;
         use gpui::{AppContext, ParentElement};
-        use gpui_component::input::{
-            Input, InputEvent, InputState, NumberInput, NumberInputEvent, StepAction,
-        };
+        use gpui_base::actions::{SelectDown, SelectUp};
+        use gpui_component::input::{Input, InputEvent, InputState, MoveDown, MoveUp};
 
         let key = SharedString::from(format!("{}-state", self.id));
         let (text, placeholder, autofocus) =
@@ -739,35 +739,18 @@ impl<T: 'static> gpui::RenderOnce for TextField<T> {
                     InputEvent::Focus | InputEvent::Blur => {}
                 },
             );
-            let steps = cx.subscribe_in(
-                &input,
-                window,
-                |field: &mut FieldState<T>, _, event: &NumberInputEvent, window, cx| {
-                    let NumberInputEvent::Step(action) = event;
-                    let up = *action == StepAction::Increment;
-                    let shift = window.modifiers().shift;
-                    if let Some(on_step) = field.on_step.clone() {
-                        let _ = field
-                            .host
-                            .update(cx, |host, cx| on_step(host, up, shift, cx));
-                    }
-                },
-            );
             FieldState {
                 input,
                 host: gpui::WeakEntity::new_invalid(),
                 on_change: None,
                 on_enter: None,
-                on_step: None,
                 _events: events,
-                _steps: steps,
             }
         });
         let input = field.update(cx, |field, _| {
             field.host = self.host;
             field.on_change = Some(self.on_change);
             field.on_enter = self.on_enter;
-            field.on_step = self.on_step.clone();
             field.input.clone()
         });
         // The model changed under the field (a reset, a clear): show the model's text.
@@ -787,9 +770,25 @@ impl<T: 'static> gpui::RenderOnce for TextField<T> {
             .debug_selector(move || selector.to_string())
             .w_full()
             .when_some(escape, |this, escape| this.on_action(escape))
-            .map(|this| match self.on_step {
-                Some(_) => this.child(NumberInput::new(&input).xsmall()),
-                None => this.child(Input::new(&input).xsmall()),
+            .map(|this| {
+                let Some(on_step) = self.on_step else {
+                    return this.child(Input::new(&input).xsmall());
+                };
+                let host = field.read(cx).host.clone();
+                let step = move |by: f32| {
+                    let (host, on_step) = (host.clone(), on_step.clone());
+                    move |cx: &mut gpui::App| {
+                        let _ = host.update(cx, |host, cx| on_step(host, by, cx));
+                        cx.stop_propagation();
+                    }
+                };
+                let (up, down) = (step(1.0), step(-1.0));
+                let (ten_up, ten_down) = (step(10.0), step(-10.0));
+                this.capture_action(move |_: &MoveUp, _, cx| up(cx))
+                    .capture_action(move |_: &MoveDown, _, cx| down(cx))
+                    .capture_action(move |_: &SelectUp, _, cx| ten_up(cx))
+                    .capture_action(move |_: &SelectDown, _, cx| ten_down(cx))
+                    .child(Input::new(&input).xsmall().appearance(false))
             })
     }
 }

@@ -40,7 +40,7 @@ use crate::inspector::fold::Fold;
 use crate::theme;
 
 use super::panel_typography::{
-    typography_command, SpacingUnit, TypographyAction, TypographyDraft, TypographyEdit,
+    typography_command, SpacingUnit, TypographyDraft, TypographyEdit,
     TypographyField, TypographyHost, TypographyModel, TypographyPanelState, TypographyTarget,
 };
 use super::typography_fields::{Field, FieldId, FieldSpec, FieldUnit};
