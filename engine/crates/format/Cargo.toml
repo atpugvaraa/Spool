@@ -19,7 +19,6 @@ mp4-encode = ["craft-video/h264-encode"]
 [dependencies]
 figcraft-doc = { workspace = true }
 figcraft-pathops = { workspace = true }
-figcraft-layout = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 flate2 = { workspace = true }

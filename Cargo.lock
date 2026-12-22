@@ -2413,7 +2413,6 @@ dependencies = [
  "figcraft-doc",
  "figcraft-engine",
  "getrandom 0.4.3",
- "js-sys",
  "log",
  "proptest",
  "ring",
@@ -2423,8 +2422,6 @@ dependencies = [
  "serde_json",
  "tungstenite",
  "ureq",
- "wasm-bindgen",
- "web-sys",
  "web-time",
  "webpki-roots",
  "windows-registry",
@@ -2516,7 +2513,6 @@ dependencies = [
  "craft-video",
  "craft-zip",
  "figcraft-doc",
- "figcraft-layout",
  "figcraft-pathops",
  "flate2",
  "image",
@@ -2678,7 +2674,6 @@ dependencies = [
  "flate2",
  "harfrust 0.13.3",
  "icu_segmenter",
- "log",
  "objc2 0.6.5",
  "png 0.18.1",
  "skrifa 0.47.0",
@@ -4421,7 +4416,6 @@ version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "82d07aafccd67af15d02512a6adf5896fbc5ed00f2e99b471d2efa14016db3db"
 dependencies = [
- "core_maths",
  "icu_collections",
  "icu_locale_fallback",
  "icu_provider",

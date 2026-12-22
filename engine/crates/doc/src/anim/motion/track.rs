@@ -1,6 +1,6 @@
 //! Keyframe tracks and the per-node motion container.
 
-use super::clip::{Clip, ClipRepeat};
+use super::clip::Clip;
 use super::easing::Ease;
 use super::value::{AnimProperty, AnimValue};
 use serde::{Deserialize, Serialize};
