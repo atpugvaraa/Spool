@@ -40,8 +40,8 @@ use crate::inspector::fold::Fold;
 use crate::theme;
 
 use super::panel_typography::{
-    typography_command, SpacingUnit, TypographyDraft, TypographyEdit,
-    TypographyField, TypographyHost, TypographyModel, TypographyPanelState, TypographyTarget,
+    typography_command, SpacingUnit, TypographyDraft, TypographyEdit, TypographyField,
+    TypographyHost, TypographyModel, TypographyPanelState, TypographyTarget,
 };
 use super::typography_fields::{Field, FieldId, FieldSpec, FieldUnit};
 use super::ui;
@@ -413,6 +413,7 @@ fn stepper<T: TypographyHost>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::panel_typography::TypographyAction;
     use crate::engine::panel_typography::{TextRange, AUTO, MIXED, NOT_SET};
     use crate::engine::typography_fields::FieldReading;
     use figcraft_doc::NodeId;

@@ -3917,7 +3917,18 @@ impl Render for Inspector {
                     f32::from(window.viewport_size().width),
                     f32::from(window.viewport_size().height),
                 );
-                root = root.child(variables_dialog(state, &session, viewport, cx));
+                // Placed in the whole window: the panel's own box starts at its right edge.
+                root = root.child(gpui::deferred(
+                    gpui::anchored()
+                        .position(gpui::point(px(0.0), px(0.0)))
+                        .child(
+                            div()
+                                .relative()
+                                .w(px(viewport.0))
+                                .h(px(viewport.1))
+                                .child(variables_dialog(state, &session, viewport, cx)),
+                        ),
+                ));
             }
         }
         // The layout settings float over the panel (and the canvas beside it).

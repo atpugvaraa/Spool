@@ -2,7 +2,7 @@
 name = "spool-source"
 version = "0.1.0"
 edition = "2021"
-license = "MIT OR Apache-2.0"
+license = "MIT"
 description = "Spool's source-backed layer: lamine.yaml and authored HTML/CSS/SVG compiled to and from the engine document model"
 
 [lints.rust]

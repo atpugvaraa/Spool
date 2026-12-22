@@ -260,6 +260,8 @@ pub fn variables_dialog<T: VariablesDialogHost>(
     div()
         .id("variables-dialog")
         .debug_selector(|| "variables-dialog".to_owned())
+        // The canvas is under it now: a click or a scroll here is the window's.
+        .occlude()
         .absolute()
         .left(px(at.0))
         .top(px(at.1))

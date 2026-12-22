@@ -12,7 +12,7 @@ description = "Headless, agent-facing command line over Spool's document engine"
 version.workspace = true
 edition = "2021" # not the workspace default: this crate stays on 2021
 rust-version.workspace = true
-license.workspace = true
+license = "MIT"
 repository.workspace = true
 
 [[bin]]

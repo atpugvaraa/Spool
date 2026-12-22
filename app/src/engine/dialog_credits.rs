@@ -67,11 +67,13 @@ pub fn credits_dialog<T: CreditsHost>(state: &CreditsHandle, cx: &mut Context<T>
     let tokens = theme::tokens_now();
     let mut people = HStack::new().spacing(4.0).overflow_visible();
     for login in CONTRIBUTORS {
-        people = people.child(ui::glyph(format!("credits-{login}"), *login).on_click(
-            cx.listener(move |host, _, _, cx| {
-                host.open_credits_link(&format!("https://github.com/{login}"), cx);
-            }),
-        ));
+        people = people.child(
+            ui::glyph(format!("credits-{login}"), *login).on_click(cx.listener(
+                move |host, _, _, cx| {
+                    host.open_credits_link(&format!("https://github.com/{login}"), cx);
+                },
+            )),
+        );
     }
     div()
         .id("credits-dialog")
