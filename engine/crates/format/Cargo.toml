@@ -48,6 +48,7 @@ craft-crop-geom = { workspace = true }
 craft-heif = { workspace = true }
 
 [dev-dependencies]
+figcraft-layout = { workspace = true }
 # Tests make their own clips (`video::test_clip`).
 craft-video = { workspace = true, features = ["h264-decode", "h264-encode", "av1-encode", "vp9-decode", "vp9-encode"] }
 # Tests write their own sound files (`audio::test_wav`).

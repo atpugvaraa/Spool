@@ -2513,6 +2513,7 @@ dependencies = [
  "craft-video",
  "craft-zip",
  "figcraft-doc",
+ "figcraft-layout",
  "figcraft-pathops",
  "flate2",
  "image",
