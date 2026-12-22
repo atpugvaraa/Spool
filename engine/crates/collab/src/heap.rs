@@ -81,14 +81,7 @@ pub(crate) fn keep_ahead() {
 /// The size of the page's memory in pages (`None` off the web: the system allocator there maps
 /// large blocks on its own).
 fn memory_pages() -> Option<usize> {
-    #[cfg(target_arch = "wasm32")]
-    {
-        Some(core::arch::wasm32::memory_size(0))
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        None
-    }
+    None
 }
 
 #[cfg(test)]

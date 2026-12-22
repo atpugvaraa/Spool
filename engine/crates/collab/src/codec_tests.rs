@@ -10,7 +10,7 @@ use crate::message::{
     Peer, PluginEntry, PluginReads, PluginReply, PluginReq, Presence, Processed, ReportInfo, Resume, ServerMsg, Signal, Usage, WIRE_VERSION,
     WeekActions, client_version, decode, decode_json, encode, encode_json, plugin_reads, reads_plugin_hosts,
 };
-use crate::message::{NO_PLUGIN_RATINGS, PLUGIN_RATINGS, PluginRating, reads_plugin_ratings};
+use crate::message::{NO_PLUGIN_RATINGS, PluginRating};
 use crate::sim::Rng;
 use crate::{Error, Replica, diff};
 
@@ -144,10 +144,6 @@ fn plugin_ratings_go_only_to_clients_that_read_them() {
     assert_eq!(rating.average(), Some(3.5));
     assert_eq!(PluginRating::default().average(), None);
     assert_eq!(plugin_reads(&client_version()), PluginReads::Ratings);
-    assert!(
-        reads_plugin_ratings(&client_version()) && !reads_plugin_ratings(&format!("0.20.0 plugin-hosts {PLUGIN_RATINGS}")),
-        "only beside the team libraries"
-    );
     let rate = PluginReq::Rate { id: String::new(), rater: String::new(), stars: 1 };
     assert!(rate.needs_ratings());
     assert!(!PluginReq::List { query: String::new() }.needs_ratings());

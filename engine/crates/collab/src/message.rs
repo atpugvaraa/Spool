@@ -225,12 +225,6 @@ pub fn plugin_reads(client_version: &str) -> PluginReads {
     }
 }
 
-/// An [`OpenPlugins::client_version`] that announces [`PLUGIN_RATINGS`] (and
-/// [`PLUGIN_TEAM_LIBRARIES`], which the replies carrying ratings carry too).
-pub fn reads_plugin_ratings(client_version: &str) -> bool {
-    plugin_reads(client_version) == PluginReads::Ratings
-}
-
 /// A [`Hello::client_version`] that announces [`LIBRARY_NOTICES`].
 pub fn reads_library_notices(client_version: &str) -> bool {
     announces(client_version, LIBRARY_NOTICES)
