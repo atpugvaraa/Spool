@@ -108,18 +108,6 @@ impl TimelineSettings {
         index as f32 * self.frame_ms()
     }
 
-    /// Nearest frame boundary to `t_ms`.
-    pub fn snap_to_frame(&self, t_ms: f32) -> f32 {
-        let f = self.frame_ms();
-        (t_ms / f).round() * f
-    }
-
-    /// Maps a free-running playback clock to timeline time.
-    pub fn playback_time(&self, elapsed_ms: f32) -> f32 {
-        let d = self.duration_ms.max(1) as f32;
-        if self.looping { elapsed_ms.rem_euclid(d) } else { elapsed_ms.clamp(0.0, d) }
-    }
-
     /// Whether non-looping playback has reached the end at `elapsed_ms`.
     pub fn finished(&self, elapsed_ms: f32) -> bool {
         !self.looping && elapsed_ms >= self.duration_ms as f32
@@ -153,7 +141,6 @@ mod tests {
         let s = TimelineSettings { duration_ms: 0, fps: 0, looping: false }.sanitized();
         assert_eq!((s.duration_ms, s.fps), (1, 1));
         let s = TimelineSettings { duration_ms: 1000, fps: 30, looping: true };
-        assert!((s.playback_time(2500.0) - 500.0).abs() < 1e-3);
         assert!(!s.finished(5000.0));
     }
 

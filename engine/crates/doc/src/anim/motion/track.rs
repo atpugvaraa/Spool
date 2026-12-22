@@ -96,11 +96,6 @@ impl Track {
         self.key_index(time_ms).map(|i| &self.keys[i])
     }
 
-    /// The keyframe closest to `time_ms` within `tolerance_ms`.
-    pub fn key_near(&self, time_ms: u32, tolerance_ms: u32) -> Option<&Keyframe> {
-        self.keys.iter().filter(|k| k.time_ms.abs_diff(time_ms) <= tolerance_ms).min_by_key(|k| k.time_ms.abs_diff(time_ms))
-    }
-
     /// Inserts a keyframe, or replaces the one at the same time.
     pub fn set_key(&mut self, time_ms: u32, value: AnimValue, easing: Option<Ease>) {
         match self.keys.binary_search_by_key(&time_ms, |k| k.time_ms) {
@@ -276,14 +271,6 @@ impl NodeMotion {
         }
     }
 
-    /// Sorted, deduplicated times of every keyframe across all tracks.
-    pub fn key_times(&self) -> Vec<u32> {
-        let mut v: Vec<u32> = self.tracks.iter().flat_map(|t| t.keys.iter().map(|k| k.time_ms)).collect();
-        v.sort_unstable();
-        v.dedup();
-        v
-    }
-
     /// Closest keyframe time across all tracks strictly before `time_ms`.
     pub fn prev_key_time(&self, time_ms: u32) -> Option<u32> {
         self.tracks.iter().filter_map(|t| t.prev_key_time(time_ms)).max()
@@ -319,10 +306,6 @@ impl NodeMotion {
         self.track(property).is_some_and(|t| t.visible) || self.clips.iter().any(|c| c.visible && c.kind.properties().contains(&property))
     }
 
-    /// Whether any clip repeats forever.
-    pub fn has_infinite_clip(&self) -> bool {
-        self.clips.iter().any(|c| c.visible && c.repeat == ClipRepeat::Infinite)
-    }
 }
 
 #[cfg(test)]

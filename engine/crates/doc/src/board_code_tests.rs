@@ -3,7 +3,7 @@
 use serde_json::json;
 
 use crate::BoardItem;
-use crate::board_code::{CODE_MIN_H, CODE_PAD, CODE_PANEL, CODE_TEXT, CodeLanguage, CodeToken, code_height, code_tokens};
+use crate::board_code::{CodeLanguage, CodeToken, CODE_PANEL, CODE_TEXT, code_tokens};
 
 #[test]
 fn sixteen_languages_by_name_with_typescript_the_default() {
@@ -34,22 +34,8 @@ fn a_code_block_item_saves_its_language() {
     let plain: BoardItem = serde_json::from_value(json!({"type": "codeBlock"})).unwrap();
     assert_eq!(plain, BoardItem::CodeBlock { language: CodeLanguage::Typescript });
     assert!(serde_json::from_value::<BoardItem>(json!({"type": "codeBlock", "language": "klingon"})).is_err());
-    assert_eq!(item.kind_id(), "codeBlock");
     assert!(item.is_atom());
     assert!(item.has_text());
-}
-
-#[test]
-fn the_height_is_32_and_24_a_line_from_four_lines_up() {
-    assert_eq!(code_height(0), 128.0);
-    assert_eq!(code_height(1), 128.0);
-    assert_eq!(code_height(4), 128.0);
-    assert_eq!(code_height(5), 152.0);
-    assert_eq!(code_height(9), 248.0);
-    assert!(code_height(usize::MAX).is_finite());
-    assert_eq!(CODE_MIN_H, code_height(0));
-    assert_eq!(CODE_PAD[0] + CODE_PAD[2], 32.0);
-    assert_eq!(CODE_PAD[1] + CODE_PAD[3], 80.0);
 }
 
 #[test]

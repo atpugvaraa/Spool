@@ -251,17 +251,12 @@ fn covers(doc: &Document, id: NodeId, n: &Node, pt: Point, depth: usize) -> bool
     false
 }
 
-/// Like [`hit_leaf`], but only within layer `root` (it included).
-pub fn hit_in(doc: &Document, root: NodeId, pt: Point, tol: f64, result: BoolResult) -> Option<NodeId> {
-    hit_in_opts(doc, root, pt, tol, result, HitOpts::default(), None)
-}
-
-/// [`hit_in`] with `opts` (see [`hit_leaf_opts`]).
+/// Like [`hit_leaf`], but only within layer `root` (it included), with `opts` (see [`hit_leaf_opts`]).
 pub fn hit_in_opts(doc: &Document, root: NodeId, pt: Point, tol: f64, result: BoolResult, opts: HitOpts, image: ImageCoverage) -> Option<NodeId> {
     hit_rec(doc, root, pt, tol, 0, result, None, opts, image)
 }
 
-/// [`hit_leaf`] (or [`hit_in`] for a `root` that isn't a page) in outline mode: shapes are hit
+/// [`hit_leaf`] (or [`hit_in_opts`] for a `root` that isn't a page) in outline mode: shapes are hit
 /// where their outlines are, so a click inside one reaches the layers drawn behind it.
 ///
 /// `also` is what outline mode draws besides the shapes: hidden layers are hit like the others

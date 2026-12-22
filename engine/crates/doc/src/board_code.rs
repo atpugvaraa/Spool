@@ -92,10 +92,8 @@ impl CodeLanguage {
 pub const CODE_FONT: &str = "Liberation Mono";
 pub const CODE_FONT_SIZE: f64 = 16.0;
 /// A line of code: 150% of the size.
-pub const CODE_LINE: f64 = 24.0;
 /// Room around the code: top, right, bottom, left (the left holds the line numbers).
 pub const CODE_PAD: [f64; 4] = [16.0, 16.0, 16.0, 64.0];
-pub const CODE_MIN_LINES: usize = 4;
 /// A block's least height: four lines.
 pub const CODE_MIN_H: f64 = 128.0;
 pub const CODE_WIDTH: f64 = 576.0;
@@ -117,11 +115,6 @@ pub const CODE_GUTTER: Color = Color::from_rgb8_const(0x8C, 0x8C, 0x8C);
 /// The gutter's width: the numbers end this far right of the panel's left edge, 16 short of the
 /// code.
 pub const CODE_GUTTER_W: f64 = 48.0;
-
-/// A block's height holding `lines` visual lines (four at least): 32 + 24 a line.
-pub fn code_height(lines: usize) -> f64 {
-    CODE_PAD[0] + CODE_PAD[2] + CODE_LINE * lines.clamp(CODE_MIN_LINES, 1_000_000) as f64
-}
 
 /// What a stretch of code is, for its colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

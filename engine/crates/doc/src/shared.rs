@@ -20,19 +20,9 @@ impl<T> Shared<T> {
         Self(Arc::new(value))
     }
 
-    /// Wrap an existing [`Arc`].
-    pub fn from_arc(arc: Arc<T>) -> Self {
-        Self(arc)
-    }
-
     /// Borrow the underlying [`Arc`].
     pub fn as_arc(&self) -> &Arc<T> {
         &self.0
-    }
-
-    /// Unwrap the underlying [`Arc`].
-    pub fn into_arc(self) -> Arc<T> {
-        self.0
     }
 
     /// Whether `self` and `other` point to the exact same allocation.

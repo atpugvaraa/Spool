@@ -175,10 +175,6 @@ impl TextCase {
         }
     }
 
-    /// Whether the char at a position preceded by `prev` starts a word (for title case).
-    pub fn starts_word(prev: Option<char>) -> bool {
-        prev.is_none_or(|c| !is_word_char(c))
-    }
 }
 
 /// Letters, digits, combining marks and apostrophes continue a word (so "don't" stays "Don't"
@@ -458,11 +454,6 @@ impl TextStyle {
     pub fn take_text_style(&mut self, def: &TextStyle, id: &str) {
         let position = if def.position == TextPosition::None { self.position } else { def.position };
         *self = TextStyle { fills: self.fills.take(), link: self.link.take(), style_id: Some(id.to_string()), position, ..def.clone() };
-    }
-
-    /// Whether these chars show what text style `def` sets.
-    pub fn shows_text_style(&self, def: &TextStyle) -> bool {
-        self.text_style_changes(def).is_empty()
     }
 
     /// What these chars set unlike text style `def` (their local changes on top of it), by the

@@ -815,20 +815,6 @@ impl Shader {
         (self.pattern == ShaderPattern::Code).then(|| crate::ShaderProgram::compile(&self.source, &self.params))
     }
 
-    /// The shader with new code whose parameters are the names it reads
-    /// ([`crate::shader_param_names`], at most [`crate::MAX_SHADER_PARAMS`]): a kept name keeps its
-    /// value, a new one starts at 1.
-    pub fn with_source(&self, source: String) -> Shader {
-        let params = crate::shader_param_names(&source)
-            .into_iter()
-            .take(crate::MAX_SHADER_PARAMS)
-            .map(|name| {
-                let value = self.params.iter().find(|p| p.name == name).map_or(1.0, |p| p.value);
-                ShaderParam { name, value }
-            })
-            .collect();
-        Shader { source, params, ..self.clone() }
-    }
 }
 
 /// Glass: the backdrop seen through a pane whose curved edges bend it, split its colours and catch
@@ -1135,7 +1121,7 @@ impl Effect {
         }
     }
     /// How far outside the node's bounds this effect can paint (a shadow's spread at a sharp
-    /// corner can reach further: see [`Node::paint_reach`](crate::Node::paint_reach)).
+    /// corner can reach further: see [`Node::effect_paint_reach`](crate::Node::effect_paint_reach)).
     pub fn reach(&self) -> f64 {
         if !self.visible {
             return 0.0;
@@ -1155,13 +1141,6 @@ impl Effect {
     /// A layer or background blur's settings.
     pub fn blur(&self) -> Option<&Blur> {
         match &self.kind {
-            EffectKind::LayerBlur(b) | EffectKind::BackgroundBlur(b) => Some(b),
-            _ => None,
-        }
-    }
-    /// Mutable access to [`Effect::blur`].
-    pub fn blur_mut(&mut self) -> Option<&mut Blur> {
-        match &mut self.kind {
             EffectKind::LayerBlur(b) | EffectKind::BackgroundBlur(b) => Some(b),
             _ => None,
         }

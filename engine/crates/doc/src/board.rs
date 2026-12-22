@@ -209,24 +209,6 @@ impl BoardItem {
         }
     }
 
-    pub fn kind_id(&self) -> &'static str {
-        match self {
-            BoardItem::Sticky { .. } => "sticky",
-            BoardItem::Shape { .. } => "shape",
-            BoardItem::Connector(_) => "connector",
-            BoardItem::Label { .. } => "label",
-            BoardItem::Stamp { .. } => "stamp",
-            BoardItem::Sticker { .. } => "sticker",
-            BoardItem::Ink => "ink",
-            BoardItem::Table => "table",
-            BoardItem::MindNode { .. } => "mindNode",
-            BoardItem::CodeBlock { .. } => "codeBlock",
-            BoardItem::Link { .. } => "link",
-            BoardItem::Tape { .. } => "tape",
-            BoardItem::Stack { .. } => "stack",
-            BoardItem::StackCount => "stackCount",
-        }
-    }
 }
 
 /// How the stickies of a [`BoardItem::Stack`] lie: piled up, each a little below and right of the

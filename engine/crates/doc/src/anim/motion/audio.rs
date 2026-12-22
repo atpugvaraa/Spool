@@ -123,33 +123,6 @@ impl AudioTrack {
         (into >= 0.0 && into < f64::from(self.played_ms())).then(|| f64::from(self.trim_in_ms) + into)
     }
 
-    /// The track moved so its kept part starts at `start_ms`.
-    pub fn moved_to(&self, start_ms: u32) -> Self {
-        Self { start_ms, ..self.clone() }
-    }
-
-    /// The track with its start on the timeline trimmed to `at_ms`: the part of the file before it
-    /// is cut (or brought back), and the end stays where it is.
-    pub fn trimmed_start(&self, at_ms: u32) -> Self {
-        // Earliest: the file's own start; latest: 1 ms before the end.
-        let lo = self.start_ms.saturating_sub(self.trim_in_ms);
-        let hi = self.end_ms().saturating_sub(1).max(lo);
-        let at = at_ms.clamp(lo, hi);
-        let mut t = self.clone();
-        t.trim_in_ms = (i64::from(self.trim_in_ms) + i64::from(at) - i64::from(self.start_ms)).clamp(0, i64::from(u32::MAX)) as u32;
-        t.start_ms = at;
-        t.sanitize();
-        t
-    }
-
-    /// The track with its end on the timeline trimmed to `at_ms`, the start kept.
-    pub fn trimmed_end(&self, at_ms: u32) -> Self {
-        let mut t = self.clone();
-        let played = at_ms.saturating_sub(self.start_ms).max(1);
-        t.trim_out_ms = self.trim_in_ms.saturating_add(played);
-        t.sanitize();
-        t
-    }
 }
 
 #[cfg(test)]
@@ -169,28 +142,6 @@ mod tests {
         assert_eq!(t.source_ms(500.0), Some(1000.0), "the trim in plays first");
         assert_eq!(t.source_ms(1250.0), Some(1750.0));
         assert_eq!(t.source_ms(1500.0), None, "quiet from its end");
-    }
-
-    #[test]
-    fn trimming_the_start_keeps_the_end_and_the_sound_under_it() {
-        let t = track();
-        let later = t.trimmed_start(800);
-        assert_eq!((later.start_ms, later.trim_in_ms, later.end_ms()), (800, 1300, t.end_ms()));
-        assert_eq!(later.source_ms(1000.0), t.source_ms(1000.0), "the same sound at the same time");
-        // Back past the file's own start: it stops there.
-        let earliest = t.trimmed_start(0);
-        assert_eq!((earliest.start_ms, earliest.trim_in_ms, earliest.end_ms()), (0, 500, t.end_ms()));
-        // Past the end: 1 ms is left.
-        assert_eq!(t.trimmed_start(9000).played_ms(), 1);
-    }
-
-    #[test]
-    fn trimming_the_end_keeps_the_start_inside_the_file() {
-        let t = track();
-        assert_eq!(t.trimmed_end(1000).trim_out_ms, 1500);
-        assert_eq!(t.trimmed_end(99_999).trim_out_ms, 3000, "no further than the file's end");
-        let shortest = t.trimmed_end(0);
-        assert_eq!((shortest.start_ms, shortest.played_ms()), (500, 1));
     }
 
     #[test]

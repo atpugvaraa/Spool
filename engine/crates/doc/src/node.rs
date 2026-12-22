@@ -1035,13 +1035,6 @@ impl Node {
         !self.clip && self.kind.is_frame_like()
     }
 
-    /// Maximum distance painting can reach outside the node box: strokes and glyphs (local units)
-    /// and effects (page units, see [`Node::effect_paint_reach`]), the same when the node's
-    /// transform doesn't scale.
-    pub fn paint_reach(&self) -> f64 {
-        self.outline_reach() + self.effect_paint_reach()
-    }
-
     /// How far (page units: effects are drawn at the same size however a layer is scaled) this
     /// node's effects paint outside its box, drop shadows' spread at sharp corners included.
     pub fn effect_paint_reach(&self) -> f64 {
