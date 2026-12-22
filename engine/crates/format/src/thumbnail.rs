@@ -206,20 +206,6 @@ pub struct Preview {
     pub kind: figcraft_doc::FileKind,
 }
 
-/// The [`Preview`] of the file at `path`, its picture at most `fit` pixels on its longer side.
-/// Empty for a file that is missing, unreadable, damaged or of another kind.
-pub fn file_preview(path: &Path, fit: u32) -> Preview {
-    match FileKind::of(path) {
-        FileKind::FigCraft | FileKind::Fig => {
-            let Ok(file) = std::fs::File::open(path) else { return Preview::default() };
-            archive_preview(std::io::BufReader::new(file), fit)
-        }
-        // A Sketch file's page colour isn't read: the preview is its picture alone, as for an image.
-        FileKind::Sketch | FileKind::Image => Preview { picture: file_thumbnail(path, fit), ..Preview::default() },
-        FileKind::Svg | FileKind::Other => Preview::default(),
-    }
-}
-
 /// The [`Preview`] of a `.figcraft` or `.fig` archive: `thumbnail.png`, and the first page's colour
 /// from `document.json` (`.figcraft`) or `meta.json` (`.fig`).
 pub fn archive_preview<R: Read + Seek>(archive: R, fit: u32) -> Preview {

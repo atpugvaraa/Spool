@@ -13,8 +13,6 @@
 //! The list is an entry of its own: a reader that doesn't know it opens the archive without the
 //! images it lists.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Seek, Write};
 

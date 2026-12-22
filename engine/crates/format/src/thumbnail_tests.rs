@@ -187,7 +187,7 @@ fn doc_on(rgb: [f32; 3]) -> Document {
 
 #[test]
 fn previews_carry_the_first_pages_colour() {
-    use crate::thumbnail::{Preview, archive_preview, file_preview};
+    use crate::thumbnail::{Preview, archive_preview};
     let thumb = png(8, 4);
     // `.figcraft`: the first page's background from document.json.
     let bytes = crate::save_bytes(&doc_on([0.1, 0.2, 0.3]), Some(&thumb)).unwrap();
@@ -224,15 +224,6 @@ fn previews_carry_the_first_pages_colour() {
     assert_eq!(archive_preview(Cursor::new(zip(&[("document.json", doc)])), 640).page, Some([1.0, 0.0, 0.5, 1.0]));
     // Not an archive, or no file at all.
     assert_eq!(archive_preview(Cursor::new(b"junk".to_vec()), 640), Preview::default());
-    assert_eq!(file_preview(std::path::Path::new("/nonexistent/x.figcraft"), 640), Preview::default());
-    let d = dir("preview");
-    let svg = d.join("a.svg");
-    std::fs::write(&svg, "<svg/>").unwrap();
-    assert_eq!(file_preview(&svg, 640), Preview::default());
-    let image = d.join("a.png");
-    std::fs::write(&image, png(5, 5)).unwrap();
-    let p = file_preview(&image, 640);
-    assert!(p.page.is_none() && p.picture.is_some());
 }
 
 #[test]
@@ -250,20 +241,14 @@ fn sketch_preview_rejects_archives_above_the_import_entry_limit() {
 
 #[test]
 fn sketch_files_show_their_preview_png() {
-    use crate::thumbnail::{Preview, file_preview};
     let d = dir("sketch");
     let sketch = d.join("screens.sketch");
     std::fs::write(&sketch, zip(&[("document.json", b"{}"), ("previews/preview.png", &png(8, 4))])).unwrap();
     assert_eq!(file_thumbnail(&sketch, 640).map(|t| (t.width, t.height)), Some((8, 4)));
-    let p = file_preview(&sketch, 640);
-    assert_eq!((p.page, p.picture.map(|t| (t.width, t.height)), p.kind), (None, Some((8, 4)), figcraft_doc::FileKind::Design));
     // Only `previews/preview.png` counts; a damaged file has no picture.
     let other = d.join("other.sketch");
     std::fs::write(&other, zip(&[("thumbnail.png", &png(8, 4))])).unwrap();
     assert_eq!(file_thumbnail(&other, 640), None);
-    let junk = d.join("junk.sketch");
-    std::fs::write(&junk, [0xFFu8; 64]).unwrap();
-    assert_eq!(file_preview(&junk, 640), Preview::default());
 }
 
 #[test]

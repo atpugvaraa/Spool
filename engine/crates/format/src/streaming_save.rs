@@ -6,8 +6,6 @@
 //! staging file is closed and atomically renamed into place (releasing any matching backing
 //! store's read handle across the rename so in-place saves succeed on Windows too).
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{BufWriter, Write};

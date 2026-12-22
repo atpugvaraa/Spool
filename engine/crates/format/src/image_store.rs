@@ -11,8 +11,6 @@
 //! file, `replace_backing_file` holds the store mutex, drops the open file handle before rename
 //! (required on Windows), and reopens the new archive before releasing the lock.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Write};

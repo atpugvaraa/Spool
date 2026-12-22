@@ -1,8 +1,6 @@
 //! Archives whose images are kept beside them (#3180): written without them, joined back into the
 //! archive a plain save writes.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::sync::Arc;

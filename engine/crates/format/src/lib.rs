@@ -20,37 +20,28 @@
 //! [`rest`] imports the public REST API file JSON; [`fig`] imports `.fig` files (best effort).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
-#[cfg_attr(target_arch = "wasm32", path = "audio_web.rs")]
 pub mod audio;
 pub mod dtcg;
 pub mod fig;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod image_store;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod images_beside;
 pub mod jpeg;
 pub mod library;
 mod movie;
 pub mod raw;
 pub mod rest;
-#[cfg_attr(target_arch = "wasm32", path = "sketch_web.rs")]
 pub mod sketch;
 mod sketch_api;
-#[cfg(not(target_arch = "wasm32"))]
 mod streaming_save;
 pub mod thumbnail;
 mod version_store;
-#[cfg_attr(target_arch = "wasm32", path = "video_web.rs")]
 pub mod video;
 pub mod xd;
 
 pub use density::{pixel_density, placed_size};
-#[cfg(not(target_arch = "wasm32"))]
 pub use image_store::{DEFAULT_ENCODED_CACHE_BYTES, ZipImageStore};
-#[cfg(not(target_arch = "wasm32"))]
 pub use images_beside::{IMAGES_BESIDE, ImagesBeside, join_images_beside, save_bytes_images_beside};
 pub use library::{is_valid_library_id, read_library, read_library_within};
-#[cfg(not(target_arch = "wasm32"))]
 pub use streaming_save::{collect_live_images, save_file_with_history};
 
 mod compact;
@@ -58,7 +49,6 @@ mod density;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
-#[cfg(not(target_arch = "wasm32"))]
 use std::io::{Read, Seek, SeekFrom};
 use std::sync::Arc;
 
@@ -209,7 +199,6 @@ fn stored_dimensions(bytes: &[u8]) -> Result<(u32, u32), String> {
         return Ok(size);
     }
     // The browser build has no HEIF or AVIF reader: `add_image` refuses them there first (`desktop_image_format`).
-    #[cfg(not(target_arch = "wasm32"))]
     match craft_image_codecs::detect(bytes) {
         Some(craft_image_codecs::Format::Heif) => return craft_heif::probe(bytes).map(|info| (info.width, info.height)).map_err(|e| e.to_string()),
         Some(craft_image_codecs::Format::Avif) => return craft_image_codecs::probe_size(bytes).map_err(|e| e.to_string()),
@@ -235,52 +224,14 @@ pub fn add_image(doc: &mut Document, bytes: Vec<u8>) -> Result<(String, u32, u32
 /// pixel size, without registering them: what a preview of an image still to place shows.
 pub fn prepare_image(bytes: Vec<u8>) -> Result<(Vec<u8>, u32, u32), FormatError> {
     let bytes = developed_if_raw(bytes)?;
-    if let Some(format) = desktop_image_format(&bytes) {
-        return Err(FormatError::Corrupt(format!("{} images require the desktop app; convert to PNG, JPEG or WebP for the browser", format.name())));
-    }
-    #[cfg(target_arch = "wasm32")]
-    if video::looks_like_movie(&bytes) {
-        return Err(FormatError::Corrupt(video::UNAVAILABLE.to_string()));
-    }
     // A WebM is never an image, and is read once: its size, or why its video can't be decoded,
     // as a HEIF variant says why.
-    #[cfg(not(target_arch = "wasm32"))]
     let webm = video::webm_size(&bytes);
-    #[cfg(target_arch = "wasm32")]
-    let webm: Option<Result<(u32, u32), String>> = None;
     let (w, h) = match webm {
         Some(size) => size.map_err(FormatError::Corrupt)?,
         None => stored_dimensions(&bytes).map_err(|e| FormatError::Corrupt(format!("unsupported image: {e}")))?,
     };
     Ok((bytes, w, h))
-}
-
-/// Less-common codecs omitted from the browser package; desktop keeps the full codec set.
-fn desktop_image_format(bytes: &[u8]) -> Option<craft_image_codecs::Format> {
-    use craft_image_codecs::Format;
-    if !cfg!(target_arch = "wasm32") {
-        return None;
-    }
-    craft_image_codecs::detect(bytes).filter(|format| {
-        matches!(
-            format,
-            Format::Dds
-                | Format::Dicom
-                | Format::Dpx
-                | Format::Cineon
-                | Format::OpenExr
-                | Format::Fits
-                | Format::Iff
-                | Format::Jp2
-                | Format::JpegLs
-                | Format::Pnm
-                | Format::Tga
-                | Format::Tiff
-                | Format::Xpm
-                | Format::Heif
-                | Format::Avif
-        )
-    })
 }
 
 /// `bytes`, or the picture developed from them when they are a camera raw file. Camera makers
@@ -289,9 +240,6 @@ fn desktop_image_format(bytes: &[u8]) -> Option<craft_image_codecs::Format> {
 fn developed_if_raw(bytes: Vec<u8>) -> Result<Vec<u8>, FormatError> {
     if !raw::is_camera_raw(&bytes) {
         return Ok(bytes);
-    }
-    if !raw::SUPPORTED {
-        return Err(raw::unavailable());
     }
     match raw::develop(&bytes) {
         Ok(developed) => Ok(developed.bytes),
@@ -765,13 +713,6 @@ fn report_lost_images(
     if more > 0 {
         issues.push(format!("{more} more images couldn't be loaded"));
     }
-    if cfg!(target_arch = "wasm32") {
-        let desktop_formats: BTreeSet<_> =
-            images.values().filter_map(|image| image.bytes().and_then(|bytes| desktop_image_format(&bytes))).map(|format| format.name()).collect();
-        for format in desktop_formats {
-            issues.push(format!("{format} images require the desktop app to display; their original data is preserved when saving"));
-        }
-    }
 }
 
 /// The version history kept under `dir` in an archive (none when it has no index), keeping at
@@ -932,7 +873,6 @@ fn read_branches<R: std::io::Read + std::io::Seek>(
 }
 
 /// Save atomically: stream to a sibling staging file next to `path`, then rename over it.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn save_file(doc: &Document, path: &std::path::Path, thumbnail_png: Option<&[u8]>) -> Result<(), FormatError> {
     save_file_with_history(doc, path, thumbnail_png, &[], &[], &[], || Ok(()))?;
     Ok(())
@@ -947,7 +887,6 @@ pub fn save_file(doc: &Document, path: &std::path::Path, thumbnail_png: Option<&
 /// `path` is replaced only on success. The rename replaces an existing destination on every
 /// platform (`std::fs::rename` uses `MoveFileEx` with `MOVEFILE_REPLACE_EXISTING` on Windows).
 /// (No `sync_all` yet: nothing around here promises durability across a power cut.)
-#[cfg(not(target_arch = "wasm32"))]
 pub fn write_file_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
@@ -987,7 +926,6 @@ pub fn write_file_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Resul
 
 /// Extract `(hash -> (width, height))` from the `imageIndex` array in `document.json` without
 /// deserializing the rest of the document.
-#[cfg(not(target_arch = "wasm32"))]
 fn read_image_index_dims(text: &str) -> BTreeMap<String, (u32, u32)> {
     #[derive(Deserialize)]
     struct Entry {
@@ -1033,10 +971,8 @@ fn read_image_index_dims(text: &str) -> BTreeMap<String, (u32, u32)> {
 
 /// Lightweight `NativeArchive` adapter around an owned `craft_zip::SeekableArchive<File>` so the
 /// metadata pass can share the same open file handle that is then handed to [`ZipImageStore`].
-#[cfg(not(target_arch = "wasm32"))]
 struct LocalZipArchive(craft_zip::SeekableArchive<std::fs::File>);
 
-#[cfg(not(target_arch = "wasm32"))]
 impl craft_figcraft_format::NativeArchive for LocalZipArchive {
     fn contains(&self, name: &str) -> bool {
         self.0.contains(name)
@@ -1057,7 +993,6 @@ impl craft_figcraft_format::NativeArchive for LocalZipArchive {
 
 /// Whether `file` is a native `.figcraft` ZIP archive (contains `document.json` and is not a
 /// `.fig` or `.sketch` ZIP). Rewinds `file` to the start before returning.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn is_native_archive_file(file: &mut std::fs::File) -> Result<bool, FormatError> {
     file.seek(SeekFrom::Start(0)).map_err(io_err)?;
     let mut magic = [0u8; 4];
@@ -1077,7 +1012,6 @@ pub fn is_native_archive_file(file: &mut std::fs::File) -> Result<bool, FormatEr
 /// Read a `.figcraft` file from disk, indexing all `images/` members lazily through a bounded
 /// encoded-byte LRU cache so archives with >4 GiB of images open without dropping images or
 /// loading them all into memory (#1313).
-#[cfg(not(target_arch = "wasm32"))]
 pub fn load_file_with_versions(path: &std::path::Path) -> Result<Loaded, FormatError> {
     let file = std::fs::File::open(path).map_err(|e| FormatError::Io(format!("{}: {e}", path.display())))?;
     let archive_len = file.metadata().map_err(|e| FormatError::Io(format!("{}: {e}", path.display())))?.len();
@@ -1086,7 +1020,6 @@ pub fn load_file_with_versions(path: &std::path::Path) -> Result<Loaded, FormatE
 
 /// [`load_file_with_versions`] from an already-opened file handle with a custom encoded-byte
 /// LRU cache budget.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn load_file_from(path: &std::path::Path, mut file: std::fs::File, archive_len: u64, cache_bytes: u64) -> Result<Loaded, FormatError> {
     file.seek(SeekFrom::Start(0)).map_err(|e| FormatError::Io(format!("{}: {e}", path.display())))?;
     let mut first = None;
@@ -1117,7 +1050,6 @@ pub fn load_file_from(path: &std::path::Path, mut file: std::fs::File, archive_l
     load_archive_lazy(path, z, raw_file, MAX_UNPACKED, archive_len, cache_bytes)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn verify_zip_member_bounded(
     archive: &mut craft_zip::SeekableArchive<std::fs::File>,
     name: &str,
@@ -1141,7 +1073,6 @@ fn verify_zip_member_bounded(
     Ok(total)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn load_archive_lazy(
     path: &std::path::Path,
     mut z: LocalZipArchive,
@@ -1274,7 +1205,6 @@ fn load_archive_lazy(
     Ok(Loaded { doc, issues, versions, branches, images_past_budget })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub fn load_file(path: &std::path::Path) -> Result<(Document, Vec<String>), FormatError> {
     load_file_with_versions(path).map(|l| (l.doc, l.issues))
 }
@@ -1300,8 +1230,6 @@ mod large_tests;
 #[cfg(test)]
 mod lazy_image_tests;
 #[cfg(test)]
-mod raw_gate_tests;
-#[cfg(test)]
 mod staging_tests;
 #[cfg(test)]
 mod streaming_tests;
@@ -1313,10 +1241,6 @@ mod unpacked_total_tests;
 mod version_tests;
 #[cfg(test)]
 mod video_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "video_web.rs"]
-mod video_web_stub;
-
 #[cfg(test)]
 mod tests {
     use super::*;

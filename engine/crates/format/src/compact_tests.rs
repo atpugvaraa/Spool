@@ -510,7 +510,6 @@ fn stored_compact_version_normalizes_to_legacy_when_active_doc_is_legacy() {
         assert!(!compact::json_uses_compact(&raw), "{member} must be normalized to legacy when document.json is legacy");
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     {
         let dir = std::env::temp_dir().join(format!("figcraft-compact-stream-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);

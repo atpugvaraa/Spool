@@ -1,8 +1,6 @@
 //! On-demand lazy image loading, bounded encoded-byte LRU eviction, content-hash integrity, and
 //! streaming atomic pass-through save (#1313).
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::io::Write;
 use std::sync::Arc;
 

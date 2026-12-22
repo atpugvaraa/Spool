@@ -1,7 +1,5 @@
 //! The seekable on-disk reader uses the same format and recovery behavior as the byte reader.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::sync::Arc;
 
 use figcraft_doc::{Document, NodeKind};
