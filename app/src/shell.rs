@@ -104,17 +104,25 @@ fn project_request(
         .or_else(|| development_override.map(ProjectRequest::DevelopmentOverride))
 }
 
-/// The project to open: the one asked for, else the last one, if it is still there.
+/// The project the last session had open, if it is still there.
 ///
 /// A vanished project is the defaults, never an error: the shell opens empty.
-fn resume_project(requested: Option<PathBuf>, preferences: &Preferences) -> Option<PathBuf> {
-    requested.or_else(|| {
-        preferences
-            .project
-            .as_ref()
-            .map(PathBuf::from)
-            .filter(|path| path.exists())
-    })
+fn resume_project(preferences: &Preferences) -> Option<PathBuf> {
+    preferences
+        .project
+        .as_ref()
+        .map(PathBuf::from)
+        .filter(|path| path.exists())
+}
+
+/// What a launch opens: the path asked for, else the override, else the last project.
+fn launch_request(
+    requested: Option<PathBuf>,
+    development_override: Option<PathBuf>,
+    preferences: &Preferences,
+) -> Option<ProjectRequest> {
+    project_request(requested, development_override)
+        .or_else(|| resume_project(preferences).map(ProjectRequest::Project))
 }
 
 /// `SPOOL_PROJECT`, if it is set to something.
@@ -169,6 +177,26 @@ fn load_requested_project(
                 loaded.unrendered,
                 loaded.engine.unresolved,
             );
+            // The engine draws all of a project or none of it. One it cannot draw is not
+            // opened: a blank canvas would look like the project, and could be saved.
+            if loaded.engine.document.pages.is_empty() {
+                let layers = if loaded.unrendered.is_empty() {
+                    loaded.engine.unresolved.join(", ")
+                } else {
+                    loaded.unrendered.join(", ")
+                };
+                return (
+                    Some(
+                        format!(
+                            "Could not open {root}: Spool cannot show these layers yet: {layers}. \
+                             Nothing in the project was changed."
+                        )
+                        .into(),
+                    ),
+                    None,
+                    None,
+                );
+            }
             let engine = loaded.engine.clone();
             let root = loaded.root.clone();
             (None, Some(engine), Some(root))
@@ -250,10 +278,8 @@ fn with_project_extension(mut path: PathBuf) -> PathBuf {
 
 /// The home directory with a trailing separator.
 fn home_directory_prefix() -> String {
-    match std::env::var("HOME") {
-        Ok(home) => format!("{home}/"),
-        Err(_) => String::from("./"),
-    }
+    // Windows has no HOME: the standard library asks each platform its own way.
+    std::env::home_dir().map_or_else(|| "./".to_owned(), |home| format!("{}/", home.display()))
 }
 
 /// Whether the engine's own keyboard handling covers every chord `command`
@@ -951,8 +977,7 @@ impl AppShell {
         // never an error: the editor opens either way.
         let mut preferences =
             preferences_path().map_or_else(Preferences::default, |path| read_preferences(&path));
-        let requested = resume_project(requested, &preferences);
-        let request = project_request(requested, development_override());
+        let request = launch_request(requested, development_override(), &preferences);
         let (message, engine, root) = load_requested_project(request.as_ref());
         let status = message.map(|message| (message, true));
         // The project this session has open is the one the next one reopens.
@@ -4578,26 +4603,43 @@ mod tests {
             ..Preferences::default()
         };
         assert_eq!(
-            resume_project(None, &preferences),
-            Some(PathBuf::from(&here)),
+            launch_request(None, None, &preferences),
+            Some(ProjectRequest::Project(PathBuf::from(&here))),
             "the last project reopens"
         );
-        let asked = PathBuf::from("/asked");
+        let (asked, override_) = (PathBuf::from("/asked"), PathBuf::from("/override"));
         assert_eq!(
-            resume_project(Some(asked.clone()), &preferences),
-            Some(asked),
+            launch_request(Some(asked.clone()), Some(override_.clone()), &preferences),
+            Some(ProjectRequest::Project(asked)),
             "what was asked for wins"
+        );
+        assert_eq!(
+            launch_request(None, Some(override_.clone()), &preferences),
+            Some(ProjectRequest::DevelopmentOverride(override_)),
+            "SPOOL_PROJECT comes before the last project"
         );
         let gone = Preferences {
             project: Some(folder.join("gone").to_string_lossy().to_string()),
             ..Preferences::default()
         };
         assert_eq!(
-            resume_project(None, &gone),
+            resume_project(&gone),
             None,
             "a vanished project is the defaults, not an error"
         );
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// The `nested` project has an image, which the engine cannot show. It opened as a blank
+    /// canvas that looked like the project.
+    #[test]
+    fn a_project_that_cannot_be_drawn_is_not_opened_and_says_why() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/nested");
+        let request = ProjectRequest::DevelopmentOverride(root);
+        let (message, engine, opened) = load_requested_project(Some(&request));
+        let message = message.expect("the window says why");
+        assert!(message.contains("Logo"), "it names the layer: {message}");
+        assert!(engine.is_none() && opened.is_none(), "nothing to save over");
     }
 
     /// The preferences round-trip through their file, and anything unreadable
