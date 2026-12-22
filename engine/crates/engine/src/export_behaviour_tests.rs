@@ -196,7 +196,7 @@ fn contents_only_leaves_out_overlapping_layers() {
 }
 
 #[test]
-fn penpot_v20_export_limits_shadows_in_all_directions() {
+fn a_sharp_shadow_extends_only_the_edges_it_touches() {
     let mut session = Session::new();
     for (index, offset, size) in
         [((0.0, 0.0), (-12.0, -7.0), (112, 107)), ((200.0, 0.0), (13.0, -9.0), (113, 109)), ((400.0, 0.0), (-3.0, 14.0), (103, 114))]

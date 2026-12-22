@@ -27,7 +27,6 @@ ruzstd = { workspace = true }
 sha1 = { workspace = true }
 sha2 = { workspace = true }
 image = { workspace = true }
-craft-penpot = { workspace = true }
 craft-sketch = { workspace = true }
 craft-zip = { workspace = true }
 zip = { workspace = true }

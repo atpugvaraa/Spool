@@ -63,7 +63,6 @@ craft-menu = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca
 craft-settings = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
 craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
 craft-nightly = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
-craft-penpot = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
 craft-sketch = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
 craft-zip = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
 craft-fig = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }

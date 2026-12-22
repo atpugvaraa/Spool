@@ -468,10 +468,8 @@ whatever FigCraft's settings say, as above.
   component playground's preview and an offline prototype (`file.exportPrototypeHtml`) show it,
   as the canvas does. Each fill row, and the Fill row of a selected text range, has a "Hide from
   exports" toggle button for it. Inspecting a layer reports the flag on such a fill, so a fill read
-  and written back keeps it. A Penpot export keeps it for a frame whose fills are all hidden from
-  exports, through Penpot's frame setting, and a Penpot import reads that setting back. `.fig` files
-  have no such setting, and Penpot has none for other layers or for some of a frame's fills: those
-  exports write the fill as an ordinary one and say so in their `warnings`.
+  and written back keeps it. `.fig` files have no such setting: that
+  export writes the fill as an ordinary one and says so in its `warnings`.
 - **Drop shadows** hide behind what their layer covers, its fills (translucent and 0% ones too)
   and strokes, unless the effect has `showBehind: true`; groups, and layers whose pixels a layer
   blur or texture moves, hide them behind their pixels instead. SVG exports cut them out the same
@@ -1807,9 +1805,8 @@ chosen on a frame or switched by a set variable mode action re-times the animati
 A duration, delay or easing given to `proto.interaction.set` replaces its variable, and deleting or
 unbinding a variable keeps the value it gave. In the app, the interaction editor's easing menu,
 duration and delay fields take a variable from the variable button that shows on hover; the bound
-variable's chip stands in for the field (click it to pick another or detach it). `.fig`, Penpot and
-HTML prototype exports write the values of the current modes and say so (Penpot names, per field,
-whether it was written, approximated or left out); `variable.export` leaves easing variables out in
+variable's chip stands in for the field (click it to pick another or detach it). `.fig` and
+HTML prototype exports write the values of the current modes and say so; `variable.export` leaves easing variables out in
 every format and names each in `warnings`.
 `proto.evaluate {expression | expr, id?}` computes an expression without changing anything, with
 variables in the modes where layer `id`'s interaction would run (default: the default modes) →

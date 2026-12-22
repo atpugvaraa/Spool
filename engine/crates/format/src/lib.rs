@@ -31,8 +31,6 @@ pub mod images_beside;
 pub mod jpeg;
 pub mod library;
 mod movie;
-#[cfg_attr(target_arch = "wasm32", path = "penpot_web.rs")]
-pub mod penpot;
 pub mod raw;
 pub mod rest;
 #[cfg_attr(target_arch = "wasm32", path = "sketch_web.rs")]
@@ -77,10 +75,8 @@ pub use craft_figcraft_format::{
     MAX_VERSION_INDEX, MAX_VERSION_NAME, MAX_VERSIONS, ReadBudget, VERSION, VersionEntry as NativeVersionEntry, VersionIndex as NativeVersionIndex,
     clip, document_limit, is_valid_version_id,
 };
-#[cfg(test)]
-const JSON_LEVEL: i64 = 3;
 /// The export warning for colour calculations that resolve to nothing (an operand missing, or more
-/// than 32 variables to read), shared by the Penpot and `.fig` exports.
+/// than 32 variables to read), for the `.fig` export.
 pub(crate) const CALCULATIONS_LEFT_OUT: &str = "colour calculations that don't resolve were left out";
 
 /// One entry of a file's version history: a named snapshot of the document.
@@ -550,12 +546,6 @@ fn parse_json(text: &str) -> Result<(Document, Vec<String>, ImageIndex), FormatE
 
 pub(crate) fn io_err(e: impl std::fmt::Display) -> FormatError {
     FormatError::Io(e.to_string())
-}
-
-/// JSON compression for legacy Penpot test fixtures.
-#[cfg(test)]
-pub(crate) fn json_options() -> zip::write::SimpleFileOptions {
-    zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).compression_level(Some(JSON_LEVEL))
 }
 
 /// `files` (name, bytes; a `/` in a name makes a folder) as one zip archive: several exports

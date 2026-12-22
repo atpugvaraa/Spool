@@ -147,7 +147,7 @@ pub(crate) fn open(s: &mut Session, p: &Value) -> Result<Value> {
     let (loaded, rest, retryable) = load_path_with_budget(&path, variables.as_ref(), boolean(p, "higherFigLimits").unwrap_or(false))?;
     remember(s, &path);
     let native = !rest && matches!(ext(&path).as_str(), "figcraft" | "json");
-    let warnings = rest || matches!(ext(&path).as_str(), "svg" | "penpot");
+    let warnings = rest || ext(&path) == "svg";
     // A native file that lost something (a damaged image, say): the app says so, not only the result.
     if (native || warnings) && !loaded.issues.is_empty() {
         s.message = Some(match loaded.issues.as_slice() {
@@ -354,7 +354,7 @@ fn open_data(s: &mut Session, data: &str, p: &Value, variables: Option<&Value>) 
     let bytes = base64::engine::general_purpose::STANDARD.decode(data.trim()).map_err(|e| bad("file.open", e.to_string()))?;
     let (loaded, rest, retryable) =
         load_with(&bytes, &name, variables, &figcraft_format::rest::no_images, boolean(p, "higherFigLimits").unwrap_or(false))?;
-    let warnings = rest || matches!(ext(&name).as_str(), "svg" | "penpot");
+    let warnings = rest || ext(&name) == "svg";
     let summary = import_summary(&loaded.doc);
     s.docs.push(DocState::new(loaded.doc, None).with_versions(loaded.versions).with_branches(loaded.branches));
     s.active = s.docs.len() - 1;
@@ -369,7 +369,7 @@ fn open_data(s: &mut Session, data: &str, p: &Value, variables: Option<&Value>) 
 /// Whether `file.import` places the file `name` as an image layer (pictures, camera raw files and
 /// videos), not as an SVG frame or a design file's pages.
 fn places_as_image(name: &str) -> bool {
-    !matches!(ext(name).as_str(), "svg" | "figcraft" | "json" | "fig" | "jam" | "sketch" | "penpot" | "xd")
+    !matches!(ext(name).as_str(), "svg" | "figcraft" | "json" | "fig" | "jam" | "sketch" | "xd")
 }
 
 /// Space between the files `file.import {files}` places side by side.
@@ -460,7 +460,7 @@ pub(super) fn import(s: &mut Session, p: &Value) -> Result<Value> {
             }
             Ok(out)
         }
-        "figcraft" | "json" | "fig" | "jam" | "sketch" | "penpot" | "xd" => {
+        "figcraft" | "json" | "fig" | "jam" | "sketch" | "xd" => {
             let resolver = path.as_deref().map(rest_images);
             let images: figcraft_format::rest::ImageResolver = match &resolver {
                 Some(r) => r,

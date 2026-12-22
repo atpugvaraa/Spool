@@ -1651,17 +1651,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "craft-penpot"
-version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=31eba2aca48c77f0cfbba05ad3acabdca0286f42#31eba2aca48c77f0cfbba05ad3acabdca0286f42"
-dependencies = [
- "craft-zip",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "craft-platform"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=31eba2aca48c77f0cfbba05ad3acabdca0286f42#31eba2aca48c77f0cfbba05ad3acabdca0286f42"
@@ -2522,7 +2511,6 @@ dependencies = [
  "craft-image-codecs",
  "craft-jpeg",
  "craft-media",
- "craft-penpot",
  "craft-raw",
  "craft-sketch",
  "craft-video",
