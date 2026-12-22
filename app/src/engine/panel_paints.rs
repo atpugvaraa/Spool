@@ -41,7 +41,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::engine::ui;
-use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
 
@@ -486,8 +485,6 @@ pub struct PaintDraft {
     pub index: usize,
     /// The text as typed.
     pub text: String,
-    /// Whether the text is selected, so the next keystroke replaces it.
-    pub select_all: bool,
 }
 
 /// The panel's own state. Presentation only: never in the document.
@@ -552,7 +549,6 @@ impl PaintsState {
         self.draft = Some(PaintDraft {
             index,
             text: format_opacity(opacity),
-            select_all: true,
         });
     }
 
@@ -569,35 +565,16 @@ impl PaintsState {
         self.draft.take().is_some()
     }
 
-    /// Handle one keystroke in the opacity field.
-    ///
-    /// The buffer and the selection are [`TextDraft`]'s grammar; Enter and
-    /// Escape keep the field's own meaning: Enter commits the number, Escape
-    /// abandons without touching the document.
-    pub fn handle_key(
-        &mut self,
-        key: &str,
-        slot: PaintSlot,
-        ids: &[NodeId],
-    ) -> Option<PaintAction> {
-        let draft = self.draft.as_mut()?;
-        match TextDraft::edit(&mut draft.text, &mut draft.select_all, key) {
-            KeyOutcome::Commit => {
-                let draft = self.draft.take()?;
-                let opacity = number(&draft.text)?;
-                Some(PaintAction::SetOpacity {
-                    slot,
-                    ids: ids.to_vec(),
-                    index: draft.index,
-                    opacity: opacity.clamp(0.0, 100.0),
-                })
-            }
-            KeyOutcome::Cancel => {
-                self.draft = None;
-                None
-            }
-            KeyOutcome::Consumed | KeyOutcome::Ignored => None,
-        }
+    /// Enter: close the draft and turn its text into the change it means, if it means one.
+    pub fn commit(&mut self, slot: PaintSlot, ids: &[NodeId]) -> Option<PaintAction> {
+        let draft = self.draft.take()?;
+        let opacity = number(&draft.text)?;
+        Some(PaintAction::SetOpacity {
+            slot,
+            ids: ids.to_vec(),
+            index: draft.index,
+            opacity: opacity.clamp(0.0, 100.0),
+        })
     }
 }
 
@@ -786,38 +763,20 @@ fn paint_row<T: PaintsHost>(
     let opacity_selector = format!("paint-{}-{}-opacity", slot.slug(), index);
     let opacity_control: AnyElement = match open {
         Some(open) => {
-            let (typed, entered, escaped) =
-                (Rc::clone(&state), Rc::clone(&state), Rc::clone(&state));
             let action_ids = ids.clone();
             div()
                 .w(px(44.0))
-                .child(
-                    ui::text_field(
-                        opacity_selector.clone(),
-                        &open.text,
-                        "",
-                        move |_: &mut T, text, cx| {
-                            if let Some(draft) = typed.borrow_mut().draft.as_mut() {
-                                draft.text = text.to_owned();
-                                draft.select_all = false;
-                            }
-                            cx.notify();
-                        },
-                        cx,
-                    )
-                    .on_enter(move |host: &mut T, cx| {
-                        let action = entered.borrow_mut().handle_key("enter", slot, &action_ids);
-                        if let Some(action) = action {
-                            host.run_paint_action(action, cx);
-                        }
-                        cx.notify();
-                    })
-                    .on_escape(move |_: &mut T, cx| {
-                        escaped.borrow_mut().cancel();
-                        cx.notify();
-                    })
-                    .autofocus(),
-                )
+                .child(ui::draft_field(
+                    opacity_selector.clone(),
+                    &open.text,
+                    "",
+                    &state,
+                    |state| state.draft.as_mut().map(|draft| &mut draft.text),
+                    |state| state.cancel(),
+                    move |state| state.commit(slot, &action_ids),
+                    T::run_paint_action,
+                    cx,
+                ))
                 .into_any_element()
         }
         None => {
@@ -967,7 +926,6 @@ mod tests {
         state.draft = Some(PaintDraft {
             index: 2,
             text: "50".to_owned(),
-            select_all: true,
         });
         state.removed(0);
         assert_eq!(state.draft.as_ref().map(|draft| draft.index), Some(1));
@@ -1415,14 +1373,13 @@ mod tests {
             "the field starts on the paint's own value, selected"
         );
         // The first key replaces the selection.
-        state.handle_key("7", PaintSlot::Fill, &[NodeId(1)]);
-        state.handle_key("5", PaintSlot::Fill, &[NodeId(1)]);
+        state.draft.as_mut().expect("the field is open").text = "75".to_owned();
         assert_eq!(
             state.draft.as_ref().map(|draft| draft.text.as_str()),
             Some("75")
         );
         let action = state
-            .handle_key("enter", PaintSlot::Fill, &[NodeId(1)])
+            .commit(PaintSlot::Fill, &[NodeId(1)])
             .expect("Enter commits the number");
         match action {
             PaintAction::SetOpacity {
@@ -1444,10 +1401,7 @@ mod tests {
     fn escape_abandons_the_opacity_without_a_change() {
         let mut state = PaintsState::new();
         state.begin_opacity(0, 100.0);
-        assert_eq!(
-            state.handle_key("escape", PaintSlot::Fill, &[NodeId(1)]),
-            None
-        );
+        assert!(state.cancel());
         assert!(state.draft.is_none());
         assert!(!state.is_busy());
     }
@@ -1456,12 +1410,8 @@ mod tests {
     fn a_field_that_is_not_a_number_commits_nothing() {
         let mut state = PaintsState::new();
         state.begin_opacity(0, 100.0);
-        state.handle_key("-", PaintSlot::Fill, &[NodeId(1)]);
-        state.handle_key("x", PaintSlot::Fill, &[NodeId(1)]);
-        assert_eq!(
-            state.handle_key("enter", PaintSlot::Fill, &[NodeId(1)]),
-            None
-        );
+        state.draft.as_mut().expect("the field is open").text = "-x".to_owned();
+        assert_eq!(state.commit(PaintSlot::Fill, &[NodeId(1)]), None);
     }
 
     // ── The panel, in a real window ────────────────────────────────────────

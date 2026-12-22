@@ -46,7 +46,6 @@ use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Div, FontWeight, Share
 use serde_json::{json, Value};
 
 use crate::engine::ui::{self, MenuOption};
-use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::theme;
 use gpui_component::{Disableable as _, Selectable as _};
 
@@ -358,8 +357,8 @@ pub struct VersionForm {
     pub id: Option<String>,
     /// Whether this is a branch's form rather than a version's.
     pub branch: bool,
-    pub name: TextDraft,
-    pub description: TextDraft,
+    pub name: String,
+    pub description: String,
     /// The field the cursor is in.
     pub focus: FormField,
 }
@@ -370,8 +369,8 @@ impl VersionForm {
         Self {
             id,
             branch: false,
-            name: TextDraft::selected(name),
-            description: TextDraft::selected(description),
+            name: name.to_owned(),
+            description: description.to_owned(),
             focus: FormField::Name,
         }
     }
@@ -392,7 +391,7 @@ impl VersionForm {
     /// Whether the form may be submitted: a rename needs a name, a new
     /// version does not (the engine numbers it).
     pub fn can_submit(&self) -> bool {
-        self.id.is_none() || !self.name.text().trim().is_empty()
+        self.id.is_none() || !self.name.trim().is_empty()
     }
 }
 
@@ -532,8 +531,8 @@ impl VersionsPanelState {
     /// The command the form asks for, if the form can be submitted.
     fn submit(&mut self) -> Option<VersionCommand> {
         let form = self.form.take()?;
-        let name = form.name.text().trim().to_owned();
-        let description = form.description.text().trim().to_owned();
+        let name = form.name.trim().to_owned();
+        let description = form.description.trim().to_owned();
         if form.branch {
             Some(VersionCommand::new(
                 "branch.create",
@@ -557,45 +556,9 @@ impl VersionsPanelState {
         }
     }
 
-    /// Handle one keystroke.
-    ///
-    /// Returns the action the key asks for, if the key was the section's own.
-    /// Escape is claimed only while the section has something to give up:
-    /// otherwise it belongs to the editor's Escape ladder.
-    pub fn handle_key(&mut self, key: &str) -> Option<VersionAction> {
-        if let Some(form) = self.form.as_mut() {
-            if key == "escape" {
-                return Some(VersionAction::CancelForm);
-            }
-            if key == "tab" {
-                form.focus = form.focus.next(form.branch);
-                return None;
-            }
-            // Enter submits from the name field; from the description only
-            // with the command modifier, as in the reference (a plain Enter
-            // belongs to the description text).
-            if key == "enter" && form.focus == FormField::Name {
-                return Some(VersionAction::Submit);
-            }
-            if key == "enter" && form.focus == FormField::Description {
-                return None;
-            }
-            if key == "cmd-enter" && form.focus == FormField::Description {
-                return Some(VersionAction::Submit);
-            }
-            let draft = match form.focus {
-                FormField::Name => &mut form.name,
-                FormField::Description => &mut form.description,
-            };
-            if draft.handle_key(key) == KeyOutcome::Commit {
-                return Some(VersionAction::Submit);
-            }
-            return None;
-        }
-        if self.confirm_delete.is_some() && key == "escape" {
-            return Some(VersionAction::CancelDelete);
-        }
-        None
+    /// Enter submits from the name field; in the description it belongs to the text.
+    pub fn enter(&self, field: FormField) -> Option<VersionAction> {
+        (self.form.is_some() && field == FormField::Name).then_some(VersionAction::Submit)
     }
 }
 
@@ -1416,11 +1379,8 @@ fn form_field<T: VersionsHost>(
     cx: &mut Context<T>,
 ) -> AnyElement {
     let (text, focused) = match field {
-        FormField::Name => (form.name.text(), form.focus == FormField::Name),
-        FormField::Description => (
-            form.description.text(),
-            form.focus == FormField::Description,
-        ),
+        FormField::Name => (&form.name, form.focus == FormField::Name),
+        FormField::Description => (&form.description, form.focus == FormField::Description),
     };
     let selector = format!(
         "{selector_prefix}-{}",
@@ -1439,8 +1399,8 @@ fn form_field<T: VersionsHost>(
             if let Some(form) = typed.borrow_mut().form.as_mut() {
                 form.focus = field;
                 match field {
-                    FormField::Name => form.name.set_text(text),
-                    FormField::Description => form.description.set_text(text),
+                    FormField::Name => text.clone_into(&mut form.name),
+                    FormField::Description => text.clone_into(&mut form.description),
                 }
             }
             cx.notify();
@@ -1450,11 +1410,8 @@ fn form_field<T: VersionsHost>(
     .on_enter(move |host: &mut T, cx| {
         let command = {
             let mut state = entered.borrow_mut();
-            if let Some(form) = state.form.as_mut() {
-                form.focus = field;
-            }
             state
-                .handle_key("enter")
+                .enter(field)
                 .and_then(|action| state.apply(action, &enter_rows))
         };
         if let Some(command) = command {
@@ -1823,8 +1780,8 @@ mod tests {
         let form = state.form.as_ref().expect("the save form");
         assert!(form.is_new_version());
         // Type a name and a description.
-        state.form.as_mut().unwrap().name = TextDraft::selected("Draft");
-        state.form.as_mut().unwrap().description = TextDraft::selected(" first ");
+        state.form.as_mut().unwrap().name = "Draft".to_owned();
+        state.form.as_mut().unwrap().description = " first ".to_owned();
         let command = state
             .apply(VersionAction::Submit, &rows())
             .expect("the save command");
@@ -1843,15 +1800,15 @@ mod tests {
         state.apply(VersionAction::Edit("v1".to_owned()), &rows());
         let form = state.form.as_ref().expect("the edit form");
         assert_eq!(form.id.as_deref(), Some("v1"));
-        assert_eq!(form.name.text(), "Kickoff");
-        assert_eq!(form.description.text(), "one box");
+        assert_eq!(form.name, "Kickoff");
+        assert_eq!(form.description, "one box");
         // An empty rename is refused before it reaches the engine.
-        state.form.as_mut().unwrap().name = TextDraft::selected("  ");
+        state.form.as_mut().unwrap().name = "  ".to_owned();
         assert!(state.apply(VersionAction::Submit, &rows()).is_none());
         assert!(state.form.is_some(), "the form stays open to be fixed");
 
         // A named rename is the engine's command.
-        state.form.as_mut().unwrap().name = TextDraft::selected("Renamed");
+        state.form.as_mut().unwrap().name = "Renamed".to_owned();
         let command = state
             .apply(VersionAction::Submit, &rows())
             .expect("the rename command");
@@ -1867,7 +1824,7 @@ mod tests {
         let mut state = VersionsPanelState::new();
         state.apply(VersionAction::NewBranch, &rows());
         assert!(state.form.as_ref().is_some_and(|f| f.branch));
-        state.form.as_mut().unwrap().name = TextDraft::selected("Explore");
+        state.form.as_mut().unwrap().name = "Explore".to_owned();
         let command = state
             .apply(VersionAction::Submit, &rows())
             .expect("the branch command");
@@ -1929,6 +1886,19 @@ mod tests {
     }
 
     #[test]
+    fn enter_submits_from_the_name_only() {
+        let mut state = VersionsPanelState::new();
+        assert_eq!(state.enter(FormField::Name), None, "no form is open");
+        state.apply(VersionAction::New, &rows());
+        assert_eq!(state.enter(FormField::Name), Some(VersionAction::Submit));
+        assert_eq!(
+            state.enter(FormField::Description),
+            None,
+            "a plain Enter belongs to the description text"
+        );
+    }
+
+    #[test]
     fn close_resets_the_panel_and_ends_the_preview() {
         let mut state = VersionsPanelState::new();
         state.apply(VersionAction::New, &rows());
@@ -1938,32 +1908,6 @@ mod tests {
             .expect("the close command");
         assert_eq!(command.id, "version.exitPreview");
         assert_eq!(state, VersionsPanelState::default());
-    }
-
-    #[test]
-    fn the_form_keys_are_the_sections_own() {
-        let mut state = VersionsPanelState::new();
-        state.apply(VersionAction::New, &rows());
-        // Typing goes into the focused field.
-        assert!(state.handle_key("a").is_none());
-        assert_eq!(state.form.as_ref().unwrap().name.text(), "a");
-        // Tab moves to the description; Enter there submits only with cmd,
-        // as in the reference.
-        state.handle_key("tab");
-        assert_eq!(state.form.as_ref().unwrap().focus, FormField::Description);
-        assert_eq!(
-            state.handle_key("enter"),
-            None,
-            "a plain Enter belongs to the description text"
-        );
-        assert_eq!(state.handle_key("cmd-enter"), Some(VersionAction::Submit));
-        // Escape gives the form up. (The form is still open: `handle_key` only
-        // reports the action; the caller applies it.)
-        assert_eq!(state.handle_key("escape"), Some(VersionAction::CancelForm));
-
-        // With nothing open, Escape is the editor ladder's.
-        let mut state = VersionsPanelState::new();
-        assert_eq!(state.handle_key("escape"), None);
     }
 
     // ── The panel, in a window ────────────────────────────────────────────

@@ -62,7 +62,6 @@ use gpui_component::button::ButtonGroup;
 use gpui_component::{Disableable as _, Selectable as _};
 use serde_json::{Map, Value as JsonValue};
 
-use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
 
@@ -953,8 +952,6 @@ pub struct TypographyDraft {
     pub field: TypographyField,
     /// The text as typed.
     pub text: String,
-    /// Whether the text is selected, so the next keystroke replaces it.
-    pub select_all: bool,
     /// The layers the change applies to.
     pub target: TypographyTarget,
     /// The unit the current value uses, so a bare number keeps it.
@@ -996,27 +993,10 @@ impl TypographyPanelState {
         self.draft.take().is_some()
     }
 
-    /// Handle one keystroke.
-    ///
-    /// Returns the change the key asks for, if the key was the section's own.
-    /// The buffer and the selection are [`TextDraft`]'s grammar; Enter commits
-    /// what was typed and Escape gives the draft up.
-    pub fn handle_key(&mut self, key: &str) -> Option<TypographyAction> {
-        let draft = self.draft.as_mut()?;
-        let outcome = TextDraft::edit(&mut draft.text, &mut draft.select_all, key);
-        match outcome {
-            KeyOutcome::Commit => {
-                let draft = self.draft.take()?;
-                commit_draft(&draft)
-            }
-            KeyOutcome::Cancel => {
-                self.draft.take();
-                None
-            }
-            // The buffer took the key, or it was nobody's here: either way the
-            // section asks the engine for nothing.
-            KeyOutcome::Consumed | KeyOutcome::Ignored => None,
-        }
+    /// Enter: close the draft and turn its text into the change it means, if it means one.
+    pub fn commit(&mut self) -> Option<TypographyAction> {
+        let draft = self.draft.take()?;
+        commit_draft(&draft)
     }
 }
 
@@ -2440,7 +2420,6 @@ fn spacing_field<T: TypographyHost>(
     // The open draft is the field: typing writes the buffer, Enter commits
     // through the section's Enter path and Escape gives it up.
     if let Some(text) = draft_text {
-        let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
         return div()
             .flex()
             .flex_1()
@@ -2458,35 +2437,17 @@ fn spacing_field<T: TypographyHost>(
                     .text_color(rgb(theme::tokens_now().text_tertiary))
                     .child(spec.label),
             )
-            .child(
-                div().flex_1().child(
-                    ui::text_field(
-                        selector,
-                        &text,
-                        "",
-                        move |_: &mut T, text, cx| {
-                            if let Some(draft) = typed.borrow_mut().draft.as_mut() {
-                                draft.text = text.to_owned();
-                                draft.select_all = false;
-                            }
-                            cx.notify();
-                        },
-                        cx,
-                    )
-                    .on_enter(move |host: &mut T, cx| {
-                        let action = entered.borrow_mut().handle_key("enter");
-                        if let Some(action) = action {
-                            host.run_typography_action(action, cx);
-                        }
-                        cx.notify();
-                    })
-                    .on_escape(move |_: &mut T, cx| {
-                        escaped.borrow_mut().cancel();
-                        cx.notify();
-                    })
-                    .autofocus(),
-                ),
-            )
+            .child(div().flex_1().child(ui::draft_field(
+                selector,
+                &text,
+                "",
+                state,
+                |state| state.draft.as_mut().map(|draft| &mut draft.text),
+                |state| state.cancel(),
+                |state| state.commit(),
+                T::run_typography_action,
+                cx,
+            )))
             .into_any_element();
     }
     let shared = Rc::clone(state);
@@ -2503,7 +2464,6 @@ fn spacing_field<T: TypographyHost>(
             state.draft = Some(TypographyDraft {
                 field: spec.field.clone(),
                 text: text.clone(),
-                select_all: true,
                 target: target.clone(),
                 unit: spec.unit,
             });
@@ -3524,14 +3484,11 @@ mod tests {
         state.draft = Some(TypographyDraft {
             field: TypographyField::LineHeight,
             text: "150%".to_owned(),
-            select_all: true,
             target: target.clone(),
             unit: Some(SpacingUnit::Auto),
         });
         assert!(state.is_busy());
-        let action = state
-            .handle_key("enter")
-            .expect("the typed value is a change");
+        let action = state.commit().expect("the typed value is a change");
         assert_eq!(
             action,
             TypographyAction::Edit {
@@ -3545,11 +3502,10 @@ mod tests {
         state.draft = Some(TypographyDraft {
             field: TypographyField::LineHeight,
             text: "150%".to_owned(),
-            select_all: true,
             target: TypographyTarget::default(),
             unit: Some(SpacingUnit::Auto),
         });
-        assert!(state.handle_key("escape").is_none());
+        assert!(state.cancel());
         assert!(!state.is_busy());
     }
 

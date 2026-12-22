@@ -101,7 +101,6 @@ use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Point, SharedString};
 use serde_json::{json, Value};
 
 use crate::engine::ui;
-use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
 
@@ -377,8 +376,6 @@ pub struct A11yDraft {
     pub id: NodeId,
     /// The text so far.
     pub text: String,
-    /// The text is selected, so the next keystroke replaces it.
-    pub select_all: bool,
 }
 
 /// The panel's own state. Presentation only: never in the document.
@@ -407,34 +404,16 @@ impl A11yPanelState {
         self.draft.take().is_some()
     }
 
-    /// Handle one keystroke.
-    ///
-    /// Returns the change the key asks for, if the key was the section's own.
-    /// The buffer and the selection are [`TextDraft`]'s grammar; Enter and
-    /// Escape keep the section's own meaning. Escape is not claimed: it belongs
-    /// to the editor's ladder, which walks down from the topmost thing, and a
-    /// text buffer that answered it first would make the rung it belongs to
-    /// depend on which listener saw the key first.
-    pub fn handle_key(&mut self, key: &str) -> Option<A11yAction> {
-        let draft = self.draft.as_mut()?;
-        let outcome = TextDraft::edit(&mut draft.text, &mut draft.select_all, key);
-        match outcome {
-            // Enter: the text is the new name, when it is one.
-            KeyOutcome::Commit => {
-                let draft = self.draft.take()?;
-                let name = draft.text.trim().to_owned();
-                if name.is_empty() {
-                    // An empty name is not a name. The engine would take it and
-                    // the layer would lose the only thing a screen reader had.
-                    return None;
-                }
-                Some(A11yAction::Rename { id: draft.id, name })
-            }
-            // Escape is the ladder's, and the keys the buffer did not take are
-            // nobody's here: either way the draft stays open and the section
-            // asks the engine for nothing.
-            KeyOutcome::Cancel | KeyOutcome::Consumed | KeyOutcome::Ignored => None,
+    /// Enter: close the draft and turn its text into the change it means, if it means one.
+    pub fn commit(&mut self) -> Option<A11yAction> {
+        let draft = self.draft.take()?;
+        let name = draft.text.trim().to_owned();
+        if name.is_empty() {
+            // An empty name is not a name. The engine would take it and
+            // the layer would lose the only thing a screen reader had.
+            return None;
         }
+        Some(A11yAction::Rename { id: draft.id, name })
     }
 }
 
@@ -509,35 +488,18 @@ fn name_row<T: A11yHost>(
         // A rename is open: the buffer is the truth, and the caret is in it.
         // The buffer holds the layer it belongs to, so it survives a selection
         // that changed underneath it.
-        (Some(draft), _) => {
-            let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
-            ui::text_field(
-                "a11y-name",
-                &draft.text,
-                "",
-                move |_: &mut T, text, cx| {
-                    if let Some(draft) = typed.borrow_mut().draft.as_mut() {
-                        draft.text = text.to_owned();
-                        draft.select_all = false;
-                    }
-                    cx.notify();
-                },
-                cx,
-            )
-            .on_enter(move |host: &mut T, cx| {
-                let action = entered.borrow_mut().handle_key("enter");
-                if let Some(action) = action {
-                    host.run_a11y_action(action, cx);
-                }
-                cx.notify();
-            })
-            .on_escape(move |_: &mut T, cx| {
-                escaped.borrow_mut().cancel();
-                cx.notify();
-            })
-            .autofocus()
-            .into_any_element()
-        }
+        (Some(draft), _) => ui::draft_field(
+            "a11y-name",
+            &draft.text,
+            "",
+            state,
+            |state| state.draft.as_mut().map(|draft| &mut draft.text),
+            |state| state.cancel(),
+            |state| state.commit(),
+            T::run_a11y_action,
+            cx,
+        )
+        .into_any_element(),
         // No rename is open, and the selection is one layer: the name is a
         // field that can be opened.
         (None, Some(item)) => {
@@ -566,7 +528,6 @@ fn name_row<T: A11yHost>(
                             field: A11yField::Name,
                             id,
                             text: String::new(),
-                            select_all: true,
                         });
                     }
                     cx.notify();
@@ -1088,11 +1049,9 @@ mod tests {
             field: A11yField::Name,
             id: NodeId(3),
             text: String::new(),
-            select_all: true,
         });
-        assert!(state.handle_key("H").is_none());
-        assert!(state.handle_key("i").is_none());
-        let action = state.handle_key("enter").expect("the name is a change");
+        state.draft.as_mut().expect("the field is open").text = "Hi".to_owned();
+        let action = state.commit().expect("the name is a change");
         assert_eq!(
             action,
             A11yAction::Rename {
@@ -1110,31 +1069,10 @@ mod tests {
             field: A11yField::Name,
             id: NodeId(3),
             text: String::new(),
-            select_all: true,
         });
         assert!(
-            state.handle_key("enter").is_none(),
+            state.commit().is_none(),
             "a layer with no name is not renamed to nothing"
-        );
-    }
-
-    #[test]
-    fn the_first_key_replaces_the_text_that_was_there() {
-        let mut state = A11yPanelState::new();
-        state.draft = Some(A11yDraft {
-            field: A11yField::Name,
-            id: NodeId(3),
-            text: "Card".to_owned(),
-            select_all: true,
-        });
-        state.handle_key("x");
-        let action = state.handle_key("enter").expect("the name is a change");
-        assert_eq!(
-            action,
-            A11yAction::Rename {
-                id: NodeId(3),
-                name: "x".to_owned()
-            }
         );
     }
 
@@ -1145,12 +1083,7 @@ mod tests {
             field: A11yField::Name,
             id: NodeId(3),
             text: "Card".to_owned(),
-            select_all: true,
         });
-        assert!(
-            state.handle_key("escape").is_none(),
-            "escape belongs to the editor's ladder"
-        );
         assert!(state.cancel(), "and the ladder gives the field up");
         assert!(!state.is_busy());
     }

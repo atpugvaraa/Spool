@@ -101,7 +101,6 @@ use super::widget_combo_menu::ComboMenu;
 use gpui_component::Selectable as _;
 
 use crate::engine::ui::{self, Tone};
-use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
 
@@ -1879,8 +1878,6 @@ pub struct VariableDraft {
     pub field: VariableField,
     /// The text as typed.
     pub text: String,
-    /// Whether the text is selected, so the first keystroke replaces it.
-    pub select_all: bool,
     /// The collection the field belongs to.
     pub collection: Option<String>,
     /// The mode the field belongs to.
@@ -1911,7 +1908,6 @@ impl Default for VariableDraft {
         Self {
             field: VariableField::Search,
             text: String::new(),
-            select_all: true,
             collection: None,
             mode: None,
             variable: None,
@@ -2211,34 +2207,12 @@ impl VariablesPanelState {
         self.commit_draft(draft)
     }
 
-    /// Handle one keystroke.
-    ///
-    /// Returns the change the key asks for, if the key was the section's own.
-    /// With no field open, Alt+Up/Down moves the one selected variable one place
-    /// in its group, as the row menu's Move up and Move down do. The buffer and
-    /// the selection are [`TextDraft`]'s grammar; Enter and Escape keep the
-    /// section's own meaning. Escape is not claimed: it belongs to the editor's
-    /// ladder, which walks down from the topmost thing, and this draft is one of
-    /// the rungs the ladder knows about.
-    pub fn handle_key(&mut self, key: &str, modifiers: gpui::Modifiers) -> Option<VariablesAction> {
-        if self.draft.is_none() {
-            if let Some(step) = Step::of(key, modifiers) {
-                return self.step_selected(step);
-            }
+    /// Alt+Up and Alt+Down step the selected variable, while no field is open.
+    pub fn step_key(&self, key: &str, modifiers: gpui::Modifiers) -> Option<VariablesAction> {
+        if self.draft.is_some() {
+            return None;
         }
-        let draft = self.draft.as_mut()?;
-        let outcome = TextDraft::edit(&mut draft.text, &mut draft.select_all, key);
-        match outcome {
-            // Enter: the text means whatever the field it was typed into says.
-            KeyOutcome::Commit => {
-                let draft = self.draft.take()?;
-                self.commit_draft(draft)
-            }
-            // Escape is the ladder's, and the keys the buffer did not take are
-            // nobody's here: either way the draft stays open and the section
-            // asks the engine for nothing.
-            KeyOutcome::Cancel | KeyOutcome::Consumed | KeyOutcome::Ignored => None,
-        }
+        self.step_selected(Step::of(key, modifiers)?)
     }
 
     /// The move Alt+Up/Down asks for: the one selected variable, one place up or
@@ -6040,7 +6014,6 @@ fn label_field<T: VariablesHost>(
                 state.draft = Some(VariableDraft {
                     field,
                     text: seed.clone(),
-                    select_all: true,
                     collection: collection.clone(),
                     mode: target.clone(),
                     variable: variable.clone(),
@@ -6150,41 +6123,24 @@ fn draft_field<T: VariablesHost>(
     state: &Rc<RefCell<VariablesPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
     div()
         .flex_1()
         // A click in the field is the field's, not the row's.
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(
-            ui::text_field(
-                selector,
-                &text,
-                "",
-                move |_: &mut T, text, cx| {
-                    if let Some(draft) = typed.borrow_mut().draft.as_mut() {
-                        draft.text = text.to_owned();
-                        draft.select_all = false;
-                    }
-                    cx.notify();
-                },
-                cx,
-            )
-            .on_enter(move |host: &mut T, cx| {
-                let action = entered
-                    .borrow_mut()
-                    .handle_key("enter", gpui::Modifiers::none());
-                if let Some(action) = action {
-                    host.run_variables_action(action, cx);
-                }
-                cx.notify();
-            })
+        .child(ui::draft_field(
+            selector,
+            &text,
+            "",
+            state,
+            |state| state.draft.as_mut().map(|draft| &mut draft.text),
             // Only the draft: the ladder's other rungs (menu, selection) stay.
-            .on_escape(move |_: &mut T, cx| {
-                escaped.borrow_mut().draft = None;
-                cx.notify();
-            })
-            .autofocus(),
-        )
+            |state| state.draft.take().is_some(),
+            |state| state.commit_open(),
+            |host: &mut T, action, cx| {
+                host.run_variables_action(action, cx);
+            },
+            cx,
+        ))
         .into_any_element()
 }
 
@@ -7548,11 +7504,10 @@ mod tests {
             ..VariableDraft::default()
         });
         assert!(state.is_busy(), "a field is open");
-        state.handle_key("b", gpui::Modifiers::none());
-        state.handle_key("r", gpui::Modifiers::none());
+        state.draft.as_mut().expect("the field is open").text = "br".to_owned();
         assert_eq!(state.filter(), "br", "the table follows the query");
         assert!(
-            state.handle_key("enter", gpui::Modifiers::none()).is_none(),
+            state.commit_open().is_none(),
             "the search is not an edit of the document"
         );
         assert_eq!(state.query, "br", "and it is committed");
@@ -7568,9 +7523,7 @@ mod tests {
             variable: Some("v1".to_owned()),
             ..VariableDraft::default()
         });
-        let action = state
-            .handle_key("enter", gpui::Modifiers::none())
-            .expect("the typed name is a change");
+        let action = state.commit_open().expect("the typed name is a change");
         assert_eq!(
             action,
             VariablesAction::RenameVariable {
@@ -7586,7 +7539,7 @@ mod tests {
             variable: Some("v1".to_owned()),
             ..VariableDraft::default()
         });
-        assert!(state.handle_key("enter", gpui::Modifiers::none()).is_none());
+        assert!(state.commit_open().is_none());
         assert!(
             !state.is_busy(),
             "the field closes even when it commits nothing"
@@ -7606,7 +7559,7 @@ mod tests {
             ..VariableDraft::default()
         });
         assert_eq!(
-            state.handle_key("enter", gpui::Modifiers::none()),
+            state.commit_open(),
             Some(VariablesAction::RenameVariable {
                 variable: "v1".to_owned(),
                 name: "color/brand/blue".to_owned()
@@ -8260,9 +8213,7 @@ mod tests {
             kind: Some(VariableType::Color),
             ..VariableDraft::default()
         });
-        let action = state
-            .handle_key("enter", gpui::Modifiers::none())
-            .expect("the typed colour is a change");
+        let action = state.commit_open().expect("the typed colour is a change");
         match action {
             VariablesAction::SetValue {
                 variable,
@@ -8291,30 +8242,8 @@ mod tests {
             ..VariableDraft::default()
         });
         assert!(
-            state.handle_key("enter", gpui::Modifiers::none()).is_none(),
+            state.commit_open().is_none(),
             "a colour that is not a colour commits nothing"
-        );
-    }
-
-    #[test]
-    fn the_first_key_replaces_the_text_that_was_there() {
-        let mut state = VariablesPanelState::new();
-        state.draft = Some(VariableDraft {
-            field: VariableField::VariableDescription,
-            text: "The brand blue".to_owned(),
-            variable: Some("v1".to_owned()),
-            ..VariableDraft::default()
-        });
-        state.handle_key("x", gpui::Modifiers::none());
-        let action = state
-            .handle_key("enter", gpui::Modifiers::none())
-            .expect("the description is a change");
-        assert_eq!(
-            action,
-            VariablesAction::DescribeVariable {
-                variable: "v1".to_owned(),
-                description: "x".to_owned()
-            }
         );
     }
 

@@ -90,7 +90,6 @@ use serde_json::{json, Value};
 
 use crate::engine::canvas::{Palette, Viewport};
 use crate::engine::ui;
-use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
 
@@ -955,8 +954,6 @@ pub struct DevDraft {
     pub field: DevField,
     /// What has been typed.
     pub text: String,
-    /// Whether the text is selected, so the first key replaces it.
-    pub select_all: bool,
 }
 
 impl DevField {
@@ -1029,26 +1026,10 @@ impl DevPanelState {
         }
     }
 
-    /// Handle one keystroke.
-    ///
-    /// Returns the change the key asks for, if it asks for one. The buffer and
-    /// the selection are [`TextDraft`]'s grammar; Enter and Escape keep the
-    /// panel's own meaning. Escape is not claimed: it belongs to the editor's
-    /// ladder.
-    pub fn handle_key(&mut self, key: &str) -> Option<DevAction> {
-        let draft = self.draft.as_mut()?;
-        let outcome = TextDraft::edit(&mut draft.text, &mut draft.select_all, key);
-        match outcome {
-            // Enter: what was typed is the change, when it means one.
-            KeyOutcome::Commit => {
-                let draft = self.draft.take()?;
-                self.commit_draft(draft)
-            }
-            // Escape is the ladder's, and the keys the buffer did not take are
-            // nobody's here: either way the draft stays open and the panel asks
-            // the engine for nothing.
-            KeyOutcome::Cancel | KeyOutcome::Consumed | KeyOutcome::Ignored => None,
-        }
+    /// Enter: close the draft and turn its text into the change it means, if it means one.
+    pub fn commit(&mut self) -> Option<DevAction> {
+        let draft = self.draft.take()?;
+        self.commit_draft(draft)
     }
 
     /// Commit a typed value: what it means, if it means anything.
@@ -1384,7 +1365,6 @@ fn annotations_section<T: DevHost>(
                     state.draft = Some(DevDraft {
                         field: DevField::NewNote { id },
                         text: String::new(),
-                        select_all: false,
                     });
                 }
                 cx.notify();
@@ -1409,32 +1389,17 @@ fn draft_input<T: DevHost>(
         .as_ref()
         .map(|draft| draft.text.clone())
         .unwrap_or_default();
-    let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
-    ui::text_field(
+    ui::draft_field(
         selector,
         &text,
         placeholder,
-        move |_: &mut T, text, cx| {
-            if let Some(draft) = typed.borrow_mut().draft.as_mut() {
-                draft.text = text.to_owned();
-                draft.select_all = false;
-            }
-            cx.notify();
-        },
+        state,
+        |state| state.draft.as_mut().map(|draft| &mut draft.text),
+        |state| state.cancel(),
+        |state| state.commit(),
+        T::run_dev_action,
         cx,
     )
-    .on_enter(move |host: &mut T, cx| {
-        let action = entered.borrow_mut().handle_key("enter");
-        if let Some(action) = action {
-            host.run_dev_action(action, cx);
-        }
-        cx.notify();
-    })
-    .on_escape(move |_: &mut T, cx| {
-        escaped.borrow_mut().cancel();
-        cx.notify();
-    })
-    .autofocus()
     .into_any_element()
 }
 
@@ -1498,7 +1463,6 @@ fn annotation_row<T: DevHost>(
                     state.draft = Some(DevDraft {
                         field: DevField::Note { id, index },
                         text: text.clone(),
-                        select_all: true,
                     });
                 }
                 cx.notify();
@@ -1661,7 +1625,6 @@ fn dev_resources_section<T: DevHost>(
                     state.draft = Some(DevDraft {
                         field: DevField::NewResource { id },
                         text: String::new(),
-                        select_all: false,
                     });
                 }
                 cx.notify();
@@ -3101,16 +3064,10 @@ mod tests {
                 index: 0,
             },
             text: String::new(),
-            select_all: true,
         });
         assert!(state.is_busy());
-        for key in ["h", "i"] {
-            assert!(
-                state.handle_key(key).is_none(),
-                "typing does not change the document yet"
-            );
-        }
-        let action = state.handle_key("enter").expect("Enter commits the note");
+        state.draft.as_mut().expect("the field is open").text = "hi".to_owned();
+        let action = state.commit().expect("Enter commits the note");
         let (command, params) = action.command();
         assert_eq!(command, "annotation.edit");
         assert_eq!(params["id"], json!(7));
@@ -3124,10 +3081,9 @@ mod tests {
         state.draft = Some(DevDraft {
             field: DevField::NewNote { id: NodeId(7) },
             text: "   ".to_owned(),
-            select_all: false,
         });
         assert!(
-            state.handle_key("enter").is_none(),
+            state.commit().is_none(),
             "a note with nothing in it is not a note"
         );
     }
@@ -3159,7 +3115,6 @@ mod tests {
         state.draft = Some(DevDraft {
             field: DevField::NewNote { id: NodeId(7) },
             text: "half a note".to_owned(),
-            select_all: false,
         });
         assert!(state.cancel(), "there was something to give up");
         assert!(!state.is_busy());

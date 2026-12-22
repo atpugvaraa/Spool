@@ -100,7 +100,6 @@ use std::rc::Rc;
 use super::panel_menu::{blend_menu, MenuCommand, MenuEntry, MenuSelection};
 use super::panel_paints::PaintSlot;
 use super::ui;
-use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
 
@@ -591,8 +590,6 @@ impl ImageFilter {
 pub struct PresetDraft {
     /// The text as typed.
     pub text: String,
-    /// Whether the text is selected, so the next keystroke replaces it.
-    pub select_all: bool,
     /// The adjustments the preset will hold.
     pub filters: ImageFilters,
 }
@@ -1041,8 +1038,6 @@ pub struct ColorDraft {
     pub field: ColorField,
     /// The text as typed.
     pub text: String,
-    /// Whether the text is selected, so the next keystroke replaces it.
-    pub select_all: bool,
 }
 
 /// The picker's own state. Presentation only: never in the document.
@@ -1129,67 +1124,28 @@ impl ColorPickerState {
         colour || preset
     }
 
-    /// Handle one keystroke.
-    ///
-    /// The buffer and the selection are [`TextDraft`]'s grammar; Enter and
-    /// Escape keep the picker's own meaning: Enter commits the colour or the
-    /// preset name, Escape abandons without touching the document.
-    ///
-    /// Returns the change the key asks for, if the key was the picker's own.
-    pub fn handle_key(&mut self, key: &str) -> Option<ColorAction> {
-        // A preset name being typed is the picker's own draft too, and it is
-        // handled first: only one draft can be open.
-        if self.preset.is_some() {
-            let draft = self.preset.as_mut()?;
-            let outcome = TextDraft::edit(&mut draft.text, &mut draft.select_all, key);
-            return match outcome {
-                // Enter: the name is a preset, when it is not empty.
-                KeyOutcome::Commit => {
-                    let draft = self.preset.take()?;
-                    let name = draft.text.trim().to_owned();
-                    if name.is_empty() {
-                        None
-                    } else {
-                        Some(ColorAction::SaveImagePreset {
-                            name,
-                            filters: draft.filters,
-                        })
-                    }
-                }
-                // Escape gives the name up and leaves the document alone.
-                KeyOutcome::Cancel => {
-                    self.preset = None;
-                    None
-                }
-                KeyOutcome::Consumed | KeyOutcome::Ignored => None,
-            };
-        }
-        let draft = self.draft.as_mut()?;
-        let outcome = TextDraft::edit(&mut draft.text, &mut draft.select_all, key);
-        match outcome {
-            // Enter: the text is a colour, when it is one.
-            KeyOutcome::Commit => {
-                let draft = self.draft.take()?;
-                let target = self.open.clone()?;
-                let color = field_value(self.model, draft.field, &draft.text, self.working)?;
-                // A typed colour is a choice, not a preview: it joins the
-                // recent colours.
-                self.remember(color);
-                Some(ColorAction::Set {
-                    target,
-                    color,
-                    ids: self.ids.clone(),
-                })
-            }
-            // Escape gives the field up and leaves the document alone.
-            KeyOutcome::Cancel => {
-                self.draft = None;
-                None
-            }
-            // The keys the buffer took, and the ones it did not: either way
-            // there is nothing for the picker to ask the engine for.
-            KeyOutcome::Consumed | KeyOutcome::Ignored => None,
-        }
+    /// Enter in the preset's name: save it, unless the name is empty.
+    pub fn commit_preset(&mut self) -> Option<ColorAction> {
+        let draft = self.preset.take()?;
+        let name = draft.text.trim().to_owned();
+        (!name.is_empty()).then_some(ColorAction::SaveImagePreset {
+            name,
+            filters: draft.filters,
+        })
+    }
+
+    /// Enter: close the draft and turn its text into the change it means, if it means one.
+    pub fn commit(&mut self) -> Option<ColorAction> {
+        let draft = self.draft.take()?;
+        let target = self.open.clone()?;
+        let color = field_value(self.model, draft.field, &draft.text, self.working)?;
+        // A typed colour is a choice, not a preview: it joins the recent colours.
+        self.remember(color);
+        Some(ColorAction::Set {
+            target,
+            color,
+            ids: self.ids.clone(),
+        })
     }
 
     /// Remember a colour, the way figcraft does.
@@ -1889,42 +1845,25 @@ fn field_box<T: ColorHost>(
                 state.draft = Some(ColorDraft {
                     field,
                     text: text.clone(),
-                    select_all: true,
                 });
                 drop(state);
                 cx.notify();
             }))
             .into_any_element();
     };
-    let (typed, entered, escaped) = (Rc::clone(&state), Rc::clone(&state), Rc::clone(&state));
     div()
         .min_w(px(32.0))
-        .child(
-            ui::text_field(
-                selector,
-                &draft_text,
-                "",
-                move |_: &mut T, typed_text, cx| {
-                    if let Some(draft) = typed.borrow_mut().draft.as_mut() {
-                        draft.text = typed_text.to_owned();
-                        draft.select_all = false;
-                    }
-                    cx.notify();
-                },
-                cx,
-            )
-            .on_enter(move |host: &mut T, cx| {
-                let action = entered.borrow_mut().handle_key("enter");
-                if let Some(action) = action {
-                    host.run_color_action(action, cx);
-                }
-                cx.notify();
-            })
-            .on_escape(move |_: &mut T, cx| {
-                escaped.borrow_mut().cancel();
-                cx.notify();
-            }),
-        )
+        .child(ui::draft_field(
+            selector,
+            &draft_text,
+            "",
+            &state,
+            |state| state.draft.as_mut().map(|draft| &mut draft.text),
+            |state| state.cancel(),
+            |state| state.commit(),
+            T::run_color_action,
+            cx,
+        ))
         .into_any_element()
 }
 
@@ -2677,7 +2616,6 @@ fn presets_row<T: ColorHost>(
         move |_: &mut T, _| {
             naming.borrow_mut().preset = Some(PresetDraft {
                 text: format!("Preset {}", saved + 1),
-                select_all: true,
                 filters,
             });
         },
@@ -2742,39 +2680,21 @@ fn preset_name_row<T: ColorHost>(
     cx: &mut Context<T>,
 ) -> impl IntoElement {
     let saving = state.clone();
-    let (typed, entered, escaped) = (Rc::clone(&state), Rc::clone(&state), Rc::clone(&state));
     div()
         .flex()
         .items_center()
         .gap_2()
-        .child(
-            div().min_w(px(96.0)).child(
-                ui::text_field(
-                    "color-picker-image-preset-name",
-                    &draft.text,
-                    "",
-                    move |_: &mut T, text, cx| {
-                        if let Some(draft) = typed.borrow_mut().preset.as_mut() {
-                            draft.text = text.to_owned();
-                            draft.select_all = false;
-                        }
-                        cx.notify();
-                    },
-                    cx,
-                )
-                .on_enter(move |host: &mut T, cx| {
-                    let action = entered.borrow_mut().handle_key("enter");
-                    if let Some(action) = action {
-                        host.run_color_action(action, cx);
-                    }
-                    cx.notify();
-                })
-                .on_escape(move |_: &mut T, cx| {
-                    escaped.borrow_mut().cancel();
-                    cx.notify();
-                }),
-            ),
-        )
+        .child(div().min_w(px(96.0)).child(ui::draft_field(
+            "color-picker-image-preset-name",
+            &draft.text,
+            "",
+            &state,
+            |state| state.preset.as_mut().map(|draft| &mut draft.text),
+            |state| state.cancel(),
+            |state| state.commit_preset(),
+            T::run_color_action,
+            cx,
+        )))
         .child(
             ui::button(
                 "color-picker-image-preset-save-button",
@@ -3761,12 +3681,11 @@ mod tests {
         let mut state = ColorPickerState::new();
         state.preset = Some(PresetDraft {
             text: "Mine".to_owned(),
-            select_all: true,
             filters,
         });
         assert!(state.is_busy(), "a name being typed holds the keys");
         assert_eq!(
-            state.handle_key("enter"),
+            state.commit_preset(),
             Some(ColorAction::SaveImagePreset {
                 name: "Mine".to_owned(),
                 filters,
@@ -3778,16 +3697,14 @@ mod tests {
         let mut state = ColorPickerState::new();
         state.preset = Some(PresetDraft {
             text: "Mine".to_owned(),
-            select_all: true,
             filters,
         });
-        assert_eq!(state.handle_key("escape"), None, "Escape gives the name up");
+        assert!(state.cancel(), "Escape gives the name up");
         assert!(state.preset.is_none());
         assert!(!state.is_busy());
 
         state.preset = Some(PresetDraft {
             text: "Mine".to_owned(),
-            select_all: true,
             filters,
         });
         assert!(state.cancel(), "cancel gives up the name");
@@ -4103,11 +4020,10 @@ mod tests {
         state.draft = Some(ColorDraft {
             field: ColorField::Hex,
             text: "00FF00".to_owned(),
-            select_all: true,
         });
         state.working = EngineColor::from_rgb8_const(0, 0, 0);
         state.ids = vec![NodeId(1)];
-        let action = state.handle_key("enter").expect("Enter commits the colour");
+        let action = state.commit().expect("Enter commits the colour");
         match action {
             ColorAction::Set { color, target, ids } => {
                 assert_eq!(target, ColorTarget::Fill);
@@ -4122,11 +4038,9 @@ mod tests {
         state.draft = Some(ColorDraft {
             field: ColorField::Hex,
             text: "00FF00".to_owned(),
-            select_all: true,
         });
-        assert_eq!(
-            state.handle_key("escape"),
-            None,
+        assert!(
+            state.cancel(),
             "Escape abandons the text without touching the document"
         );
         assert!(state.draft.is_none());

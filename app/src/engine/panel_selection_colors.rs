@@ -55,7 +55,6 @@ use gpui::{div, px, rgb, rgba, AnyElement, Context, Div, Hsla, SharedString};
 use serde_json::{json, Value};
 
 use crate::engine::ui;
-use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::theme;
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -389,7 +388,7 @@ pub struct ColorRowDraft {
     /// Which field of it.
     pub field: ColorRowField,
     /// The text as typed.
-    pub text: TextDraft,
+    pub text: String,
 }
 
 /// The rows as they were when an interaction began.
@@ -466,11 +465,7 @@ impl SelectionColorsState {
 
     /// Start typing into one field of one row.
     pub fn begin_draft(&mut self, row: usize, field: ColorRowField, text: String) {
-        self.draft = Some(ColorRowDraft {
-            row,
-            field,
-            text: TextDraft::selected(text),
-        });
+        self.draft = Some(ColorRowDraft { row, field, text });
     }
 
     /// Give up the field being typed into.
@@ -481,37 +476,18 @@ impl SelectionColorsState {
         self.draft.take().is_some()
     }
 
-    /// Handle one keystroke.
-    ///
-    /// Enter commits what was typed as one paint change, Escape abandons it,
-    /// and every other key is the buffer's own grammar.
-    pub fn handle_key(
-        &mut self,
-        key: &str,
-        model: &SelectionColorsModel,
-    ) -> Option<SelectionColorsAction> {
-        let draft = self.draft.as_mut()?;
-        match draft.text.handle_key(key) {
-            KeyOutcome::Commit => {
-                let draft = self.draft.take()?;
-                let row = model.rows.get(draft.row)?;
-                let paint = match draft.field {
-                    ColorRowField::Hex => paint_with_hex(&row.paint, draft.text.text())?,
-                    ColorRowField::Opacity => {
-                        paint_with_opacity(&row.paint, percent_value(draft.text.text())?)
-                    }
-                };
-                Some(SelectionColorsAction::SetPaint {
-                    targets: row.targets.clone(),
-                    paint,
-                })
-            }
-            KeyOutcome::Cancel => {
-                self.draft = None;
-                None
-            }
-            KeyOutcome::Consumed | KeyOutcome::Ignored => None,
-        }
+    /// Enter: close the draft and turn its text into the change it means, if it means one.
+    pub fn commit(&mut self, model: &SelectionColorsModel) -> Option<SelectionColorsAction> {
+        let draft = self.draft.take()?;
+        let row = model.rows.get(draft.row)?;
+        let paint = match draft.field {
+            ColorRowField::Hex => paint_with_hex(&row.paint, &draft.text)?,
+            ColorRowField::Opacity => paint_with_opacity(&row.paint, percent_value(&draft.text)?),
+        };
+        Some(SelectionColorsAction::SetPaint {
+            targets: row.targets.clone(),
+            paint,
+        })
     }
 }
 
@@ -634,36 +610,20 @@ fn row_view<T: SelectionColorsHost>(
 
     let value: AnyElement = match draft.as_ref().filter(|d| d.field == ColorRowField::Hex) {
         Some(open) => {
-            let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
             let model = model.clone();
             div()
                 .flex_1()
-                .child(
-                    ui::text_field(
-                        "selection-color-value",
-                        open.text.text(),
-                        "",
-                        move |_: &mut T, text, cx| {
-                            if let Some(draft) = typed.borrow_mut().draft.as_mut() {
-                                draft.text.set_text(text);
-                            }
-                            cx.notify();
-                        },
-                        cx,
-                    )
-                    .on_enter(move |host: &mut T, cx| {
-                        let action = entered.borrow_mut().handle_key("enter", &model);
-                        if let Some(action) = action {
-                            host.run_selection_colors_action(action, cx);
-                        }
-                        cx.notify();
-                    })
-                    .on_escape(move |_: &mut T, cx| {
-                        escaped.borrow_mut().cancel();
-                        cx.notify();
-                    })
-                    .autofocus(),
-                )
+                .child(ui::draft_field(
+                    "selection-color-value",
+                    &open.text,
+                    "",
+                    state,
+                    |state| state.draft.as_mut().map(|draft| &mut draft.text),
+                    |state| state.cancel(),
+                    move |state| state.commit(&model),
+                    T::run_selection_colors_action,
+                    cx,
+                ))
                 .into_any_element()
         }
         None => {
@@ -699,36 +659,20 @@ fn row_view<T: SelectionColorsHost>(
 
     let opacity: AnyElement = match draft.as_ref().filter(|d| d.field == ColorRowField::Opacity) {
         Some(open) => {
-            let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
             let model = model.clone();
             div()
                 .w(px(48.0))
-                .child(
-                    ui::text_field(
-                        "selection-color-opacity",
-                        open.text.text(),
-                        "",
-                        move |_: &mut T, text, cx| {
-                            if let Some(draft) = typed.borrow_mut().draft.as_mut() {
-                                draft.text.set_text(text);
-                            }
-                            cx.notify();
-                        },
-                        cx,
-                    )
-                    .on_enter(move |host: &mut T, cx| {
-                        let action = entered.borrow_mut().handle_key("enter", &model);
-                        if let Some(action) = action {
-                            host.run_selection_colors_action(action, cx);
-                        }
-                        cx.notify();
-                    })
-                    .on_escape(move |_: &mut T, cx| {
-                        escaped.borrow_mut().cancel();
-                        cx.notify();
-                    })
-                    .autofocus(),
-                )
+                .child(ui::draft_field(
+                    "selection-color-opacity",
+                    &open.text,
+                    "",
+                    state,
+                    |state| state.draft.as_mut().map(|draft| &mut draft.text),
+                    |state| state.cancel(),
+                    move |state| state.commit(&model),
+                    T::run_selection_colors_action,
+                    cx,
+                ))
                 .into_any_element()
         }
         None => {
@@ -1082,7 +1026,7 @@ mod tests {
         let mut state = SelectionColorsState::new();
         state.begin_draft(0, ColorRowField::Hex, "00FF00".to_owned());
         assert_eq!(
-            state.handle_key("enter", &m),
+            state.commit(&m),
             Some(SelectionColorsAction::SetPaint {
                 targets: Vec::new(),
                 paint: test_paint("#00FF00"),
@@ -1096,7 +1040,7 @@ mod tests {
         let m = test_model(vec![test_row(test_paint("#FF0000"))]);
         let mut state = SelectionColorsState::new();
         state.begin_draft(0, ColorRowField::Opacity, "50".to_owned());
-        match state.handle_key("enter", &m).expect("a paint change") {
+        match state.commit(&m).expect("a paint change") {
             SelectionColorsAction::SetPaint { paint, .. } => {
                 assert_eq!(paint.opacity, 0.5);
             }
@@ -1109,12 +1053,8 @@ mod tests {
         let m = test_model(vec![test_row(test_paint("#FF0000"))]);
         let mut state = SelectionColorsState::new();
         state.begin_draft(0, ColorRowField::Hex, "00FF00".to_owned());
-        assert_eq!(state.handle_key("escape", &m), None);
+        assert!(state.cancel());
         assert!(!state.is_busy());
-        assert_eq!(
-            state.handle_key("enter", &m),
-            None,
-            "nothing open, nothing to commit"
-        );
+        assert_eq!(state.commit(&m), None, "nothing open, nothing to commit");
     }
 }

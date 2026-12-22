@@ -58,7 +58,6 @@ use figcraft_doc::{Document, Node, NodeId, StyleKind, TextStyle, VariableType, V
 use gpui::{div, prelude::*, px, rgb, rgba, AnyElement, Context, Div, SharedString};
 use serde_json::{json, Value};
 
-use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
 
@@ -754,8 +753,6 @@ pub struct StyleDraft {
     pub field: StyleField,
     /// The text as typed.
     pub text: String,
-    /// Whether the text is selected, so the first keystroke replaces it.
-    pub select_all: bool,
     /// The style the field belongs to, when it is one of the editor's.
     pub style: Option<String>,
     /// The text style the field changes, when it is one of the typography
@@ -831,27 +828,10 @@ impl StylesPanelState {
         self.draft.take().is_some()
     }
 
-    /// Handle one keystroke.
-    ///
-    /// Returns the change the key asks for, if the key was the section's own.
-    /// The buffer and the selection are [`TextDraft`]'s grammar; Enter and
-    /// Escape keep the section's own meaning. Escape is not claimed: it belongs
-    /// to the editor's ladder, which walks down from the topmost thing, and
-    /// this draft is one of the rungs the ladder knows about.
-    pub fn handle_key(&mut self, key: &str) -> Option<StylesAction> {
-        let draft = self.draft.as_mut()?;
-        let outcome = TextDraft::edit(&mut draft.text, &mut draft.select_all, key);
-        match outcome {
-            // Enter: what was typed is the change, when it means one.
-            KeyOutcome::Commit => {
-                let draft = self.draft.take()?;
-                self.commit_draft(draft)
-            }
-            // Escape is the ladder's, and the keys the buffer did not take are
-            // nobody's here: either way the draft stays open and the section
-            // asks the engine for nothing.
-            KeyOutcome::Cancel | KeyOutcome::Consumed | KeyOutcome::Ignored => None,
-        }
+    /// Enter: close the draft and turn its text into the change it means, if it means one.
+    pub fn commit(&mut self) -> Option<StylesAction> {
+        let draft = self.draft.take()?;
+        self.commit_draft(draft)
     }
 
     /// Commit a typed value: what it means, if it means anything.
@@ -1257,7 +1237,6 @@ fn search_field<T: StylesHost>(
                     state.draft = Some(StyleDraft {
                         field: StyleField::Search,
                         text: state.query.clone(),
-                        select_all: true,
                         style: None,
                         base: None,
                     });
@@ -1266,32 +1245,17 @@ fn search_field<T: StylesHost>(
             }))
             .into_any_element();
     };
-    let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
-    crate::engine::ui::text_field(
+    crate::engine::ui::draft_field(
         "styles-search",
         &text,
         "Search",
-        move |_: &mut T, typed_text, cx| {
-            if let Some(draft) = typed.borrow_mut().draft.as_mut() {
-                draft.text = typed_text.to_owned();
-                draft.select_all = false;
-            }
-            cx.notify();
-        },
+        state,
+        |state| state.draft.as_mut().map(|draft| &mut draft.text),
+        |state| state.cancel(),
+        |state| state.commit(),
+        T::run_styles_action,
         cx,
     )
-    .on_enter(move |host: &mut T, cx| {
-        let action = entered.borrow_mut().handle_key("enter");
-        if let Some(action) = action {
-            host.run_styles_action(action, cx);
-        }
-        cx.notify();
-    })
-    .on_escape(move |_: &mut T, cx| {
-        escaped.borrow_mut().cancel();
-        cx.notify();
-    })
-    .autofocus()
     .into_any_element()
 }
 
@@ -1998,7 +1962,6 @@ fn label_field<T: StylesHost>(
                     state.draft = Some(StyleDraft {
                         field,
                         text: seed.clone(),
-                        select_all: true,
                         style: Some(style.clone()),
                         base: base_for_draft.clone(),
                     });
@@ -2007,36 +1970,17 @@ fn label_field<T: StylesHost>(
             }))
             .into_any_element();
     };
-    let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
-    row.child(
-        div().flex_1().child(
-            crate::engine::ui::text_field(
-                format!("styles-field-{}-value", field_name(field)),
-                &text,
-                "",
-                move |_: &mut T, typed_text, cx| {
-                    if let Some(draft) = typed.borrow_mut().draft.as_mut() {
-                        draft.text = typed_text.to_owned();
-                        draft.select_all = false;
-                    }
-                    cx.notify();
-                },
-                cx,
-            )
-            .on_enter(move |host: &mut T, cx| {
-                let action = entered.borrow_mut().handle_key("enter");
-                if let Some(action) = action {
-                    host.run_styles_action(action, cx);
-                }
-                cx.notify();
-            })
-            .on_escape(move |_: &mut T, cx| {
-                escaped.borrow_mut().cancel();
-                cx.notify();
-            })
-            .autofocus(),
-        ),
-    )
+    row.child(div().flex_1().child(crate::engine::ui::draft_field(
+        format!("styles-field-{}-value", field_name(field)),
+        &text,
+        "",
+        state,
+        |state| state.draft.as_mut().map(|draft| &mut draft.text),
+        |state| state.cancel(),
+        |state| state.commit(),
+        T::run_styles_action,
+        cx,
+    )))
     .into_any_element()
 }
 
@@ -2635,18 +2579,13 @@ mod tests {
         state.draft = Some(StyleDraft {
             field: StyleField::Search,
             text: String::new(),
-            select_all: true,
             style: None,
             base: None,
         });
         assert!(state.is_busy(), "a field is open");
-        state.handle_key("b");
-        state.handle_key("r");
+        state.draft.as_mut().expect("the field is open").text = "br".to_owned();
         assert_eq!(state.filter(), "br", "the list follows the query");
-        assert!(
-            state.handle_key("enter").is_none(),
-            "the search is not an edit"
-        );
+        assert!(state.commit().is_none(), "the search is not an edit");
         assert_eq!(state.query, "br", "and it is committed");
         assert!(!state.is_busy(), "the field closed");
     }
@@ -2657,13 +2596,10 @@ mod tests {
         state.draft = Some(StyleDraft {
             field: StyleField::Name,
             text: "Brand/Blue/600".to_owned(),
-            select_all: true,
             style: Some("s1".to_owned()),
             base: None,
         });
-        let action = state
-            .handle_key("enter")
-            .expect("the typed name is a change");
+        let action = state.commit().expect("the typed name is a change");
         assert_eq!(
             action,
             StylesAction::Rename {
@@ -2677,11 +2613,10 @@ mod tests {
         state.draft = Some(StyleDraft {
             field: StyleField::Name,
             text: String::new(),
-            select_all: true,
             style: Some("s1".to_owned()),
             base: None,
         });
-        assert!(state.handle_key("enter").is_none());
+        assert!(state.commit().is_none());
     }
 
     #[test]
@@ -2690,13 +2625,10 @@ mod tests {
         state.draft = Some(StyleDraft {
             field: StyleField::FontSize,
             text: "24".to_owned(),
-            select_all: true,
             style: Some("s1".to_owned()),
             base: Some(TextStyle::default()),
         });
-        let action = state
-            .handle_key("enter")
-            .expect("the typed size is a change");
+        let action = state.commit().expect("the typed size is a change");
         match action {
             StylesAction::SetText { style, value } => {
                 assert_eq!(style, "s1");
@@ -2709,12 +2641,11 @@ mod tests {
         state.draft = Some(StyleDraft {
             field: StyleField::FontSize,
             text: "big".to_owned(),
-            select_all: true,
             style: Some("s1".to_owned()),
             base: Some(TextStyle::default()),
         });
         assert!(
-            state.handle_key("enter").is_none(),
+            state.commit().is_none(),
             "a size that is not a number commits nothing"
         );
     }
@@ -2725,14 +2656,11 @@ mod tests {
         state.draft = Some(StyleDraft {
             field: StyleField::Description,
             text: "The body text".to_owned(),
-            select_all: true,
             style: Some("s1".to_owned()),
             base: None,
         });
-        state.handle_key("x");
-        let action = state
-            .handle_key("enter")
-            .expect("the description is a change");
+        state.draft.as_mut().expect("the field is open").text = "x".to_owned();
+        let action = state.commit().expect("the description is a change");
         assert_eq!(
             action,
             StylesAction::Describe {

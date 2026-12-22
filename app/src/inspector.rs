@@ -138,7 +138,6 @@ use crate::engine::panel_versions::{
 use crate::engine::widget_field_math;
 use crate::engine::widget_popover;
 use crate::engine::widget_property_rows::{Copied, Highlight, PropertyKind};
-use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
 
@@ -511,66 +510,30 @@ impl NumberWords {
 ///
 /// A buffer, not a second copy of the property: the value becomes real only when
 /// Enter hands it to the engine as one semantic operation, exactly as a layer
-/// rename does. The buffer and its selection are [`TextDraft`]'s grammar, the
-/// one convention every product in the corpus uses: the value the user sees
-/// arrives selected, so the first keystroke replaces it rather than appending
-/// to it.
+/// rename does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NumberEdit {
     pub focus: Focus,
-    draft: TextDraft,
-}
-
-/// What a keystroke did to an open number field.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum EditEffect {
-    /// The buffer changed; the field is still open.
-    Continue,
-    /// The field closed and this text should be committed, if it parses.
-    Commit(String),
-    /// The field closed and nothing should reach the document.
-    Abandon,
+    text: String,
 }
 
 impl NumberEdit {
     /// The text as typed.
     pub fn text(&self) -> &str {
-        self.draft.text()
+        &self.text
     }
 
     /// Open a field for typing, with its current text selected.
     pub fn editing(focus: Focus, current: String) -> Self {
         Self {
             focus,
-            draft: TextDraft::selected(current),
+            text: current,
         }
-    }
-
-    pub fn buffer(&self) -> &str {
-        self.draft.text()
     }
 
     /// Replace the text with what the field now holds.
     pub fn set_buffer(&mut self, text: &str) {
-        self.draft.set_text(text);
-    }
-
-    /// Apply one keystroke to the open field.
-    ///
-    /// The whole grammar in one pure function, because it is a grammar: Enter
-    /// commits, Escape abandons without touching the document, the first
-    /// printable key replaces the selected text, and a modifier combination is
-    /// an editor shortcut rather than a character. The field draws no caret, so
-    /// the keys that would move one are swallowed rather than applied.
-    pub fn apply_key(&mut self, key: &str) -> EditEffect {
-        match self.draft.handle_field_key(key) {
-            KeyOutcome::Commit => EditEffect::Commit(self.draft.take()),
-            KeyOutcome::Cancel => {
-                self.draft.cancel();
-                EditEffect::Abandon
-            }
-            KeyOutcome::Consumed | KeyOutcome::Ignored => EditEffect::Continue,
-        }
+        text.clone_into(&mut self.text);
     }
 
     /// Move the typed value by whole steps while the field is open.
@@ -579,7 +542,7 @@ impl NumberEdit {
     /// typing `-` or `1.` must not silently drop the digits the user entered,
     /// so a buffer that does not parse simply keeps the key.
     pub fn nudge(&mut self, delta: f32) -> bool {
-        let Ok(current) = self.draft.text().trim().parse::<f32>() else {
+        let Ok(current) = self.text.trim().parse::<f32>() else {
             return false;
         };
         // `"NaN"` and `"inf"` parse but are not values the field can hold: the
@@ -590,8 +553,7 @@ impl NumberEdit {
         // The buffer already holds what the user reads, so the step is added in
         // those units and no scale conversion happens here.
         let spec = self.focus.property.spec();
-        self.draft
-            .set_text(bare_number(spec.clamp_display(current + delta), spec));
+        self.text = bare_number(spec.clamp_display(current + delta), spec);
         true
     }
 }
@@ -1664,66 +1626,6 @@ struct AlignmentCell {
 struct RenameSession {
     id: model::EngineObjectId,
     buffer: String,
-    select_all: bool,
-}
-
-/// What a key did to an open rename.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum RenameEffect {
-    /// The buffer changed; the rename is still open.
-    Continue,
-    /// The rename closed and this name should be committed, if it is not empty.
-    Commit(String),
-    /// The rename closed and nothing should reach the document.
-    Abandon,
-}
-
-impl RenameSession {
-    /// Open a rename.
-    ///
-    /// An empty buffer is the right one when the user clicked the name: the
-    /// caret is already where the text goes, and `select_all` still means the
-    /// first keystroke replaces rather than appends.
-    fn opening(id: model::EngineObjectId) -> Self {
-        Self {
-            id,
-            buffer: String::new(),
-            select_all: true,
-        }
-    }
-
-    /// Open a rename on a name that already exists.
-    fn replacing(id: model::EngineObjectId, buffer: String) -> Self {
-        Self {
-            id,
-            buffer,
-            select_all: true,
-        }
-    }
-
-    /// Apply one keystroke to the open rename.
-    ///
-    /// The buffer and the selection are [`TextDraft`]'s grammar; Enter and
-    /// Escape keep the rename's own meaning.
-    fn apply_key(&mut self, key: &str) -> RenameEffect {
-        match TextDraft::edit(&mut self.buffer, &mut self.select_all, key) {
-            KeyOutcome::Commit => {
-                let name = self.buffer.clone();
-                self.close();
-                RenameEffect::Commit(name)
-            }
-            KeyOutcome::Cancel => {
-                self.close();
-                RenameEffect::Abandon
-            }
-            KeyOutcome::Consumed | KeyOutcome::Ignored => RenameEffect::Continue,
-        }
-    }
-
-    fn close(&mut self) {
-        self.buffer.clear();
-        self.select_all = false;
-    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -2093,7 +1995,8 @@ impl Inspector {
         let Some(name) = self.name_of(id, cx) else {
             return;
         };
-        self.rename = Some(RenameSession::replacing(id, name));
+        self.rename = Some(RenameSession { id, buffer: name });
+        cx.notify();
     }
 
     /// Open a rename on the layer the engine has selected.
@@ -2397,7 +2300,7 @@ impl Inspector {
         // ALT+UP/DOWN STEPS THE SELECTED VARIABLE, which is why the chord gate below
         // does not see it: the table reads it first.
         if modifiers.alt && matches!(key, "up" | "down") {
-            let action = self.variables_state.borrow_mut().handle_key(key, modifiers);
+            let action = self.variables_state.borrow().step_key(key, modifiers);
             if let Some(action) = action {
                 self.run_variables_action(action, cx);
                 cx.notify();
@@ -2434,165 +2337,17 @@ impl Inspector {
             return false;
         }
         let shift = modifiers.shift;
-        // The Scale tool's factor field handles its own keys through its
-        // element listener; the Inspector only has to keep them from reaching
-        // the global table while it is open.
-        if self.scale_state.borrow().is_editing() {
-            return true;
-        }
-        // The Versions panel owns its forms and menus, so the Inspector routes
-        // the key to it and runs the command it asks for.
-        if self.versions_state.borrow().is_busy() {
-            let action = self.versions_state.borrow_mut().handle_key(key);
-            if let Some(action) = action {
-                let rows: Vec<panel_versions::VersionRow> = self
-                    .engine
-                    .clone()
-                    .map(|engine| {
-                        engine.read(cx).with_session(|session| {
-                            VersionsModel::read(session).listed().cloned().collect()
-                        })
-                    })
-                    .unwrap_or_default();
-                let command = self.versions_state.borrow_mut().apply(action, &rows);
-                if let Some(command) = command {
-                    self.run_version_command(command, cx);
-                }
-            }
-            cx.notify();
-            return true;
-        }
-        // The Selection colors field owns its buffer, so the Inspector routes
-        // the key to it and runs the paint change it asks for.
-        if self.selection_colors_state.borrow().is_busy() {
-            let model = self.selection_colors_model(cx);
-            let action = self
-                .selection_colors_state
-                .borrow_mut()
-                .handle_key(key, &model);
-            if let Some(action) = action {
-                self.run_selection_colors_action(action, cx);
-            }
-            cx.notify();
-            return true;
-        }
-        // The Export section's own text fields: a size, a suffix or a bleed
-        // being typed. The section owns the buffer; the Inspector routes the key
-        // to it and runs the change it asks for.
-        if self.export_state.borrow().is_busy() {
-            let action = self.export_state.borrow_mut().handle_key(key);
-            if let Some(action) = action {
-                self.run_export_action(action, cx);
-            }
-            cx.notify();
-            return true;
-        }
-        if self.styles_state.borrow().is_busy() {
-            let action = self.styles_state.borrow_mut().handle_key(key);
-            if let Some(action) = action {
-                self.run_styles_action(action, cx);
-            }
-            cx.notify();
-            return true;
-        }
-        if self.typography_state.borrow().is_busy() {
-            let action = self.typography_state.borrow_mut().handle_key(key);
-            if let Some(action) = action {
-                self.run_typography_action(action, cx);
-            }
-            cx.notify();
-            return true;
-        }
-        if self.devmode_state.borrow().is_busy() {
-            let action = self.devmode_state.borrow_mut().handle_key(key);
-            if let Some(action) = action {
-                self.run_dev_action(action, cx);
-            }
-            cx.notify();
-            return true;
-        }
-        if self.a11y_state.borrow().is_busy() {
-            let action = self.a11y_state.borrow_mut().handle_key(key);
-            if let Some(action) = action {
-                self.run_a11y_action(action, cx);
-            }
-            cx.notify();
-            return true;
-        }
-        if self.assets_state.borrow().is_busy() {
-            let action = self.assets_state.borrow_mut().handle_key(key);
-            if let Some(action) = action {
-                self.run_assets_action(action, cx);
-            }
-            cx.notify();
-            return true;
-        }
-        if self.color_state.borrow().is_busy() {
-            let action = self.color_state.borrow_mut().handle_key(key);
-            if let Some(action) = action {
-                self.run_color_action(action, cx);
-            }
-            cx.notify();
-            return true;
-        }
-        // The paint lists' opacity fields and the stroke panel's number field.
-        // Each paint list has its own state, so the slot a draft belongs to is
-        // never a guess.
-        if self.paints_state.borrow().is_busy() {
-            let ids = self.selection(cx);
-            let action = self
-                .paints_state
-                .borrow_mut()
-                .handle_key(key, PaintSlot::Fill, &ids);
-            if let Some(action) = action {
-                self.run_paint_action(action, cx);
-            }
-            cx.notify();
-            return true;
-        }
-        if self.stroke_paints_state.borrow().is_busy() {
-            let ids = self.selection(cx);
-            let action =
-                self.stroke_paints_state
-                    .borrow_mut()
-                    .handle_key(key, PaintSlot::Stroke, &ids);
-            if let Some(action) = action {
-                self.run_paint_action(action, cx);
-            }
-            cx.notify();
-            return true;
-        }
-        if self.stroke_state.borrow().is_busy() {
-            let action = match self.stroke_model(cx) {
-                Some(model) => self.stroke_state.borrow_mut().handle_key(key, &model),
-                None => None,
-            };
-            if let Some(action) = action {
-                self.run_stroke_action(action, cx);
-            }
-            cx.notify();
-            return true;
-        }
-        // The Variables section's own field, and the Prototype tab's. They are
-        // text buffers like any other, and the key the user types has to reach
-        // them rather than the editor's shortcuts.
-        if self.variables_state.borrow().is_busy() {
-            let action = self.variables_state.borrow_mut().handle_key(key, modifiers);
-            if let Some(action) = action {
-                self.run_variables_action(action, cx);
-            }
-            cx.notify();
-            return true;
-        }
-        if self.prototyping_state.borrow().is_busy() {
-            let action = self
-                .prototyping_state
-                .borrow_mut()
-                .handle_key(key, modifiers);
+        if self.prototyping_state.borrow().capturing_key() {
+            let action = self.prototyping_state.borrow_mut().capture(key, modifiers);
             if let Some(action) = action {
                 self.run_proto_action(action, cx);
             }
             cx.notify();
+            return true;
+        }
+        // An open field types through its own input. A key that still gets here must not
+        // reach the editor's shortcuts.
+        if self.field_is_open() || self.versions_state.borrow().is_busy() {
             return true;
         }
         // Delete takes the open interaction away, as the reference's panel does. Only
@@ -2608,70 +2363,26 @@ impl Inspector {
                 return true;
             }
         }
-        if self.rename.is_some() {
-            return self.rename_key(key, cx);
-        }
-        if self.edit.is_some() {
-            return self.edit_key(key, shift, cx);
-        }
         self.arrow_key(key, shift, cx)
     }
 
-    /// One keystroke into the open number field.
-    fn edit_key(&mut self, key: &str, shift: bool, cx: &mut Context<Self>) -> bool {
-        // Arrows nudge a typed value instead of being characters, and `⇧` makes
-        // the nudge ten steps the way it does everywhere else in the editor.
-        let arrow = match key {
-            "up" => Some(-1.0),
-            "down" => Some(1.0),
-            "left" => Some(-1.0),
-            "right" => Some(1.0),
-            _ => None,
-        };
-        if let Some(sign) = arrow {
-            let step = if shift { 10.0 } else { 1.0 };
-            if let Some(edit) = self.edit.as_mut() {
-                edit.nudge(sign * step);
-            }
-            cx.notify();
-            return true;
+    /// Enter in the open number field.
+    fn commit_edit(&mut self, cx: &mut Context<Self>) {
+        if let Some(edit) = self.edit.take() {
+            self.commit_text(edit.focus, &edit.text, cx);
         }
-        let Some(edit) = self.edit.as_mut() else {
-            return false;
-        };
-        let focus = edit.focus;
-        match edit.apply_key(key) {
-            EditEffect::Continue => cx.notify(),
-            EditEffect::Commit(text) => {
-                self.edit = None;
-                self.commit_text(focus, &text, cx);
-            }
-            EditEffect::Abandon => cx.notify(),
-        }
-        true
     }
 
-    /// One keystroke into the open layer name.
-    fn rename_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        let Some(session) = self.rename.as_mut() else {
-            return false;
+    /// Enter in the open layer name; an empty name leaves the layer as it was.
+    fn commit_rename(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.rename.take() else {
+            return;
         };
-        let id = session.id;
-        let effect = session.apply_key(key);
-        if effect == RenameEffect::Continue {
-            cx.notify();
-            return true;
+        let name = session.buffer.trim();
+        if !name.is_empty() {
+            let (command, params) = model::rename_command(session.id, name);
+            self.run(&command, params, cx);
         }
-        self.rename = None;
-        if let RenameEffect::Commit(name) = effect {
-            let name = name.trim().to_owned();
-            if !name.is_empty() {
-                let (command, params) = model::rename_command(id, &name);
-                self.run(&command, params, cx);
-            }
-        }
-        cx.notify();
-        true
     }
 
     /// Arrow keys moving the field the user last touched.
@@ -4985,48 +4696,53 @@ impl Inspector {
         )
     }
 
-    /// The object's name, or the rename buffer while one is open.
+    /// The object's name, or a field over it while a rename is open.
     ///
-    /// Clicking the name opens a rename; the typed text is a buffer in this
-    /// view and becomes a real name only when Enter hands it to the engine as
-    /// one semantic operation. Escape and an empty name abandon it, leaving the
-    /// document untouched.
-    fn object_name(&self, object: &model::DesignObject, cx: &mut Context<Self>) -> Stateful<Div> {
-        let renaming = self
-            .rename
-            .as_ref()
-            .filter(|session| session.id == object.id)
-            .map(|session| session.buffer.clone());
-        let name = div()
+    /// The typed text becomes a real name only when Enter hands it to the engine as one
+    /// semantic operation. Escape and an empty name leave the document untouched.
+    fn object_name(&self, object: &model::DesignObject, cx: &mut Context<Self>) -> AnyElement {
+        let id = object.id;
+        let selector = format!("rename-{}", id.0);
+        if let Some(session) = self.rename.as_ref().filter(|session| session.id == id) {
+            return ui::text_field(
+                selector,
+                &session.buffer,
+                "",
+                |this: &mut Inspector, text, cx| {
+                    if let Some(session) = this.rename.as_mut() {
+                        text.clone_into(&mut session.buffer);
+                    }
+                    cx.notify();
+                },
+                cx,
+            )
+            .on_enter(|this: &mut Inspector, cx| {
+                this.commit_rename(cx);
+                cx.notify();
+            })
+            .on_escape(|this: &mut Inspector, cx| {
+                this.rename = None;
+                cx.notify();
+            })
+            .autofocus()
+            .into_any_element();
+        }
+        div()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector)
             .text_sm()
             .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(if renaming.is_some() {
-                theme::tokens_now().accent
-            } else {
-                theme::tokens_now().text
-            }))
-            .child(match &renaming {
-                Some(buffer) => format!("{buffer}|"),
-                None => object.name.clone(),
-            });
-        let id = object.id;
-        let already_open = renaming.is_some();
-        let name = if already_open {
-            name.cursor_text()
-        } else {
-            name.cursor_pointer()
-        };
-        name.id(SharedString::from(format!("rename-{}", object.id.0)))
-            // A test looks the name up by the engine's node id, so a test can
-            // say which layer the panel is showing. A no-op in a release build.
-            .debug_selector(|| format!("rename-{}", object.id.0))
+            .text_color(rgb(theme::tokens_now().text))
+            .cursor_pointer()
+            .child(object.name.clone())
             .on_click(cx.listener(move |this, _, _, cx| {
-                if already_open {
-                    return;
-                }
-                this.rename = Some(RenameSession::opening(id));
+                this.rename = Some(RenameSession {
+                    id,
+                    buffer: String::new(),
+                });
                 cx.notify();
             }))
+            .into_any_element()
     }
 
     // ── Sections ────────────────────────────────────────────────────────────
@@ -6582,7 +6298,7 @@ impl Inspector {
             .edit
             .as_ref()
             .filter(|edit| edit.focus == focus)
-            .map(|edit| SharedString::from(edit.buffer().to_owned()));
+            .map(|edit| SharedString::from(edit.text().to_owned()));
         if let Some(text) = editing {
             return number_editor(
                 SharedString::from(property.label()),
@@ -6988,13 +6704,20 @@ fn number_editor(
                 cx,
             )
             .on_enter(|this: &mut Inspector, cx| {
-                this.edit_key("enter", false, cx);
+                this.commit_edit(cx);
+                cx.notify();
             })
             .on_escape(|this: &mut Inspector, cx| {
-                this.edit_key("escape", false, cx);
+                this.edit = None;
+                cx.notify();
             })
             .on_step(|this: &mut Inspector, up, shift, cx| {
-                this.edit_key(if up { "up" } else { "down" }, shift, cx);
+                if let Some(edit) = this.edit.as_mut() {
+                    let step = if shift { 10.0 } else { 1.0 };
+                    // Canvas y grows downwards, so up subtracts.
+                    edit.nudge(if up { -step } else { step });
+                }
+                cx.notify();
             })
             .autofocus(),
         )
@@ -7234,14 +6957,6 @@ fn ai_body() -> AnyElement {
 // Tests
 // ═══════════════════════════════════════════════════════════════════════════
 
-/// The Inspector's text fields, in a real window.
-///
-/// A field is a keyboard thing, and a keyboard thing is only visible in a
-/// window: whether a keystroke reaches the field depends on which node holds
-/// the focus and on whether a key binding claimed the key before any
-/// `on_key_down` ran. A unit test holds the `Window` that would do that work
-/// and never lets it, so it cannot see the defect.
-pub(crate) mod draft;
 pub(crate) mod fold;
 
 #[cfg(test)]
@@ -7639,73 +7354,12 @@ mod tests {
     }
 
     #[test]
-    fn typing_replaces_the_value_that_was_there() {
-        // The convention, and the whole difference between "type a number" and
-        // "append to the old one": the text arrives selected.
-        let mut edit = NumberEdit::editing(focus(), "120".to_owned());
-        assert_eq!(edit.apply_key("5"), EditEffect::Continue);
-        assert_eq!(edit.buffer(), "5");
-        for key in ["0", ".", "5"] {
-            edit.apply_key(key);
-        }
-        assert_eq!(edit.buffer(), "50.5", "only the first key replaced");
-    }
-
-    #[test]
-    fn enter_commits_the_typed_text() {
-        let mut edit = NumberEdit::editing(focus(), "12".to_owned());
-        // The first keystroke replaces the value that was there, so this commits
-        // a number the user typed rather than one they did not choose.
-        edit.apply_key("6");
-        edit.apply_key("4");
-        assert_eq!(edit.apply_key("enter"), EditEffect::Commit("64".to_owned()));
-        assert!(edit.buffer().is_empty(), "and the buffer is gone");
-    }
-
-    #[test]
-    fn escape_abandons_a_field_without_committing_anything() {
-        let mut edit = NumberEdit::editing(focus(), "12".to_owned());
-        edit.apply_key("9");
-        assert_eq!(edit.buffer(), "9");
-        assert_eq!(edit.apply_key("escape"), EditEffect::Abandon);
-        assert!(edit.buffer().is_empty());
-    }
-
-    #[test]
-    fn backspace_clears_selected_text_and_edits_one_character_otherwise() {
-        let mut edit = NumberEdit::editing(focus(), "120".to_owned());
-        assert_eq!(edit.apply_key("backspace"), EditEffect::Continue);
-        assert_eq!(
-            edit.buffer(),
-            "",
-            "with the value selected, Backspace deletes the selection — the same rule typing follows"
-        );
-        edit.apply_key("7");
-        assert_eq!(edit.buffer(), "7");
-        edit.apply_key("backspace");
-        assert_eq!(
-            edit.buffer(),
-            "",
-            "and once there is no selection it edits one character"
-        );
-    }
-
-    #[test]
-    fn a_modifier_combination_is_swallowed_rather_than_typed_into_the_field() {
-        let mut edit = NumberEdit::editing(focus(), String::new());
-        for key in ["cmd-d", "cmd-shift-z", "left", "tab"] {
-            assert_eq!(edit.apply_key(key), EditEffect::Continue);
-        }
-        assert_eq!(edit.buffer(), "", "no shortcut leaked into the value");
-    }
-
-    #[test]
     fn nudging_a_typed_value_moves_it_and_leaves_the_field_open() {
         let mut edit = NumberEdit::editing(focus(), "10".to_owned());
         assert!(edit.nudge(1.0));
-        assert_eq!(edit.buffer(), "11");
+        assert_eq!(edit.text(), "11");
         assert!(edit.nudge(-10.0));
-        assert_eq!(edit.buffer(), "1");
+        assert_eq!(edit.text(), "1");
     }
 
     #[test]
@@ -7718,7 +7372,7 @@ mod tests {
                 !edit.nudge(1.0),
                 "nudging {buffer:?} invented a value out of nothing"
             );
-            assert_eq!(edit.buffer(), buffer, "and it left the text alone");
+            assert_eq!(edit.text(), buffer, "and it left the text alone");
         }
     }
 
@@ -7733,12 +7387,12 @@ mod tests {
         );
         assert!(edit.nudge(10.0));
         assert_eq!(
-            edit.buffer(),
+            edit.text(),
             "100",
             "a proportion cannot be nudged past its maximum"
         );
         assert_eq!(
-            edit.buffer().parse::<f32>(),
+            edit.text().parse::<f32>(),
             Ok(100.0),
             "and the buffer stays a bare number, because that is what it has to parse as"
         );
@@ -8010,73 +7664,6 @@ mod tests {
     }
 
     // ── The layer name ──────────────────────────────────────────────────────
-
-    #[test]
-    fn a_rename_opens_with_the_old_name_selected_so_the_first_key_replaces_it() {
-        let mut session = RenameSession::replacing(layer(), "Headline".into());
-        assert_eq!(session.apply_key("H"), RenameEffect::Continue);
-        assert_eq!(session.buffer, "H", "the old name is replaced, not kept");
-        for key in ["e", "a", "d"] {
-            assert_eq!(session.apply_key(key), RenameEffect::Continue);
-        }
-        assert_eq!(session.buffer, "Head");
-        assert_eq!(
-            session.apply_key("enter"),
-            RenameEffect::Commit("Head".into())
-        );
-    }
-
-    #[test]
-    fn typing_after_the_first_character_appends() {
-        let mut session = RenameSession::replacing(layer(), "Headline".into());
-        session.apply_key("H");
-        session.apply_key("i");
-        assert_eq!(session.buffer, "Hi", "only the first key replaced");
-    }
-
-    #[test]
-    fn escape_abandons_a_rename_without_committing_anything() {
-        let mut session = RenameSession::replacing(layer(), "Headline".into());
-        session.apply_key("X");
-        assert_eq!(session.buffer, "X");
-        assert_eq!(
-            session.apply_key("escape"),
-            RenameEffect::Abandon,
-            "nothing reaches the document, so the name is untouched"
-        );
-        assert!(session.buffer.is_empty(), "and the buffer is gone");
-    }
-
-    #[test]
-    fn enter_commits_even_an_empty_name_because_trimming_is_the_callers_job() {
-        let mut session = RenameSession::replacing(layer(), "Headline".into());
-        session.apply_key("backspace");
-        assert_eq!(
-            session.apply_key("enter"),
-            RenameEffect::Commit(String::new()),
-            "the caller decides an empty name is not a rename"
-        );
-    }
-
-    #[test]
-    fn a_modifier_combination_is_swallowed_rather_than_typed_into_the_name() {
-        // Typing `f` must not also switch to the frame tool, and `cmd-d` must not
-        // land in a layer name as the letters "cmd-d".
-        let mut session = RenameSession::replacing(layer(), String::new());
-        for key in ["cmd-d", "cmd-shift-z", "left", "tab"] {
-            assert_eq!(session.apply_key(key), RenameEffect::Continue);
-        }
-        assert_eq!(session.buffer, "", "no shortcut leaked into the name");
-    }
-
-    #[test]
-    fn a_name_opened_by_clicking_starts_empty_but_still_replaces_first() {
-        let mut session = RenameSession::opening(layer());
-        assert_eq!(session.buffer, "");
-        session.apply_key("B");
-        session.apply_key("o");
-        assert_eq!(session.buffer, "Bo");
-    }
 
     // ── Which layer a request names ─────────────────────────────────────────
 
@@ -8515,14 +8102,8 @@ mod tests {
             click_count: 2,
         });
         window.run_until_parked();
-        for key in keys {
-            window.update(|_, cx| {
-                root.read_with(cx, |panel, _| panel.0.clone())
-                    .update(cx, |inspector, cx| {
-                        inspector.handle_key(key, gpui::Modifiers::none(), cx);
-                    });
-            });
-        }
+        draw(&root, window);
+        window.simulate_keystrokes(&keys.join(" "));
         window.run_until_parked();
     }
 
@@ -8728,14 +8309,8 @@ mod tests {
             click_count: 2,
         });
         window.run_until_parked();
-        for key in ["2", "enter"] {
-            window.update(|_, cx| {
-                root.read_with(cx, |panel, _| panel.0.clone())
-                    .update(cx, |inspector, cx| {
-                        inspector.handle_key(key, gpui::Modifiers::none(), cx);
-                    });
-            });
-        }
+        draw(&root, window);
+        window.simulate_keystrokes("2 enter");
         window.run_until_parked();
         {
             let session = session.borrow();
@@ -9190,14 +8765,8 @@ mod tests {
             .expect("the spacing row draws its horizontal field");
         window.simulate_click(chip.center(), gpui::Modifiers::none());
         window.run_until_parked();
-        for key in ["2", "4", "enter"] {
-            window.update(|_, cx| {
-                root.read_with(cx, |panel, _| panel.0.clone())
-                    .update(cx, |inspector, cx| {
-                        inspector.handle_key(key, gpui::Modifiers::none(), cx);
-                    });
-            });
-        }
+        draw_tall(&root, window);
+        window.simulate_keystrokes("2 4 enter");
         window.run_until_parked();
         let spacing = {
             let session = session.borrow();
@@ -9218,8 +8787,7 @@ mod tests {
         let inspector = window.update(|_, cx| root.read_with(cx, |panel, _| panel.0.clone()));
         let (cancelled, still_open) = window.update(|_, cx| {
             inspector.update(cx, |inspector, cx| {
-                inspector.scale_state.borrow_mut().factor =
-                    Some(crate::inspector::draft::TextDraft::selected("2"));
+                inspector.scale_state.borrow_mut().factor = Some("2".to_owned());
                 let cancelled = inspector.cancel_in_flight(cx);
                 (cancelled, inspector.scale_state.borrow().factor.is_some())
             })
@@ -9366,14 +8934,6 @@ mod tests {
             click_count: 2,
         });
         window.run_until_parked();
-        let press = |key: &str, window: &mut gpui::VisualTestContext, root: &Entity<Panel>| {
-            window.update(|_, cx| {
-                root.read_with(cx, |panel, _| panel.0.clone())
-                    .update(cx, |inspector, cx| {
-                        inspector.handle_key(key, gpui::Modifiers::none(), cx)
-                    })
-            })
-        };
         let state = |window: &mut gpui::VisualTestContext, root: &Entity<Panel>| {
             window.update(|_, cx| {
                 root.read_with(cx, |panel, _| panel.0.clone())
@@ -9381,7 +8941,7 @@ mod tests {
                         inspector
                             .edit
                             .as_ref()
-                            .map(|edit| (edit.focus.property, edit.buffer().to_owned()))
+                            .map(|edit| (edit.focus.property, edit.text().to_owned()))
                     })
             })
         };
@@ -9390,12 +8950,13 @@ mod tests {
             matches!(opened, Some((Property::PaddingHorizontal, _))),
             "the press opened the padding field: {opened:?}"
         );
+        draw(&root, window);
         for (key, buffer) in [("+", "+"), ("1", "+1"), ("0", "+10")] {
-            assert!(press(key, window, &root), "{key} is the field's");
+            window.simulate_keystrokes(key);
             let typed = state(window, &root).map(|(_, buffer)| buffer);
             assert_eq!(typed.as_deref(), Some(buffer), "after {key}");
         }
-        assert!(press("enter", window, &root), "enter is the field's");
+        window.simulate_keystrokes("enter");
         assert_eq!(state(window, &root), None, "the field closed");
         assert_eq!(before, 20.0, "the field starts from the seeded padding");
         assert_eq!(
@@ -9495,7 +9056,6 @@ mod tests {
                 inspector.rename = Some(RenameSession {
                     id: model::EngineObjectId(id),
                     buffer: "Card".to_owned(),
-                    select_all: true,
                 });
                 inspector.edit = Some(NumberEdit::editing(
                     Focus {

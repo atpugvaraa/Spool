@@ -15,7 +15,7 @@
 //! - [`Field::parse`]: the field's grammar, handing back the same
 //!   [`TypographyEdit`] the panel commits, so a typed value and a stepped one
 //!   are one edit.
-//! - [`draft_key`]: one keystroke against the panel's open draft, committed
+//! - [`commit_field`]: Enter in the panel's open draft, committed
 //!   through the field's grammar and bounds.
 //! - [`fields`]: the rows, drawn in the Typography panel's field style.
 //!
@@ -28,7 +28,7 @@
 //!
 //! # Reuse
 //!
-//! [`Fold`] is the Inspector's three-state fold and [`TextDraft`] is its text
+//! [`Fold`] is the Inspector's three-state fold and its text
 //! buffer grammar; neither is copied here. The engine's spellings and parsers
 //! are [`super::panel_typography`]'s, so a field and a panel row can never
 //! disagree about what `150%` means.
@@ -40,7 +40,6 @@ use figcraft_doc::{LetterSpacing, LineHeight, TextAlignH, TextAutoResize, TextDe
 use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Div, IntoElement, SharedString};
 use serde_json::Value as JsonValue;
 
-use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
 
@@ -459,34 +458,9 @@ impl Field {
         Some(TypographyDraft {
             field: self.id.draft_field()?,
             text: self.text(),
-            select_all: true,
             target: target.clone(),
             unit: self.unit.and_then(FieldUnit::spacing),
         })
-    }
-}
-
-/// One keystroke against the panel's open draft.
-///
-/// [`TextDraft`]'s grammar edits the buffer; Enter commits it through the
-/// field's own grammar and bounds, Escape gives it up, and every other key is
-/// the buffer's. Returns the change Enter asked for, if any.
-pub fn draft_key(state: &mut TypographyPanelState, key: &str) -> Option<TypographyAction> {
-    let draft = state.draft.as_mut()?;
-    match TextDraft::edit(&mut draft.text, &mut draft.select_all, key) {
-        KeyOutcome::Commit => {
-            let draft = state.draft.take()?;
-            let field = Field::from_draft(&draft);
-            Some(TypographyAction::Edit {
-                edit: field.parse(&draft.text)?,
-                target: draft.target,
-            })
-        }
-        KeyOutcome::Cancel => {
-            state.draft.take();
-            None
-        }
-        KeyOutcome::Consumed | KeyOutcome::Ignored => None,
     }
 }
 
@@ -781,32 +755,17 @@ fn draft_field<T: TypographyHost>(
     state: &Rc<RefCell<TypographyPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
-    ui::text_field(
+    ui::draft_field(
         id.key(),
         text,
         "",
-        move |_: &mut T, text, cx| {
-            if let Some(draft) = typed.borrow_mut().draft.as_mut() {
-                draft.text = text.to_owned();
-                draft.select_all = false;
-            }
-            cx.notify();
-        },
+        state,
+        |state| state.draft.as_mut().map(|draft| &mut draft.text),
+        |state| state.cancel(),
+        |state| state.commit(),
+        T::run_typography_action,
         cx,
     )
-    .on_enter(move |host: &mut T, cx| {
-        let action = entered.borrow_mut().handle_key("enter");
-        if let Some(action) = action {
-            host.run_typography_action(action, cx);
-        }
-        cx.notify();
-    })
-    .on_escape(move |_: &mut T, cx| {
-        escaped.borrow_mut().cancel();
-        cx.notify();
-    })
-    .autofocus()
     .into_any_element()
 }
 
@@ -1051,42 +1010,5 @@ mod tests {
         assert_eq!(params["start"], json!(2));
         assert_eq!(params["end"], json!(5));
         assert_eq!(params["lineHeight"], json!(32.0));
-    }
-
-    #[test]
-    fn a_draft_commits_through_the_spec() {
-        let mut state = TypographyPanelState::new();
-        state.draft = Some(TypographyDraft {
-            field: TypographyField::ParagraphSpacing,
-            text: String::new(),
-            select_all: true,
-            target: target(),
-            unit: None,
-        });
-        for key in ["9", "9", "9", "9", "9"] {
-            assert_eq!(draft_key(&mut state, key), None);
-        }
-        assert_eq!(
-            draft_key(&mut state, "enter"),
-            Some(TypographyAction::Edit {
-                edit: TypographyEdit::ParagraphSpacing(10_000.0),
-                target: target(),
-            })
-        );
-        assert!(state.draft.is_none());
-    }
-
-    #[test]
-    fn escape_gives_the_draft_up() {
-        let mut state = TypographyPanelState::new();
-        state.draft = Some(TypographyDraft {
-            field: TypographyField::MaxLines,
-            text: "3".to_owned(),
-            select_all: true,
-            target: target(),
-            unit: None,
-        });
-        assert_eq!(draft_key(&mut state, "escape"), None);
-        assert!(state.draft.is_none());
     }
 }

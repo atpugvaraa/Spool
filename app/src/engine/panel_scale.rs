@@ -35,12 +35,11 @@ use figcraft_doc::{Document, NodeId};
 use figcraft_geom::kurbo;
 use gpui::{
     div, prelude::*, px, rgb, AnyElement, Context, FocusHandle, FontWeight, IntoElement,
-    KeyDownEvent, SharedString,
+    SharedString,
 };
 use serde_json::{json, Value};
 
 use crate::engine::ui;
-use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
 
@@ -262,24 +261,11 @@ pub fn commands(
 // The panel
 // ═══════════════════════════════════════════════════════════════════════════
 
-/// What one keystroke did to the open factor field.
-#[derive(Clone, Debug, PartialEq)]
-pub enum FactorKey {
-    /// The field took the key and is still open.
-    Continue,
-    /// The key is not the field's: the surface may answer it.
-    Ignored,
-    /// Enter: the field closed, with the text as typed.
-    Commit(String),
-    /// Escape: the field closed, and nothing is to be scaled.
-    Cancel,
-}
-
 /// The panel's own state: presentation only, never in the document.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ScalePanelState {
     /// The factor field's draft, while it is open.
-    pub factor: Option<TextDraft>,
+    pub factor: Option<String>,
     /// The anchor the user picked in the panel, once they have.
     ///
     /// `None` shows the model's anchor. The model does not read the engine's
@@ -308,36 +294,7 @@ impl ScalePanelState {
 
     /// Open the factor field over `text`, selected so the first key replaces it.
     pub fn begin_factor(&mut self, text: impl Into<String>) {
-        self.factor = Some(TextDraft::selected(text));
-    }
-
-    /// Apply one keystroke to the open factor field.
-    ///
-    /// The buffer grammar is [`TextDraft`]'s; Enter and Escape close the field
-    /// and report what they mean, because a commit is the surface's to make.
-    pub fn factor_key(&mut self, key: &str) -> FactorKey {
-        let outcome = match self.factor.as_mut() {
-            Some(draft) => draft.handle_field_key(key),
-            None => return FactorKey::Ignored,
-        };
-        match outcome {
-            KeyOutcome::Commit => {
-                let text = self
-                    .factor
-                    .take()
-                    .map(|mut draft| draft.take())
-                    .unwrap_or_default();
-                FactorKey::Commit(text)
-            }
-            KeyOutcome::Cancel => {
-                if let Some(mut draft) = self.factor.take() {
-                    draft.cancel();
-                }
-                FactorKey::Cancel
-            }
-            KeyOutcome::Consumed => FactorKey::Continue,
-            KeyOutcome::Ignored => FactorKey::Ignored,
-        }
+        self.factor = Some(text.into());
     }
 }
 
@@ -457,11 +414,7 @@ fn factor_row<T: ScaleHost>(
     let (text, open) = {
         let state = state.borrow();
         (
-            state
-                .factor
-                .as_ref()
-                .map(|draft| draft.text().to_owned())
-                .unwrap_or_else(|| "1".to_owned()),
+            state.factor.clone().unwrap_or_else(|| "1".to_owned()),
             state.factor.is_some(),
         )
     };
@@ -503,22 +456,22 @@ fn factor_field<T: ScaleHost>(
             "1",
             move |_: &mut T, text, cx| {
                 if let Some(draft) = typed.borrow_mut().factor.as_mut() {
-                    draft.set_text(text);
+                    text.clone_into(draft);
                 }
                 cx.notify();
             },
             cx,
         )
         .on_enter(move |host: &mut T, cx| {
-            let outcome = entered.borrow_mut().factor_key("enter");
-            if let FactorKey::Commit(text) = outcome {
+            let text = entered.borrow_mut().factor.take();
+            if let Some(text) = text {
                 commit_factor(host, model, &committed, &text, cx);
             }
             cx.notify();
         })
         .on_escape(move |host: &mut T, cx| {
-            let outcome = escaped.borrow_mut().factor_key("escape");
-            if outcome == FactorKey::Cancel {
+            let open = escaped.borrow_mut().factor.take().is_some();
+            if open {
                 let (id, params) = ScaleCommand::MoveTool.command(&host.scale_selection(cx));
                 host.run_scale_command(id, params, cx);
             }
@@ -528,7 +481,6 @@ fn factor_field<T: ScaleHost>(
         .into_any_element();
     }
     let click_state = Rc::clone(state);
-    let key_state = Rc::clone(state);
     let click_focus = focus.clone();
     let key_focus = focus.clone();
     div()
@@ -540,17 +492,9 @@ fn factor_field<T: ScaleHost>(
         .rounded_md()
         .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(if open {
-            theme::tokens_now().accent
-        } else {
-            theme::BORDER_SOFT
-        }))
+        .border_color(rgb(theme::BORDER_SOFT))
         .text_size(px(11.0))
-        .text_color(rgb(if open {
-            theme::tokens_now().text
-        } else {
-            theme::tokens_now().text_secondary
-        }))
+        .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_text()
         .track_focus(&key_focus)
         .child(text)
@@ -564,44 +508,7 @@ fn factor_field<T: ScaleHost>(
             click_focus.focus(window, cx);
             cx.notify();
         }))
-        .on_key_down(cx.listener(move |host, event: &KeyDownEvent, _window, cx| {
-            on_factor_key(host, model, &key_state, event, cx);
-        }))
         .into_any_element()
-}
-
-/// One keystroke in the factor field: the draft's grammar, then its meaning.
-///
-/// Enter runs the batch [`commands`] describes. Escape gives the factor up and
-/// hands the canvas back to Move, as figcraft's field does.
-fn on_factor_key<T: ScaleHost>(
-    host: &mut T,
-    model: ScaleModel,
-    state: &Rc<RefCell<ScalePanelState>>,
-    event: &KeyDownEvent,
-    cx: &mut Context<T>,
-) {
-    let keystroke = &event.keystroke;
-    if keystroke.modifiers.control || keystroke.modifiers.platform || keystroke.modifiers.alt {
-        return;
-    }
-    let outcome = state.borrow_mut().factor_key(keystroke.key.as_str());
-    match outcome {
-        FactorKey::Continue => {
-            cx.notify();
-            cx.stop_propagation();
-        }
-        FactorKey::Ignored => {}
-        FactorKey::Commit(text) => {
-            commit_factor(host, model, state, &text, cx);
-            cx.stop_propagation();
-        }
-        FactorKey::Cancel => {
-            let (id, params) = ScaleCommand::MoveTool.command(&host.scale_selection(cx));
-            host.run_scale_command(id, params, cx);
-            cx.stop_propagation();
-        }
-    }
 }
 
 /// Run the batch Enter commits: the scale about the anchor, the anchor, Move.
@@ -815,24 +722,6 @@ mod tests {
             ["tool.scaleAnchor", "tool.set"],
             "no scale, but Enter still ends the tool"
         );
-    }
-
-    #[test]
-    fn the_factor_field_commits_or_cancels() {
-        let mut s = ScalePanelState::new();
-        assert_eq!(s.factor_key("2"), FactorKey::Ignored, "the field is closed");
-        s.begin_factor("1");
-        assert!(s.is_editing());
-        assert_eq!(
-            s.factor_key("2"),
-            FactorKey::Continue,
-            "selected, so replaced"
-        );
-        assert_eq!(s.factor_key("enter"), FactorKey::Commit("2".to_owned()));
-        assert!(!s.is_editing());
-        s.begin_factor("3");
-        assert_eq!(s.factor_key("escape"), FactorKey::Cancel);
-        assert!(!s.is_editing(), "cancelled fields close too");
     }
 
     #[test]

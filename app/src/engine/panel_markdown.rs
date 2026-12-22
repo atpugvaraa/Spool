@@ -8,7 +8,7 @@
 //! command surface as [`MarkdownAction`], so a change made here, from the CLI
 //! and from an agent are the same change.
 //!
-//! The field is a multiline draft over [`TextDraft`]: Enter inserts a newline,
+//! The field is a multiline draft: Enter inserts a newline,
 //! Escape gives the draft up, and losing the focus commits what was typed.
 //! The commit is deferred and goes through the host's weak entity, so the
 //! document is not changed in the middle of the focus change. The draft
@@ -27,7 +27,6 @@ use gpui::{
 use gpui_component::input::{Escape, InputEvent, Textarea, TextareaState};
 use serde_json::{json, Value};
 
-use crate::inspector::draft::TextDraft;
 use crate::theme;
 
 /// The hint shown in an empty source field. figcraft's own words.
@@ -132,7 +131,7 @@ struct MarkdownDraft {
     /// The source the draft began from.
     original: String,
     /// The text as typed.
-    text: TextDraft,
+    text: String,
 }
 
 /// The panel's own state.
@@ -282,11 +281,11 @@ fn input_of<T: MarkdownHost>(
             state.draft = Some(MarkdownDraft {
                 node,
                 original: source,
-                text: TextDraft::new(String::new()),
+                text: String::new(),
             });
         }
         if let Some(draft) = state.draft.as_mut() {
-            draft.text.set_text(text);
+            draft.text = text;
         }
         drop(state);
         cx.notify();
@@ -316,7 +315,7 @@ fn watch_blur<T: MarkdownHost>(
         let Some(draft) = draft else {
             return;
         };
-        let text = draft.text.text().to_owned();
+        let text = draft.text.clone();
         if text == draft.original {
             return;
         }
@@ -555,7 +554,7 @@ mod tests {
                 .borrow()
                 .draft
                 .as_ref()
-                .map(|draft| draft.text.text().to_owned())
+                .map(|draft| draft.text.clone())
         });
         assert_eq!(
             text.as_deref(),

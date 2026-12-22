@@ -63,37 +63,6 @@ fn clipboard_text(cx: &gpui::App) -> Option<String> {
     })
 }
 
-/// What a key is for the Variables window.
-#[derive(Debug, PartialEq)]
-enum DialogKey<'a> {
-    /// A chord with the platform, control or alt modifier: the editor's.
-    Chord,
-    /// Escape: it gives up what the window has open.
-    Escape,
-    /// A character for the open draft.
-    Typed(&'a str),
-}
-
-/// What `key` is: the window's rule in one place.
-fn dialog_key<'a>(
-    key: &'a str,
-    key_char: Option<&'a str>,
-    modifiers: gpui::Modifiers,
-) -> DialogKey<'a> {
-    if modifiers.platform || modifiers.control || modifiers.alt {
-        return DialogKey::Chord;
-    }
-    if key == "escape" {
-        return DialogKey::Escape;
-    }
-    // What the platform says was typed, when it is one character.
-    DialogKey::Typed(
-        key_char
-            .filter(|typed| typed.chars().count() == 1)
-            .unwrap_or(key),
-    )
-}
-
 /// Read the Variables file at `path` and import it: the window owns the file
 /// access the panel does not have, and a read that fails says so.
 pub fn import_file<T: VariablesDialogHost>(
@@ -272,10 +241,8 @@ pub fn variables_dialog<T: VariablesDialogHost>(
                 .child(ui::glyph("variables-dialog-close", "×").on_click(close)),
         );
 
-    // A key goes to the open draft first; what it commits runs on the host.
+    // Escape gives up what the window has open before it goes further.
     let key_panel = Rc::clone(&panel);
-    let key_state = Rc::clone(state);
-    let key_host = cx.entity().downgrade();
     let body = div()
         .id("variables-dialog-body")
         .debug_selector(|| "variables-dialog-body".to_owned())
@@ -284,66 +251,8 @@ pub fn variables_dialog<T: VariablesDialogHost>(
         .overflow_y_scroll()
         .track_focus(&focus)
         .on_key_down(move |event, _window, cx| {
-            match dialog_key(
-                &event.keystroke.key,
-                event.keystroke.key_char.as_deref(),
-                event.keystroke.modifiers,
-            ) {
-                // A chord is the editor's (copy, paste, undo), not the draft's.
-                DialogKey::Chord => {}
-                // Escape gives up what the window has open before it goes further.
-                DialogKey::Escape => {
-                    let cancelled = key_panel.borrow_mut().cancel();
-                    if cancelled {
-                        cx.stop_propagation();
-                    }
-                }
-                DialogKey::Typed(key) => {
-                    // The import path is the window's own: the panel owns no
-                    // file access, so it edits the text and this reads it.
-                    let path = {
-                        let panel = key_panel.borrow();
-                        panel
-                            .draft
-                            .as_ref()
-                            .filter(|draft| {
-                                draft.field == panel_variables::VariableField::ImportPath
-                            })
-                            .map(|draft| draft.text.clone())
-                    };
-                    if let Some(path) = path {
-                        match key {
-                            "enter" => {
-                                key_panel.borrow_mut().draft = None;
-                                if let Some(host) = key_host.upgrade() {
-                                    host.update(cx, |host, cx| {
-                                        import_file(host, &key_state, &path, cx);
-                                        cx.notify();
-                                    });
-                                }
-                                cx.stop_propagation();
-                                return;
-                            }
-                            "escape" => {
-                                key_panel.borrow_mut().draft = None;
-                                if let Some(host) = key_host.upgrade() {
-                                    host.update(cx, |_host, cx| cx.notify());
-                                }
-                                cx.stop_propagation();
-                                return;
-                            }
-                            _ => {}
-                        }
-                    }
-                    let action = key_panel
-                        .borrow_mut()
-                        .handle_key(key, event.keystroke.modifiers);
-                    if let Some(action) = action {
-                        if let Some(host) = key_host.upgrade() {
-                            host.update(cx, |host, cx| host.run_variables_action(action, cx));
-                        }
-                    }
-                }
+            if event.keystroke.key == "escape" && key_panel.borrow_mut().cancel() {
+                cx.stop_propagation();
             }
         })
         .child(panel_variables::variables_section(&model, &panel, cx));
@@ -377,24 +286,30 @@ pub fn variables_dialog<T: VariablesDialogHost>(
             None => div().into_any_element(),
         })
         .child({
-            // The import path while it is typed, with its hint.
-            let draft = {
-                let panel = state.borrow().panel.clone();
-                let panel = panel.borrow();
-                panel
-                    .draft
-                    .as_ref()
-                    .filter(|draft| draft.field == panel_variables::VariableField::ImportPath)
-                    .map(|draft| draft.text.clone())
-            };
+            // The import path while it is typed, with its hint. The window reads the file: the
+            // panel has no file access.
+            let panel = Rc::clone(&state.borrow().panel);
+            let draft = panel
+                .borrow()
+                .draft
+                .as_ref()
+                .filter(|draft| draft.field == panel_variables::VariableField::ImportPath)
+                .map(|draft| draft.text.clone());
+            let importing = Rc::clone(state);
             match draft {
                 Some(text) => div()
                     .px(px(12.0))
                     .py(px(4.0))
-                    .text_xs()
-                    .text_color(rgb(theme::tokens_now().text_secondary))
-                    .child(format!(
-                        "Import from file: {text}|  Enter imports, Escape cancels"
+                    .child(ui::draft_field(
+                        "variables-dialog-import-path",
+                        &text,
+                        "Path to a variables file. Enter imports, Escape cancels",
+                        &panel,
+                        |panel| panel.draft.as_mut().map(|draft| &mut draft.text),
+                        |panel| panel.draft.take().is_some(),
+                        |panel| panel.draft.take().map(|draft| draft.text),
+                        move |host: &mut T, path, cx| import_file(host, &importing, &path, cx),
+                        cx,
                     ))
                     .into_any_element(),
                 None => div().into_any_element(),
@@ -578,35 +493,6 @@ mod tests {
         window.simulate_click(close.center(), Modifiers::none());
         window.run_until_parked();
         assert_eq!(*closed.borrow(), 1, "the host was asked to close it");
-    }
-
-    #[test]
-    fn a_chord_is_the_editors_and_escape_gives_up() {
-        use gpui::Modifiers;
-        assert_eq!(
-            dialog_key(
-                "a",
-                None,
-                Modifiers {
-                    platform: true,
-                    ..Modifiers::none()
-                }
-            ),
-            DialogKey::Chord,
-            "cmd+a is a chord"
-        );
-        assert_eq!(
-            dialog_key("escape", None, Modifiers::none()),
-            DialogKey::Escape
-        );
-        assert_eq!(
-            dialog_key("a", Some("A"), Modifiers::none()),
-            DialogKey::Typed("A")
-        );
-        assert_eq!(
-            dialog_key("space", None, Modifiers::none()),
-            DialogKey::Typed("space")
-        );
     }
 
     #[gpui::test]

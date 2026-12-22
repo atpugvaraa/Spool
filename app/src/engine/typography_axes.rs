@@ -24,7 +24,7 @@
 //!
 //! # Reuse
 //!
-//! [`Fold`] is the Inspector's three-state fold and [`TextDraft`] is its text
+//! [`Fold`] is the Inspector's three-state fold and its text
 //! buffer grammar; neither is copied here. The command that sets one axis is
 //! [`super::panel_typography`]'s `TypographyEdit::Variation`, so the row and
 //! the rest of the panel can never disagree about the engine's spelling.
@@ -52,7 +52,6 @@ use gpui::{
 };
 use serde_json::{Map, Value as JsonValue};
 
-use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
 
@@ -341,8 +340,6 @@ pub struct AxisDraft {
     pub tag: String,
     /// The text as typed.
     pub text: String,
-    /// Whether the text is selected, so the next keystroke replaces it.
-    pub select_all: bool,
 }
 
 impl AxisDraft {
@@ -351,7 +348,6 @@ impl AxisDraft {
         Self {
             tag: row.tag.clone(),
             text: row.text(),
-            select_all: true,
         }
     }
 }
@@ -385,26 +381,6 @@ impl AxesState {
     /// knows the key was consumed.
     pub fn cancel(&mut self) -> bool {
         self.draft.take().is_some()
-    }
-
-    /// One keystroke against the open draft.
-    ///
-    /// [`TextDraft`]'s grammar edits the buffer; Enter commits it through the
-    /// row's bounds, Escape gives it up, and every other key is the buffer's.
-    /// Returns the change Enter asked for, if any.
-    pub fn key(&mut self, key: &str, model: &AxesModel) -> Option<AxisChange> {
-        let outcome = {
-            let draft = self.draft.as_mut()?;
-            TextDraft::edit(&mut draft.text, &mut draft.select_all, key)
-        };
-        match outcome {
-            KeyOutcome::Commit => self.commit(model),
-            KeyOutcome::Cancel => {
-                self.draft.take();
-                None
-            }
-            KeyOutcome::Consumed | KeyOutcome::Ignored => None,
-        }
     }
 
     /// Commit the open draft: its text as the value the model's row clamps.
@@ -620,37 +596,21 @@ fn value_box<T: 'static>(
     // The open draft is the field: the row's buffer is what is typed into,
     // through gpui-component's Input instead of a hand-routed div.
     if active {
-        let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
         let entered_model = model.clone();
         let selector = format!("ty-axis-field-{}", row.tag);
         return div()
             .w(px(VALUE_WIDTH))
-            .child(
-                ui::text_field(
-                    selector,
-                    shown,
-                    "",
-                    move |_: &mut T, text, cx| {
-                        if let Some(draft) = typed.borrow_mut().draft.as_mut() {
-                            draft.text = text.to_owned();
-                            draft.select_all = false;
-                        }
-                        cx.notify();
-                    },
-                    cx,
-                )
-                .on_enter(move |host: &mut T, cx| {
-                    if let Some(change) = entered.borrow_mut().commit(&entered_model) {
-                        action(change, host, cx);
-                    }
-                    cx.notify();
-                })
-                .on_escape(move |_: &mut T, cx| {
-                    escaped.borrow_mut().cancel();
-                    cx.notify();
-                })
-                .autofocus(),
-            )
+            .child(ui::draft_field(
+                selector,
+                shown,
+                "",
+                state,
+                |state| state.draft.as_mut().map(|draft| &mut draft.text),
+                |state| state.cancel(),
+                move |state| state.commit(&entered_model),
+                move |host, change, cx| action(change, host, cx),
+                cx,
+            ))
             .into_any_element();
     }
     let row = row.clone();
@@ -870,12 +830,11 @@ mod tests {
     }
 
     #[test]
-    fn a_draft_starts_from_the_shown_value_selected() {
+    fn a_draft_starts_from_the_shown_value() {
         let weight = row("wght", 100.0, 900.0, 400.0, Fold::One(437.26));
         let draft = AxisDraft::of(&weight);
         assert_eq!(draft.tag, "wght");
         assert_eq!(draft.text, "437", "the shown value is the rounded one");
-        assert!(draft.select_all);
     }
 
     #[test]
@@ -883,11 +842,9 @@ mod tests {
         let model = model(vec![row("wght", 100.0, 900.0, 400.0, Fold::One(400.0))]);
         let mut state = AxesState::new();
         state.open(&model.axes[0]);
-        for key in ["9", "9", "9", "9"] {
-            assert_eq!(state.key(key, &model), None);
-        }
+        state.draft.as_mut().expect("the field is open").text = "9999".to_owned();
         assert_eq!(
-            state.key("enter", &model),
+            state.commit(&model),
             Some(AxisChange::Set {
                 tag: "wght".to_owned(),
                 value: 900.0,
@@ -901,7 +858,7 @@ mod tests {
         let model = model(vec![row("wght", 100.0, 900.0, 400.0, Fold::One(400.0))]);
         let mut state = AxesState::new();
         state.open(&model.axes[0]);
-        assert_eq!(state.key("escape", &model), None);
+        assert!(state.cancel());
         assert!(!state.is_busy());
     }
 
@@ -910,8 +867,8 @@ mod tests {
         let model = model(vec![row("wght", 100.0, 900.0, 400.0, Fold::One(400.0))]);
         let mut state = AxesState::new();
         state.open(&model.axes[0]);
-        state.key("x", &model);
-        assert_eq!(state.key("enter", &model), None);
+        state.draft.as_mut().expect("the field is open").text = "x".to_owned();
+        assert_eq!(state.commit(&model), None);
         assert!(!state.is_busy(), "the draft is still given up");
     }
 

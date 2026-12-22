@@ -116,7 +116,6 @@ use gpui_component::button::Button;
 use gpui_component::Selectable as _;
 
 use crate::engine::ui;
-use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
 
@@ -1658,8 +1657,6 @@ pub struct ProtoDraft {
     pub field: ProtoField,
     /// What has been typed.
     pub text: String,
-    /// Whether the text is selected, so the first key replaces it.
-    pub select_all: bool,
     /// The layers the edit applies to.
     ///
     /// Taken when the field is opened, because a commit is a command and a
@@ -1760,47 +1757,26 @@ impl ProtoPanelState {
             .is_some_and(|draft| matches!(draft.field, ProtoField::Key(_)))
     }
 
-    /// Handle one keystroke.
+    /// Record a pressed key as the trigger, while one is being captured.
     ///
-    /// Returns the change the key asks for, if the key was the panel's own.
-    /// The buffer and the selection are [`TextDraft`]'s grammar; Enter and
-    /// Escape keep the panel's own meaning. Escape is not claimed: it belongs
-    /// to the editor's ladder, which walks down from the topmost thing, and
-    /// this draft is one of the rungs the ladder knows about.
-    ///
-    /// A key trigger's field is a capture, not a buffer: the next key press,
-    /// with the modifiers held, is the trigger's key, and Escape gives the
-    /// capture up.
-    pub fn handle_key(&mut self, key: &str, modifiers: gpui::Modifiers) -> Option<ProtoAction> {
-        if self.capturing_key() {
-            // Escape cancels the capture; the ladder also reaches it through
-            // [`Self::cancel`], and both leave the same empty state.
-            if key == "escape" {
-                self.draft = None;
-                return None;
-            }
-            // A modifier on its own is not a key: it only changes the spec of
-            // the key pressed next, so the capture stays open.
-            if crate::engine::keymap::figcraft_key(key).is_empty() {
-                return None;
-            }
-            let mut draft = self.draft.take()?;
-            draft.text = key_spec(key, modifiers);
-            return self.commit_draft(draft);
+    /// A modifier on its own is not a key: it only changes the spec of the key pressed next,
+    /// so the capture stays open.
+    pub fn capture(&mut self, key: &str, modifiers: gpui::Modifiers) -> Option<ProtoAction> {
+        if key == "escape" {
+            self.draft = None;
         }
-        let draft = self.draft.as_mut()?;
-        let outcome = TextDraft::edit(&mut draft.text, &mut draft.select_all, key);
-        match outcome {
-            // Enter: the text means whatever the field it was typed into says.
-            KeyOutcome::Commit => {
-                let draft = self.draft.take()?;
-                self.commit_draft(draft)
-            }
-            // Escape is the ladder's, and the keys the buffer did not take are
-            // nobody's here: either way the draft stays open and the panel asks
-            // the engine for nothing.
-            KeyOutcome::Cancel | KeyOutcome::Consumed | KeyOutcome::Ignored => None,
+        if !self.capturing_key() || crate::engine::keymap::figcraft_key(key).is_empty() {
+            return None;
         }
+        let mut draft = self.draft.take()?;
+        draft.text = key_spec(key, modifiers);
+        self.commit_draft(draft)
+    }
+
+    /// Enter: close the draft and turn its text into the change it means, if it means one.
+    pub fn commit(&mut self) -> Option<ProtoAction> {
+        let draft = self.draft.take()?;
+        self.commit_draft(draft)
     }
 
     /// Commit a typed value: what it means, if it means anything.
@@ -2246,7 +2222,6 @@ fn flow_row<T: ProtoHost>(
         variable: None,
         field: ProtoField::FlowName(start),
         text: name,
-        select_all: true,
         ids: model.ids.clone(),
         index: None,
         trigger: None,
@@ -2360,7 +2335,6 @@ fn flow_section<T: ProtoHost>(
             variable: None,
             field: ProtoField::FlowDescription(start),
             text: description,
-            select_all: false,
             ids: model.ids.clone(),
             index: None,
             trigger: None,
@@ -2676,7 +2650,6 @@ fn interaction_editor<T: ProtoHost>(
                 variable: None,
                 field: ProtoField::Key(index),
                 text: key.clone(),
-                select_all: true,
                 ids: model.targets.clone(),
                 index: Some(index),
                 trigger: Some(interaction.trigger.clone()),
@@ -3758,7 +3731,6 @@ fn action_fields<T: ProtoHost>(
                         ProtoDraft {
                             field,
                             text,
-                            select_all: true,
                             ids: model.targets.clone(),
                             index: Some(index),
                             trigger: None,
@@ -3789,7 +3761,6 @@ fn action_fields<T: ProtoHost>(
                                 variable: Some(variable.clone()),
                                 field,
                                 text,
-                                select_all: true,
                                 ids: model.targets.clone(),
                                 index: Some(index),
                                 trigger: None,
@@ -4252,7 +4223,6 @@ fn settings_section<T: ProtoHost>(
         variable: None,
         field: ProtoField::Background,
         text: background,
-        select_all: true,
         ids: model.ids.clone(),
         index: None,
         trigger: None,
@@ -4480,7 +4450,6 @@ fn condition_fields<T: ProtoHost>(
                         variable: None,
                         field,
                         text,
-                        select_all: true,
                         ids: model.targets.clone(),
                         index: Some(index),
                         trigger: None,
@@ -4585,7 +4554,6 @@ fn condition_builder<T: ProtoHost>(
                 variable: Some(draft.variable.clone()),
                 field,
                 text,
-                select_all: true,
                 ids: model.targets.clone(),
                 index: Some(at.index),
                 trigger: None,
@@ -4672,35 +4640,17 @@ fn draft_input<T: ProtoHost>(
     state: &Rc<RefCell<ProtoPanelState>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
-    ui::text_field(
+    ui::draft_field(
         selector,
         text,
         "",
-        move |_: &mut T, text, cx| {
-            if let Some(draft) = typed.borrow_mut().draft.as_mut() {
-                draft.text = text.to_owned();
-                draft.select_all = false;
-            }
-            cx.notify();
-        },
+        state,
+        |state| state.draft.as_mut().map(|draft| &mut draft.text), // Only the draft: the interaction stays open, as the ladder's first rung did.
+        |state| state.draft.take().is_some(),
+        |state| state.commit(),
+        T::run_proto_action,
         cx,
     )
-    .on_enter(move |host: &mut T, cx| {
-        let action = entered
-            .borrow_mut()
-            .handle_key("enter", gpui::Modifiers::none());
-        if let Some(action) = action {
-            host.run_proto_action(action, cx);
-        }
-        cx.notify();
-    })
-    // Only the draft: the interaction stays open, as the ladder's first rung did.
-    .on_escape(move |_: &mut T, cx| {
-        escaped.borrow_mut().draft = None;
-        cx.notify();
-    })
-    .autofocus()
     .into_any_element()
 }
 
@@ -4790,7 +4740,6 @@ fn field_row<T: ProtoHost>(
         variable: None,
         field,
         text,
-        select_all: true,
         ids,
         index: Some(index),
         trigger,
@@ -5628,16 +5577,12 @@ mod tests {
                 variable: None,
                 field,
                 text: typed.to_owned(),
-                select_all: true,
                 ids: Vec::new(),
                 index: None,
                 trigger: None,
                 path: Vec::new(),
             });
-            let (command, params) = state
-                .handle_key("enter", gpui::Modifiers::none())
-                .expect("Enter commits the side")
-                .command();
+            let (command, params) = state.commit().expect("Enter commits the side").command();
             assert_eq!(command, "proto.settings");
             assert_eq!(params[key], json!(expected), "{typed} becomes {expected}");
             assert_eq!(
@@ -5661,16 +5606,12 @@ mod tests {
                 axis: 0,
             },
             text: "25".to_owned(),
-            select_all: true,
             ids: vec![NodeId(7)],
             index: Some(0),
             trigger: None,
             path: Vec::new(),
         });
-        let (command, params) = state
-            .handle_key("enter", gpui::Modifiers::none())
-            .expect("Enter commits the offset")
-            .command();
+        let (command, params) = state.commit().expect("Enter commits the offset").command();
         assert_eq!(command, "proto.action.set");
         assert_eq!(params["ids"], json!([7]));
         assert_eq!(params["index"], json!(0));
@@ -5709,16 +5650,12 @@ mod tests {
                 new_tab: false,
             },
             text: "https://spool.example".to_owned(),
-            select_all: true,
             ids: vec![fixture.button],
             index: Some(0),
             trigger: None,
             path: Vec::new(),
         });
-        let (command, params) = state
-            .handle_key("enter", gpui::Modifiers::none())
-            .expect("Enter commits the link")
-            .command();
+        let (command, params) = state.commit().expect("Enter commits the link").command();
         assert_eq!(command, "proto.action.set");
         assert_eq!(params["index"], json!(0), "the interaction's index");
         assert_eq!(
@@ -5769,16 +5706,12 @@ mod tests {
                 new_tab: false,
             },
             text: "https://spool.example".to_owned(),
-            select_all: true,
             ids: vec![NodeId(7)],
             index: Some(0),
             trigger: None,
             path: vec![1, 0, 2],
         });
-        let (command, params) = state
-            .handle_key("enter", gpui::Modifiers::none())
-            .expect("Enter commits the link")
-            .command();
+        let (command, params) = state.commit().expect("Enter commits the link").command();
         assert_eq!(command, "proto.action.set");
         assert_eq!(
             params["path"],
@@ -5844,14 +5777,13 @@ mod tests {
                 block: 0,
             },
             text: "count >= 3".to_owned(),
-            select_all: true,
             ids,
             index: Some(0),
             trigger: None,
             path: Vec::new(),
         });
         let (command, params) = state
-            .handle_key("enter", gpui::Modifiers::none())
+            .commit()
             .expect("Enter commits the condition")
             .command();
         assert_eq!(command, "proto.conditional.setCondition");
@@ -5875,7 +5807,6 @@ mod tests {
                 alpha,
             },
             text: text.to_owned(),
-            select_all: true,
             ids: vec![NodeId(7)],
             index: Some(0),
             trigger: None,
@@ -5885,7 +5816,7 @@ mod tests {
         let read = |state: &mut ProtoPanelState, draft| {
             state.draft = Some(draft);
             let (command, params) = state
-                .handle_key("enter", gpui::Modifiers::none())
+                .commit()
                 .expect("Enter commits the background")
                 .command();
             assert_eq!(command, "proto.action.set");
@@ -5921,16 +5852,12 @@ mod tests {
                 axis: 0,
             },
             text: "25".to_owned(),
-            select_all: true,
             ids: vec![NodeId(7)],
             index: Some(0),
             trigger: None,
             path: Vec::new(),
         });
-        let (command, params) = state
-            .handle_key("enter", gpui::Modifiers::none())
-            .expect("Enter commits the offset")
-            .command();
+        let (command, params) = state.commit().expect("Enter commits the offset").command();
         assert_eq!(command, "proto.action.set");
         assert_eq!(params["path"], json!([0]));
         assert_eq!(params["action"]["dest"], json!(9));
@@ -6751,16 +6678,12 @@ mod tests {
                 part: 2,
             },
             text: "0.9".to_owned(),
-            select_all: true,
             ids: vec![NodeId(7)],
             index: Some(0),
             trigger: None,
             path: Vec::new(),
         });
-        let (command, params) = state
-            .handle_key("enter", gpui::Modifiers::none())
-            .expect("Enter commits the number")
-            .command();
+        let (command, params) = state.commit().expect("Enter commits the number").command();
         assert_eq!(command, "proto.interaction.set");
         let back: Easing =
             serde_json::from_value(params["easing"].clone()).expect("an easing comes back");
@@ -6874,7 +6797,6 @@ mod tests {
             variable: None,
             field: ProtoField::Key(0),
             text: String::new(),
-            select_all: true,
             ids: vec![NodeId(7)],
             index: Some(0),
             trigger: Some(trigger),
@@ -6884,7 +6806,7 @@ mod tests {
         state.draft = Some(draft(Trigger::KeyPress { key: String::new() }));
         assert!(state.capturing_key(), "the key field is a capture");
         let action = state
-            .handle_key(
+            .capture(
                 "a",
                 gpui::Modifiers {
                     shift: true,
@@ -6906,7 +6828,7 @@ mod tests {
         // A chord is one key too: the platform modifier is the engine's Cmd.
         state.draft = Some(draft(Trigger::KeyPress { key: String::new() }));
         let action = state
-            .handle_key(
+            .capture(
                 "a",
                 gpui::Modifiers {
                     platform: true,
@@ -6926,7 +6848,7 @@ mod tests {
         // A release trigger stays a release.
         state.draft = Some(draft(Trigger::KeyRelease { key: String::new() }));
         let action = state
-            .handle_key("enter", gpui::Modifiers::none())
+            .capture("enter", gpui::Modifiers::none())
             .expect("the named key is a change");
         let patch = match action {
             ProtoAction::PatchInteraction { patch, .. } => patch,
@@ -6941,7 +6863,7 @@ mod tests {
         state.draft = Some(draft(Trigger::KeyPress {
             key: "a".to_owned(),
         }));
-        assert_eq!(state.handle_key("escape", gpui::Modifiers::none()), None);
+        assert_eq!(state.capture("escape", gpui::Modifiers::none()), None);
         assert!(state.draft.is_none(), "Escape cancels the capture");
     }
 
@@ -6966,7 +6888,6 @@ mod tests {
             variable: None,
             field: ProtoField::Key(0),
             text: String::new(),
-            select_all: true,
             ids: vec![NodeId(4)],
             index: Some(0),
             trigger: None,
@@ -6986,14 +6907,13 @@ mod tests {
                 action: 2,
             },
             text: "count + 1".to_owned(),
-            select_all: true,
             ids: vec![NodeId(7)],
             index: Some(0),
             trigger: None,
             path: Vec::new(),
         });
         let (command, params) = state
-            .handle_key("enter", gpui::Modifiers::none())
+            .commit()
             .expect("Enter commits the expression")
             .command();
         assert_eq!(command, "proto.action.set");
@@ -7015,16 +6935,12 @@ mod tests {
                 kind: figcraft_doc::VariableType::Color,
             },
             text: "red".to_owned(),
-            select_all: true,
             ids: vec![NodeId(7)],
             index: Some(0),
             trigger: None,
             path: Vec::new(),
         });
-        let (command, params) = state
-            .handle_key("enter", gpui::Modifiers::none())
-            .expect("Enter commits the value")
-            .command();
+        let (command, params) = state.commit().expect("Enter commits the value").command();
         assert_eq!(command, "proto.action.set");
         assert_eq!(params["path"], json!([0]));
         assert_eq!(params["action"]["variable"], json!("v1"));
@@ -7042,13 +6958,12 @@ mod tests {
                 kind: figcraft_doc::VariableType::Number,
             },
             text: "not a number".to_owned(),
-            select_all: true,
             ids: vec![NodeId(7)],
             index: Some(0),
             trigger: None,
             path: Vec::new(),
         });
-        assert!(state.handle_key("enter", gpui::Modifiers::none()).is_none());
+        assert!(state.commit().is_none());
     }
 
     #[gpui::test]
@@ -7213,13 +7128,7 @@ mod tests {
         window.simulate_click(field.center(), gpui::Modifiers::none());
         window.run_until_parked();
         let action = window
-            .update(|_, cx| {
-                host.update(cx, |host, _cx| {
-                    host.state
-                        .borrow_mut()
-                        .handle_key("enter", gpui::Modifiers::none())
-                })
-            })
+            .update(|_, cx| host.update(cx, |host, _cx| host.state.borrow_mut().commit()))
             .expect("Enter commits the nested link");
         let (_, params) = action.command();
         assert_eq!(

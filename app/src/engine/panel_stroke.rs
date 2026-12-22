@@ -30,7 +30,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::engine::ui;
-use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
 
@@ -585,8 +584,6 @@ pub struct StrokeDraft {
     pub field: StrokeField,
     /// The text as typed.
     pub text: String,
-    /// Whether the text is selected, so the next keystroke replaces it.
-    pub select_all: bool,
 }
 
 /// The panel's own state. Presentation only: never in the document.
@@ -618,7 +615,6 @@ impl StrokePanelState {
         self.draft = Some(StrokeDraft {
             field,
             text: format_number(value),
-            select_all: true,
         });
     }
 
@@ -645,50 +641,35 @@ impl StrokePanelState {
         self.dash_link = Some(!self.dash_gap_linked(pair));
     }
 
-    /// Handle one keystroke in a number field.
-    ///
-    /// The buffer and the selection are [`TextDraft`]'s grammar; Enter and
-    /// Escape keep the field's own meaning: Enter commits the number, Escape
-    /// abandons without touching the document.
-    pub fn handle_key(&mut self, key: &str, model: &StrokeModel) -> Option<StrokeAction> {
-        let pair = model.first_pair();
-        let linked = self.dash_gap_linked(pair);
+    /// Enter: close the draft and turn its text into the change it means, if it means one.
+    pub fn commit(&mut self, model: &StrokeModel) -> Option<StrokeAction> {
+        let linked = self.dash_gap_linked(model.first_pair());
         let dashes = model.dash_pattern().unwrap_or_default();
-        let draft = self.draft.as_mut()?;
-        match TextDraft::edit(&mut draft.text, &mut draft.select_all, key) {
-            KeyOutcome::Commit => {
-                let draft = self.draft.take()?;
-                let value = number(&draft.text)?;
-                let ids = model.ids.clone();
-                match draft.field {
-                    StrokeField::Weight => Some(StrokeAction::SetWeight {
-                        ids,
-                        weight: value.max(0.0),
-                    }),
-                    StrokeField::MiterAngle => Some(StrokeAction::SetMiterAngle {
-                        ids,
-                        angle: value.clamp(0.0, 180.0),
-                    }),
-                    StrokeField::Side(side) => Some(StrokeAction::SetSideWeight {
-                        ids,
-                        side,
-                        weight: value.max(0.0),
-                    }),
-                    StrokeField::Dash => Some(StrokeAction::SetDashes {
-                        ids,
-                        dashes: set_dash(&dashes, 0, value, linked),
-                    }),
-                    StrokeField::Gap => Some(StrokeAction::SetDashes {
-                        ids,
-                        dashes: set_dash(&dashes, 1, value, linked),
-                    }),
-                }
-            }
-            KeyOutcome::Cancel => {
-                self.draft = None;
-                None
-            }
-            KeyOutcome::Consumed | KeyOutcome::Ignored => None,
+        let draft = self.draft.take()?;
+        let value = number(&draft.text)?;
+        let ids = model.ids.clone();
+        match draft.field {
+            StrokeField::Weight => Some(StrokeAction::SetWeight {
+                ids,
+                weight: value.max(0.0),
+            }),
+            StrokeField::MiterAngle => Some(StrokeAction::SetMiterAngle {
+                ids,
+                angle: value.clamp(0.0, 180.0),
+            }),
+            StrokeField::Side(side) => Some(StrokeAction::SetSideWeight {
+                ids,
+                side,
+                weight: value.max(0.0),
+            }),
+            StrokeField::Dash => Some(StrokeAction::SetDashes {
+                ids,
+                dashes: set_dash(&dashes, 0, value, linked),
+            }),
+            StrokeField::Gap => Some(StrokeAction::SetDashes {
+                ids,
+                dashes: set_dash(&dashes, 1, value, linked),
+            }),
         }
     }
 }
@@ -1117,37 +1098,20 @@ fn draft_field<T: StrokeHost>(
             }))
             .into_any_element();
     };
-    let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
     let model = model.clone();
     div()
         .w(px(64.0))
-        .child(
-            ui::text_field(
-                selector,
-                &open.text,
-                "",
-                move |_: &mut T, text, cx| {
-                    if let Some(draft) = typed.borrow_mut().draft.as_mut() {
-                        draft.text = text.to_owned();
-                        draft.select_all = false;
-                    }
-                    cx.notify();
-                },
-                cx,
-            )
-            .on_enter(move |host: &mut T, cx| {
-                let action = entered.borrow_mut().handle_key("enter", &model);
-                if let Some(action) = action {
-                    host.run_stroke_action(action, cx);
-                }
-                cx.notify();
-            })
-            .on_escape(move |_: &mut T, cx| {
-                escaped.borrow_mut().cancel();
-                cx.notify();
-            })
-            .autofocus(),
-        )
+        .child(ui::draft_field(
+            selector,
+            &open.text,
+            "",
+            state,
+            |state| state.draft.as_mut().map(|draft| &mut draft.text),
+            |state| state.cancel(),
+            move |state| state.commit(&model),
+            T::run_stroke_action,
+            cx,
+        ))
         .into_any_element()
 }
 
@@ -1702,15 +1666,12 @@ mod tests {
             "the field starts on the layer's own value, selected"
         );
         // The first key replaces the selection.
-        let _ = state.handle_key("7", &model);
-        let _ = state.handle_key("5", &model);
+        state.draft.as_mut().expect("the field is open").text = "75".to_owned();
         assert_eq!(
             state.draft.as_ref().map(|draft| draft.text.as_str()),
             Some("75")
         );
-        let action = state
-            .handle_key("enter", &model)
-            .expect("Enter commits the number");
+        let action = state.commit(&model).expect("Enter commits the number");
         match action {
             StrokeAction::SetWeight { ids, weight } => {
                 assert_eq!(ids, vec![id]);
@@ -1723,11 +1684,9 @@ mod tests {
 
     #[test]
     fn escape_abandons_the_weight_without_a_change() {
-        let (doc, id) = document_with_stroke();
-        let model = StrokeModel::read(&doc, &[id]);
         let mut state = StrokePanelState::new();
         state.begin(StrokeField::Weight, 2.0);
-        assert_eq!(state.handle_key("escape", &model), None);
+        assert!(state.cancel());
         assert!(state.draft.is_none());
         assert!(!state.is_busy());
     }
@@ -1738,9 +1697,8 @@ mod tests {
         let model = StrokeModel::read(&doc, &[id]);
         let mut state = StrokePanelState::new();
         state.begin(StrokeField::Weight, 2.0);
-        let _ = state.handle_key("-", &model);
-        let _ = state.handle_key("x", &model);
-        assert_eq!(state.handle_key("enter", &model), None);
+        state.draft.as_mut().expect("the field is open").text = "-x".to_owned();
+        assert_eq!(state.commit(&model), None);
     }
 
     #[test]

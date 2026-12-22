@@ -106,7 +106,6 @@ use gpui_component::Selectable as _;
 use serde_json::{json, Value};
 
 use crate::engine::ui;
-use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
 
@@ -563,8 +562,6 @@ pub struct AssetDraft {
     pub field: AssetField,
     /// The text as typed.
     pub text: String,
-    /// Whether the text is selected, so the first keystroke replaces it.
-    pub select_all: bool,
 }
 
 /// The panel's own state.
@@ -615,32 +612,15 @@ impl AssetsPanelState {
         self.draft.take().is_some()
     }
 
-    /// Handle one keystroke.
-    ///
-    /// Returns the change the key asks for, if the key was the section's own.
-    /// The buffer and the selection are [`TextDraft`]'s grammar; Enter keeps
-    /// the section's own meaning. Escape is not claimed: it belongs to the
-    /// editor's ladder, which walks down from the topmost thing, and this
-    /// draft is one of the rungs the ladder knows about.
-    pub fn handle_key(&mut self, key: &str) -> Option<AssetsAction> {
-        let draft = self.draft.as_mut()?;
-        let outcome = TextDraft::edit(&mut draft.text, &mut draft.select_all, key);
-        match outcome {
-            // Enter: the search text becomes the list's filter.
-            KeyOutcome::Commit => {
-                let draft = self.draft.take()?;
-                // The search is not an edit of the document: it is the list's
-                // own filter, so it lands in the state.
-                if draft.field == AssetField::Search {
-                    self.query = draft.text;
-                }
-                None
-            }
-            // Escape is the ladder's, and the keys the buffer did not take are
-            // nobody's here: either way the draft stays open and the section
-            // asks the engine for nothing.
-            KeyOutcome::Cancel | KeyOutcome::Consumed | KeyOutcome::Ignored => None,
+    /// Enter: close the draft and turn its text into the change it means, if it means one.
+    pub fn commit(&mut self) -> Option<AssetsAction> {
+        let draft = self.draft.take()?;
+        // The search is not an edit of the document: it is the list's
+        // own filter, so it lands in the state.
+        if draft.field == AssetField::Search {
+            self.query = draft.text;
         }
+        None
     }
 }
 
@@ -892,32 +872,17 @@ fn search_field<T: AssetsHost>(
         .filter(|draft| draft.field == AssetField::Search)
         .map(|draft| draft.text.clone());
     if let Some(text) = draft {
-        let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
-        return crate::engine::ui::text_field(
+        return crate::engine::ui::draft_field(
             "assets-search",
             &text,
             "Search",
-            move |_: &mut T, text, cx| {
-                if let Some(draft) = typed.borrow_mut().draft.as_mut() {
-                    draft.text = text.to_owned();
-                    draft.select_all = false;
-                }
-                cx.notify();
-            },
+            state,
+            |state| state.draft.as_mut().map(|draft| &mut draft.text),
+            |state| state.cancel(),
+            |state| state.commit(),
+            T::run_assets_action,
             cx,
         )
-        .on_enter(move |host: &mut T, cx| {
-            let action = entered.borrow_mut().handle_key("enter");
-            if let Some(action) = action {
-                host.run_assets_action(action, cx);
-            }
-            cx.notify();
-        })
-        .on_escape(move |_: &mut T, cx| {
-            escaped.borrow_mut().cancel();
-            cx.notify();
-        })
-        .autofocus()
         .into_any_element();
     }
     let shown = {
@@ -950,7 +915,6 @@ fn search_field<T: AssetsHost>(
                 state.draft = Some(AssetDraft {
                     field: AssetField::Search,
                     text: state.query.clone(),
-                    select_all: true,
                 });
             }
             cx.notify();
@@ -1427,14 +1391,12 @@ mod tests {
         state.draft = Some(AssetDraft {
             field: AssetField::Search,
             text: String::new(),
-            select_all: true,
         });
         assert!(state.is_busy(), "a field is open");
-        state.handle_key("9");
-        state.handle_key("2");
+        state.draft.as_mut().expect("the field is open").text = "92".to_owned();
         assert_eq!(state.filter(), "92", "the list follows the query");
         assert!(
-            state.handle_key("enter").is_none(),
+            state.commit().is_none(),
             "the search is not an edit of the document"
         );
         assert_eq!(state.query, "92", "and it is committed");

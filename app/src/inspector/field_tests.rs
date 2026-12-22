@@ -393,14 +393,6 @@ fn the_canvas_steps_aside_while_a_field_is_open(cx: &mut TestAppContext) {
 fn the_canvas_does_not_take_the_keyboard_from_a_field(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
     select_a_frame(&shell, window);
-    // The layers panel takes the keyboard, the way a field does.
-    window.update(|window, cx| {
-        let layers = shell.read_with(cx, |shell, _| shell.engine_layers().clone());
-        let focus = layers.read(cx).focus_handle().clone();
-        focus.focus(window, cx);
-    });
-    window.run_until_parked();
-
     // A field opens, and the keyboard is the field's.
     open_the_hex_field(&shell, window);
     let canvas = window
@@ -410,12 +402,18 @@ fn the_canvas_does_not_take_the_keyboard_from_a_field(cx: &mut TestAppContext) {
     window.run_until_parked();
 
     window.update(|window, cx| {
-        let layers = shell.read_with(cx, |shell, _| shell.engine_layers().clone());
+        let canvas = shell.read_with(cx, |shell, _| shell.engine_canvas().clone());
         assert!(
-            layers.read(cx).focus_handle().is_focused(window),
-            "the keyboard is still where the field left it"
+            !canvas.read(cx).has_focus(window),
+            "the click did not give the canvas the keyboard"
         );
     });
+    window.simulate_keystrokes("a b");
+    assert_eq!(
+        hex_draft(&shell, window).as_deref(),
+        Some("ab"),
+        "typing still goes to the field"
+    );
 }
 
 /// A shortcut still works when no field is open.

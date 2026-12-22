@@ -50,7 +50,6 @@ use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Div, SharedString};
 use serde_json::{json, Value};
 
 use crate::engine::ui::MenuOption;
-use crate::inspector::draft::{KeyOutcome, TextDraft};
 use crate::inspector::fold::Fold;
 use crate::theme;
 
@@ -464,8 +463,6 @@ pub struct ExportDraft {
     /// Taken when the field is opened, because a commit is a command and a
     /// command names its layers: the selection at the moment of the edit.
     pub ids: Vec<NodeId>,
-    /// Whether the text is selected, so the first key replaces it.
-    pub select_all: bool,
 }
 
 /// The panel's own state.
@@ -503,26 +500,10 @@ impl ExportPanelState {
         self.draft.take().is_some()
     }
 
-    /// Handle one keystroke.
-    ///
-    /// Returns the change the key asks for, if the key was the section's own.
-    /// The buffer and the selection are [`TextDraft`]'s grammar; Enter commits
-    /// what was typed. Escape is not claimed: it belongs to the editor's
-    /// ladder, which walks down from the topmost thing, and this draft is one
-    /// of the rungs the ladder knows about.
-    pub fn handle_key(&mut self, key: &str) -> Option<ExportAction> {
-        let draft = self.draft.as_mut()?;
-        let outcome = TextDraft::edit(&mut draft.text, &mut draft.select_all, key);
-        match outcome {
-            KeyOutcome::Commit => {
-                let draft = self.draft.take()?;
-                commit_draft(&draft)
-            }
-            // Escape is the ladder's, and the keys the buffer did not take are
-            // nobody's here: either way the draft stays open and the section
-            // asks the engine for nothing.
-            KeyOutcome::Cancel | KeyOutcome::Consumed | KeyOutcome::Ignored => None,
-        }
+    /// Enter: close the draft and turn its text into the change it means, if it means one.
+    pub fn commit(&mut self) -> Option<ExportAction> {
+        let draft = self.draft.take()?;
+        commit_draft(&draft)
     }
 }
 
@@ -693,7 +674,6 @@ fn size_field<T: ExportHost>(
             field: ExportField::Size(index),
             text: current.unwrap_or_default(),
             ids: model.ids.clone(),
-            select_all: true,
         };
         let shared = Rc::clone(state);
         let field = field_box(
@@ -720,37 +700,20 @@ fn size_field<T: ExportHost>(
         );
         return field.child(chevron).into_any_element();
     };
-    let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
     div()
         .w(px(78.0))
         .flex_none()
-        .child(
-            crate::engine::ui::text_field(
-                format!("export-size-{index}"),
-                &open.text,
-                "",
-                move |_: &mut T, text, cx| {
-                    if let Some(draft) = typed.borrow_mut().draft.as_mut() {
-                        draft.text = text.to_owned();
-                        draft.select_all = false;
-                    }
-                    cx.notify();
-                },
-                cx,
-            )
-            .on_enter(move |host: &mut T, cx| {
-                let action = entered.borrow_mut().handle_key("enter");
-                if let Some(action) = action {
-                    host.run_export_action(action, cx);
-                }
-                cx.notify();
-            })
-            .on_escape(move |_: &mut T, cx| {
-                escaped.borrow_mut().cancel();
-                cx.notify();
-            })
-            .autofocus(),
-        )
+        .child(crate::engine::ui::draft_field(
+            format!("export-size-{index}"),
+            &open.text,
+            "",
+            state,
+            |state| state.draft.as_mut().map(|draft| &mut draft.text),
+            |state| state.cancel(),
+            |state| state.commit(),
+            T::run_export_action,
+            cx,
+        ))
         .into_any_element()
 }
 
@@ -781,7 +744,6 @@ fn suffix_field<T: ExportHost>(
             field: ExportField::Suffix(index),
             text: current.unwrap_or_default(),
             ids: model.ids.clone(),
-            select_all: true,
         };
         let shared = Rc::clone(state);
         return field_box(
@@ -801,36 +763,19 @@ fn suffix_field<T: ExportHost>(
         }))
         .into_any_element();
     };
-    let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
     div()
         .flex_1()
-        .child(
-            crate::engine::ui::text_field(
-                format!("export-suffix-{index}"),
-                &open.text,
-                "",
-                move |_: &mut T, text, cx| {
-                    if let Some(draft) = typed.borrow_mut().draft.as_mut() {
-                        draft.text = text.to_owned();
-                        draft.select_all = false;
-                    }
-                    cx.notify();
-                },
-                cx,
-            )
-            .on_enter(move |host: &mut T, cx| {
-                let action = entered.borrow_mut().handle_key("enter");
-                if let Some(action) = action {
-                    host.run_export_action(action, cx);
-                }
-                cx.notify();
-            })
-            .on_escape(move |_: &mut T, cx| {
-                escaped.borrow_mut().cancel();
-                cx.notify();
-            })
-            .autofocus(),
-        )
+        .child(crate::engine::ui::draft_field(
+            format!("export-suffix-{index}"),
+            &open.text,
+            "",
+            state,
+            |state| state.draft.as_mut().map(|draft| &mut draft.text),
+            |state| state.cancel(),
+            |state| state.commit(),
+            T::run_export_action,
+            cx,
+        ))
         .into_any_element()
 }
 
@@ -1124,45 +1069,25 @@ fn bleed_field<T: ExportHost>(
         .clone()
         .filter(|draft| draft.field == ExportField::Bleed(index));
     let field: AnyElement = match open {
-        Some(open) => {
-            let (typed, entered, escaped) = (Rc::clone(state), Rc::clone(state), Rc::clone(state));
-            div()
-                .flex_1()
-                .child(
-                    crate::engine::ui::text_field(
-                        format!("export-bleed-{index}"),
-                        &open.text,
-                        "",
-                        move |_: &mut T, text, cx| {
-                            if let Some(draft) = typed.borrow_mut().draft.as_mut() {
-                                draft.text = text.to_owned();
-                                draft.select_all = false;
-                            }
-                            cx.notify();
-                        },
-                        cx,
-                    )
-                    .on_enter(move |host: &mut T, cx| {
-                        let action = entered.borrow_mut().handle_key("enter");
-                        if let Some(action) = action {
-                            host.run_export_action(action, cx);
-                        }
-                        cx.notify();
-                    })
-                    .on_escape(move |_: &mut T, cx| {
-                        escaped.borrow_mut().cancel();
-                        cx.notify();
-                    })
-                    .autofocus(),
-                )
-                .into_any_element()
-        }
+        Some(open) => div()
+            .flex_1()
+            .child(crate::engine::ui::draft_field(
+                format!("export-bleed-{index}"),
+                &open.text,
+                "",
+                state,
+                |state| state.draft.as_mut().map(|draft| &mut draft.text),
+                |state| state.cancel(),
+                |state| state.commit(),
+                T::run_export_action,
+                cx,
+            ))
+            .into_any_element(),
         None => {
             let draft = ExportDraft {
                 field: ExportField::Bleed(index),
                 text: current.unwrap_or_default(),
                 ids: model.ids.clone(),
-                select_all: true,
             };
             let shared = Rc::clone(state);
             field_box(
@@ -1746,9 +1671,8 @@ mod tests {
             field: ExportField::Size(0),
             text: "2x".to_owned(),
             ids: vec![NodeId(7)],
-            select_all: true,
         });
-        let action = state.handle_key("enter").expect("the key is the section's");
+        let action = state.commit().expect("the key is the section's");
         let (command, params) = action.command();
         assert_eq!(command, "export.update");
         assert_eq!(params["ids"], json!([7]));
@@ -1761,10 +1685,9 @@ mod tests {
             field: ExportField::Size(0),
             text: "huge".to_owned(),
             ids: vec![NodeId(7)],
-            select_all: true,
         });
         assert!(
-            state.handle_key("enter").is_none(),
+            state.commit().is_none(),
             "a size the engine would refuse is not written"
         );
     }
@@ -1776,58 +1699,11 @@ mod tests {
             field: ExportField::Suffix(1),
             text: "-dark".to_owned(),
             ids: vec![NodeId(3)],
-            select_all: true,
         });
-        let action = state.handle_key("enter").expect("the key is the section's");
+        let action = state.commit().expect("the key is the section's");
         let (_, params) = action.command();
         assert_eq!(params["index"], json!(1));
         assert_eq!(params["suffix"], json!("-dark"));
-    }
-
-    #[test]
-    fn the_first_key_replaces_the_text_that_was_there() {
-        let mut state = ExportPanelState::new();
-        state.draft = Some(ExportDraft {
-            field: ExportField::Suffix(0),
-            text: "old".to_owned(),
-            ids: vec![NodeId(3)],
-            select_all: true,
-        });
-        state.handle_key("x");
-        let draft = state.draft.as_ref().expect("the field is still open");
-        assert_eq!(draft.text, "x");
-    }
-
-    #[test]
-    fn a_key_with_no_field_open_is_not_the_sections() {
-        let mut state = ExportPanelState::new();
-        assert!(state.handle_key("a").is_none());
-        assert!(!state.is_busy());
-    }
-
-    #[test]
-    fn the_hosts_key_forwarding_reads_and_writes_the_state_in_turn() {
-        // The surface that hosts the panel owns the state as a cell, so the
-        // reading and the writing must not overlap: the borrow that asks
-        // whether a field is open has to be gone before the borrow that types
-        // into it. This is that pattern, run for real.
-        let state = Rc::new(RefCell::new(ExportPanelState::new()));
-        state.borrow_mut().draft = Some(ExportDraft {
-            field: ExportField::Suffix(0),
-            text: "-dark".to_owned(),
-            ids: vec![NodeId(5)],
-            select_all: true,
-        });
-
-        let typing = state.borrow().is_busy();
-        assert!(typing, "a field is open, so the key is the section's");
-        let action = state.borrow_mut().handle_key("enter");
-        let action = action.expect("the typed suffix is a change");
-        let (command, params) = action.command();
-        assert_eq!(command, "export.update");
-        assert_eq!(params["ids"], json!([5]));
-        assert_eq!(params["suffix"], json!("-dark"));
-        assert!(!state.borrow().is_busy(), "the field closed");
     }
 
     // ── The panel, in a window ──────────────────────────────────────────────

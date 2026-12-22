@@ -610,6 +610,48 @@ impl<T: 'static> TextField<T> {
     }
 }
 
+/// A [`text_field`] over a panel's open draft. Typing writes the buffer `text_of` finds in the
+/// panel's state, Enter runs the action `commit` makes of it on the host, and Escape is `cancel`.
+/// It opens focused with its text selected.
+#[allow(clippy::too_many_arguments)]
+pub fn draft_field<T: 'static, S: 'static, A>(
+    id: impl Into<SharedString>,
+    text: &str,
+    placeholder: &str,
+    state: &std::rc::Rc<std::cell::RefCell<S>>,
+    text_of: fn(&mut S) -> Option<&mut String>,
+    cancel: fn(&mut S) -> bool,
+    commit: impl Fn(&mut S) -> Option<A> + 'static,
+    run: impl Fn(&mut T, A, &mut gpui::Context<T>) + 'static,
+    cx: &mut gpui::Context<T>,
+) -> TextField<T> {
+    let (typed, entered, escaped) = (state.clone(), state.clone(), state.clone());
+    text_field(
+        id,
+        text,
+        placeholder,
+        move |_: &mut T, text, cx| {
+            if let Some(buffer) = text_of(&mut typed.borrow_mut()) {
+                text.clone_into(buffer);
+            }
+            cx.notify();
+        },
+        cx,
+    )
+    .on_enter(move |host: &mut T, cx| {
+        let action = commit(&mut entered.borrow_mut());
+        if let Some(action) = action {
+            run(host, action, cx);
+        }
+        cx.notify();
+    })
+    .on_escape(move |_: &mut T, cx| {
+        cancel(&mut escaped.borrow_mut());
+        cx.notify();
+    })
+    .autofocus()
+}
+
 thread_local! {
     /// Every live field's focus, held weakly: a field that stops being drawn drops out.
     static FIELDS: std::cell::RefCell<Vec<gpui::WeakFocusHandle>> =
@@ -671,8 +713,12 @@ impl<T: 'static> gpui::RenderOnce for TextField<T> {
                 let input = input.clone();
                 // Focused with its text selected, so typing replaces it.
                 window.defer(cx, move |window, cx| {
-                    input.update(cx, |state, cx| state.focus(window, cx));
-                    window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
+                    // Asked of the input itself: an action goes to whatever had the focus in the
+                    // last frame, which this field was not in.
+                    input.update(cx, |state, cx| {
+                        state.focus(window, cx);
+                        state.select_all(window, cx);
+                    });
                 });
             }
             let events = cx.subscribe_in(
@@ -887,5 +933,57 @@ mod tests {
             row.size.width,
             button.size.width
         );
+    }
+
+    struct DraftHost {
+        draft: std::rc::Rc<std::cell::RefCell<Option<String>>>,
+        committed: Vec<String>,
+    }
+
+    impl Render for DraftHost {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let open = self.draft.borrow().clone();
+            div().w(gpui::px(300.0)).children(open.map(|text| {
+                super::draft_field(
+                    "draft",
+                    &text,
+                    "",
+                    &self.draft,
+                    Option::as_mut,
+                    |draft| draft.take().is_some(),
+                    Option::take,
+                    |host: &mut DraftHost, text, _| host.committed.push(text),
+                    cx,
+                )
+            }))
+        }
+    }
+
+    /// A draft opens selected, so the first key replaces what was there; Enter hands the text
+    /// over once, and Escape hands over nothing.
+    #[gpui::test]
+    fn a_draft_field_replaces_commits_and_cancels(cx: &mut TestAppContext) {
+        let draft = std::rc::Rc::new(std::cell::RefCell::new(Some("120".to_owned())));
+        let shared = draft.clone();
+        let (host, window) = super::test_window(cx, move |_, _| DraftHost {
+            draft: shared,
+            committed: Vec::new(),
+        });
+        window.run_until_parked();
+        window.simulate_input("50");
+        window.run_until_parked();
+        assert_eq!(draft.borrow().as_deref(), Some("50"));
+        window.simulate_keystrokes("enter");
+        window.run_until_parked();
+        assert_eq!(host.read_with(window, |h, _| h.committed.clone()), ["50"]);
+        assert!(draft.borrow().is_none(), "Enter closes the draft");
+
+        *draft.borrow_mut() = Some("7".to_owned());
+        host.update(window, |_, cx| cx.notify());
+        window.run_until_parked();
+        window.simulate_keystrokes("escape");
+        window.run_until_parked();
+        assert!(draft.borrow().is_none(), "Escape closes the draft");
+        assert_eq!(host.read_with(window, |h, _| h.committed.len()), 1);
     }
 }

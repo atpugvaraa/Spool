@@ -25,8 +25,7 @@
 //!
 //! # What is not here
 //!
-//! No [`Fold`](crate::inspector::fold::Fold) and no
-//! [`TextDraft`](crate::inspector::draft::TextDraft): this panel shows no
+//! No [`Fold`](crate::inspector::fold::Fold): this panel shows no
 //! selection value with three states and has no typed field. The one
 //! selection-dependent control is "New from selection", whose disabled reason
 //! is a sentence rather than a folded value.
