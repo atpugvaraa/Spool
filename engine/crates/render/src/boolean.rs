@@ -8,7 +8,7 @@
 //! all. The caches drop their least recently used half when full, so a long drag doesn't evict
 //! every other group's result.
 //!
-//! The group's own corner radius is applied to the finished fold ([`result_cached`]) and cached in a
+//! The group's own corner radius is applied to the finished fold ([`result_try`]) and cached in a
 //! separate, smaller map keyed by the folded path plus the radius and smoothing: the fold's caches
 //! are keyed by the operands alone, so scrubbing the radius never redoes the fold or evicts its
 //! prefixes, and a rounded path is never stored where a fold would find it.
@@ -189,12 +189,8 @@ fn rounded() -> &'static Mutex<PathCache> {
 }
 
 /// A boolean group's result as it is drawn: the fold of `operands` ([`fold_cached`]), then the
-/// group's corner `radius` and `smoothing` on every corner still sharp.
-pub fn result_cached(operands: &[(BezPath, BoolOp)], radius: f64, smoothing: f64) -> Option<BezPath> {
-    result_try(operands, radius, smoothing).map_or_else(refusal, Some)
-}
-
-/// [`result_cached`] with the refusal as the error, as [`fold_try`].
+/// group's corner `radius` and `smoothing` on every corner still sharp, with the refusal as the
+/// error, as [`fold_try`].
 pub(crate) fn result_try(operands: &[(BezPath, BoolOp)], radius: f64, smoothing: f64) -> Result<BezPath, PathOpsError> {
     let folded = fold_try(operands)?;
     if !(radius.is_finite() && radius > 0.0) {

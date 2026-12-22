@@ -22,12 +22,10 @@ fn box_sizes(sigma: f64) -> [usize; 3] {
 }
 
 /// Pixmaps from this many pixels blur and transpose in parallel (desktop).
-#[cfg(not(target_arch = "wasm32"))]
 const PARALLEL_PIXELS: usize = 1 << 16;
 
 /// Whether `pixels` go across rayon: large pixmaps, and only from outside its pool. A blur on a
 /// pool thread (a band of `render_view`) is already one of several running in parallel.
-#[cfg(not(target_arch = "wasm32"))]
 fn parallel(pixels: usize) -> bool {
     pixels >= PARALLEL_PIXELS && rayon::current_thread_index().is_none()
 }
@@ -39,7 +37,6 @@ const ROWS_PER_JOB: usize = 16;
 /// parallel for large pixmaps on desktop (see [`parallel`]).
 fn row_jobs(src: &[[u8; 4]], dst: &mut [[u8; 4]], w: usize, job: impl Fn(&[[u8; 4]], &mut [[u8; 4]]) + Sync + Send) {
     let n = w.saturating_mul(ROWS_PER_JOB).max(1);
-    #[cfg(not(target_arch = "wasm32"))]
     if parallel(dst.len()) {
         use rayon::prelude::*;
         src.par_chunks(n).zip(dst.par_chunks_mut(n)).for_each(|(s, d)| job(s, d));
@@ -52,7 +49,6 @@ fn row_jobs(src: &[[u8; 4]], dst: &mut [[u8; 4]], w: usize, job: impl Fn(&[[u8; 
 /// 4 bytes a pixel), in parallel for large pixmaps on desktop (see [`parallel`]).
 pub(crate) fn rows_mut(dst: &mut [u8], w: usize, job: impl Fn(usize, &mut [u8]) + Sync + Send) {
     let n = w.saturating_mul(4 * ROWS_PER_JOB).max(1);
-    #[cfg(not(target_arch = "wasm32"))]
     if parallel(dst.len() / 4) {
         use rayon::prelude::*;
         dst.par_chunks_mut(n).enumerate().for_each(|(i, d)| job(i * ROWS_PER_JOB, d));
@@ -162,7 +158,6 @@ fn transpose(src: &[[u8; 4]], dst: &mut [[u8; 4]], w: usize, h: usize) {
         }
     };
     let n = h * ROWS_PER_JOB;
-    #[cfg(not(target_arch = "wasm32"))]
     if parallel(dst.len()) {
         use rayon::prelude::*;
         dst.par_chunks_mut(n).enumerate().for_each(job);
@@ -618,7 +613,6 @@ mod tests {
 
     /// On a rayon pool thread (a band of a parallel render) the blur stays on that thread and
     /// gives the same bytes.
-    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn blur_on_a_pool_thread_matches_the_reference_bytes() {
         let (fast, slow) = rayon::join(
@@ -653,7 +647,6 @@ mod tests {
     /// Blur timings, the best of several runs: in parallel (a full render's blur) and on one
     /// thread (a band of a parallel render, the browser). Run in release:
     /// `cargo test --release -p figcraft-render --lib blur_timings -- --ignored --nocapture`.
-    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     #[ignore = "timing: run in release with --ignored --nocapture"]
     fn blur_timings() {

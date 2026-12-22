@@ -594,15 +594,9 @@ struct ShapeKey {
 /// shows each time, with no core: they bend along their edge normals. So a large glass text or
 /// vector can bend differently once zoomed into, in a 2× export than on the canvas, and on the web
 /// than on the desktop. A rounded rectangle works out its core in closed form at any size.
-#[cfg(not(target_arch = "wasm32"))]
 const MAX_SHAPE_PX: u64 = 4 << 20;
-#[cfg(target_arch = "wasm32")]
-const MAX_SHAPE_PX: u64 = 1 << 20;
-/// Bytes the glass shape cache holds at most (less on the web, where memory never shrinks).
-#[cfg(not(target_arch = "wasm32"))]
+/// Bytes the glass shape cache holds at most.
 const MAX_CACHED_BYTES: u64 = 128 << 20;
-#[cfg(target_arch = "wasm32")]
-const MAX_CACHED_BYTES: u64 = 32 << 20;
 
 /// A shape's fields once worked out; parallel bands wanting the same shape wait for one of them.
 type Slot = Arc<OnceLock<Option<Arc<EdgeFields>>>>;

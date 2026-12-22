@@ -149,7 +149,6 @@ pub fn render_view(doc: &Document, page: NodeId, view: &View, opts: &Options) ->
 /// overlap).
 pub(crate) fn render_view_with(doc: &Document, page: NodeId, view: &View, opts: &Options, backdrop: f64) -> Option<Pixmap> {
     start_render();
-    #[cfg(not(target_arch = "wasm32"))]
     if let Some(pool) = band_pool() {
         let threads = pool.current_num_threads().clamp(1, 16) as u32;
         let bands = threads.min(view.height / 96).max(1);
@@ -160,8 +159,6 @@ pub(crate) fn render_view_with(doc: &Document, page: NodeId, view: &View, opts: 
             return Some(p);
         }
     }
-    #[cfg(target_arch = "wasm32")]
-    let _ = backdrop;
     render_one(doc, page, view, opts)
 }
 
@@ -178,7 +175,6 @@ pub(crate) fn render_part(doc: &Document, page: NodeId, view: &View, opts: &Opti
 /// radius of what it draws.
 pub(crate) fn render_part_with(doc: &Document, page: NodeId, view: &View, opts: &Options, backdrop: f64) -> Option<Pixmap> {
     start_render();
-    #[cfg(not(target_arch = "wasm32"))]
     if let Some(pool) = band_pool() {
         let threads = pool.current_num_threads().clamp(1, 16) as u32;
         let rendered = if view.height >= view.width {
@@ -192,19 +188,16 @@ pub(crate) fn render_part_with(doc: &Document, page: NodeId, view: &View, opts: 
             return rendered;
         }
     }
-    #[cfg(target_arch = "wasm32")]
-    let _ = backdrop;
     render_one(doc, page, view, opts)
 }
 
 /// [`render_columns_with`] for backdrop radii up to the file's largest.
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 fn render_columns(doc: &Document, page: NodeId, view: &View, opts: &Options, bands: u32) -> Option<Pixmap> {
     render_columns_with(doc, page, view, opts, bands, max_backdrop_blur(doc))
 }
 
 /// [`render_bands_with`] across: `bands` columns, overlapping by what background blurs read.
-#[cfg(not(target_arch = "wasm32"))]
 fn render_columns_with(doc: &Document, page: NodeId, view: &View, opts: &Options, bands: u32, backdrop: f64) -> Option<Pixmap> {
     use rayon::prelude::*;
     let band_w = view.width.div_ceil(bands.max(1));
@@ -241,14 +234,13 @@ pub const RENDER_STACK: usize = 8 << 20;
 
 /// The pool bands render on, with [`RENDER_STACK`] (rayon's own threads have 2 MiB); `None` when
 /// it can't be made (bands then render on the calling thread, in one piece).
-#[cfg(not(target_arch = "wasm32"))]
 fn band_pool() -> Option<&'static rayon::ThreadPool> {
     static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
     POOL.get_or_init(|| rayon::ThreadPoolBuilder::new().thread_name(|i| format!("figcraft-band-{i}")).stack_size(RENDER_STACK).build().ok()).as_ref()
 }
 
 /// [`render_bands_with`] for backdrop radii up to the file's largest.
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 fn render_bands(doc: &Document, page: NodeId, view: &View, opts: &Options, bands: u32) -> Option<Pixmap> {
     render_bands_with(doc, page, view, opts, bands, max_backdrop_blur(doc))
 }
@@ -257,7 +249,6 @@ fn render_bands(doc: &Document, page: NodeId, view: &View, opts: &Options, bands
 /// read (`backdrop` is at least the largest backdrop radius of what they draw) and each keeps only
 /// its own rows, so a backdrop never ends at a band's edge. `None` when a blur reaches past a whole
 /// band (every band would render most of the view: render it in one piece instead).
-#[cfg(not(target_arch = "wasm32"))]
 fn render_bands_with(doc: &Document, page: NodeId, view: &View, opts: &Options, bands: u32, backdrop: f64) -> Option<Pixmap> {
     use rayon::prelude::*;
     let band_h = view.height.div_ceil(bands.max(1));

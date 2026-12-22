@@ -740,7 +740,6 @@ fn unadjusted(hash: &str, data: Option<&ImageData>, profile: ColorProfile) -> Op
 /// could wait for this very decode ([`OneAtATime`]). Rayon's own pool, which the thread started
 /// here waits on, never asks for an image.
 fn apart<T: Send>(f: impl FnOnce() -> T + Send) -> Option<T> {
-    #[cfg(not(target_arch = "wasm32"))]
     {
         std::thread::scope(|s| match std::thread::Builder::new().name("figcraft-decode".into()).spawn_scoped(s, f) {
             Ok(t) => t.join().ok(),
@@ -749,10 +748,6 @@ fn apart<T: Send>(f: impl FnOnce() -> T + Send) -> Option<T> {
                 None
             }
         })
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        Some(f())
     }
 }
 
@@ -782,8 +777,6 @@ impl OneAtATime {
             if busy.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key.clone()) {
                 return Self(busy, key.clone());
             }
-            // The browser draws on one thread: nothing else holds a key there.
-            #[cfg(not(target_arch = "wasm32"))]
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
     }
@@ -1102,7 +1095,6 @@ pub fn apply_filters(p: &mut Pixmap, f: &ImageFilters) {
 
 fn adjust_pixels(rgba: &mut [u8], adjust: &Adjust) {
     let pixels = rgba.as_chunks_mut::<4>().0;
-    #[cfg(not(target_arch = "wasm32"))]
     {
         let jobs = std::thread::available_parallelism().map_or(1, usize::from).min(pixels.len() / PIXELS_PER_JOB);
         if jobs > 1 {
@@ -1150,7 +1142,6 @@ const MEMO_SLOTS: usize = 1 << MEMO_BITS;
 const MEMO_MIN_PIXELS: usize = 1 << 16;
 /// The pixels each parallel job of [`apply_filters`] adjusts: as few as still fill a table, so
 /// the copy the canvas shows (a megapixel or two) keeps every core busy.
-#[cfg(not(target_arch = "wasm32"))]
 const PIXELS_PER_JOB: usize = MEMO_MIN_PIXELS;
 
 /// [`apply_filters`]'s adjustments, worked out for one set of filters.
