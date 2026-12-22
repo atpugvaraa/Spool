@@ -253,10 +253,6 @@ fn pack_font(path: &std::path::Path, out_dir: &std::path::Path) -> Result<(PathB
 mod generated_catalog;
 
 #[cfg(test)]
-#[path = "tests/support/web_fallback.rs"]
-mod web_fallback;
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};

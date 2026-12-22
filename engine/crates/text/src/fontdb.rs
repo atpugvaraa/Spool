@@ -807,7 +807,6 @@ static OPTED_OUT: AtomicBool = AtomicBool::new(false);
 /// Done once per process: concurrent callers wait for the one scan.
 static SCANNED: OnceLock<()> = OnceLock::new();
 /// Directory walks done (at most one).
-#[cfg(not(target_arch = "wasm32"))]
 static SCANS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// The process-wide font database (embedded fonts loaded on first use; system fonts indexed first
@@ -828,7 +827,6 @@ fn raw_db() -> &'static RwLock<FontDb> {
                 db.add(face);
             }
         }
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(v) = std::env::var_os(STAND_INS_ENV) {
             db.load_stand_ins(&v.to_string_lossy());
         }
@@ -1465,10 +1463,6 @@ impl FontDb {
         out
     }
 
-    pub fn face_count(&self) -> usize {
-        self.faces.len()
-    }
-
     /// Of `entries` (taken from a family's pending ones), those to read from disk: the browser's
     /// go back to wait (under `display`), and with `ask` are asked for ([`take_wanted_local_fonts`]).
     fn keep_local(&mut self, key: &str, display: &str, entries: Vec<Pending>, ask: bool) -> Vec<Pending> {
@@ -1568,18 +1562,6 @@ impl FontDb {
         out
     }
 
-    /// Index the system font directories (desktop only): family names are read now, faces loaded
-    /// when first used. Safe to call more than once.
-    pub fn scan_system(&mut self) {
-        if self.system_scanned {
-            return;
-        }
-        self.system_scanned = true;
-        let mut found = BTreeMap::new();
-        scan_installed_fonts(&mut found);
-        self.merge_scan(found);
-    }
-
     /// Offer the families of the first walk of the font folders. A family already embedded keeps
     /// its faces, and the installed ones wait beside them: the styles it lacks (#1246: release
     /// builds embed Poppins Regular, Italic and Bold, so an installed Poppins SemiBold went unseen)
@@ -1631,7 +1613,6 @@ fn system_font_dirs() -> Vec<std::path::PathBuf> {
     }
     // Fonts any Craft app downloaded into the suite's font store (a download being installed is a
     // `.part` file, which the walk skips).
-    #[cfg(not(target_arch = "wasm32"))]
     v.extend(craft_font_catalog::font_store_dir(&craft_font_catalog::FontEnv::from_process()));
     // Fontconfig usually lists folders already here (`/usr/share/fonts`): walk each once.
     let mut seen = std::collections::HashSet::new();
@@ -2015,7 +1996,6 @@ pub fn family_style_weights(family: &str) -> Vec<(String, u16)> {
 /// The directory walk runs without holding the database lock; results are merged in one short write.
 pub fn scan_system_fonts() {
     SCANNED.get_or_init(|| {
-        #[cfg(not(target_arch = "wasm32"))]
         if !system_fonts_opted_out() {
             SCANS.fetch_add(1, Ordering::Relaxed);
             let mut found: BTreeMap<String, (String, Vec<Pending>)> = BTreeMap::new();
@@ -2033,7 +2013,6 @@ pub fn scan_system_fonts() {
 /// once per process): the families that were unknown before, and every family that gained faces.
 /// Before the first scan this is that scan; a no-op on the web or with `FIGCRAFT_NO_SYSTEM_FONTS`.
 pub fn rescan_system_fonts() -> Rescan {
-    #[cfg(not(target_arch = "wasm32"))]
     if !system_fonts_opted_out() {
         if SCANNED.get().is_none() {
             let before: std::collections::BTreeSet<String> =
@@ -2109,7 +2088,6 @@ pub fn local_only(family: &str) -> bool {
 
 /// `FIGCRAFT_NO_SYSTEM_FONTS` is set (and not `0`), or the process opted out
 /// ([`opt_out_of_system_fonts`]): renders use only the embedded fonts.
-#[cfg(not(target_arch = "wasm32"))]
 fn system_fonts_opted_out() -> bool {
     OPTED_OUT.load(Ordering::Relaxed) || std::env::var_os("FIGCRAFT_NO_SYSTEM_FONTS").is_some_and(|v| !v.is_empty() && v != "0")
 }
@@ -2123,7 +2101,6 @@ pub fn opt_out_of_system_fonts() {
 /// Every font text can use is known: the system fonts were indexed, or there are none to index
 /// (opted out, or the web). Until then a family the scan would find counts as missing.
 pub fn installed_fonts_known() -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
     if !system_fonts_opted_out() {
         return system_fonts_scanned();
     }

@@ -143,17 +143,8 @@ fn writes_no_spaces(c: char) -> bool {
 }
 
 /// ICU4X's line segmenter with its dictionaries for Thai, Lao, Khmer and Burmese words.
-#[cfg(not(target_arch = "wasm32"))]
 fn segmenter() -> LineSegmenterBorrowed<'static> {
     LineSegmenter::new_dictionary(LineBreakOptions::default())
-}
-
-/// ICU4X's line segmenter with its LSTM models for Thai, Lao, Khmer and Burmese words: a sixth of
-/// the dictionaries' size, which the browser's download budget can't take (crates/text/Cargo.toml),
-/// though they split a few compounds the dictionaries keep whole.
-#[cfg(target_arch = "wasm32")]
-fn segmenter() -> LineSegmenterBorrowed<'static> {
-    LineSegmenter::new_lstm(LineBreakOptions::default())
 }
 
 /// For each char of `chars`, whether a line may break before it because a Thai, Lao, Khmer or
