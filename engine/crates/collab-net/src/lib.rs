@@ -14,9 +14,9 @@
 //! logic (`driver.rs`, `exchange.rs`) is target-independent and tested natively.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(test)]
 mod driver;
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(test)]
 mod exchange;
 pub mod inbox;
 pub mod invite;
@@ -26,42 +26,22 @@ mod requests;
 mod sessions;
 pub mod throttle;
 
-#[cfg(not(target_arch = "wasm32"))]
 pub mod cert;
-#[cfg(not(target_arch = "wasm32"))]
 mod fetch;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod guest;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod host;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod hub;
-#[cfg(not(target_arch = "wasm32"))]
 mod link;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod links;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod manage;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod net;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod tls;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod token;
-
-#[cfg(target_arch = "wasm32")]
-mod web;
-#[cfg(target_arch = "wasm32")]
-mod web_images;
 
 pub use inbox::{Inbox, Waker};
 pub use invite::{Endpoint, Invite, Lookup};
 pub use limits::{NetLimits, ProxyRange};
-#[cfg(not(target_arch = "wasm32"))]
 pub use link::{DEFAULT_PORT, NetLink, lan_ip};
-#[cfg(target_arch = "wasm32")]
-pub use web::NetLink;
-
 #[cfg(test)]
 mod client_cap_tests;
 #[cfg(test)]
