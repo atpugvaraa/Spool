@@ -80,6 +80,10 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$iconset" -o "$contents/Resources/$app_name.icns"
 
+# The notices the licences of the code inside require, readable from the bundle.
+cp "$repo_root/THIRD_PARTY_NOTICES.md" "$repo_root/engine/NOTICE" "$contents/Resources/"
+cp "$repo_root/engine/LICENSE-MIT" "$repo_root/engine/LICENSE-APACHE" "$contents/Resources/"
+
 # Ad-hoc signature only: it binds Info.plist and seals Resources so the bundle
 # is internally consistent after extraction. It is not a Developer ID signature
 # and is not notarized; see docs/development/getting-started.md.

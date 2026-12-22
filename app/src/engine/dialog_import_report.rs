@@ -354,7 +354,7 @@ pub fn import_report_dialog<T: ImportReportHost>(
         let intro = if report.exported {
             tr("The exported file can't hold everything in this document yet. The notes list what was left out or changed in it; this document is unchanged.")
         } else {
-            tr("FigCraft doesn't support every feature of these files yet. The notes list what was left out or changed in the imported copy; the original file is unchanged.")
+            tr("Spool doesn't support every feature of these files yet. The notes list what was left out or changed in the imported copy; the original file is unchanged.")
         };
         let mut notes = div()
             .id("import-report-notes")

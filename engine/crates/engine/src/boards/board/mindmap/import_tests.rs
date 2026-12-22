@@ -123,7 +123,7 @@ fn an_opened_jam_mind_map_takes_new_nodes() {
     let (plan, design, build) = (topic_node(doc, "Plan"), topic_node(doc, "Design"), topic_node(doc, "Build"));
     let (p, d, b) = (doc.world_bounds(plan).unwrap(), doc.world_bounds(design).unwrap(), doc.world_bounds(build).unwrap());
     assert!(b.center().y < d.center().y, "siblings in the file's order");
-    assert!((d.x0 - p.x1 - figcraft_doc::MIND_GAP_X).abs() < 1e-6, "laid out as FigCraft lays out a map");
+    assert!((d.x0 - p.x1 - figcraft_doc::MIND_GAP_X).abs() < 1e-6, "laid out as Spool lays out a map");
 
     let out = s.execute("board.mindMapAdd", &json!({"id": build, "text": "Code"})).unwrap();
     let code = id(&out, "id");

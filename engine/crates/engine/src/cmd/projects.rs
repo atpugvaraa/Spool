@@ -25,7 +25,7 @@ fn kept<'a>(cmd: &str, s: &'a mut Session) -> Result<&'a mut Projects> {
     if !s.projects.kept {
         return Err(EngineError::Disabled(
             cmd.into(),
-            "the project library is kept by the desktop app: run this in a FigCraft window or through its control channel".into(),
+            "the project library is kept by the desktop app: run this in a Spool window or through its control channel".into(),
         ));
     }
     Ok(&mut s.projects)
@@ -177,7 +177,7 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
 /// Said by every command: where the library is.
 macro_rules! kept_doc {
     ($text:literal) => {
-        concat!($text, ". Refused without a FigCraft window, which keeps the library")
+        concat!($text, ". Refused without a Spool window, which keeps the library")
     };
 }
 

@@ -63,8 +63,8 @@ pub(super) fn native_board_items(
             items.insert(origin, item);
         }
     }
-    warn("code blocks in a language FigCraft doesn't highlight show as plain text", plain, warnings);
-    warn("stamps FigCraft has no stamp for import as frames with their layers", unknown_stamps, warnings);
+    warn("code blocks in a language Spool doesn't highlight show as plain text", plain, warnings);
+    warn("stamps Spool has no stamp for import as frames with their layers", unknown_stamps, warnings);
     warn("tables with merged cells import as frames with their cells", merged, warnings);
     if items.is_empty() {
         return;

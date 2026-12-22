@@ -132,10 +132,10 @@ fn a_jam_stamp_is_stuck_to_the_object_under_it() {
     assert_eq!((heart.width, heart.height), (40.0, 40.0));
     assert_eq!(heart.transform.translation(), figcraft_doc::geom::Vec2::new(200.0, 250.0));
     assert_eq!(heart.fills[0].solid_color(), Some(Stamp::Heart.color()));
-    assert_eq!(heart.children.len(), Stamp::Heart.mark().len(), "FigCraft's mark");
+    assert_eq!(heart.children.len(), Stamp::Heart.mark().len(), "Spool's mark");
     assert!(matches!(named(&doc, "Thumbs up").board, Some(BoardItem::Stamp { stamp: Stamp::ThumbsUp, on: None, .. })), "on nothing");
     assert!(named(&doc, "Party").board.is_none());
-    assert!(warnings.iter().any(|w| w.contains("stamps FigCraft has no stamp for")), "{warnings:?}");
+    assert!(warnings.iter().any(|w| w.contains("stamps Spool has no stamp for")), "{warnings:?}");
 }
 
 /// A table is a native table: rows of cells keeping their text, colour and the grid's sizes, a

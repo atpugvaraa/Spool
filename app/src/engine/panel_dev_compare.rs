@@ -616,7 +616,7 @@ fn images_area<T: CompareHost>(
         Some(if against {
             "This version can't be read."
         } else if cache.cmp.changed {
-            "What this changed from isn't known: it changed before FigCraft kept a copy of ready-for-dev frames. Resolve the change (or mark it ready again) to compare from now on."
+            "What this changed from isn't known: it changed before Spool kept a copy of ready-for-dev frames. Resolve the change (or mark it ready again) to compare from now on."
         } else {
             "Nothing changed since this was marked ready for dev."
         })

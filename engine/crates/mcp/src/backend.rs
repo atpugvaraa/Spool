@@ -198,7 +198,7 @@ impl Attached {
         let (server_nonce, server_proof) = (result["serverNonce"].as_str().unwrap_or(""), result["serverProof"].as_str().unwrap_or(""));
         if challenge["ok"] != json!(true) || !proof_matches(token, ProofRole::Server, &nonce, server_nonce, server_proof) {
             return Err(refused(format!(
-                "what listens at {} could not prove it is the FigCraft window that wrote the token file; nothing was sent",
+                "what listens at {} could not prove it is the Spool window that wrote the token file; nothing was sent",
                 self.addr
             )));
         }
@@ -206,7 +206,7 @@ impl Attached {
         let signed = ask(self, AUTH_METHOD, json!({"proof": proof}))?;
         if signed["ok"] != json!(true) {
             let why = signed["error"].as_str().unwrap_or("no reason given");
-            return Err(refused(format!("the FigCraft window at {} refused the sign-in: {why}", self.addr)));
+            return Err(refused(format!("the Spool window at {} refused the sign-in: {why}", self.addr)));
         }
         Ok(())
     }
@@ -269,20 +269,20 @@ impl Backend for Attached {
         let limit = craft_automation::security::MAX_REQUEST_BYTES;
         if self.challenge.is_some() && line.len() >= limit {
             return Err(format!(
-                "the request is {} bytes, more than the {} the open FigCraft window takes from agents (request was not sent): send less at a time, or put large images in a file in the agent folder and open it",
+                "the request is {} bytes, more than the {} the open Spool window takes from agents (request was not sent): send less at a time, or put large images in a file in the agent folder and open it",
                 line.len(),
                 limit
             ));
         }
         if self.conn.is_none() || self.stale() {
             let how = if self.challenge.is_some() { "" } else { "; start it with `figcraft --control PORT`" };
-            self.reconnect().map_err(|e| format!("FigCraft app at {} is not reachable: {e} (request was not sent{how})", self.addr))?;
+            self.reconnect().map_err(|e| format!("Spool app at {} is not reachable: {e} (request was not sent{how})", self.addr))?;
         }
         // A lost reply does not mean the app failed to apply the request.
         let reply = self.roundtrip(&line).map_err(|e| {
             self.conn = None;
             format!(
-                "FigCraft control call `{method}` at {} failed: {e}; the operation may have completed. Inspect the document before retrying.",
+                "Spool control call `{method}` at {} failed: {e}; the operation may have completed. Inspect the document before retrying.",
                 self.addr
             )
         })?;
@@ -300,9 +300,9 @@ impl Backend for Attached {
 
     fn describe(&self) -> String {
         if self.challenge.is_some() {
-            return format!("the open FigCraft window at {}", self.addr);
+            return format!("the open Spool window at {}", self.addr);
         }
-        format!("attached to the FigCraft app at {}", self.addr)
+        format!("attached to the Spool app at {}", self.addr)
     }
 }
 

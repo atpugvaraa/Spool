@@ -356,7 +356,7 @@ fn read_file(v: &Value) -> std::result::Result<(Keys, Vec<String>), String> {
     }
     match file.get("version").and_then(Value::as_u64) {
         Some(v) if v <= FILE_VERSION => {}
-        Some(v) => return Err(format!("this shortcuts file is version {v}; this version of FigCraft reads up to {FILE_VERSION}")),
+        Some(v) => return Err(format!("this shortcuts file is version {v}; this version of Spool reads up to {FILE_VERSION}")),
         None => return Err("not a shortcuts file: `version` is missing".into()),
     }
     let Some(entries) = file.get("shortcuts").and_then(Value::as_object) else {

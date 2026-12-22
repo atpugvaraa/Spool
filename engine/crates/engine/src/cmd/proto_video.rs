@@ -12,13 +12,13 @@ use crate::params::{bool_of, get, req_index, req_targets};
 use crate::{Result, Session, bad, spec};
 
 /// What every video answer says: FigCraft plays videos without sound (Mute is kept all the same).
-pub const NO_SOUND: &str = "FigCraft plays videos without sound: Mute is saved, but nothing is heard either way";
+pub const NO_SOUND: &str = "Spool plays videos without sound: Mute is saved, but nothing is heard either way";
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![spec!(
         "proto.videoPlayback",
         "Video playback options",
-        "{ids?, index? (a fill's position among the layer's fills, as fill.* counts it: only that video fill), autoplay? bool (plays from when its frame shows; default true), loop? bool (starts over at its end, else stops on its last frame; default true), mute? bool (saved only: FigCraft plays videos without sound; default true)}  sets the presented prototype's playback of every video fill of the layers (each needs one), or with index only of the fill there (it must be a video fill); without options reads the first layer's first video fill (or the one at index) → {autoplay, loop, mute, sound: false, note}",
+        "{ids?, index? (a fill's position among the layer's fills, as fill.* counts it: only that video fill), autoplay? bool (plays from when its frame shows; default true), loop? bool (starts over at its end, else stops on its last frame; default true), mute? bool (saved only: Spool plays videos without sound; default true)}  sets the presented prototype's playback of every video fill of the layers (each needs one), or with index only of the fill there (it must be a video fill); without options reads the first layer's first video fill (or the one at index) → {autoplay, loop, mute, sound: false, note}",
         true,
         playback
     )]

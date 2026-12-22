@@ -69,7 +69,7 @@ fn name(cn: &str) -> Vec<u8> {
 /// The to-be-signed part of a certificate for `public` (32 bytes) with `serial`.
 fn tbs(serial: &[u8; 16], public: &[u8]) -> Vec<u8> {
     let version = der(0xA0, &der(0x02, &[2]));
-    let subject = name("FigCraft live session");
+    let subject = name("Spool live session");
     let validity = seq(&[&der(0x17, b"000101000000Z"), &der(0x18, b"99991231235959Z")]);
     let spki = seq(&[ED25519, &bits(public)]);
     // basicConstraints (2.5.29.19), critical: not an authority.

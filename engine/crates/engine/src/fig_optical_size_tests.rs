@@ -27,7 +27,7 @@ fn a_fig_import_sets_the_optical_size_to_the_text_size() {
         let props = json!({"fontFamily": "SF Pro", "fontStyle": "Regular", "fontSize": size});
         s.execute("text.create", &json!({"text": "Handgloves", "x": 0, "y": y, "name": name, "props": props})).unwrap();
     }
-    assert_eq!(opsz(s.doc().unwrap(), "Body"), None, "FigCraft's own text keeps the named instance's");
+    assert_eq!(opsz(s.doc().unwrap(), "Body"), None, "Spool's own text keeps the named instance's");
     let (bytes, _) = figcraft_format::fig::export(s.doc().unwrap(), None).unwrap();
     let back = crate::cmd::file::load_fig(&bytes, "x").unwrap().unwrap().doc;
     let f = figcraft_text::fontdb::find_face("SF Pro", "Regular").unwrap();

@@ -24,7 +24,7 @@ fn unit(v: f32) -> f32 {
 }
 
 /// The description an output intent names the profile by.
-pub const PROFILE_NAME: &str = "FigCraft naive CMYK (uncalibrated)";
+pub const PROFILE_NAME: &str = "Spool naive CMYK (uncalibrated)";
 
 /// An ICC v4 CMYK output profile of [`from_srgb`] / [`to_srgb`] (generated, not copied from
 /// anywhere). It records how the CMYK values were made, not how any press prints them.

@@ -940,7 +940,7 @@ fn read_image_index_dims(text: &str) -> BTreeMap<String, (u32, u32)> {
     impl<'de> serde::de::Visitor<'de> for MapVisitor {
         type Value = BTreeMap<String, (u32, u32)>;
         fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("a FigCraft document object")
+            f.write_str("a Spool document object")
         }
         fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<Self::Value, A::Error> {
             let mut dims = BTreeMap::new();

@@ -26,10 +26,10 @@ fn installed() -> Option<String> {
 #[test]
 fn lists_families_of_layers_ranges_styles_and_variables_once_each() {
     let mut s = Session::new();
-    text(&mut s, "FigCraft Missing A");
+    text(&mut s, "Spool Missing A");
     let b = text(&mut s, "figcraft missing a");
     if let NodeKind::Text(t) = &mut s.doc_mut().unwrap().get_mut(b).unwrap().kind {
-        let style = TextStyle { font_family: "FigCraft Missing B".into(), ..t.style.clone() };
+        let style = TextStyle { font_family: "Spool Missing B".into(), ..t.style.clone() };
         t.runs.push(StyleRun { start: 0, end: 3, style });
     }
     let doc = s.doc_mut().unwrap();
@@ -38,25 +38,25 @@ fn lists_families_of_layers_ranges_styles_and_variables_once_each() {
         name: "Heading".into(),
         description: String::new(),
         kind: StyleKind::Text {
-            style: TextStyle { font_family: "FigCraft Missing C".into(), ..TextStyle::default() },
+            style: TextStyle { font_family: "Spool Missing C".into(), ..TextStyle::default() },
             paragraph: Default::default(),
         },
         bound: Default::default(),
     });
     s.execute("variable.createCollection", &json!({"name": "Type", "modes": ["Light", "Dark"]})).unwrap();
-    s.execute("variable.create", &json!({"collection": "Type", "name": "Family", "type": "string", "value": "FigCraft Missing D"})).unwrap();
-    s.execute("variable.set", &json!({"variable": "Family", "mode": "Dark", "value": "FigCraft Missing H"})).unwrap();
+    s.execute("variable.create", &json!({"collection": "Type", "name": "Family", "type": "string", "value": "Spool Missing D"})).unwrap();
+    s.execute("variable.set", &json!({"variable": "Family", "mode": "Dark", "value": "Spool Missing H"})).unwrap();
     let var = s.doc().unwrap().variables.get("Family").unwrap().id.clone();
     s.doc_mut().unwrap().get_mut(b).unwrap().bound.insert("fontFamily".into(), var);
 
     assert_eq!(
         families(&mut s),
         vec![
-            ("FigCraft Missing A".to_string(), 2),
-            ("FigCraft Missing B".to_string(), 1),
-            ("FigCraft Missing C".to_string(), 0),
-            ("FigCraft Missing D".to_string(), 0),
-            ("FigCraft Missing H".to_string(), 0),
+            ("Spool Missing A".to_string(), 2),
+            ("Spool Missing B".to_string(), 1),
+            ("Spool Missing C".to_string(), 0),
+            ("Spool Missing D".to_string(), 0),
+            ("Spool Missing H".to_string(), 0),
         ]
     );
     assert!(s.ui_requests.iter().any(|r| r.kind == "dialog.missingFonts"));
@@ -71,8 +71,8 @@ fn installed_families_are_not_listed() {
     let mut s = Session::new();
     text(&mut s, &family);
     text(&mut s, &family.to_uppercase());
-    text(&mut s, "FigCraft Missing E");
-    assert_eq!(families(&mut s), vec![("FigCraft Missing E".to_string(), 1)]);
+    text(&mut s, "Spool Missing E");
+    assert_eq!(families(&mut s), vec![("Spool Missing E".to_string(), 1)]);
 }
 
 #[test]
@@ -93,9 +93,9 @@ fn blank_families_and_aliases_are_handled() {
     let mut s = Session::new();
     text(&mut s, "  ");
     s.execute("variable.createCollection", &json!({"name": "Type"})).unwrap();
-    s.execute("variable.create", &json!({"collection": "Type", "name": "Base", "type": "string", "value": "FigCraft Missing F"})).unwrap();
+    s.execute("variable.create", &json!({"collection": "Type", "name": "Base", "type": "string", "value": "Spool Missing F"})).unwrap();
     let base = s.doc().unwrap().variables.get("Base").unwrap().id.clone();
-    let t = text(&mut s, "FigCraft Missing G");
+    let t = text(&mut s, "Spool Missing G");
     let doc = s.doc_mut().unwrap();
     // A variable that only aliases another, and one aliasing itself.
     let mut alias = doc.variables.get(&base).unwrap().clone();
@@ -113,13 +113,13 @@ fn blank_families_and_aliases_are_handled() {
     doc.variables.variables.push(alias);
     doc.variables.variables.push(cycle);
     doc.get_mut(t).unwrap().bound.insert("fontFamily".into(), "V:alias".into());
-    let other = text(&mut s, "FigCraft Missing G");
+    let other = text(&mut s, "Spool Missing G");
     s.doc_mut().unwrap().get_mut(other).unwrap().bound.insert("fontFamily".into(), "V:cycle".into());
     // The bound layer takes the value its alias resolves to (bindings are applied after the next
     // command); the cycle resolves to nothing.
     let NodeKind::Text(bound) = &s.doc().unwrap().node(t).unwrap().kind else { panic!() };
-    assert_eq!(bound.style.font_family, "FigCraft Missing F");
-    assert_eq!(families(&mut s), vec![("FigCraft Missing F".to_string(), 1), ("FigCraft Missing G".to_string(), 1)]);
+    assert_eq!(bound.style.font_family, "Spool Missing F");
+    assert_eq!(families(&mut s), vec![("Spool Missing F".to_string(), 1), ("Spool Missing G".to_string(), 1)]);
 }
 
 /// Aliases in several modes are followed once per variable: a chain that branches in every mode
@@ -134,11 +134,11 @@ fn branching_alias_chains_are_walked_once_per_variable() {
     let doc = s.doc_mut().unwrap();
     let ids: Vec<String> = doc.variables.variables.iter().map(|v| v.id.clone()).collect();
     for (i, var) in doc.variables.variables.iter_mut().enumerate() {
-        let next = ids.get(i + 1).cloned().unwrap_or_else(|| "FigCraft Missing H".into());
+        let next = ids.get(i + 1).cloned().unwrap_or_else(|| "Spool Missing H".into());
         let leaf = |v: String| if i + 1 < ids.len() { VariableValue::Alias(v) } else { VariableValue::String(v) };
         var.values = [("m1".to_string(), leaf(next.clone())), ("m2".to_string(), leaf(next))].into();
     }
-    assert_eq!(string_values(&doc.variables, &ids[0]), vec!["FigCraft Missing H", "FigCraft Missing H"]);
+    assert_eq!(string_values(&doc.variables, &ids[0]), vec!["Spool Missing H", "Spool Missing H"]);
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn a_missing_family_names_the_family_that_draws_it() {
             t.style.font_style = style.into();
         }
     }
-    text(&mut s, "FigCraft Missing Stand-in");
+    text(&mut s, "Spool Missing Stand-in");
     let r = s.execute("text.missingFonts", &json!({})).unwrap();
     let shown_in = |family: &str| r["families"].as_array().unwrap().iter().find(|f| f["family"] == family).unwrap()["shownIn"].clone();
     // What it names is what draws its text, in each style it is set in, each family once.
@@ -168,7 +168,7 @@ fn a_missing_family_names_the_family_that_draws_it() {
     let regular =
         s.doc().unwrap().nodes().find_map(|n| if let NodeKind::Text(t) = &n.kind { Some(t.style.font_style.clone()) } else { None }).unwrap();
     assert_eq!(shown_in("SF Pro"), drawn("SF Pro", &[&regular, "Bold", ""]));
-    assert_eq!(shown_in("FigCraft Missing Stand-in"), drawn("FigCraft Missing Stand-in", &[&regular]), "other families: the default face's");
+    assert_eq!(shown_in("Spool Missing Stand-in"), drawn("Spool Missing Stand-in", &[&regular]), "other families: the default face's");
     // Where Inter draws all three styles from one family, that is the one named. (A weight
     // installed as a family of its own, "Inter Bold", is named as well: see the text crate's test.)
     if drawn("Inter", &[&regular, "Bold", ""]) == json!(["Inter"]) {
@@ -210,9 +210,9 @@ fn refitted(r: &Value) -> Vec<u64> {
 #[test]
 fn refit_measures_stale_text_boxes_again() {
     let mut s = Session::new();
-    let a = text(&mut s, "FigCraft Refit A");
-    let b = text(&mut s, "FigCraft Refit B");
-    let fixed = text(&mut s, "FigCraft Refit A");
+    let a = text(&mut s, "Spool Refit A");
+    let b = text(&mut s, "Spool Refit B");
+    let fixed = text(&mut s, "Spool Refit A");
     if let NodeKind::Text(t) = &mut s.doc_mut().unwrap().get_mut(fixed).unwrap().kind {
         t.auto_resize = figcraft_doc::TextAutoResize::None;
     }
@@ -247,7 +247,7 @@ fn refit_measures_stale_text_boxes_again() {
 #[test]
 fn refit_reaches_text_in_instances() {
     let mut s = Session::new();
-    let t = text(&mut s, "FigCraft Refit C");
+    let t = text(&mut s, "Spool Refit C");
     let comp = id_of(&s.execute("component.create", &json!({"ids": [t]})).unwrap()["id"]).unwrap();
     let inst = id_of(&s.execute("instance.create", &json!({"component": comp, "x": 300, "y": 0})).unwrap()["id"]).unwrap();
     let copy = s.doc().unwrap().node(inst).unwrap().children[0];
@@ -268,9 +268,9 @@ fn fonts_load_from_files_and_rescans_report_new_families() {
     // A family of its own: a loaded font wins over the installed faces of its family, so loading
     // a built-in one (Inter) would change how every test running beside this one measures text.
     use base64::Engine as _;
-    let data = base64::engine::general_purpose::STANDARD.encode(crate::text_behaviour_tests::synthetic_mono_font("FigCraft Load Test"));
+    let data = base64::engine::general_purpose::STANDARD.encode(crate::text_behaviour_tests::synthetic_mono_font("Spool Load Test"));
     let r = s.execute("text.loadFont", &json!({"data": data})).unwrap();
-    assert_eq!(r["families"], json!(["FigCraft Load Test"]));
+    assert_eq!(r["families"], json!(["Spool Load Test"]));
     let r = s.execute("text.rescanFonts", &json!({})).unwrap();
     assert!(r["added"].is_array());
 }
@@ -287,10 +287,10 @@ fn a_stand_in_set_by_command_draws_a_missing_family_that_stays_missing() {
     };
     // Where no font is built in or installed the default face is the first one loaded: never the
     // target, which sets wider than the synthetic fonts of other tests so its text refits.
-    load(&mut s, "FigCraft Stand-in Baseline", 500);
-    let target = "FigCraft Stand-in Target";
+    load(&mut s, "Spool Stand-in Baseline", 500);
+    let target = "Spool Stand-in Target";
     load(&mut s, target, 777);
-    let missing_family = "FigCraft Missing Stand-in Override";
+    let missing_family = "Spool Missing Stand-in Override";
     let id = text(&mut s, missing_family);
     let drawn = || figcraft_text::find_face(missing_family, "Regular").map(|f| f.family.clone());
     let default = drawn();
@@ -300,10 +300,10 @@ fn a_stand_in_set_by_command_draws_a_missing_family_that_stays_missing() {
         r["families"].as_array().unwrap().iter().find(|f| f["family"] == missing_family).map(|f| f["shownIn"].clone())
     };
 
-    let r = s.execute("text.standIn", &json!({"family": missing_family, "use": ["FigCraft Not Installed", target]})).unwrap();
-    assert_eq!(r["use"], json!(["FigCraft Not Installed", target]));
+    let r = s.execute("text.standIn", &json!({"family": missing_family, "use": ["Spool Not Installed", target]})).unwrap();
+    assert_eq!(r["use"], json!(["Spool Not Installed", target]));
     assert_eq!(r["drawsWith"], json!(target));
-    assert_eq!(r["notInstalled"], json!(["FigCraft Not Installed"]));
+    assert_eq!(r["notInstalled"], json!(["Spool Not Installed"]));
     assert_eq!(refitted(&r), vec![id.0], "its auto-sizing text fits the face it now draws in");
     assert_eq!(drawn().as_deref(), Some(target));
     // Still missing, named as it was, and drawn in the stand-in.
@@ -323,7 +323,7 @@ fn a_stand_in_set_by_command_draws_a_missing_family_that_stays_missing() {
     // Refused: an installed family, nothing installed to draw with, junk.
     for p in [
         json!({"family": target, "use": [target]}),
-        json!({"family": missing_family, "use": ["FigCraft Not Installed"]}),
+        json!({"family": missing_family, "use": ["Spool Not Installed"]}),
         json!({"family": missing_family, "use": []}),
         json!({"family": missing_family, "use": [target, ""]}),
         json!({"family": missing_family, "use": [3]}),
@@ -337,7 +337,7 @@ fn a_stand_in_set_by_command_draws_a_missing_family_that_stays_missing() {
 
     // Cleared: the default face again, still missing.
     assert!(s.execute("text.clearStandIn", &json!({})).is_err(), "nothing named: refused, nothing cleared");
-    assert!(s.execute("text.clearStandIn", &json!({"family": "FigCraft Nothing Set"})).is_err());
+    assert!(s.execute("text.clearStandIn", &json!({"family": "Spool Nothing Set"})).is_err());
     let r = s.execute("text.clearStandIn", &json!({"family": missing_family})).unwrap();
     assert_eq!(r["cleared"], json!([missing_family]));
     assert_eq!(refitted(&r), vec![id.0]);
@@ -357,21 +357,21 @@ fn a_stand_in_spelt_otherwise_refits_the_text_it_draws() {
         let bytes = crate::text_behaviour_tests::synthetic_mono_font_with_advance(family, advance);
         s.execute("text.loadFont", &json!({"data": base64::engine::general_purpose::STANDARD.encode(bytes)})).unwrap();
     };
-    load(&mut s, "FigCraft Spelt Baseline", 500);
-    let target = "FigCraft Spelt Target";
+    load(&mut s, "Spool Spelt Baseline", 500);
+    let target = "Spool Spelt Target";
     load(&mut s, target, 777);
     let id = text(&mut s, "figcraft-missing-spelt otherwise");
     s.execute("text.refit", &json!({})).unwrap();
     let before = width(&s, id);
     let measured = |s: &Session| figcraft_text::auto_size(s.doc().unwrap().node(id).unwrap()).unwrap().0;
 
-    let r = s.execute("text.standIn", &json!({"family": "FigCraft Missing Spelt Otherwise", "use": [target]})).unwrap();
+    let r = s.execute("text.standIn", &json!({"family": "Spool Missing Spelt Otherwise", "use": [target]})).unwrap();
     assert_eq!(refitted(&r), vec![id.0]);
     assert_ne!(width(&s, id), before, "it draws wider in the stand-in");
     assert_eq!(width(&s, id), measured(&s));
 
     let r = s.execute("text.clearStandIn", &json!({"family": "figcraft_missing_spelt_otherwise"})).unwrap();
-    assert_eq!(r["cleared"], json!(["FigCraft Missing Spelt Otherwise"]));
+    assert_eq!(r["cleared"], json!(["Spool Missing Spelt Otherwise"]));
     assert_eq!(refitted(&r), vec![id.0]);
     assert_eq!(width(&s, id), measured(&s));
 }
@@ -403,10 +403,10 @@ fn a_stand_in_refits_every_open_document_and_its_undo_states() {
         let bytes = crate::text_behaviour_tests::synthetic_mono_font_with_advance(family, advance);
         s.execute("text.loadFont", &json!({"data": base64::engine::general_purpose::STANDARD.encode(bytes)})).unwrap();
     };
-    load(&mut s, "FigCraft Tabs Baseline", 500);
-    let target = "FigCraft Tabs Target";
+    load(&mut s, "Spool Tabs Baseline", 500);
+    let target = "Spool Tabs Target";
     load(&mut s, target, 777);
-    let missing_family = "FigCraft Missing In Two Tabs";
+    let missing_family = "Spool Missing In Two Tabs";
     // The first tab: its text, then an edit after it to undo.
     let a = text(&mut s, missing_family);
     s.execute("text.refit", &json!({})).unwrap();
@@ -502,8 +502,8 @@ fn stand_in_of(family: &str) -> Option<Vec<String>> {
 #[test]
 fn a_batch_that_sets_a_stand_in_undoes_to_text_fitted_to_it() {
     let mut s = Session::new();
-    let target = stand_in_fonts(&mut s, "FigCraft Batch OK");
-    let missing_family = "FigCraft Missing In A Batch";
+    let target = stand_in_fonts(&mut s, "Spool Batch OK");
+    let missing_family = "Spool Missing In A Batch";
     let id = text(&mut s, missing_family);
     s.execute("text.refit", &json!({})).unwrap();
     let before = width(&s, id);
@@ -532,8 +532,8 @@ fn a_batch_that_sets_a_stand_in_undoes_to_text_fitted_to_it() {
 #[test]
 fn a_failed_batch_or_group_puts_the_stand_ins_back() {
     let mut s = Session::new();
-    let target = stand_in_fonts(&mut s, "FigCraft Batch Fails");
-    let missing_family = "FigCraft Missing In A Failed Batch";
+    let target = stand_in_fonts(&mut s, "Spool Batch Fails");
+    let missing_family = "Spool Missing In A Failed Batch";
     let id = text(&mut s, missing_family);
     s.execute("text.refit", &json!({})).unwrap();
     let before = width(&s, id);
@@ -578,13 +578,13 @@ fn a_failed_batch_or_group_puts_the_stand_ins_back() {
 #[test]
 fn a_refused_stand_in_command_changes_nothing() {
     let mut s = Session::new();
-    let target = stand_in_fonts(&mut s, "FigCraft Refused");
-    let missing_family = "FigCraft Missing Refused";
+    let target = stand_in_fonts(&mut s, "Spool Refused");
+    let missing_family = "Spool Missing Refused";
     let id = text(&mut s, missing_family);
     s.execute("text.refit", &json!({})).unwrap();
     let before = width(&s, id);
     let doc = s.doc().unwrap().clone();
-    for p in [json!({"family": missing_family, "use": [target, ""]}), json!({"family": missing_family, "use": ["FigCraft Not Installed"]})] {
+    for p in [json!({"family": missing_family, "use": [target, ""]}), json!({"family": missing_family, "use": ["Spool Not Installed"]})] {
         assert!(s.execute("text.standIn", &p).is_err());
     }
     assert!(s.execute("text.clearStandIn", &json!({"family": missing_family, "all": true})).is_err());
@@ -599,8 +599,8 @@ fn a_refused_stand_in_command_changes_nothing() {
 #[test]
 fn later_steps_of_a_batch_see_text_fitted_to_the_stand_in() {
     let mut s = Session::new();
-    let target = stand_in_fonts(&mut s, "FigCraft Batch Steps");
-    let missing_family = "FigCraft Missing Seen In Batch";
+    let target = stand_in_fonts(&mut s, "Spool Batch Steps");
+    let missing_family = "Spool Missing Seen In Batch";
     let id = text(&mut s, missing_family);
     s.execute("text.refit", &json!({})).unwrap();
     let before = width(&s, id);
@@ -629,8 +629,8 @@ fn later_steps_of_a_batch_see_text_fitted_to_the_stand_in() {
 #[test]
 fn a_gesture_under_way_keeps_text_fitted_to_a_changed_stand_in() {
     let mut s = Session::new();
-    let target = stand_in_fonts(&mut s, "FigCraft Gesture");
-    let missing_family = "FigCraft Missing During Gesture";
+    let target = stand_in_fonts(&mut s, "Spool Gesture");
+    let missing_family = "Spool Missing During Gesture";
     let id = text(&mut s, missing_family);
     s.execute("text.refit", &json!({})).unwrap();
     let before = width(&s, id);
@@ -677,8 +677,8 @@ fn a_stand_in_leaves_a_live_document_only_viewed_here_as_its_session_has_it() {
     use crate::live::{Access, Event, Role, VIEW_ONLY};
     use crate::live_tests::{info, push, serve_as, session};
     let (mut s, script) = session();
-    let target = stand_in_fonts(&mut s, "FigCraft View Only");
-    let missing_family = "FigCraft Missing View Only";
+    let target = stand_in_fonts(&mut s, "Spool View Only");
+    let missing_family = "Spool Missing View Only";
     // The shared file: text in the missing family, measured in the default face.
     let (doc, id) = {
         let mut host = Session::new();
@@ -719,8 +719,8 @@ fn a_stand_in_leaves_a_live_document_only_viewed_here_as_its_session_has_it() {
 #[test]
 fn a_batch_of_stand_ins_only_keeps_undo_and_redo() {
     let mut s = Session::new();
-    let target = stand_in_fonts(&mut s, "FigCraft Batch Only");
-    let missing_family = "FigCraft Missing Batch Only";
+    let target = stand_in_fonts(&mut s, "Spool Batch Only");
+    let missing_family = "Spool Missing Batch Only";
     let id = text(&mut s, missing_family);
     s.execute("text.refit", &json!({})).unwrap();
     s.execute("text.create", &json!({"text": "undone", "x": 0, "y": 300})).unwrap();
@@ -742,14 +742,14 @@ fn a_batch_of_stand_ins_only_keeps_undo_and_redo() {
 fn families_lists_each_used_family_once() {
     let mut s = Session::new();
     let installed = installed();
-    text(&mut s, "FigCraft Missing A");
+    text(&mut s, "Spool Missing A");
     text(&mut s, "figcraft missing a");
     if let Some(f) = &installed {
         text(&mut s, f);
     }
     let used = super::families(s.doc().unwrap());
-    assert!(used.contains(&"FigCraft Missing A".to_string()) && installed.is_none_or(|f| used.contains(&f)));
-    assert_eq!(used.iter().filter(|f| f.eq_ignore_ascii_case("FigCraft Missing A")).count(), 1);
+    assert!(used.contains(&"Spool Missing A".to_string()) && installed.is_none_or(|f| used.contains(&f)));
+    assert_eq!(used.iter().filter(|f| f.eq_ignore_ascii_case("Spool Missing A")).count(), 1);
 }
 
 /// "In this file" counts only what the text draws in: not a text style no layer uses, not a
@@ -758,34 +758,34 @@ fn families_lists_each_used_family_once() {
 #[test]
 fn families_leave_out_fonts_the_text_does_not_draw_in() {
     let mut s = Session::new();
-    let covered = text(&mut s, "FigCraft Base Covered");
+    let covered = text(&mut s, "Spool Base Covered");
     if let NodeKind::Text(t) = &mut s.doc_mut().unwrap().get_mut(covered).unwrap().kind {
-        let style = TextStyle { font_family: "FigCraft Range".into(), ..t.style.clone() };
+        let style = TextStyle { font_family: "Spool Range".into(), ..t.style.clone() };
         let n = t.char_count();
         t.runs.push(StyleRun { start: 0, end: n, style });
     }
-    let bound = text(&mut s, "FigCraft Unbound");
+    let bound = text(&mut s, "Spool Unbound");
     s.doc_mut().unwrap().styles.push(Style {
         id: "S:1".into(),
         name: "Unused".into(),
         description: String::new(),
         kind: StyleKind::Text {
-            style: TextStyle { font_family: "FigCraft Unused Style".into(), ..TextStyle::default() },
+            style: TextStyle { font_family: "Spool Unused Style".into(), ..TextStyle::default() },
             paragraph: Default::default(),
         },
         bound: Default::default(),
     });
     s.execute("variable.createCollection", &json!({"name": "Type", "modes": ["Light", "Dark"]})).unwrap();
-    s.execute("variable.create", &json!({"collection": "Type", "name": "Family", "type": "string", "value": "FigCraft Light Mode"})).unwrap();
-    s.execute("variable.set", &json!({"variable": "Family", "mode": "Dark", "value": "FigCraft Dark Mode"})).unwrap();
+    s.execute("variable.create", &json!({"collection": "Type", "name": "Family", "type": "string", "value": "Spool Light Mode"})).unwrap();
+    s.execute("variable.set", &json!({"variable": "Family", "mode": "Dark", "value": "Spool Dark Mode"})).unwrap();
     let var = s.doc().unwrap().variables.get("Family").unwrap().id.clone();
     let doc = s.doc_mut().unwrap();
     doc.get_mut(bound).unwrap().bound.insert("fontFamily".into(), var);
     crate::cmd::styles::apply_bindings(doc);
 
     let used = super::families(s.doc().unwrap());
-    assert!(used.contains(&"FigCraft Range".to_string()) && used.contains(&"FigCraft Light Mode".to_string()), "{used:?}");
-    for unused in ["FigCraft Base Covered", "FigCraft Unbound", "FigCraft Unused Style", "FigCraft Dark Mode"] {
+    assert!(used.contains(&"Spool Range".to_string()) && used.contains(&"Spool Light Mode".to_string()), "{used:?}");
+    for unused in ["Spool Base Covered", "Spool Unbound", "Spool Unused Style", "Spool Dark Mode"] {
         assert!(!used.contains(&unused.to_string()), "{unused} in {used:?}");
     }
 }

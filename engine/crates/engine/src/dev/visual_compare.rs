@@ -212,7 +212,7 @@ fn compare(s: &mut Session, p: &Value) -> Result<Value> {
         (None, Some(path)) => read_capped(&path, MAX_CAPTURE)?,
         (None, None) => return Err(bad(cmd, "pass `path` or `data`: a capture of the page")),
     };
-    let capture = figcraft_render::images::decode(&bytes).ok_or_else(|| bad(cmd, "the capture isn't an image FigCraft can read"))?;
+    let capture = figcraft_render::images::decode(&bytes).ok_or_else(|| bad(cmd, "the capture isn't an image Spool can read"))?;
     let doc = s.doc()?;
     let root = doc.get(id)?;
     let bounds = doc.world_bounds(id).ok_or_else(|| bad(cmd, "the layer has no size"))?;

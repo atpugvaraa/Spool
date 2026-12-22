@@ -8,12 +8,12 @@ use super::replace::closest_style;
 use crate::params::id_of;
 use crate::{EngineError, Session};
 
-const MISSING: &str = "FigCraft Missing Replaced";
-const OTHER: &str = "FigCraft Missing Kept";
+const MISSING: &str = "Spool Missing Replaced";
+const OTHER: &str = "Spool Missing Kept";
 
 /// An installed family (a synthetic font loaded into the font database), the same on every machine.
 fn installed() -> &'static str {
-    const FAMILY: &str = "FigCraft Replace Mono";
+    const FAMILY: &str = "Spool Replace Mono";
     static LOADED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     LOADED.get_or_init(|| {
         assert_eq!(figcraft_text::load_font_bytes(crate::text_behaviour_tests::synthetic_mono_font(FAMILY)), [FAMILY]);
@@ -128,7 +128,7 @@ fn refused_without_an_installed_target_or_anything_to_replace() {
     let layer = text(&mut s, "Text", MISSING, None);
     let refused = |s: &mut Session, p: Value| matches!(s.execute("font.replace", &p), Err(EngineError::BadParams { .. }));
     assert!(refused(&mut s, json!({"from": MISSING, "to": OTHER})), "the target isn't installed");
-    assert!(refused(&mut s, json!({"from": "FigCraft Missing Unused", "to": to})), "nothing is set in it");
+    assert!(refused(&mut s, json!({"from": "Spool Missing Unused", "to": to})), "nothing is set in it");
     assert!(refused(&mut s, json!({"from": MISSING, "to": {"family": to, "style": "Ultra Wide"}})), "no such style");
     assert!(refused(&mut s, json!({"from": MISSING})));
     assert!(refused(&mut s, json!({"from": {"name": MISSING}, "to": to})));

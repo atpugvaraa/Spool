@@ -243,7 +243,7 @@ fn image(cx: &mut Ctx, p: &Value) -> ImagePaint {
         None
     };
     if has_filters && !supported && cx.fig_sources.is_some() && rendition.is_none() {
-        cx.warn("image filters use FigCraft's approximate renderer");
+        cx.warn("image filters use Spool's approximate renderer");
     }
     ImagePaint {
         image,

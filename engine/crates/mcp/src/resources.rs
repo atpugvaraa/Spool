@@ -76,7 +76,7 @@ pub fn design_documents(b: &mut dyn Backend) -> Result<Vec<DesignDocument>, Stri
 pub fn list(b: &mut dyn Backend) -> Value {
     let mut resources = vec![
         json!({"uri": DOC_URI, "name": "document", "title": "Active document", "description": "The active document as JSON (current page's layer tree, pages, styles, selection, history), like inspect_document.", "mimeType": "application/json"}),
-        json!({"uri": COMMANDS_URI, "name": "commands", "title": "Command catalog", "description": "Every FigCraft command with label, menu, shortcut and parameter docs.", "mimeType": "application/json"}),
+        json!({"uri": COMMANDS_URI, "name": "commands", "title": "Command catalog", "description": "Every Spool command with label, menu, shortcut and parameter docs.", "mimeType": "application/json"}),
         json!({"uri": COMMENTS_URI, "name": "comments", "title": "Open comments", "description": "Every open comment thread on every page, as JSON (the same objects as comment.list).", "mimeType": "application/json"}),
     ];
     match design_documents(b) {

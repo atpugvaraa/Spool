@@ -204,7 +204,7 @@ fn a_code_block_that_lost_its_code_is_made_again() {
 /// Document `d` with `markdown`, its text set in a synthetic font, so its links are drawn and can
 /// be clicked on any machine (a document's own font may not be installed, as on CI).
 fn linked_document(s: &mut Session, markdown: &str) -> NodeId {
-    const FAMILY: &str = "FigCraft Link Test Mono";
+    const FAMILY: &str = "Spool Link Test Mono";
     static LOADED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     LOADED.get_or_init(|| assert_eq!(figcraft_text::load_font_bytes(crate::text_behaviour_tests::synthetic_mono_font(FAMILY)), [FAMILY]));
     let d = document(s, markdown);

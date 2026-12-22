@@ -3309,7 +3309,7 @@ impl crate::engine::panel_menu::MenuHost for AppShell {
         match command.id.as_ref() {
             "help.gettingStarted" => self.home_open = true,
             "help.shortcuts" => self.shortcuts.borrow_mut().show(),
-            "help.page" => cx.open_url("https://github.com/storytold/figcraft"),
+            "help.page" => cx.open_url(crate::engine::dialog_credits::PROJECT_URL),
             "help.checkForUpdates" => self.dialogs.open(crate::engine::dialogs::Dialog::Updates),
             "help.about" => self.dialogs.open(Dialog::Credits),
             _ => self.run_engine_command(&command.id, command.params, cx),

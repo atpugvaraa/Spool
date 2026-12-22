@@ -235,7 +235,7 @@ pub(super) fn native_mind_maps(msg: &Kv, json: &mut Value, warnings: &mut Vec<St
     warn("mind maps whose layers are damaged or in different frames import as frames with their text", damaged, warnings);
     warn("mind maps whose nodes hold more than their text import as frames with their layers", rich, warnings);
     warn("mind maps past the file's layer limit import as frames with their layers", over, warnings);
-    warn("mind maps take FigCraft's node text sizes and branch lines", native, warnings);
+    warn("mind maps take Spool's node text sizes and branch lines", native, warnings);
 }
 
 /// One node as the file drew it.

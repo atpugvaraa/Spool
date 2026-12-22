@@ -137,7 +137,7 @@ impl<'de> Visitor<'de> for CompactDocVisitor {
     type Value = CompactDocWire;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a FigCraft document object")
+        f.write_str("a Spool document object")
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {

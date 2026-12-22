@@ -467,7 +467,7 @@ pub fn show<T: DialogsHost>(
     };
     let card = match dialog {
         Dialog::Find => find_dialog(host.find(), host.session(), cx),
-        Dialog::Credits => credits_dialog(host.credits(), window, cx),
+        Dialog::Credits => credits_dialog(host.credits(), cx),
         Dialog::Export => export_dialog(host.export(), host.session(), cx),
         Dialog::MissingFonts => missing_fonts_dialog(host.missing_fonts(), host.session(), cx),
         Dialog::BatchRename => batch_rename_dialog(host.batch_rename(), host.session(), cx),

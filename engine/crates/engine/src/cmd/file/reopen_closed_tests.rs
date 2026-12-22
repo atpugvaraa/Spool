@@ -113,7 +113,7 @@ fn a_file_that_cannot_be_read_now_can_be_reopened_once_it_can() {
     let a = saved(&mut s, &d, "A");
     ex(&mut s, "file.close", json!({}));
     let good = std::fs::read(&a).unwrap();
-    std::fs::write(&a, b"not a FigCraft file").unwrap();
+    std::fs::write(&a, b"not a Spool file").unwrap();
 
     assert!(s.execute("file.reopenClosed", &json!({})).is_err(), "the damaged file doesn't open");
     assert!(s.docs.is_empty());
