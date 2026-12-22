@@ -27,7 +27,7 @@ fn installed() -> Option<String> {
 fn lists_families_of_layers_ranges_styles_and_variables_once_each() {
     let mut s = Session::new();
     text(&mut s, "Spool Missing A");
-    let b = text(&mut s, "figcraft missing a");
+    let b = text(&mut s, "spool missing a");
     if let NodeKind::Text(t) = &mut s.doc_mut().unwrap().get_mut(b).unwrap().kind {
         let style = TextStyle { font_family: "Spool Missing B".into(), ..t.style.clone() };
         t.runs.push(StyleRun { start: 0, end: 3, style });
@@ -222,7 +222,7 @@ fn refit_measures_stale_text_boxes_again() {
     s.doc_mut().unwrap().get_mut(fixed).unwrap().width = 7.0;
     s.doc_mut().unwrap().take_dirty();
     // Only the families asked for.
-    let only_a = super::refit(s.doc_mut().unwrap(), None, Some(&["figcraft refit a".to_string()]));
+    let only_a = super::refit(s.doc_mut().unwrap(), None, Some(&["spool refit a".to_string()]));
     assert_eq!(only_a, vec![a]);
     assert_eq!(width(&s, a), want_a);
     assert_eq!(width(&s, b), want_b + 25.0);
@@ -360,7 +360,7 @@ fn a_stand_in_spelt_otherwise_refits_the_text_it_draws() {
     load(&mut s, "Spool Spelt Baseline", 500);
     let target = "Spool Spelt Target";
     load(&mut s, target, 777);
-    let id = text(&mut s, "figcraft-missing-spelt otherwise");
+    let id = text(&mut s, "spool-missing-spelt otherwise");
     s.execute("text.refit", &json!({})).unwrap();
     let before = width(&s, id);
     let measured = |s: &Session| figcraft_text::auto_size(s.doc().unwrap().node(id).unwrap()).unwrap().0;
@@ -370,7 +370,7 @@ fn a_stand_in_spelt_otherwise_refits_the_text_it_draws() {
     assert_ne!(width(&s, id), before, "it draws wider in the stand-in");
     assert_eq!(width(&s, id), measured(&s));
 
-    let r = s.execute("text.clearStandIn", &json!({"family": "figcraft_missing_spelt_otherwise"})).unwrap();
+    let r = s.execute("text.clearStandIn", &json!({"family": "spool_missing_spelt_otherwise"})).unwrap();
     assert_eq!(r["cleared"], json!(["Spool Missing Spelt Otherwise"]));
     assert_eq!(refitted(&r), vec![id.0]);
     assert_eq!(width(&s, id), measured(&s));
@@ -743,7 +743,7 @@ fn families_lists_each_used_family_once() {
     let mut s = Session::new();
     let installed = installed();
     text(&mut s, "Spool Missing A");
-    text(&mut s, "figcraft missing a");
+    text(&mut s, "spool missing a");
     if let Some(f) = &installed {
         text(&mut s, f);
     }

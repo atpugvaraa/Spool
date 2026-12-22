@@ -3584,7 +3584,9 @@ fn a_queued_file_shows_the_card_and_opens_after_two_frames(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn the_rail_variables_item_opens_the_variables_window(cx: &mut TestAppContext) {
+fn the_rail_variables_item_opens_the_variables_window_and_its_cross_closes_it(
+    cx: &mut TestAppContext,
+) {
     let (shell, window) = open_shell(cx);
     redraw(&shell, window);
     let item = window
@@ -3597,6 +3599,16 @@ fn the_rail_variables_item_opens_the_variables_window(cx: &mut TestAppContext) {
     assert!(
         window.debug_bounds("variables-dialog").is_some(),
         "Variables opens the window, as the reference's rail does"
+    );
+    let close = window
+        .debug_bounds("variables-dialog-close")
+        .expect("the window has its cross");
+    window.simulate_click(close.center(), Modifiers::none());
+    window.run_until_parked();
+    redraw(&shell, window);
+    assert!(
+        window.debug_bounds("variables-dialog").is_none(),
+        "the cross closes it"
     );
 }
 

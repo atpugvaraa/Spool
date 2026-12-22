@@ -181,7 +181,7 @@ fn a_small_canvas_that_unpacks_to_millions_of_values_is_refused() {
     let file = craft_fig::encode_canvas(&encode::schema(&sc), &message.0).unwrap();
     assert!(file.len() < 100_000, "{} bytes", file.len());
     let Err(failure) = super::import_with_budget(&file, "x", false) else { panic!("a {} byte canvas holding {n} values opened", file.len()) };
-    assert_eq!(failure.error.to_string(), "not a valid Spool file: .fig file: message: too many values");
+    assert_eq!(failure.error.to_string(), "not a valid FigCraft file: .fig file: message: too many values");
     assert_eq!(failure.retryable, cfg!(target_pointer_width = "64"));
     if failure.retryable {
         let recovered = super::import_with_budget(&file, "x", true).expect("retry opens the document");

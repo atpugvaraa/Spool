@@ -3917,18 +3917,14 @@ impl Render for Inspector {
                     f32::from(window.viewport_size().width),
                     f32::from(window.viewport_size().height),
                 );
-                // Placed in the whole window: the panel's own box starts at its right edge.
-                root = root.child(gpui::deferred(
-                    gpui::anchored()
-                        .position(gpui::point(px(0.0), px(0.0)))
-                        .child(
-                            div()
-                                .relative()
-                                .w(px(viewport.0))
-                                .h(px(viewport.1))
-                                .child(variables_dialog(state, &session, viewport, cx)),
-                        ),
-                ));
+                // It is placed in the whole window, and this panel is against its right edge.
+                root = root.child(
+                    div()
+                        .absolute()
+                        .top(px(0.0))
+                        .left(px(self.width - viewport.0))
+                        .child(variables_dialog(state, &session, viewport, cx)),
+                );
             }
         }
         // The layout settings float over the panel (and the canvas beside it).
@@ -8539,39 +8535,6 @@ mod tests {
         assert!(
             window.debug_bounds("mind-outline-add").is_some(),
             "the mind node's outline is drawn"
-        );
-    }
-
-    #[gpui::test]
-    fn the_variables_window_opens_and_closes(cx: &mut gpui::TestAppContext) {
-        let (root, window, _session, _id) = open_panel(cx);
-        // The section is far down the panel, below what a window shows, so the
-        // opener is set directly; the window it opens and its close are drawn.
-        window.update(|_, cx| {
-            root.read_with(cx, |panel, _| panel.0.clone())
-                .update(cx, |inspector, cx| {
-                    inspector.variables_dialog =
-                        Some(Rc::new(RefCell::new(VariablesDialogState::default())));
-                    cx.notify();
-                });
-        });
-        let shown = size(px(1200.0), px(900.0));
-        window.draw(point(px(0.0), px(0.0)), shown, |_, _| {
-            root.clone().into_any_element()
-        });
-        window.run_until_parked();
-        assert!(
-            window.debug_bounds("variables-dialog").is_some(),
-            "the Variables window opens"
-        );
-        click(window, "variables-dialog-close");
-        window.draw(point(px(0.0), px(0.0)), shown, |_, _| {
-            root.clone().into_any_element()
-        });
-        window.run_until_parked();
-        assert!(
-            window.debug_bounds("variables-dialog").is_none(),
-            "and closes"
         );
     }
 
