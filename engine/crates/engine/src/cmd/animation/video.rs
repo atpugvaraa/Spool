@@ -92,11 +92,6 @@ impl Job {
         }
         deliver(self.path, &v.bytes, r)
     }
-
-    /// Whether a command call is `motion.export` with `format: "mp4"` or `"webm"`.
-    pub fn is_call(cmd: &str, p: &Value) -> bool {
-        cmd == CMD && string(p, "format").is_some_and(|f| ["mp4", "webm"].iter().any(|v| f.trim().eq_ignore_ascii_case(v)))
-    }
 }
 
 /// `r` with the video written to `path` (and its `path` and `bytes`), else with it as base64 `data`.

@@ -303,11 +303,6 @@ impl Live {
         self.status == Status::Connecting && self.info.is_none() && self.doc_uid.is_some()
     }
 
-    /// How long something of yours has been on its way to the server unconfirmed.
-    pub fn unconfirmed_for(&self) -> Option<std::time::Duration> {
-        self.unconfirmed_since.map(|t| t.elapsed())
-    }
-
     /// Note when the server confirmed everything ([`confirmed_at`](Self::confirmed_at)) and since
     /// when it hasn't.
     fn note_confirmed(&mut self) {

@@ -1,8 +1,6 @@
 //! End-to-end engine tests for lazy image loading, streaming in-place save, undo-history image
 //! pinning across atomic file replacement, and automation-root confinement (#1313).
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::sync::Arc;
 
 use serde_json::json;

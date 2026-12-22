@@ -220,7 +220,6 @@ fn audio_delete(s: &mut Session, p: &Value) -> Result<Value> {
 
 mod json;
 mod smil;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod video;
 
 /// The properties [`from_states`] keys: what smart animate tweens, plus stroke and text.
@@ -713,13 +712,7 @@ fn motion_export(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let kind = format.trim();
     if kind.eq_ignore_ascii_case("mp4") || kind.eq_ignore_ascii_case("webm") {
-        #[cfg(not(target_arch = "wasm32"))]
         return video::export(s, p);
-        #[cfg(target_arch = "wasm32")]
-        return Err(bad(
-            CMD,
-            format!("{} export needs the desktop app or figcraft-cli: the browser version has no video encoder", kind.to_ascii_uppercase()),
-        ));
     }
     if !as_json && !format.trim().eq_ignore_ascii_case("css") {
         return Err(bad(CMD, format!("`format` must be css, json, svg, mp4 or webm, not `{format}`")));

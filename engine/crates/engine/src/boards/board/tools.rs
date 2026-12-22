@@ -362,17 +362,6 @@ impl Session {
         Ok(())
     }
 
-    /// The canvas's preview of a live highlighter stroke on the current page and document.
-    pub fn highlighter_preview_doc(&self) -> Option<(std::sync::Arc<Document>, u64)> {
-        if self.tool.tool != ToolId::Highlighter || !matches!(&self.tool.gesture, Gesture::Pencil { points, .. } if points.len() >= 2) {
-            return None;
-        }
-        let preview = self.tool.highlighter_preview.as_ref()?;
-        let ds = self.ds().ok()?;
-        (preview.uid == ds.uid && preview.page == ds.page && std::sync::Arc::ptr_eq(&preview.source, &ds.doc))
-            .then(|| (preview.doc.clone(), self.tool.highlighter_generation))
-    }
-
     /// A finished marker or highlighter stroke (page points).
     pub(crate) fn ink_finish(&mut self, path: &str) -> Result<()> {
         let high = self.tool.tool == ToolId::Highlighter;

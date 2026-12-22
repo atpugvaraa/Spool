@@ -1,7 +1,5 @@
 //! `motion.export {format: "mp4"}`: the timeline as H.264 video, read back with the format crate's
 //! own reader.
-#![cfg(not(target_arch = "wasm32"))]
-
 use base64::Engine as _;
 use figcraft_doc::NodeId;
 use figcraft_doc::anim::motion::AnimValue;

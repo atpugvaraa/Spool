@@ -380,11 +380,6 @@ impl Session {
         stands
     }
 
-    /// The tab (its uid) whose main "Return to instance" is offered on, while there is a way back.
-    pub fn return_to_instance_tab(&self) -> Option<u64> {
-        self.return_point.as_ref().map(|r| r.main_tab)
-    }
-
     /// After a command that ran with the tab with uid `tab_before` in front: the way back ends
     /// when the main's tab no longer has the main alone selected on its page, the instance is
     /// gone, or the command itself brought another tab to the front. A command routed to a
@@ -414,12 +409,6 @@ impl Session {
     fn return_point_holds(&self, r: &ReturnPoint) -> bool {
         self.docs.iter().any(|d| d.uid == r.main_tab && d.page == r.page && d.selection == [r.main])
             && self.docs.iter().any(|d| d.uid == r.tab && d.doc.contains(r.instance))
-    }
-
-    /// The user left the editor (for Home, or to present): the way back is gone for good, even
-    /// though the main is still the selection when they come back.
-    pub fn forget_return_to_instance(&mut self) {
-        self.return_point = None;
     }
 }
 

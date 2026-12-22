@@ -100,11 +100,6 @@ impl Footprint {
         fallback.filter(|_| page_edit).map(|p| vec![p])
     }
 
-    /// Whether the step belongs to `page` in `doc` (see [`owners`](Self::owners)).
-    pub fn belongs_to(&self, page: NodeId, doc: &Document) -> bool {
-        self.owners(doc).is_none_or(|o| o.contains(&page))
-    }
-
     /// Whether this step can be taken back (or again) without `other`, one the history takes
     /// before it (a later step for undo, an earlier one for redo): they changed no layer and no
     /// page's setting in common, not both the page list, neither changed a main component the

@@ -145,7 +145,6 @@ pub struct ExportedImagePaint {
 }
 
 impl ExportedImagePaint {
-    #[cfg(any(not(target_arch = "wasm32"), test))]
     pub(super) fn from_leaf(node: &Value) -> Option<Self> {
         if node["type"] != "RECTANGLE"
             || node["visible"] == false

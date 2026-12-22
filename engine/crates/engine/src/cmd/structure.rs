@@ -484,14 +484,6 @@ pub fn releases_mask(doc: &Document, ids: &[NodeId]) -> bool {
     !ids.is_empty() && ids.iter().all(|i| doc.node(*i).is_some_and(|n| n.is_mask))
 }
 
-/// The outline of a node in its parent's space (shapes, text, booleans, groups).
-pub fn outline_in_parent(doc: &Document, id: NodeId) -> Option<BezPath> {
-    let n = doc.node(id)?;
-    let (mut p, _) = figcraft_render::subtree_outline(doc, n, 0)?;
-    p.apply_affine(n.transform);
-    Some(p)
-}
-
 fn flatten(s: &mut Session, p: &Value) -> Result<Value> {
     let ids = req_targets("vector.flatten", s, p)?;
     let doc = s.doc_mut()?;

@@ -253,30 +253,7 @@ pub enum Download {
     Failed(String),
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub use download::{allow_downloads, downloadable, downloads, downloads_allowed, source};
-
-/// The browser keeps its built-in fonts: nothing is downloaded there.
-#[cfg(target_arch = "wasm32")]
-mod no_download {
-    pub fn source(_: &str) -> Option<String> {
-        None
-    }
-    pub fn downloadable(_: &str) -> Vec<String> {
-        Vec::new()
-    }
-    pub fn downloads() -> Vec<(String, super::Download)> {
-        Vec::new()
-    }
-    pub fn downloads_allowed() -> bool {
-        false
-    }
-    pub fn allow_downloads() -> std::result::Result<(), String> {
-        Err("fonts aren't downloaded in the browser".into())
-    }
-}
-#[cfg(target_arch = "wasm32")]
-pub use no_download::{allow_downloads, downloadable, downloads, downloads_allowed, source};
 
 /// Every string value of variable `id` in any mode, following aliases (each variable once).
 fn string_values(vars: &Variables, id: &str) -> Vec<String> {
@@ -646,12 +623,10 @@ pub fn specs() -> Vec<CommandSpec> {
             clear_stand_in
         ),
     ];
-    #[cfg(not(target_arch = "wasm32"))]
     list.extend(download::specs());
     list
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub mod download;
 pub mod record;
 pub mod replace;

@@ -21,14 +21,8 @@ pub(crate) fn recovered_from(bytes: &[u8]) -> Result<(DocState, usize)> {
 /// opens, while a device, a pipe or an absurd file is refused before it is read (#1114).
 pub const MAX_DOCUMENT_FILE: u64 = 16 << 30;
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn read(path: &str) -> Result<Vec<u8>> {
     crate::file_access::read_capped(path, MAX_DOCUMENT_FILE)
-}
-
-#[cfg(target_arch = "wasm32")]
-pub(super) fn read(path: &str) -> Result<Vec<u8>> {
-    Err(EngineError::Other(format!("{path}: no file system in the browser")))
 }
 
 /// The bytes of file `path`, refused when it's larger than `max`.
@@ -39,14 +33,8 @@ pub(crate) fn read_capped(path: &str, max: u64) -> Result<Vec<u8>> {
 /// Write `bytes` to `path` through a uniquely named, exclusively created staging file and one
 /// atomic rename (see [`figcraft_format::write_file_atomic`]): a failed or interrupted write never
 /// truncates `path`, and no file or symlink at a staging name is ever written through.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn write(path: &str, bytes: &[u8]) -> Result<()> {
     crate::file_access::write(path, bytes)
-}
-
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn write(path: &str, _bytes: &[u8]) -> Result<()> {
-    Err(EngineError::Other(format!("{path}: no file system in the browser")))
 }
 
 pub(super) fn ext(path: &str) -> String {
@@ -79,7 +67,6 @@ pub fn load_path(path: &str, variables: Option<&Value>) -> Result<(figcraft_form
 }
 
 pub(super) fn load_path_with_budget(path: &str, variables: Option<&Value>, higher: bool) -> Result<(figcraft_format::Loaded, bool, bool)> {
-    #[cfg(not(target_arch = "wasm32"))]
     if ext(path) == "figcraft"
         && let Some(mut loaded) = crate::file_access::load_native_file(path, MAX_DOCUMENT_FILE)?
     {
@@ -630,12 +617,10 @@ fn keep_unbound_edits(doc: &mut Document, insts: impl Iterator<Item = NodeId>) {
 }
 
 /// Largest image file read for a REST API file JSON import.
-#[cfg(not(target_arch = "wasm32"))]
 const MAX_IMAGE_FILE: u64 = figcraft_doc::ImageData::MAX_BYTES;
 
 /// Image bytes for a REST API file JSON's `imageRef`: `images/<imageRef>[.png|.jpg|…]` next to
 /// the file.
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn rest_images(path: &str) -> impl Fn(&str) -> Option<Vec<u8>> {
     let dir = std::path::Path::new(path).parent().map(|d| d.join("images"));
     move |r: &str| {
@@ -650,18 +635,11 @@ pub(super) fn rest_images(path: &str) -> impl Fn(&str) -> Option<Vec<u8>> {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-pub(super) fn rest_images(_path: &str) -> impl Fn(&str) -> Option<Vec<u8>> {
-    figcraft_format::rest::no_images
-}
-
 /// Largest variables JSON read from disk.
-#[cfg(not(target_arch = "wasm32"))]
 const MAX_VARIABLES_FILE: u64 = 256 * 1024 * 1024;
 
 /// A local variables JSON next to a REST API file JSON: `<name>.variables.json`, else
 /// `variables.json`.
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn sibling_variables(path: &str) -> Option<Value> {
     if ext(path) != "json" {
         return None;
@@ -674,11 +652,6 @@ pub(super) fn sibling_variables(path: &str) -> Option<Value> {
     })
 }
 
-#[cfg(target_arch = "wasm32")]
-pub(super) fn sibling_variables(_path: &str) -> Option<Value> {
-    None
-}
-
 /// The local variables JSON a command passes as `variables`: an object, JSON text or a file path;
 /// with `tokens`, DTCG design tokens too (`variable.import`).
 pub(crate) fn variables_param(cmd: &str, p: &Value, tokens: bool) -> Result<Option<Value>> {
@@ -687,11 +660,8 @@ pub(crate) fn variables_param(cmd: &str, p: &Value, tokens: bool) -> Result<Opti
         None | Some(Value::Null) => return Ok(None),
         Some(v @ Value::Object(_)) => v.clone(),
         Some(Value::String(s)) if s.trim_start().starts_with('{') => parse(s.as_bytes())?,
-        // Capped like the sibling file; the browser has no file system, which `read` says.
-        #[cfg(not(target_arch = "wasm32"))]
+        // Capped like the sibling file.
         Some(Value::String(path)) => parse(&read_capped(path, MAX_VARIABLES_FILE)?)?,
-        #[cfg(target_arch = "wasm32")]
-        Some(Value::String(path)) => parse(&read(path)?)?,
         Some(_) => return Err(bad(cmd, "variables: the local variables JSON (an object, JSON text or a path)")),
     };
     if !(figcraft_format::rest::is_variables_json(&v) || (tokens && figcraft_format::dtcg::is_tokens(&v))) {

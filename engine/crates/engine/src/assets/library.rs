@@ -37,9 +37,6 @@ const MAX_CACHED: usize = 64;
 const MAX_ASSETS: usize = 100_000;
 /// Why library edits are refused.
 pub const READ_ONLY: &str = "library components, styles and variables can't be edited in this file: edit them in their library file and publish it";
-#[cfg(target_arch = "wasm32")]
-const NO_FILES: &str = "libraries need the desktop app: the browser has no file system";
-
 fn disabled(cmd: &str, msg: impl Into<String>) -> EngineError {
     EngineError::Disabled(cmd.to_string(), msg.into())
 }
@@ -694,26 +691,13 @@ impl Cache {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn now() -> Option<std::time::SystemTime> {
     Some(std::time::SystemTime::now())
 }
 
-#[cfg(target_arch = "wasm32")]
-fn now() -> Option<std::time::SystemTime> {
-    None
-}
-
 /// Observe the generation of a confined native file for cache and save-conflict checks.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn stat(path: &str) -> std::result::Result<Stamp, String> {
     crate::file_access::stamp(path).map_err(|e| e.to_string())
-}
-
-/// Browser sessions have no native filesystem stamps.
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn stat(_path: &str) -> std::result::Result<Stamp, String> {
-    Err(NO_FILES.into())
 }
 
 /// A library read from a file or a server, with the modes chosen inside its instances marked when
@@ -723,7 +707,6 @@ pub(crate) fn settled(mut lib: PublishedLibrary) -> PublishedLibrary {
     lib
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn read_file(path: &str) -> std::result::Result<PublishedLibrary, String> {
     let f = crate::file_access::open(path).map_err(|e| e.to_string())?;
     match figcraft_format::read_library(std::io::BufReader::new(f)) {
@@ -733,14 +716,8 @@ fn read_file(path: &str) -> std::result::Result<PublishedLibrary, String> {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-fn read_file(_path: &str) -> std::result::Result<PublishedLibrary, String> {
-    Err(NO_FILES.into())
-}
-
 /// Turn `path` into an absolute path (library links outlive the working directory).
 pub fn absolute_path(path: &str) -> String {
-    #[cfg(not(target_arch = "wasm32"))]
     if let Ok(p) = std::path::absolute(path) {
         return p.to_string_lossy().into_owned();
     }

@@ -127,7 +127,6 @@ impl Roots {
 /// `{read_folder, write_folder}` (`null` for a direction they may not use) with `confined`
 /// (`false`: not confined, as on the `--control` channel of an app started without roots) and
 /// `roots`, every folder they may read and write ([`Roots::to_json`], `null` when not confined).
-#[cfg(not(target_arch = "wasm32"))]
 pub fn folders_answer(roots: Option<&Roots>) -> serde_json::Value {
     let mut folders = craft_control::agents::AgentFolders::default();
     // As the person typed them, without the `\\?\` a resolved Windows path carries.
@@ -432,7 +431,6 @@ fn inside_as_far_as_it_exists(path: &Path, roots: &[PathBuf]) -> bool {
 
 /// Whether `path` lies in the app's own folder `folder`, both resolved (links and `..` followed);
 /// false when either can't be resolved.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn within_app_folder(path: &Path, folder: &Path) -> bool {
     matches!((std::fs::canonicalize(path), std::fs::canonicalize(folder)), (Ok(p), Ok(f)) if p.starts_with(&f))
 }
@@ -544,7 +542,6 @@ pub fn confined<R>(roots: Option<&Arc<Roots>>, f: impl FnOnce() -> R) -> R {
 
 /// Run `f` unconfined: only for the app's own files, never for a path a command was given.
 // Only plugins read from disk use it, and the browser has no disk.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn app_owned<R>(f: impl FnOnce() -> R) -> R {
     scoped(None, f)
 }
@@ -724,7 +721,6 @@ pub fn read_dir(path: impl AsRef<Path>) -> Result<Vec<PathBuf>> {
 
 /// Open a regular file at `path` for reading after checking automation roots and size cap `max`,
 /// returning the resolved path, open file handle, and byte length (#1114, #1313).
-#[cfg(not(target_arch = "wasm32"))]
 pub fn open_capped(path: impl AsRef<Path>, max: u64) -> Result<(PathBuf, std::fs::File, u64)> {
     let path = path.as_ref();
     let p = allow(path, Access::Read)?;
@@ -754,7 +750,6 @@ pub fn open_capped(path: impl AsRef<Path>, max: u64) -> Result<(PathBuf, std::fs
 /// lazy-image reader without copying the whole file into memory (#1313). Returns `Ok(None)` if
 /// the file is not a native `.figcraft` ZIP (e.g. bare JSON, `.fig`, `.sketch`), leaving the
 /// caller to fall back to the byte-buffer loader.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn load_native_file(path: impl AsRef<Path>, max: u64) -> Result<Option<figcraft_format::Loaded>> {
     let (resolved, mut file, len) = open_capped(path, max)?;
     if !figcraft_format::is_native_archive_file(&mut file).map_err(|e| EngineError::Other(e.to_string()))? {
@@ -769,7 +764,6 @@ pub fn load_native_file(path: impl AsRef<Path>, max: u64) -> Result<Option<figcr
 /// staging file and atomic rename, enforcing automation write roots (#1313). `before_replace` runs
 /// right before the rename and can still refuse it; what it returns is held until the rename is
 /// done. Returns bytes written.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn save_native_file<Held>(
     path: impl AsRef<Path>,
     doc: &figcraft_doc::Document,
@@ -801,14 +795,8 @@ pub fn write(path: impl AsRef<Path>, bytes: &[u8]) -> Result<()> {
     write_atomic(&allow(path, Access::Write)?, bytes).map_err(io(path))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     figcraft_format::write_file_atomic(path, bytes)
-}
-
-#[cfg(target_arch = "wasm32")]
-fn write_atomic(_: &Path, _: &[u8]) -> std::io::Result<()> {
-    Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "no file system in the browser"))
 }
 
 /// A file's saved generation. Identity distinguishes atomic replacements made within the same

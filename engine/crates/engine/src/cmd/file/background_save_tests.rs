@@ -1,6 +1,3 @@
-// The browser build writes no files on another thread.
-#![cfg(not(target_arch = "wasm32"))]
-
 use super::*;
 
 fn file(name: &str) -> String {

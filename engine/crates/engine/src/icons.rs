@@ -105,12 +105,6 @@ fn set(id: &'static str, state: Download) {
     JOBS.lock().unwrap_or_else(PoisonError::into_inner).insert(id, state);
 }
 
-/// Keep the icons in `dir` instead of the user's folder, for this process (a Nightly's profile,
-/// tests). The first call wins.
-pub fn use_dir(dir: PathBuf) {
-    let _ = DIR.set(dir);
-}
-
 /// The icons folder: `FigCraft/Icons` in the platform's folder for app data (beside the suite's
 /// font store). FigCraft's own folder: it is read and written outside any automation roots
 /// ([`fa::app_owned`]), with names no command chooses.

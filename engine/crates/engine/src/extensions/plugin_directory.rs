@@ -476,49 +476,40 @@ fn install(s: &mut Session, p: &Value) -> Result<Value> {
 #[allow(clippy::disallowed_methods)]
 fn save(s: &Session, m: &mut Manifest, b: &Bundle) -> std::result::Result<Option<String>, String> {
     let Some(root) = s.plugins.install_dir.clone() else { return Ok(None) };
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        use std::fs;
-        let hash = sha256_hex(m.id.as_bytes());
-        let folder = root.join(hash.get(..32).unwrap_or(&hash));
-        let partial = folder.with_extension("partial");
-        let _ = fs::remove_dir_all(&partial);
-        m.main = MODULE.into();
-        let write = || -> std::io::Result<()> {
-            fs::create_dir_all(&partial)?;
-            fs::write(partial.join(MODULE), &b.wasm)?;
-            if !b.assets.is_empty() {
-                fs::create_dir_all(partial.join(ASSETS))?;
-                for a in &b.assets {
-                    // Checked plain names (`Bundle::check`): never a path.
-                    fs::write(partial.join(ASSETS).join(&a.name), &a.data)?;
-                }
+    use std::fs;
+    let hash = sha256_hex(m.id.as_bytes());
+    let folder = root.join(hash.get(..32).unwrap_or(&hash));
+    let partial = folder.with_extension("partial");
+    let _ = fs::remove_dir_all(&partial);
+    m.main = MODULE.into();
+    let write = || -> std::io::Result<()> {
+        fs::create_dir_all(&partial)?;
+        fs::write(partial.join(MODULE), &b.wasm)?;
+        if !b.assets.is_empty() {
+            fs::create_dir_all(partial.join(ASSETS))?;
+            for a in &b.assets {
+                // Checked plain names (`Bundle::check`): never a path.
+                fs::write(partial.join(ASSETS).join(&a.name), &a.data)?;
             }
-            fs::write(partial.join(MANIFEST_FILE), serde_json::to_vec_pretty(&*m).map_err(std::io::Error::other)?)
-        };
-        let done = write().and_then(|()| {
-            if folder.exists() {
-                fs::remove_dir_all(&folder)?;
-            }
-            fs::rename(&partial, &folder)
-        });
-        if let Err(e) = done {
-            let _ = fs::remove_dir_all(&partial);
-            return Err(format!("couldn't write it to {}: {e}", root.display()));
         }
-        Ok(Some(folder.join(MANIFEST_FILE).to_string_lossy().into_owned()))
+        fs::write(partial.join(MANIFEST_FILE), serde_json::to_vec_pretty(&*m).map_err(std::io::Error::other)?)
+    };
+    let done = write().and_then(|()| {
+        if folder.exists() {
+            fs::remove_dir_all(&folder)?;
+        }
+        fs::rename(&partial, &folder)
+    });
+    if let Err(e) = done {
+        let _ = fs::remove_dir_all(&partial);
+        return Err(format!("couldn't write it to {}: {e}", root.display()));
     }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = (root, m, b);
-        Ok(None)
-    }
+    Ok(Some(folder.join(MANIFEST_FILE).to_string_lossy().into_owned()))
 }
 
 /// Delete the folder of a plugin installed from a directory (only one inside the install folder).
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn delete_installed(s: &Session, p: &InstalledPlugin) {
-    #[cfg(not(target_arch = "wasm32"))]
     if let (Some(_), Some(path), Some(root)) = (&p.source, &p.path, &s.plugins.install_dir)
         && let Some(folder) = std::path::Path::new(path).parent()
         && folder.parent() == Some(root.as_path())
@@ -526,13 +517,10 @@ pub(crate) fn delete_installed(s: &Session, p: &InstalledPlugin) {
     {
         log::warn!("plugins: couldn't delete {}: {e}", folder.display());
     }
-    #[cfg(target_arch = "wasm32")]
-    let _ = (s, p);
 }
 
 /// The bundle of the plugin folder (or manifest) at `path`: its manifest as written, its module and
 /// the files in its `assets` folder.
-#[cfg(not(target_arch = "wasm32"))]
 fn bundle_from_disk(cmd: &str, path: &str) -> Result<Bundle> {
     use crate::plugins::{module_file, read_file};
     let mut file = std::path::PathBuf::from(crate::library::absolute_path(path.trim()));
@@ -572,11 +560,6 @@ fn bundle_from_disk(cmd: &str, path: &str) -> Result<Bundle> {
         }
     }
     Ok(Bundle { manifest: text, wasm, assets })
-}
-
-#[cfg(target_arch = "wasm32")]
-fn bundle_from_disk(cmd: &str, _path: &str) -> Result<Bundle> {
-    Err(bad(cmd, "there are no files in the browser: publish an installed plugin with `plugin`"))
 }
 
 /// Publish a plugin folder (or an installed plugin) as a new version (needs the server's key).

@@ -244,26 +244,9 @@ fn save_to(s: &mut Session, path: Option<String>, overwrite: bool) -> Result<Val
 }
 
 /// Write tab `i`'s file to `path` (its checks passed) and mark it saved.
-#[cfg(not(target_arch = "wasm32"))]
 fn save_native(s: &mut Session, i: usize, path: String, overwrite: bool) -> Result<Value> {
     let ds = s.docs.get_mut(i).ok_or(EngineError::NoDocument)?;
     Ok(PreparedNativeSave::of(ds, path, overwrite)?.write()?.commit(s))
-}
-
-/// Write tab `i`'s file to `path` (its checks passed) and mark it saved.
-#[cfg(target_arch = "wasm32")]
-fn save_native(s: &mut Session, i: usize, path: String, _overwrite: bool) -> Result<Value> {
-    let ds = s.docs.get_mut(i).ok_or(EngineError::NoDocument)?;
-    let snapshot = named_snapshot(ds, &path);
-    let bytes = snapshot.encode_at(Some(&path))?;
-    write(&path, &bytes)?;
-    let snapshot_doc = snapshot.doc.clone();
-    ds.doc = snapshot.doc;
-    ds.path = Some(path.clone());
-    ds.note_on_disk();
-    mark_saved(s, &json!({}))?;
-    remember(s, &path);
-    Ok(with_font_warning(&snapshot_doc, json!({"path": path, "bytes": bytes.len()})))
 }
 
 /// `out`, a save's result, with a warning when the file couldn't record every font `doc` uses
@@ -290,7 +273,6 @@ pub(super) fn mark_saved(s: &mut Session, _: &Value) -> Result<Value> {
 /// A native save's checks and snapshot, taken on the session's thread so the slow part (the
 /// thumbnail, the encoding and the write) can run on another: [`write`](Self::write) there, then
 /// [`commit`](CompletedNativeSave::commit) back here. `file.save` runs the three in a row.
-#[cfg(not(target_arch = "wasm32"))]
 pub struct PreparedNativeSave {
     snapshot: FileSnapshot,
     path: String,
@@ -305,13 +287,11 @@ pub struct PreparedNativeSave {
 }
 
 /// A native save written to disk, to [`commit`](Self::commit) on the session's thread.
-#[cfg(not(target_arch = "wasm32"))]
 pub struct CompletedNativeSave {
     prepared: PreparedNativeSave,
     bytes: usize,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl PreparedNativeSave {
     /// `file.save` with `p`, prepared as [`Session::execute`] would start it, for writing on
     /// another thread. `None` when the command must run itself: a `.fig` copy, a file with no path
@@ -371,7 +351,6 @@ impl PreparedNativeSave {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl CompletedNativeSave {
     /// The tab is saved as of the snapshot; edits made while the file was written stay unsaved.
     /// Nothing changes when the tab was closed, saved, reverted or given another path since.

@@ -257,11 +257,6 @@ fn create_kind(s: &mut Session, p: &Value, t: &str) -> Result<Value> {
     create(s, &p)
 }
 
-/// Parse SVG path data (`M L H V C S Q T A Z`, absolute and relative) into a bezier path.
-pub fn parse_path_data(d: &str) -> Option<figcraft_geom::BezPath> {
-    figcraft_geom::svg_path(d).ok()
-}
-
 /// A vector's geometry made from SVG path data (see [`path_network`]).
 pub(crate) struct PathShape {
     /// The network, with the path's own box moved to the origin and scaled to the size asked for.
@@ -595,14 +590,8 @@ fn free_spot(s: &Session, w: f64, h: f64) -> Result<(f64, f64)> {
 }
 
 /// An image file to place: no larger than a document takes an image from outside (#1114).
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn read_path(path: &str) -> Result<Vec<u8>> {
     crate::file_access::read_capped(path, figcraft_doc::ImageData::MAX_BYTES)
-}
-
-#[cfg(target_arch = "wasm32")]
-pub(super) fn read_path(path: &str) -> Result<Vec<u8>> {
-    Err(crate::EngineError::Other(format!("{path}: files can't be read in the browser")))
 }
 
 /// Register image `bytes` with `doc`, as [`figcraft_format::add_image`] does, once they prove to
