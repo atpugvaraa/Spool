@@ -3,7 +3,7 @@
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 **Read `Agents.md` first.** It is the binding rulebook for agents here: write scope, protected files,
-the `vendor/figcraft/**` freeze, property-ownership rules, what is deferred, git rules and the final
+the `engine/**` rules, property-ownership rules, what is deferred, git rules and the final
 report format. This file does not repeat it; it adds commands and the cross-file architecture.
 
 ## Commands
@@ -66,7 +66,7 @@ GPUI shell, canvas, panels (app/src/shell.rs, app/src/engine/**)
   this; `app/src/engine_project.rs` is a thin bridge that calls it rather than a second compiler.
 - **One mutation path.** UI, `spool-cli`, the control channel and future MCP/agents all edit by
   command id through `Session::execute`. Nothing in `app/src/engine/**` mutates the document
-  directly. `node.set` props are defined in `vendor/figcraft/crates/engine/src/cmd/props.rs`: read
+  directly. `node.set` props are defined in `engine/crates/engine/src/cmd/props.rs`: read
   prop names and value spellings there, never guess.
 - **Save** (`app/src/project_save.rs`) rewrites authored files only where an edit changed them, byte
   for byte elsewhere; `lamine.yaml` only when structure changed; a no-op save writes nothing.
@@ -75,13 +75,13 @@ GPUI shell, canvas, panels (app/src/shell.rs, app/src/engine/**)
   `project_open.rs`, `source_document.rs` / `source_binding.rs` (bindings = file + selector that
   must match exactly one element), `cascade.rs` (deliberately bounded CSS, not a cascade engine).
 
-### The vendored engine and the UI port
+### The engine and the UI port
 
-- `vendor/figcraft/` is upstream figcraft, frozen (see `vendor/figcraft/UPSTREAM.md`). Only its
-  engine-side crates are workspace members; `ui-egui` and `collab-net` are excluded on purpose.
-  Missing engine capability goes in a Spool-owned crate or upstream, never a patch to the copy.
+- `engine/` is Spool's own engine, begun from figcraft (see `engine/UPSTREAM.md`). The rules for
+  changing it, and the features that must never be cut, are in `Agents.md`.
 - `app/src/engine/**` is Spool's GPUI frontend, a behaviour-for-behaviour port of figcraft's egui
-  frontend (`vendor/figcraft/crates/ui-egui/`). For any panel/dialog/canvas slice, read
+  frontend. That frontend is no longer in the tree: read it with
+  `git show 95a48b412:vendor/figcraft/crates/ui-egui/src/<file>`. For any panel/dialog/canvas slice, read
   `docs/06-ui-parity.md` (working agreement: the egui file is the spec, the engine is not changed)
   and `docs/07-ui-port-map.md` (inventory and per-surface status) before starting.
 - `app/src/engine/canvas.rs` + `canvas/` hold the canvas; `control.rs` / `control_server.rs` /
@@ -95,9 +95,8 @@ GPUI shell, canvas, panels (app/src/shell.rs, app/src/engine/**)
 ### Lints
 
 The workspace lint table (`unwrap_used`, `expect_used`, `panic`, ... denied; `unsafe_code` forbidden)
-applies only to crates that opt in with `[lints] workspace = true` — today the vendored crates.
-`spool-cli` sets its own equivalent `#![deny]`s. Edit the workspace table, never the vendored crates,
-to adjust lints for them.
+applies only to crates that opt in with `[lints] workspace = true` — today the engine crates.
+`spool-cli` sets its own equivalent `#![deny]`s. 
 
 ## Docs map
 

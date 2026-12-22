@@ -1,13 +1,8 @@
 # Spool workspace root.
 #
-# Spool is a native GPUI editor for source-authored designs. The engine layer —
-# document model, auto-layout, text shaping, renderer, SVG/PDF/raster codecs,
-# file formats and the command registry — is vendored from figcraft.
-# See vendor/figcraft/UPSTREAM.md for provenance, licensing and update policy.
-#
-# Spool's own layers sit alongside it and are deliberately *not* listed as
-# members yet; `app` is the current single crate and gains its own crates as the
-# source-backed layer is split out.
+# Spool is a native GPUI editor for source-authored designs. `engine/` is Spool's engine: the
+# document model, layout, text, renderer, file formats, command registry, collaboration and MCP
+# server. It began as storytold/figcraft; engine/UPSTREAM.md records the revision and licence.
 
 [workspace]
 resolver = "3"
@@ -15,30 +10,27 @@ members = [
   "app",
   "crates/spool-source",
   "crates/spool-cli",
-  "vendor/figcraft/crates/geom",
-  "vendor/figcraft/crates/color",
-  "vendor/figcraft/crates/doc",
-  "vendor/figcraft/crates/layout",
-  "vendor/figcraft/crates/text",
-  "vendor/figcraft/crates/pathops",
-  "vendor/figcraft/crates/render",
-  "vendor/figcraft/crates/format",
-  "vendor/figcraft/crates/svg",
-  "vendor/figcraft/crates/pdf",
-  "vendor/figcraft/crates/collab",
-  "vendor/figcraft/crates/plugin",
-  "vendor/figcraft/crates/vectordrawable",
-  "vendor/figcraft/crates/engine",
+  "engine/crates/geom",
+  "engine/crates/color",
+  "engine/crates/doc",
+  "engine/crates/layout",
+  "engine/crates/text",
+  "engine/crates/pathops",
+  "engine/crates/render",
+  "engine/crates/format",
+  "engine/crates/svg",
+  "engine/crates/pdf",
+  "engine/crates/collab",
+  "engine/crates/plugin",
+  "engine/crates/vectordrawable",
+  "engine/crates/engine",
+  "engine/crates/collab-net",
+  "engine/crates/mcp",
+  "engine/apps/figcraft-server",
 ]
-# Not compiled by Spool. See vendor/figcraft/UPSTREAM.md:
-#   ui-egui        egui/eframe frontend; Spool's frontend is GPUI
-#   collab-net     collaboration transport; scheduled, not yet built
-#   ui-egui/web/server apps and xtask: upstream tooling, out of scope
-exclude = ["vendor/figcraft", "vendor/figcraft/plugins"]
 
 # ---------------------------------------------------------------------------
-# Vendored crates inherit their package metadata from here.
-# Must stay compatible with vendor/figcraft/Cargo.toml.figcraft-upstream.
+# The engine crates inherit their package metadata from here.
 # ---------------------------------------------------------------------------
 [workspace.package]
 version = "0.6.0"
@@ -48,15 +40,12 @@ rust-version = "1.95"
 repository = "https://github.com/storytold/figcraft"
 
 [workspace.dependencies]
-# --- inherited by the vendored figcraft crates (mirrors upstream's workspace) ---
+# --- inherited by the engine crates ---
 craft-xml = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
 craft-svg = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42", default-features = false, features = ["tree"] }
 craft-pdf = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
-figcraft-tools = { path = "vendor/figcraft/crates/tools" }
-figcraft-ui-egui = { path = "vendor/figcraft/crates/ui-egui" }
-figcraft-mcp = { path = "vendor/figcraft/crates/mcp" }
-figcraft-collab-net = { path = "vendor/figcraft/crates/collab-net" }
-figcraft-agent = { path = "vendor/figcraft/crates/agent" }
+figcraft-mcp = { path = "engine/crates/mcp" }
+figcraft-collab-net = { path = "engine/crates/collab-net" }
 craft-docpath = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
 craft-window = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
 craft-control = { git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42", features = ["agents"] }
@@ -108,22 +97,22 @@ eframe = { version = "0.37", default-features = false }
 rfd = "0.17"
 arboard = { version = "3.6", default-features = false }
 webbrowser = "1"
-# --- vendored figcraft engine crates ---
+# --- engine crates ---
 craft-vectordrawable = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "31eba2aca48c77f0cfbba05ad3acabdca0286f42" }
-figcraft-geom = { path = "vendor/figcraft/crates/geom" }
-figcraft-color = { path = "vendor/figcraft/crates/color" }
-figcraft-doc = { path = "vendor/figcraft/crates/doc" }
-figcraft-layout = { path = "vendor/figcraft/crates/layout" }
-figcraft-text = { path = "vendor/figcraft/crates/text" }
-figcraft-pathops = { path = "vendor/figcraft/crates/pathops" }
-figcraft-render = { path = "vendor/figcraft/crates/render" }
-figcraft-format = { path = "vendor/figcraft/crates/format" }
-figcraft-svg = { path = "vendor/figcraft/crates/svg" }
-figcraft-pdf = { path = "vendor/figcraft/crates/pdf" }
-figcraft-collab = { path = "vendor/figcraft/crates/collab" }
-figcraft-engine = { path = "vendor/figcraft/crates/engine" }
-figcraft-plugin = { path = "vendor/figcraft/crates/plugin" }
-figcraft-vectordrawable = { path = "vendor/figcraft/crates/vectordrawable" }
+figcraft-geom = { path = "engine/crates/geom" }
+figcraft-color = { path = "engine/crates/color" }
+figcraft-doc = { path = "engine/crates/doc" }
+figcraft-layout = { path = "engine/crates/layout" }
+figcraft-text = { path = "engine/crates/text" }
+figcraft-pathops = { path = "engine/crates/pathops" }
+figcraft-render = { path = "engine/crates/render" }
+figcraft-format = { path = "engine/crates/format" }
+figcraft-svg = { path = "engine/crates/svg" }
+figcraft-pdf = { path = "engine/crates/pdf" }
+figcraft-collab = { path = "engine/crates/collab" }
+figcraft-engine = { path = "engine/crates/engine" }
+figcraft-plugin = { path = "engine/crates/plugin" }
+figcraft-vectordrawable = { path = "engine/crates/vectordrawable" }
 
 # --- foundation, shared with upstream ---
 kurbo = { version = "0.13", features = ["serde"] }
@@ -160,12 +149,8 @@ wasmi = { version = "2", default-features = false, features = ["std", "stable", 
 wat = "1.261"
 
 # ---------------------------------------------------------------------------
-# Lint policy for vendored crates. Inherited verbatim from upstream so that a
-# `git subtree pull` stays conflict-free.
-#
-# These apply ONLY to crates that opt in with `[lints] workspace = true`, which
-# today means the vendored crates. Spool's own crates are not yet held to this
-# policy; adopting it for them is a separate, deliberate change.
+# Lint policy for the engine crates, which opt in with `[lints] workspace = true`. Spool's other
+# crates are not yet held to it.
 # ---------------------------------------------------------------------------
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -174,13 +159,6 @@ unsafe_code = "forbid"
 dbg_macro = "warn"
 # Index-heavy pixel code reads worse with these.
 needless_range_loop = "allow"
-# Upstream also allows `chunks_exact_to_as_chunks` here. That lint does not exist in
-# the toolchain Spool builds with, and naming an unknown lint in this table makes all
-# 13 vendored crates warn on every build. It is dropped here rather than there: this
-# table is Spool's, not vendored, so a `git subtree pull` stays clean. Re-add it if
-# the toolchain gains the lint.
-# The vendored crates also trip `clippy::nonminimal_bool` on this toolchain. That is
-# upstream's code, left exactly as shipped.
 # Shipped engine code returns Result/Option rather than panicking. Tests may.
 unwrap_used = "deny"
 expect_used = "deny"
@@ -210,7 +188,7 @@ lto = "thin"
 codegen-units = 4
 # --- the same [patch.crates-io] upstream's root manifest applies ---
 #
-# Spool does not use upstream's root manifest, so without these the vendored
+# Spool does not use upstream's root manifest, so without these the engine
 # crates would compile against crates.io's releases while upstream's code is
 # written against craft-libs' forks. `craft-pdf` is the first to break: its
 # krilla API is the patched one, not 0.8 from crates.io.

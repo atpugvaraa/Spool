@@ -9,7 +9,7 @@
 //! figcraft generates them at build time: `ui-egui/build.rs` bakes
 //! `contributors.json` and `people.toml` into static Rust tables. Spool has no
 //! build script for this, so the same tables are written out below from the
-//! vendored `vendor/figcraft/contributors/contributors.json`, and
+//! `app/fixtures/contributors.json`, and
 //! [`tests::the_static_tables_match_contributors_json`] re-reads that JSON and
 //! fails if they drift.
 //!
@@ -1222,7 +1222,7 @@ mod tests {
     fn the_static_tables_match_contributors_json() {
         let json: Value = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../vendor/figcraft/contributors/contributors.json"
+            "/fixtures/contributors.json"
         )))
         .expect("the vendored contributors.json parses");
 

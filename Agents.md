@@ -71,40 +71,29 @@ These are high-coupling. If a change is required: inspect the existing
 implementation first, make the smallest possible change, preserve existing
 behavior, and explain the reason in your final report. No opportunistic refactors.
 
-## `vendor/figcraft/**` — never modify
+## `engine/**` — Spool's engine
 
-`vendor/figcraft` is a verbatim copy of the upstream figcraft engine
-(`storytold/figcraft`, MIT OR Apache-2.0), recorded in
-`vendor/figcraft/UPSTREAM.md` with its exact revision. **Do not edit, reformat,
-or "fix" anything under it** — not to satisfy a lint, not to rename a field, not
-to remove an `allow`, not to add a feature flag.
+`engine/` began as a copy of storytold/figcraft (MIT OR Apache-2.0). Spool owns it now: edit it
+like any other Spool code. `engine/UPSTREAM.md` records the revision it came from. Upstream is
+no longer pulled in; port a fix by hand if one is worth having.
 
-It exists so that `git subtree pull` produces a reviewable diff. An edit inside
-it is a permanent merge conflict against every future upstream sync.
-
-If the engine genuinely lacks something Spool needs, the change goes in a
-Spool-owned crate that depends on it — an extension trait, an adapter, a wrapper
-— or upstream, to be vendored when it lands there. If neither is possible, stop
-and report it rather than patching the copy.
-
-There are exactly two sanctioned local modifications, both documented in
-`UPSTREAM.md` and both mechanical: upstream's root `Cargo.toml` is renamed
-because two workspace roots cannot nest, and `plugins/` is removed because it is
-a separate wasm-only workspace.
+- **Make it smaller.** Prefer deleting and merging code over adding it. A rewrite must keep every
+  command id, file format, shortcut and test result the same, and end with fewer lines.
+- **Never cut these:** collaboration (`collab`, `collab-net`, `apps/figcraft-server`), plugins and
+  widgets, native code export, Android vector export, Sketch and Adobe XD import.
+- Keep `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE` and `ATTRIBUTION.md`. The licence requires it.
 
 ## Project layout
 
 Spool is a Cargo workspace rooted at `Cargo.toml`: `app/` holds the GPUI
-application and `vendor/figcraft/` holds the upstream engine.
+application and `engine/` holds the engine.
 
 `app/` is not moving to `crates/`. Doing so would churn the protected paths
 above, break the `dist/` packaging scripts and the `mutate_*.sh` harnesses, and
 buy nothing.
 
-The workspace compiles the **engine side** of figcraft only. `crates/ui-egui` is
-deliberately excluded: it is the egui/eframe frontend, and Spool's frontend is
-GPUI. `crates/collab-net` is excluded until collaboration is built. Adding
-either to the workspace members is a deliberate act, not a cleanup.
+Every engine crate is a workspace member, including the collaboration transport
+(`collab-net`), the collaboration server and the MCP server.
 
 ## Source and metadata rules
 

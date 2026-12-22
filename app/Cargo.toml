@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-# The vendored figcraft engine. See vendor/figcraft/UPSTREAM.md.
+# The engine. See engine/UPSTREAM.md.
 figcraft-doc = { workspace = true }
 figcraft-render = { workspace = true }
 figcraft-geom = { workspace = true }
