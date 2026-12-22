@@ -3614,11 +3614,8 @@ fn a_template_card_makes_a_file_from_it_and_leaves_home(cx: &mut TestAppContext)
         })
     };
     let before = docs(window);
-    window.update(|_, cx| {
-        shell.update(cx, |shell, cx| {
-            shell.test_control(r#"{"id":1,"method":"ui.set","params":{"home":true}}"#, cx)
-        })
-    });
+    // As the app launches with no project: Home first, and nothing holds it open.
+    window.update(|_, cx| shell.update(cx, |shell, _| shell.start_on_home()));
     redraw(&shell, window);
     let card = window
         .debug_bounds("home-template-card-mobile-app")
@@ -3631,4 +3628,25 @@ fn a_template_card_makes_a_file_from_it_and_leaves_home(cx: &mut TestAppContext)
         window.debug_bounds("home").is_none(),
         "the editor shows the new file, as the reference leaves Home"
     );
+}
+
+/// The Variables window is centred in the app's window. It was centred inside the Inspector
+/// instead, which put most of it past the right edge.
+#[gpui::test]
+fn the_variables_window_opens_in_the_middle_of_the_app(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    window.update(|_, cx| {
+        let inspector = shell.read(cx).inspector().clone();
+        inspector.update(cx, |inspector, cx| inspector.open_variables_window(cx));
+    });
+    redraw_at(&shell, window, window_size());
+    let dialog = window
+        .debug_bounds("variables-dialog")
+        .expect("the window is drawn");
+    let off_centre = dialog.center().x - window_size().width / 2.0;
+    assert!(
+        off_centre.abs() < px(2.0),
+        "it sits {off_centre:?} from the middle: {dialog:?}"
+    );
+    assert!(dialog.right() <= window_size().width);
 }

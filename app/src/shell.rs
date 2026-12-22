@@ -3216,8 +3216,13 @@ impl AppShell {
         self.home_open = false;
     }
 
+    /// Start on Home when the launch named no project. Opening anything leaves it.
+    pub(crate) fn start_on_home(&mut self) {
+        self.home_open = self.project_root.is_none();
+    }
+
     fn shows_home(&self) -> bool {
-        self.home_open || (self.project_root.is_none() && !cfg!(test))
+        self.home_open
     }
 
     fn render_body(&mut self, cx: &mut Context<Self>) -> impl IntoElement {

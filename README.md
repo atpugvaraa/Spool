@@ -47,13 +47,13 @@ build tools. The [setup guide](docs/development/getting-started.md) has the deta
 
 ## What it looks like
 
-| Home and templates | Prototyping |
+| Start from a template | Link screens into a prototype |
 |---|---|
-| ![Home](docs/images/home.png) | ![Prototype panel](docs/images/prototype.png) |
+| ![Home, with starter templates](docs/images/home.png) | ![A prototype, with links between screens](docs/images/prototype.png) |
 
-| Inspector | Variables |
+| Lay out a dashboard | Variables with light and dark modes |
 |---|---|
-| ![Inspector](docs/images/inspector.png) | ![Variables](docs/images/variables.png) |
+| ![The Dashboard template on the canvas](docs/images/dashboard.png) | ![The Variables window](docs/images/variables.png) |
 
 ## What works
 
@@ -133,5 +133,5 @@ or `layout`.
 
 ## Licence
 
-Spool does not have a licence of its own yet. It includes code from other open-source projects,
-listed with their licences in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Spool is [MIT licensed](LICENSE). It includes code from other open-source projects, listed with
+their licences in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

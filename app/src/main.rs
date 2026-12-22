@@ -61,7 +61,13 @@ fn main() {
                     }),
                     ..Default::default()
                 },
-                move |_, cx| cx.new(|cx| shell::AppShell::new_with_project(requested.clone(), cx)),
+                move |_, cx| {
+                    cx.new(|cx| {
+                        let mut shell = shell::AppShell::new_with_project(requested.clone(), cx);
+                        shell.start_on_home();
+                        shell
+                    })
+                },
             );
             // GPUI 0.3 opens the window asynchronously; a Spool with no window is useless, so a
             // failure is still fatal, as it was when `open_window` returned the handle directly.
