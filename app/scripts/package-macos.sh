@@ -41,7 +41,8 @@ printf '==> version %s (from app/Cargo.toml)\n' "$version"
 printf '==> building %s (release, %s)\n' "$app_name" "$arch"
 (cd "$app_dir" && cargo build --release --locked)
 
-built_binary="$app_dir/target/release/$app_name"
+# The workspace root owns the target directory (Spool builds from the repo root).
+built_binary="${CARGO_TARGET_DIR:-$repo_root/target}/release/$app_name"
 [ -x "$built_binary" ] || die "expected executable at $built_binary"
 
 app_bundle="$out_dir/$app_name.app"
@@ -78,6 +79,10 @@ for size in 16 32 128 256 512; do
 		--out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns "$iconset" -o "$contents/Resources/$app_name.icns"
+
+# The notices the licences of the code inside require, readable from the bundle.
+cp "$repo_root/LICENSE" "$repo_root/THIRD_PARTY_NOTICES.md" "$repo_root/engine/NOTICE" "$contents/Resources/"
+cp "$repo_root/engine/LICENSE-MIT" "$repo_root/engine/LICENSE-APACHE" "$contents/Resources/"
 
 # Ad-hoc signature only: it binds Info.plist and seals Resources so the bundle
 # is internally consistent after extraction. It is not a Developer ID signature

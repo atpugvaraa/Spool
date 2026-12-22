@@ -1,0 +1,194 @@
+//! Geometry for reordering a smart selection. Rows, columns and grids with one uniform,
+//! non-negative gap per axis have unambiguous insertion slots: a grid's cells may differ in size
+//! (each column and row keeps how its layers line up: by their start, centre or end) and may be
+//! empty, the occupied cells being the slots in reading order. Several marked layers move as one
+//! block.
+use figcraft_doc::{Document, NodeId};
+use figcraft_geom::{Point, Rect};
+
+use crate::selection_spacing::{Axis, selection_spacing, spacing_items, tracks};
+
+const EPS: f64 = 0.01;
+
+/// How the layers of one column (or row) line up across it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Align {
+    Start,
+    Centre,
+    End,
+}
+
+impl Align {
+    /// The alignment every span shares, start first; `None` when they share none.
+    fn of(spans: &[(f64, f64)]) -> Option<Self> {
+        let first = spans.first()?;
+        let all = |f: fn(&(f64, f64)) -> f64| spans.iter().all(|s| (f(s) - f(first)).abs() <= EPS);
+        if all(|s| s.0) {
+            Some(Self::Start)
+        } else if all(|s| (s.0 + s.1) * 0.5) {
+            Some(Self::Centre)
+        } else if all(|s| s.1) {
+            Some(Self::End)
+        } else {
+            None
+        }
+    }
+
+    /// Where a layer `size` long starts in a track `extent` long that starts at `at`.
+    fn place(self, at: f64, extent: f64, size: f64) -> f64 {
+        match self {
+            Self::Start => at,
+            Self::Centre => at + (extent - size) * 0.5,
+            Self::End => at + extent - size,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ReorderLayout {
+    /// Visual order, independent of selection order and layer stacking.
+    pub slots: Vec<(NodeId, Rect)>,
+    /// The (row, column) of each slot, in the same order.
+    cells: Vec<(usize, usize)>,
+    columns: Vec<Align>,
+    rows: Vec<Align>,
+    gap_x: f64,
+    gap_y: f64,
+}
+
+impl ReorderLayout {
+    pub fn new(doc: &Document, ids: &[NodeId]) -> Option<Self> {
+        // Rows, columns and grids whose tracks overlap across their axis are what the spacing
+        // handles see; a row keeps its layers' offsets across it there.
+        let spacing = selection_spacing(doc, ids);
+        Self::from_axes(doc, ids, spacing.horizontal.as_ref(), spacing.vertical.as_ref()).or_else(|| {
+            // The tracks of an incomplete grid need not overlap across their axis (a staircase
+            // does not), so they come from the layers themselves.
+            let items = spacing_items(doc, ids)?;
+            let axis = |vertical: bool| Some(tracks(&items, vertical)).filter(|a| a.tracks.len() > 1);
+            let (h, v) = (axis(false), axis(true));
+            Self::from_axes(doc, ids, h.as_ref(), v.as_ref())
+        })
+    }
+
+    /// The slots of `ids` laid out in the columns `h` and rows `v`, a missing axis being one track.
+    fn from_axes(doc: &Document, ids: &[NodeId], h: Option<&Axis>, v: Option<&Axis>) -> Option<Self> {
+        let gap = |axis: Option<&Axis>| match axis {
+            Some(a) => a.value.filter(|v| *v >= 0.0),
+            None => Some(0.0),
+        };
+        let (gap_x, gap_y) = (gap(h)?, gap(v)?);
+        if ids.len() < 2 {
+            return None;
+        }
+        let track = |axis: Option<&Axis>, id: &NodeId| match axis {
+            Some(a) => a.tracks.iter().position(|t| t.ids.contains(id)),
+            None => Some(0),
+        };
+        let mut cells = std::collections::BTreeMap::new();
+        for id in ids {
+            let (row, col) = (track(v, id)?, track(h, id)?);
+            if cells.insert((row, col), (*id, doc.world_bounds(*id)?)).is_some() {
+                return None;
+            }
+        }
+        // The occupied cells must connect through shared rows and columns: a diagonal is no grid.
+        let mut rows_in = std::collections::BTreeSet::from([cells.keys().next()?.0]);
+        let mut cols_in = std::collections::BTreeSet::new();
+        loop {
+            let reached = rows_in.len() + cols_in.len();
+            for (row, col) in cells.keys() {
+                if rows_in.contains(row) || cols_in.contains(col) {
+                    rows_in.insert(*row);
+                    cols_in.insert(*col);
+                }
+            }
+            if rows_in.len() + cols_in.len() == reached {
+                break;
+            }
+        }
+        if cells.keys().any(|(row, _)| !rows_in.contains(row)) {
+            return None;
+        }
+        // A row keeps each layer's Y and a column each layer's X, so only a grid's tracks need
+        // an alignment; one whose layers share no edge or centre has no single place to fill.
+        let aligns = |axis: Option<&Axis>, vertical: bool| -> Option<Vec<Align>> {
+            let Some(a) = axis else { return Some(vec![Align::Start]) };
+            a.tracks
+                .iter()
+                .map(|t| {
+                    let spans: Vec<_> =
+                        t.ids.iter().filter_map(|id| doc.world_bounds(*id)).map(|b| if vertical { (b.y0, b.y1) } else { (b.x0, b.x1) }).collect();
+                    if h.is_none() || v.is_none() { Some(Align::Start) } else { Align::of(&spans) }
+                })
+                .collect()
+        };
+        let (columns, rows) = (aligns(h, false)?, aligns(v, true)?);
+        let (cells, slots) = cells.into_iter().unzip();
+        Some(Self { slots, cells, columns, rows, gap_x, gap_y })
+    }
+
+    /// Insertion shifts intervening items; swapping exchanges just two entries. Sizes and
+    /// original gaps are retained, so unequal-sized layers reflow instead of overlapping.
+    pub fn positions(&self, source: NodeId, target: NodeId, swap: bool) -> Option<Vec<(NodeId, Point)>> {
+        self.block_positions(source, &[], target, swap)
+    }
+
+    /// Like [`Self::positions`], with the `marked` layers moved along with `source` as one block,
+    /// in their visual order: the block lands so that `source` takes `target`'s slot (as near as
+    /// the ends allow), and the others close up and make room around it. Swapping exchanges one
+    /// layer only, so it is `None` when other layers are marked; so is a layer outside the slots.
+    pub fn block_positions(&self, source: NodeId, marked: &[NodeId], target: NodeId, swap: bool) -> Option<Vec<(NodeId, Point)>> {
+        let from = self.slots.iter().position(|(id, _)| *id == source)?;
+        let to = self.slots.iter().position(|(id, _)| *id == target)?;
+        if !marked.iter().all(|m| self.slots.iter().any(|(id, _)| id == m)) || (swap && marked.iter().any(|m| *m != source)) {
+            return None;
+        }
+        if from == to {
+            return Some(self.slots.iter().map(|(id, b)| (*id, Point::new(b.x0, b.y0))).collect());
+        }
+        let mut order = self.slots.clone();
+        if swap {
+            order.swap(from, to);
+        } else {
+            let moving = |id: &NodeId| *id == source || marked.contains(id);
+            let (block, mut rest): (Vec<_>, Vec<_>) = order.into_iter().partition(|(id, _)| moving(id));
+            let before = self.slots.iter().take(from).filter(|(id, _)| moving(id)).count();
+            let at = to.saturating_sub(before).min(rest.len());
+            rest.splice(at..at, block);
+            order = rest;
+        }
+        // Each layer fills the next occupied cell; a track is as long as its longest layer.
+        let mut widths = vec![0.0_f64; self.columns.len()];
+        let mut heights = vec![0.0_f64; self.rows.len()];
+        for ((_, b), (row, col)) in order.iter().zip(&self.cells) {
+            let w = widths.get_mut(*col)?;
+            *w = w.max(b.width());
+            let h = heights.get_mut(*row)?;
+            *h = h.max(b.height());
+        }
+        let x0 = self.slots.iter().map(|(_, b)| b.x0).fold(f64::INFINITY, f64::min);
+        let y0 = self.slots.iter().map(|(_, b)| b.y0).fold(f64::INFINITY, f64::min);
+        let starts = |sizes: &[f64], mut at: f64, gap: f64| {
+            sizes
+                .iter()
+                .map(|size| {
+                    let start = at;
+                    at += size + gap;
+                    start
+                })
+                .collect::<Vec<_>>()
+        };
+        let xs = starts(&widths, x0, self.gap_x);
+        let ys = starts(&heights, y0, self.gap_y);
+        order
+            .iter()
+            .zip(&self.cells)
+            .map(|((id, b), (row, col))| {
+                let x = if self.columns.len() == 1 { b.x0 } else { self.columns.get(*col)?.place(*xs.get(*col)?, *widths.get(*col)?, b.width()) };
+                let y = if self.rows.len() == 1 { b.y0 } else { self.rows.get(*row)?.place(*ys.get(*row)?, *heights.get(*row)?, b.height()) };
+                Some((*id, Point::new(x, y)))
+            })
+            .collect()
+    }
+}

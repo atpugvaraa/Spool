@@ -71,6 +71,30 @@ These are high-coupling. If a change is required: inspect the existing
 implementation first, make the smallest possible change, preserve existing
 behavior, and explain the reason in your final report. No opportunistic refactors.
 
+## `engine/**` — Spool's engine
+
+`engine/` began as a copy of storytold/figcraft (MIT OR Apache-2.0). Spool owns it now: edit it
+like any other Spool code. `engine/UPSTREAM.md` records the revision it came from. Upstream is
+no longer pulled in; port a fix by hand if one is worth having.
+
+- **Make it smaller.** Prefer deleting and merging code over adding it. A rewrite must keep every
+  command id, file format, shortcut and test result the same, and end with fewer lines.
+- **Never cut these:** collaboration (`collab`, `collab-net`, `apps/figcraft-server`), plugins and
+  widgets, native code export, Android vector export, Sketch and Adobe XD import.
+- Keep `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE` and `ATTRIBUTION.md`. The licence requires it.
+
+## Project layout
+
+Spool is a Cargo workspace rooted at `Cargo.toml`: `app/` holds the GPUI
+application and `engine/` holds the engine.
+
+`app/` is not moving to `crates/`. Doing so would churn the protected paths
+above, break the `dist/` packaging scripts and the `mutate_*.sh` harnesses, and
+buy nothing.
+
+Every engine crate is a workspace member, including the collaboration transport
+(`collab-net`), the collaboration server and the MCP server.
+
 ## Source and metadata rules
 
 Never duplicate canonical HTML/CSS/SVG data into `lamine.yaml` for convenience.
@@ -82,6 +106,15 @@ hierarchy, frame/group/mask/component semantics, structural relationships, sourc
 bindings, provenance, and Spool-specific metadata.
 
 Authored source remains authoritative for authored implementation.
+
+**Which owner a property belongs to is decided in
+`docs/02-document-and-source-model.md`, and it is not a matter of taste.** Every
+persisted property is authored in HTML/CSS/SVG, is a Spool-specific fact in
+`lamine.yaml`, is derived, or is session state. The evidence behind each call
+is in `docs/research/document/property-ownership.md`. Assigning a property to
+two owners is a defect. If you find yourself wanting an authored property in
+`lamine.yaml` because writing it to CSS is awkward, that is the signal the
+ownership decision was wrong — report it rather than routing around it.
 
 ## Runtime rules
 
@@ -121,6 +154,28 @@ Unless explicitly assigned, do not implement:
 
 Do not solve future problems before the current implementation gate requires them.
 
+### Assigned on 2026-10-17 — these four are now in scope
+
+The list above was written when Spool was building its own engine from scratch.
+The following are now **explicitly assigned** and are no longer gated on a new
+request. Everything not named here is still deferred.
+
+- **Core design parity** with the vendored engine: layers, frames, auto-layout,
+  components, variables, styles, vector editing, text, prototype, effects,
+  masks, import and export, Dev Mode.
+- **CLI and the command surface.** Every registered command runnable from a
+  terminal, plus a JSON control channel over a local port.
+- **MCP server.** The agent-facing surface. This is the concrete form Spool's
+  long-term "local AI that understands the project" direction takes.
+- **Collaboration and the server.** Inherited from upstream rather than written.
+
+Still deferred, despite figcraft shipping them: the WebAssembly plugin sandbox,
+the browser/wasm build, and the collaboration server app. Do not start them.
+
+Note the tension worth naming: "do not implement a layout engine" is satisfied by
+adopting one, not by writing one. The rule's purpose is to stop Spool from
+growing a parallel system. Vendoring the engine is the opposite move.
+
 ## Agent image limit
 
 Inspect no more than 3 images unless an image is genuinely essential to the
@@ -139,6 +194,15 @@ elsewhere.
   `#[cfg(target_os = "...")]`.
 - Run `cargo test` on the platform you are on and name the platforms you did not
   run in the PR description.
+
+## Bugs become tests
+
+Every bug found - by a person, an agent, a test or a review - becomes a
+regression test in the same commit that fixes it. The test must fail before the
+fix and pass after, and it stays in the suite: a bug that was worth fixing once
+is worth never seeing again. When a bug cannot be driven by the harness (a home
+screen the test build never shows, a paint no test can read), say so in the row
+or the commit instead of claiming a test you did not write.
 
 ## Git rules
 

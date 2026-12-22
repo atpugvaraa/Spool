@@ -4,10 +4,39 @@
 //! percentiles use the most recent 4,096 samples, with nearest-rank selection.
 //! Geometry visibility is independent of diagnostics and remains active in release.
 
+use std::collections::BTreeMap;
 use std::time::Instant;
 
 #[cfg(debug_assertions)]
-pub use debug::{count, enabled, record, report, reset, start};
+pub use debug::{count, enabled, record, report, reset, snapshot, start};
+
+/// One kind's numbers, as `ui.inspect` reads them: its count, its timed frames,
+/// and their mean and longest in milliseconds.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StatsSnapshot {
+    pub counter: Option<u64>,
+    pub samples: u64,
+    pub mean_ms: f64,
+    pub max_ms: f64,
+}
+
+/// The diagnostics of this thread by kind, empty in a release build.
+#[cfg(not(debug_assertions))]
+pub fn snapshot() -> BTreeMap<&'static str, StatsSnapshot> {
+    BTreeMap::new()
+}
+
+/// Turn the diagnostics on for the calling thread, in a test.
+///
+/// The environment variable is the way the app turns them on; a test has no
+/// environment to speak of, and a test that cannot see the numbers the module
+/// keeps cannot use them. A release build has no diagnostics to turn on, so
+/// this does nothing there.
+#[cfg(test)]
+pub fn enable_for_tests() {
+    #[cfg(debug_assertions)]
+    debug::enable_for_tests();
+}
 
 #[cfg(not(debug_assertions))]
 #[inline]
@@ -29,11 +58,20 @@ pub fn record(_kind: &'static str, _start: Option<Instant>) {}
 #[inline]
 pub fn count(_kind: &'static str, _amount: u64) {}
 
+#[cfg(not(debug_assertions))]
+#[inline]
+pub fn reset() {}
+
+#[cfg(not(debug_assertions))]
+#[inline]
+pub fn report(_label: &str) {}
+
 /// Tests only the geometry bounding box against the viewport, including touching
 /// edges. Offset is in world units; viewport is in screen units. Stroke, shadows,
 /// and other visual overflow are deliberately excluded. Invalid geometry, empty
 /// viewports, and non-positive zoom are not visible.
 #[inline]
+#[cfg_attr(not(test), expect(dead_code, reason = "covered by its own unit tests"))]
 pub fn intersects(
     position: gpui::Point<f32>,
     size: gpui::Size<f32>,
@@ -128,6 +166,12 @@ mod debug {
     #[cfg(test)]
     thread_local! { static TEST_ENABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 
+    /// Turn the diagnostics on for this thread, in a test.
+    #[cfg(test)]
+    pub fn enable_for_tests() {
+        TEST_ENABLED.with(|enabled| enabled.set(true));
+    }
+
     pub fn enabled() -> bool {
         #[cfg(test)]
         if TEST_ENABLED.with(|enabled| enabled.get()) {
@@ -165,6 +209,35 @@ mod debug {
         if enabled() {
             STATS.with(|stats| stats.borrow_mut().clear());
         }
+    }
+
+    /// The numbers so far, by kind: what `ui.inspect` shows.
+    pub fn snapshot() -> super::BTreeMap<&'static str, super::StatsSnapshot> {
+        if !enabled() {
+            return super::BTreeMap::new();
+        }
+        STATS.with(|stats| {
+            stats
+                .borrow()
+                .iter()
+                .map(|(kind, stat)| {
+                    let max_us = stat.samples.iter().copied().fold(0.0_f64, f64::max);
+                    (
+                        *kind,
+                        super::StatsSnapshot {
+                            counter: stat.counter,
+                            samples: stat.timer_samples,
+                            mean_ms: if stat.timer_samples == 0 {
+                                0.0
+                            } else {
+                                stat.total_us / stat.timer_samples as f64 / 1000.0
+                            },
+                            max_ms: max_us / 1000.0,
+                        },
+                    )
+                })
+                .collect()
+        })
     }
 
     /// Emits sorted, stable key/value lines to stderr for the calling thread.

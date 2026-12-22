@@ -2,14 +2,49 @@
 name = "Spool"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 
 [dependencies]
-gpui = { git = "https://github.com/zed-industries/zed" }
-gpui_platform = {
-    git = "https://github.com/zed-industries/zed",
-    features = ["font-kit"]
-}
+# The engine. See engine/UPSTREAM.md.
+figcraft-doc = { workspace = true }
+figcraft-render = { workspace = true }
+figcraft-geom = { workspace = true }
+# Text shaping for the canvas's caret, selection rects and IME preedit, and the layout-grid
+# lines the canvas paints. See `app/src/engine/canvas.rs`.
+figcraft-text = { workspace = true }
+figcraft-layout = { workspace = true }
+# The command registry, the menu catalog and the keymap: the data behind the menu bar, the
+# keyboard shortcuts and the Actions palette (see app/src/engine/).
+# The engine's Session and command registry. The Layers panel reads its rows
+# through `Session` and acts only through `Session::execute`.
+figcraft-engine = { workspace = true }
+# Spool's source-backed layer. It owns the lamine.yaml schema and the
+# source -> engine compile; app calls it rather than keeping a second one.
+spool-source = { path = "../crates/spool-source" }
+image = { workspace = true }
+tiny-skia = { workspace = true }
+# GPUI from crates.io at an exact version. gpui-component, gpui-kit, Ely and swiftui-rs all
+# build on this release (docs/09-ui-adoption-plan.md), and an app has exactly one GPUI, so
+# moving it is a deliberate change made for all of them at once, never a `cargo update`.
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
+# Prebuilt components (docs/09-ui-adoption-plan.md). gpui-component is the styled layer of
+# GPUI Kit; swiftui-rs (a fork of Allui by Philip Kluz) writes views as SwiftUI-style stacks
+# over it. Both build on the GPUI above. swiftui-rs is pinned by rev like any git dependency.
+gpui-component = "1.0.0"
+# gpui-component's own base: only for the text actions it does not export (Shift+Up/Down).
+gpui-base = { version = "1.0.0", default-features = false }
+# The icons gpui-component draws (a checkbox's check, a select's chevron), served to GPUI.
+gpui-kit-assets = "1.0.0"
+swiftui-rs = { git = "https://github.com/atpugvaraa/swiftui-rs", rev = "d99701da52cefc45933044fd6a67cb161b1a2b55" }
+# Ely's core widgets (docs/09-ui-adoption-plan.md §7.2): what gpui-component lacks, such as
+# key caps. Only `ely-core`: the umbrella crate also builds Ely's maps, mail, terminal and
+# thirty other verticals Spool does not use. Ely is early; pinned by rev.
+ely-core = { git = "https://github.com/ELY-Open-Source/Ely-GPUI-Components", rev = "c7709f71f20cdfcd39f18f6001868252c98af6d9" }
 serde_json = "1"
+# Unpacking build-packed data (see app/src/engine/packed.rs).
+brotli = { workspace = true }
+brotli-decompressor = { workspace = true }
 tree-sitter = "0.27.0"
 tree-sitter-html = "0.23.2"
 # smallvec is included here for convenience, it is used by gpui when creating
@@ -29,4 +64,6 @@ tree-sitter-html = "0.23.2"
 # the flag cannot reach the shipped binary. Cargo unifies features across a
 # build, but a dev-dependency is only in the graph for `cargo test`.
 [dev-dependencies]
-gpui = { git = "https://github.com/zed-industries/zed", features = ["test-support"] }
+gpui = { version = "=0.3.0", features = ["test-support"] }
+# Generated-input checks of the save path (src/project_save_properties.rs).
+proptest = { workspace = true }

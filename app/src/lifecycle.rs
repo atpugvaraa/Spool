@@ -89,7 +89,26 @@ pub fn menus() -> Vec<Menu> {
 /// finds no window and is silently dropped. Deferring runs once that update has
 /// finished and put it back.
 pub fn install(cx: &mut App) {
+    // The prebuilt components' globals (theme, root, their own key contexts) come FIRST: GPUI
+    // gives a later binding precedence, and the one chord both tables claim, Shift+F10, must
+    // stay figcraft's `view.contextMenu` rather than gpui-component's ShowContextMenu.
+    crate::engine::ui::init(cx);
     cx.bind_keys(bindings());
+    // The engine's own keymap, installed as GPUI bindings.
+    //
+    // figcraft's table is the product's keymap: it is the same table the command
+    // palette and the menus are built from, so a shortcut and a menu item cannot
+    // disagree about what a key does. Each binding dispatches a RunCommand
+    // action carrying a figcraft command id, which the shell turns into
+    // `Session::execute`.
+    //
+    // Installed HERE rather than in main.rs, because this is the one place the
+    // application is set up and the one place a test can reach: main.rs does not
+    // run under a test, so bindings installed there would be invisible to the
+    // window-level tests, and the keyboard path would have no end-to-end proof.
+    cx.bind_keys(crate::engine::keymap::bindings(
+        figcraft_engine::keymap::Platform::current(),
+    ));
     cx.set_menus(menus());
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &CloseWindow, cx| {
@@ -109,11 +128,29 @@ mod tests {
     /// `unparse` spells the platform modifier per OS (`cmd-`, `win-`, `super-`).
     /// The binding is `cmd-*` everywhere, so compare on the neutral spelling.
     fn keystroke(binding: &KeyBinding) -> String {
-        let key = binding.keystrokes()[0].unparse();
+        let key = binding.keystrokes()[0].unparse(gpui::OperatingSystem::Mac);
         ["win-", "super-"]
             .iter()
             .find_map(|prefix| key.strip_prefix(prefix))
             .map_or(key.clone(), |rest| format!("cmd-{rest}"))
+    }
+
+    #[gpui::test]
+    fn shift_f10_stays_spools_context_menu(cx: &mut gpui::TestAppContext) {
+        cx.update(install);
+        let keystroke = crate::engine::keymap::parse_keystroke("shift-f10").expect("a keystroke");
+        let (bindings, _) = cx.update(|cx| {
+            cx.key_bindings()
+                .borrow()
+                .bindings_for_input(&[keystroke], &[])
+        });
+        let first = bindings.first().expect("Shift+F10 is bound");
+        let command = first
+            .action()
+            .as_any()
+            .downcast_ref::<crate::engine::keymap::RunCommand>()
+            .map(|run| run.id.clone());
+        assert_eq!(command.as_deref(), Some("view.contextMenu"));
     }
 
     #[test]
