@@ -10,6 +10,13 @@ license = "MIT"
 workspace = true
 
 [dependencies]
+# Reading a save point as a design, naming what changed in it and drawing it (src/design.rs).
+figcraft-doc = { workspace = true }
+figcraft-engine = { workspace = true }
+figcraft-geom = { workspace = true }
+figcraft-render = { workspace = true }
+spool-source = { path = "../spool-source" }
+tiny-skia = { workspace = true }
 flate2 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

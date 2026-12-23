@@ -3799,7 +3799,21 @@ impl StrokeHost for Inspector {
 impl VersionsHost for Inspector {
     /// Run a version change through the engine.
     fn run_version_command(&mut self, command: VersionCommand, cx: &mut Context<Self>) {
-        self.run(&command.id, command.params, cx);
+        // Both are the shell's: the compare window also takes branches, which the engine's
+        // command refuses, and the engine cannot bring a branch back.
+        let request = match &*command.id {
+            "version.compare" => "view.versionCompare",
+            panel_versions::REGROW => panel_versions::REGROW,
+            _ => {
+                self.run(&command.id, command.params, cx);
+                return;
+            }
+        };
+        if let Some(engine) = self.engine.clone() {
+            engine.update(cx, |canvas, cx| {
+                canvas.with_session_mut(cx, |session| session.request_ui(request, command.params));
+            });
+        }
     }
 }
 

@@ -197,10 +197,13 @@ mod tests {
 
     /// The names of the engine's own nodes, in document order.
     fn engine_names(project: &LoadedProject) -> Vec<String> {
-        project
-            .engine
-            .document
-            .nodes()
+        let document = &project.engine.document;
+        let page = document
+            .current_page
+            .expect("a compiled document has a page");
+        let below = document.subtree(page).into_iter();
+        below
+            .filter_map(|id| document.node(id))
             .filter(|node| !matches!(node.kind, figcraft_doc::NodeKind::Page { .. }))
             .map(|node| node.name.clone())
             .collect()
@@ -310,20 +313,14 @@ mod tests {
     fn the_engines_own_ids_stay_clear_of_the_manifests() {
         let loaded = open_project(fixture_root("landing")).expect("landing opens");
 
-        // The engine allocates its own ids for nodes it creates, and they have
-        // to be above every id the manifest uses or a created node would be
-        // indistinguishable from an authored one.
-        let highest = loaded
-            .engine
-            .document
-            .ids()
-            .map(|id| id.0)
-            .max()
-            .unwrap_or_default();
-        assert!(
-            loaded.engine.document.next_id().0 > highest,
-            "a node the engine creates must not take an id the manifest uses"
-        );
+        // The engine allocates its own ids for nodes it creates, and none may be
+        // one the manifest uses or a created node would be indistinguishable from
+        // an authored one. They are small: a new layer's id is in its source key.
+        let mut document = loaded.engine.document.clone();
+        let taken: Vec<_> = document.ids().collect();
+        let made = document.alloc_id();
+        assert!(!taken.contains(&made), "{made} is taken");
+        assert_eq!(made.0, 1);
     }
 
     #[test]

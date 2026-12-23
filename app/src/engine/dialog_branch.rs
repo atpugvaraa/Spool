@@ -22,7 +22,7 @@ use gpui::{
 };
 use serde_json::{json, Value};
 
-use super::dialog_version_compare::{split_at, SplitGhost};
+use super::dialog_version_compare::{split_at, SplitGhost, PANE, WINDOW};
 use super::i18n::{trf, trn};
 use super::panel_dev_compare::{Mode, Shot};
 use gpui_component::{Selectable as _, Sizable as _};
@@ -159,7 +159,7 @@ fn note(text: &str) -> AnyElement {
 /// layers outlined over it (the hovered one heavier).
 fn pane(shot: &Shot, label: &str, side: &'static str, hovered: Option<NodeId>) -> AnyElement {
     let (w, h) = shot.size();
-    let scale = (240.0 / w).min(180.0 / h).min(2.0);
+    let scale = (PANE.0 / w).min(PANE.1 / h).min(2.0);
     let (x0, y0, _, _) = shot.area();
     let mut stack = div().relative().w(px(w * scale)).h(px(h * scale));
     stack = stack.child(match shot.image() {
@@ -232,8 +232,8 @@ fn missing_image(label: &str, side: &'static str) -> AnyElement {
         )
         .child(
             div()
-                .w(px(240.0))
-                .h(px(180.0))
+                .w(px(PANE.0))
+                .h(px(PANE.1))
                 .bg(rgb(theme::tokens_now().bg))
                 .border_1()
                 .border_color(rgb(theme::BORDER_SOFT))
@@ -269,7 +269,7 @@ fn status(review: &Review, picks: &BTreeMap<String, Side>) -> String {
         .filter(|conflict| !picks.contains_key(&conflict.key))
         .count();
     match (review.state == BranchState::Active, left) {
-        (false, _) => "This branch was merged or archived.".to_owned(),
+        (false, _) => "This branch was merged or pruned.".to_owned(),
         (true, 0) if review.conflicts.is_empty() => "No conflicts.".to_owned(),
         (true, 0) => "Every conflict has a choice.".to_owned(),
         (true, n) => trn("{n} conflicts to resolve", n, &[]),
@@ -336,7 +336,7 @@ fn overlay_panes<T: BranchHost>(
     cx: &mut Context<T>,
 ) -> AnyElement {
     let (w, h) = branch.size();
-    let scale = (480.0 / w).min(360.0 / h).min(2.0);
+    let scale = ((PANE.0 * 2.0) / w).min(PANE.1 / h).min(2.0);
     let (w, h) = (w * scale, h * scale);
     let split = split.clamp(0.0, 1.0);
     let stack = div()
@@ -415,8 +415,7 @@ fn overlay_panes<T: BranchHost>(
 /// The review window: conflicts with their choice, each side's changes, the
 /// status and Update from main / Merge / Close.
 ///
-/// The rendered comparison of the two versions is not drawn yet: it needs a
-/// public constructor for Dev Mode's [`Shot`].
+/// The two designs are the window; the list says which layers to look at.
 pub fn branch_review_dialog<T: BranchHost>(
     state: &BranchHandle,
     cx: &mut Context<T>,
@@ -439,7 +438,7 @@ pub fn branch_review_dialog<T: BranchHost>(
         .debug_selector(|| "branch-review-list".to_owned())
         .flex()
         .flex_col()
-        .max_h(px(420.0))
+        .max_h(px(200.0))
         .overflow_y_scroll();
     if !review.conflicts.is_empty() {
         list = list.child(title("Conflicts", review.conflicts.len()));
@@ -560,15 +559,6 @@ pub fn branch_review_dialog<T: BranchHost>(
                         change.name
                     )),
             );
-            for line in &change.properties {
-                list = list.child(
-                    div()
-                        .pl(px(28.0))
-                        .text_xs()
-                        .text_color(rgb(theme::tokens_now().text_tertiary))
-                        .child(line.text.clone()),
-                );
-            }
         }
         for change in &side.document {
             list = list.child(
@@ -621,7 +611,7 @@ pub fn branch_review_dialog<T: BranchHost>(
         .debug_selector(|| "branch-review-window".to_owned())
         .flex()
         .flex_col()
-        .w(px(560.0))
+        .w(px(WINDOW))
         .gap(px(8.0))
         .p(px(14.0))
         .rounded_lg()

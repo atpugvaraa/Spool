@@ -23,6 +23,8 @@ figcraft-format = { workspace = true }
 # Spool's source-backed layer. It owns the lamine.yaml schema and the
 # source -> engine compile; app calls it rather than keeping a second one.
 spool-source = { path = "../crates/spool-source" }
+# A project's save points and branches (src/shell/loki.rs).
+spool-loki = { path = "../crates/spool-loki" }
 image = { workspace = true }
 tiny-skia = { workspace = true }
 # GPUI from crates.io at an exact version. gpui-component, gpui-kit, Ely and swiftui-rs all

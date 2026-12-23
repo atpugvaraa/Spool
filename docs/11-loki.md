@@ -1,7 +1,8 @@
 # Loki: branches for designs
 
-Status, 2026-12-23: step 1 is built (`crates/spool-loki`, `spool-cli loki`). The app does not use it
-yet. docs/01–03 still govern.
+Status, 2026-12-23: steps 1 and 2 are built (`crates/spool-loki`, `spool-cli loki`,
+`app/src/shell/loki.rs`). Step 2 is on `feature/loki-app`: its tests pass, and it has not been
+checked on screen. docs/01–03 still govern.
 
 Loki is Spool's version control. A designer grows as many branches of a project as they like, looks
 at them side by side, keeps the ones that work and prunes the rest. The names come from Yggdrasil:
@@ -55,7 +56,7 @@ MyProject.spool/
 - A save point is immutable and named by its hash. Only `tree.json` is ever rewritten, by one
   atomic rename and after everything it points to. A crash leaves the previous state.
 - A switch replaces many files, so it is written into `tree.json` first and the next use of the
-  project finishes it. Files edited in between go to a branch called `rescued 1`.
+  project finishes it. Files edited in between go to a branch called `rescued`.
 - `why` is one line of text today. The app can put the commands since the last save point there,
   which is the intent journal docs/03 asks for.
 - Links, `.git` and Finder's files are not stored and stay where they are.

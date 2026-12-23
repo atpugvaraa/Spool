@@ -54,8 +54,11 @@ USAGE:
   spool-cli inspect [--in <file>] [--depth N] [--all-pages] [--json]
   spool-cli export <file> --out <out> [--format png|jpg|svg|pdf|webp] [--scale N]
                             [--page NAME] [--node ID|NAME] [--json]
+  spool-cli loki start <project.spool> <what for> [--by WHO] [--json]
+  spool-cli loki compare <project.spool> <branch|save point> [<other>] [--out FILE.png] [--json]
+  spool-cli loki show <project.spool> [<branch|save point>] --out FILE.png [--json]
   spool-cli loki status|log <project.spool> [branch] [--json]
-  spool-cli loki save <project.spool> <name> [--by WHO] [--why TEXT] [--json]
+  spool-cli loki save <project.spool> [name] [--by WHO] [--why TEXT] [--json]
   spool-cli loki branch <project.spool> <name> [--at SAVE-POINT] [--json]
   spool-cli loki switch|prune|regrow <project.spool> <branch> [--json]
   spool-cli help | --help | -h | --version | -V
@@ -78,7 +81,13 @@ COMMANDS
                  auto layout). --depth limits the tree (default 3), --all-pages dives every page.
   export          Render to png, jpg, webp, svg or pdf. The format comes from --format or from
                  --out's extension; --scale multiplies the pixel size (vector formats ignore it).
-  loki            A project's branches. `save` makes a save point of the project folder, `branch`
+  loki            A project's branches.
+                 AGENTS: run `start` with what you are about to try. It makes a branch and prints
+                 a folder; edit the files in it. There is nothing to save or finish: your changes
+                 are kept on your branch and show up in Spool, and the open project is untouched.
+                 `compare` and `show` draw designs, so look at the picture you changed.
+                 `save` makes a save point of the project folder, named after what changed unless
+                 you name it. `branch`
                  starts a branch from it (or from --at, an older save point) and `switch` makes
                  the folder that branch. Changes you did not save are kept as a save point first.
                  `prune` puts a branch away with everything in it; `regrow` brings it back.
@@ -651,6 +660,20 @@ mod tests {
             (&log[0]["by"], &log[0]["why"]),
             (&json!("agent"), &json!("first pass"))
         );
+
+        // An agent's way through: a folder, an edit, and nothing else.
+        let work = loki(&["start", "try it quieter", "--by", "claude"]);
+        assert_eq!(work["branch"], "try it quieter");
+        let folder = std::path::Path::new(work["folder"].as_str().unwrap());
+        std::fs::write(folder.join("index.html"), "quiet").unwrap();
+        let log = loki(&["log", "try it quieter"]);
+        assert_eq!(
+            (&log[0]["by"], &log[0]["auto"]),
+            (&json!("claude"), &json!(true))
+        );
+        assert_eq!(std::fs::read_to_string(&page).unwrap(), "LOUD", "untouched");
+        assert_eq!(cli(&["loki", "show", project]).code, 2, "nowhere to draw");
+        assert_eq!(cli(&["loki", "compare", project, "nope"]).code, 1);
 
         assert_eq!(cli(&["loki", "switch", project]).code, 2, "no name");
         assert_eq!(cli(&["loki", "switch", project, "nope"]).code, 1);

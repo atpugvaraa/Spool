@@ -65,7 +65,7 @@ impl Loki {
     }
 
     /// Write `bytes` to `path` so that it is either all there or not there at all.
-    fn write_whole(&self, path: &Path, bytes: &[u8]) -> Result<()> {
+    pub(super) fn write_whole(&self, path: &Path, bytes: &[u8]) -> Result<()> {
         let tmp = self.writing();
         let write = || -> io::Result<()> {
             step()?;
@@ -113,7 +113,7 @@ impl Loki {
         Ok(stored)
     }
 
-    fn get(&self, stored: &Stored) -> Result<Vec<u8>> {
+    pub(super) fn get(&self, stored: &Stored) -> Result<Vec<u8>> {
         let path = self.object_path(&stored.hash);
         let file = File::open(&path).map_err(at(&path))?;
         let mut bytes = Vec::new();
@@ -197,7 +197,15 @@ impl Loki {
         if version > VERSION {
             return Err(Error::Newer(version));
         }
-        serde_json::from_slice(&bytes).map_err(bad)
+        let mut tree: Tree = serde_json::from_slice(&bytes).map_err(bad)?;
+        // The first Loki did not number its branches.
+        let mut numbers = std::collections::BTreeSet::new();
+        for branch in tree.branches.values_mut() {
+            while !numbers.insert(branch.number) {
+                branch.number += 1;
+            }
+        }
+        Ok(tree)
     }
 
     pub(super) fn write_tree(&self, tree: &Tree) -> Result<()> {
@@ -205,11 +213,11 @@ impl Loki {
         self.write_whole(&path, &json(tree, &path)?)
     }
 
-    /// Read every file in the project, storing each one when `store` is set.
+    /// Read every file of the project in `root`, storing each one when `store` is set.
     // ponytail: reads and hashes everything each time; keep sizes and times if a project is slow.
-    pub(super) fn scan(&self, store: bool) -> Result<Scan> {
+    pub(super) fn scan(&self, root: &Path, store: bool) -> Result<Scan> {
         let mut scan = Scan::default();
-        let mut folders = vec![(self.project.clone(), String::new())];
+        let mut folders = vec![(root.to_path_buf(), String::new())];
         while let Some((folder, inside)) = folders.pop() {
             for entry in std::fs::read_dir(&folder).map_err(at(&folder))? {
                 let entry = entry.map_err(at(&folder))?;
@@ -247,31 +255,33 @@ impl Loki {
 
     /// Everything that could stop [`apply`](Self::apply) half way, before any file is touched.
     pub(super) fn check_can_apply(&self, files: &Files) -> Result<()> {
-        check_links(&self.scan(false)?.not_stored, files)?;
+        check_links(&self.scan(&self.project, false)?.not_stored, files)?;
         for stored in files.values() {
             self.get(stored)?;
         }
         Ok(())
     }
 
-    /// Make the project's files exactly `files`. Every file there now must be in a save point.
+    /// Make the files of the project in `root` exactly `files`. Every file there now must be in a
+    /// save point, or be of no use.
     ///
     /// Doing it again after stopping part way gives the same result.
-    pub(super) fn apply(&self, files: &Files) -> Result<()> {
+    pub(super) fn apply(&self, root: &Path, files: &Files) -> Result<()> {
+        make_folder(root)?;
         let Scan {
             files: now,
             not_stored,
-        } = self.scan(false)?;
+        } = self.scan(root, false)?;
         // Again here: a switch being finished was checked by another run, or by nobody.
         check_links(&not_stored, files)?;
         // Removals first: a new file can need a removed one's place, as a folder or in capitals.
         for name in now.keys().filter(|name| !files.contains_key(*name)) {
-            let path = self.project.join(name);
+            let path = root.join(name);
             step().map_err(at(&path))?;
             std::fs::remove_file(&path).map_err(at(&path))?;
             for folder in parents(name) {
                 // Stops at the first folder that still holds something.
-                let folder = self.project.join(folder);
+                let folder = root.join(folder);
                 let _ = std::fs::remove_file(folder.join(".DS_Store"));
                 if step().and_then(|()| std::fs::remove_dir(folder)).is_err() {
                     break;
@@ -282,7 +292,7 @@ impl Loki {
             if now.get(name) == Some(stored) {
                 continue;
             }
-            let path = self.project.join(name);
+            let path = root.join(name);
             if let Some(folder) = path.parent().filter(|folder| !folder.is_dir()) {
                 step().map_err(at(folder))?;
                 std::fs::create_dir_all(folder).map_err(at(folder))?;
@@ -310,7 +320,7 @@ fn check_links(links: &[String], files: &Files) -> Result<()> {
 
 /// One of Loki's own folders, made if it is not there. A link is refused: a project can come from
 /// anyone, and Loki writes and removes files in here.
-fn make_folder(folder: &Path) -> Result<()> {
+pub(super) fn make_folder(folder: &Path) -> Result<()> {
     match std::fs::symlink_metadata(folder) {
         Ok(found) if found.is_dir() => Ok(()),
         Ok(_) => Err(Error::InTheWay(folder.display().to_string())),
@@ -343,11 +353,11 @@ fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-fn json(value: &impl Serialize, path: &Path) -> Result<Vec<u8>> {
+pub(super) fn json(value: &impl Serialize, path: &Path) -> Result<Vec<u8>> {
     serde_json::to_vec_pretty(value).map_err(|error| damaged(path, &error.to_string()))
 }
 
-fn damaged(path: &Path, why: &str) -> Error {
+pub(super) fn damaged(path: &Path, why: &str) -> Error {
     Error::Damaged {
         path: path.to_path_buf(),
         why: why.to_owned(),

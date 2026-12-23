@@ -2,6 +2,7 @@ use gpui::{
     div, prelude::*, px, rgb, App, Context, Entity, FocusHandle, Modifiers, Render, Role,
     SharedString, Subscription, Window,
 };
+mod loki;
 mod recovery;
 
 use gpui_component::Disableable as _;
@@ -703,6 +704,8 @@ pub struct AppShell {
     project_document: Option<u64>,
     /// Copies of unsaved work, when there is somewhere to keep them.
     recovery: Option<crate::recovery::Recovery>,
+    /// The open project's save points and branches.
+    grove: Option<loki::Grove>,
     /// The copies being offered back.
     offered: Vec<crate::recovery::Left>,
     /// The home screen's state, drawn while no project is open.
@@ -1156,6 +1159,7 @@ impl AppShell {
             project_document,
             recovery: None,
             offered: Vec::new(),
+            grove: None,
             home,
             engine_canvas,
             engine_layers,
@@ -1220,6 +1224,10 @@ impl AppShell {
             status_clock: ToastClock::Raised,
             status_shown: None,
         };
+        shell.open_grove();
+        if !cfg!(test) {
+            shell.start_grove_clock(cx);
+        }
         if let Some(folder) = recovery::folder() {
             shell.start_recovery(&folder, cx);
         }
@@ -1581,6 +1589,7 @@ impl AppShell {
             session.docs.push(opened);
             session.active = 0;
         }
+        self.open_grove();
         self.offer_recovery();
         self.engine_canvas.update(cx, |canvas, cx| {
             canvas.fit_on_next_paint();
@@ -2193,12 +2202,18 @@ impl AppShell {
                     .update(cx, |inspector, cx| inspector.toggle_dev_mode(cx)),
                 // The play button and the prototype panel's Present.
                 "present" => self.present_pending = true,
+                "branch.regrow" => {
+                    if let Some(id) = request.data.get("id").and_then(serde_json::Value::as_str) {
+                        self.regrow(id, cx);
+                    }
+                }
                 "panel.shortcuts" => {
                     self.shortcuts.borrow_mut().show();
                     cx.notify();
                 }
                 "view.versionCompare" => {
-                    *self.version_compare.borrow_mut() = CompareView::requested(&request.data);
+                    let view = CompareView::open(&self.session.borrow(), &request.data);
+                    *self.version_compare.borrow_mut() = view;
                     self.dialogs.open(Dialog::VersionCompare);
                     cx.notify();
                 }
@@ -2618,91 +2633,30 @@ impl AppShell {
         });
     }
 
-    /// The project's document, or why the tab in front has nothing to do with saving it.
-    ///
-    /// Save compares the document with the project's files and takes out of them whatever the
-    /// document lacks, so handing it any other tab's document empties the project.
-    fn document_to_save(&self) -> Result<Arc<figcraft_doc::Document>, &'static str> {
-        let session = self.session.borrow();
-        let front = session.ds().map_err(|_| "Save failed: no open document")?;
-        if Some(front.uid) == self.project_document {
-            return Ok(Arc::clone(front.document_itself()));
-        }
-        if front.branch_of.is_some() {
-            return Err(
-                "A project cannot store branches yet. Spool keeps this one as unsaved work \
-                 and offers it back when you reopen the project.",
-            );
-        }
-        Err("This tab is not part of the project. Use Save as to save it as its own file.")
-    }
-
     /// Save the open project and report what actually happened.
     ///
-    /// Goes through the engine's document, so there is exactly one save path,
-    /// and says what could not be written rather than implying everything
-    /// persisted.
+    /// Save compares a document with the project's files and takes out of them whatever the
+    /// document lacks, so only the project's own tab and its branches may reach it.
     fn save_project(&mut self, cx: &mut Context<Self>) {
-        // The ENGINE's document is what is saved, because the engine is what the
-        // user has been editing.
-        let Some(root) = self.project_root.clone() else {
-            self.save_status = Some(("No project open".into(), true));
-            cx.notify();
-            return;
+        let ours = {
+            let session = self.session.borrow();
+            session.ds().is_ok_and(|front| {
+                let main = front
+                    .branch_of
+                    .as_ref()
+                    .map_or(front.uid, |(main, _)| *main);
+                Some(main) == self.project_document
+            })
         };
-        let document = match self.document_to_save() {
-            Ok(document) => document,
-            Err(message) => {
-                self.save_status = Some((message.into(), true));
-                cx.notify();
-                return;
-            }
+        let (status, failed) = if self.project_root.is_none() {
+            ("No project open".to_owned(), true)
+        } else if !ours {
+            let why =
+                "This tab is not part of the project. Use Save as to save it as its own file.";
+            (why.to_owned(), true)
+        } else {
+            self.save_and_tell()
         };
-        let saved = crate::engine::source_edits::save_engine_document(&root, &document);
-        // Anything the source could not hold is still unsaved work.
-        let whole = matches!(&saved, Ok(outcome) if outcome.unsupported.is_empty() && outcome.notes.is_empty());
-        let status = match saved {
-            Ok(outcome)
-                if outcome.written.is_empty()
-                    && outcome.unsupported.is_empty()
-                    && outcome.notes.is_empty() =>
-            {
-                "No changes to save".to_owned()
-            }
-            Ok(outcome) => {
-                let mut parts = Vec::new();
-                if !outcome.written.is_empty() {
-                    parts.push(format!("Saved {} file(s)", outcome.written.len()));
-                }
-                if !outcome.unsupported.is_empty() {
-                    let names: Vec<&str> = outcome
-                        .unsupported
-                        .iter()
-                        .map(|edit| edit.node.as_str())
-                        .collect();
-                    parts.push(format!("not saved: {}", names.join(", ")));
-                }
-                // The notes are project-level facts the save wants the user to
-                // know -- that the metadata is version 2 and was left alone, for
-                // instance. They are not failures, so they are not counted as
-                // such.
-                parts.extend(outcome.notes.iter().cloned());
-                if parts.is_empty() {
-                    "No changes to save".to_owned()
-                } else {
-                    parts.join("; ")
-                }
-            }
-            Err(error) => format!("Save failed: {error}"),
-        };
-        let failed = status.starts_with("Save failed");
-        if whole {
-            let mut session = self.session.borrow_mut();
-            let mut tabs = session.docs.iter_mut();
-            if let Some(tab) = tabs.find(|tab| Some(tab.uid) == self.project_document) {
-                tab.mark_saved();
-            }
-        }
         eprintln!("spool_save_command {status}");
         self.save_status = Some((status.into(), failed));
         cx.notify();
@@ -4185,7 +4139,8 @@ impl Render for AppShell {
                     // reads the two sides from the command's parameters.
                     if id == "version.compare" {
                         shell.update(cx, |shell, cx| {
-                            *shell.version_compare.borrow_mut() = CompareView::requested(&params);
+                            let view = CompareView::open(&shell.session.borrow(), &params);
+                            *shell.version_compare.borrow_mut() = view;
                             shell.dialogs.open(Dialog::VersionCompare);
                             cx.notify();
                         });

@@ -7,6 +7,7 @@
 //!   objects/ab/cdef…     a file's bytes, compressed, named by their SHA-256
 //!   points/<sha>.json    a save point: its files, its parents, its name
 //!   tree.json            the branches, which one the folder holds, and a switch under way
+//!   work/<n>/X.spool     a branch as a project folder of its own, for an agent to work in
 //!   tmp/  lock
 //! ```
 //!
@@ -17,7 +18,9 @@
 //! Switching replaces many files, which no single rename covers. It is written down in `tree.json`
 //! first, and whoever opens the project next finishes it.
 
+mod design;
 mod store;
+mod work;
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -26,7 +29,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+pub use design::{changes_in_words, picture};
 pub use store::{Files, Stored};
+pub use work::{Collected, Work};
 
 /// The branch a project starts with.
 pub const TRUNK: &str = "trunk";
@@ -61,6 +66,8 @@ pub enum Error {
     Ambiguous(String),
     #[error("{0} cannot be stored: its name is not valid text")]
     NameNotText(PathBuf),
+    #[error("this save point does not open as a design: {0}")]
+    Unreadable(String),
     #[error("{0} is a link where Loki needs a file or a folder. Move it away and try again")]
     InTheWay(String),
 }
@@ -97,6 +104,9 @@ pub struct Point {
     /// What the changes were for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    /// Made by itself rather than asked for.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
     /// The save points it was made from: none for the first, two for a graft.
     pub parents: Vec<PointId>,
     pub files: Files,
@@ -105,9 +115,15 @@ pub struct Point {
 /// What to write on a save point.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct About {
+    /// Empty: worked out from what changed in the design ([`changes_in_words`]).
     pub name: String,
     pub by: Option<String>,
     pub why: Option<String>,
+    pub auto: bool,
+    /// Make one even when nothing changed since the last.
+    pub even_if_same: bool,
+    /// The newest save point of a branch whose changes are in the folder too.
+    pub grafts: Option<PointId>,
 }
 
 impl About {
@@ -115,6 +131,26 @@ impl About {
         Self {
             name: name.into(),
             ..Self::default()
+        }
+    }
+
+    /// A save point nobody asked for, named after what changed.
+    pub fn automatic() -> Self {
+        Self {
+            auto: true,
+            ..Self::default()
+        }
+    }
+
+    fn point(&self, parents: Vec<PointId>, files: Files) -> Point {
+        Point {
+            name: self.name.clone(),
+            time: now(),
+            by: self.by.clone(),
+            why: self.why.clone(),
+            auto: self.auto,
+            parents: parents.into_iter().chain(self.grafts.clone()).collect(),
+            files,
         }
     }
 }
@@ -125,6 +161,16 @@ impl About {
 pub struct Branch {
     /// Its newest save point.
     pub tip: PointId,
+    /// Never used twice in a project. New layers drawn on the branch take their ids from it, so
+    /// two branches never give different layers the same id.
+    #[serde(default)]
+    pub number: u32,
+    /// Who it was made for, when that was said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// What it was made to try.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
     /// Put away: out of the way, with everything it holds.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pruned: bool,
@@ -150,9 +196,34 @@ impl Tree {
             .ok_or_else(|| Error::NoBranch(name.to_owned()))
     }
 
-    fn add(&mut self, name: &str, tip: PointId) {
-        let branch = Branch { tip, pruned: false };
-        self.branches.insert(name.to_owned(), branch);
+    /// Add a branch, or move an existing one to `tip`.
+    fn add(&mut self, name: &str, tip: PointId) -> &mut Branch {
+        let highest = self.branches.values().map(|branch| branch.number).max();
+        let number = highest.map_or(0, |highest| highest + 1);
+        let branch = self.branches.entry(name.to_owned());
+        let branch = branch.or_insert_with(|| Branch {
+            tip: tip.clone(),
+            number,
+            by: None,
+            why: None,
+            pruned: false,
+        });
+        branch.tip = tip;
+        branch
+    }
+
+    /// `name`, or `name 2` and so on while there is a branch called that. Names that differ only
+    /// in capitals read as the same branch.
+    fn free_name(&self, name: &str) -> String {
+        let taken = |name: &str| {
+            let name = name.to_lowercase();
+            self.branches.keys().any(|old| old.to_lowercase() == name)
+        };
+        let numbered = (2..).map(|n| format!("{name} {n}"));
+        std::iter::once(name.to_owned())
+            .chain(numbered)
+            .find(|name| !taken(name))
+            .unwrap_or_default()
     }
 }
 
@@ -216,7 +287,8 @@ struct Held {
 impl Loki {
     /// The branches of the project at `project`. Writes nothing.
     pub fn open(project: impl Into<PathBuf>) -> Result<Self> {
-        let project = project.into();
+        // A work folder is part of the project it was made from.
+        let project = work::project_of(project.into());
         if !project.join("lamine.yaml").is_file() {
             return Err(Error::NotAProject(project));
         }
@@ -233,7 +305,7 @@ impl Loki {
             return Ok(None);
         }
         let held = self.hold(&About::default())?;
-        let scan = self.scan(false)?;
+        let scan = self.scan(&self.project, false)?;
         let before = self.point(&held.tree.branch(&held.tree.current)?.tip)?;
         Ok(Some(Status {
             changes: Changes::between(&before.files, &scan.files),
@@ -258,10 +330,8 @@ impl Loki {
     pub fn branch(&self, name: &str, at: Option<&PointId>) -> Result<PointId> {
         let name = checked_name(name)?;
         let mut held = self.hold(&About::named("Start"))?;
-        // Names that differ only in capitals read as the same branch.
-        let taken = |old: &&String| old.to_lowercase() == name.to_lowercase();
-        if let Some(old) = held.tree.branches.keys().find(taken) {
-            return Err(Error::Exists(old.clone()));
+        if held.tree.free_name(name) != name {
+            return Err(Error::Exists(name.to_owned()));
         }
         let tip = match at {
             Some(at) => {
@@ -269,14 +339,28 @@ impl Loki {
                 at.clone()
             }
             None => {
-                let about = About::named(format!("Before branching {name}"));
-                self.save_current(&mut held.tree, &about)?;
+                self.save_current(&mut held.tree, &About::automatic())?;
                 held.tree.branch(&held.tree.current)?.tip.clone()
             }
         };
         held.tree.add(name, tip.clone());
         self.write_tree(&held.tree)?;
         Ok(tip)
+    }
+
+    /// Start a branch from the current one's newest save point, under the first free name like
+    /// `name`, with `number` when no branch had it.
+    pub fn branch_as(&self, name: &str, number: u32) -> Result<(String, PointId)> {
+        let mut held = self.hold(&About::named("Start"))?;
+        let name = held.tree.free_name(checked_name(name)?);
+        let tip = held.tree.branch(&held.tree.current)?.tip.clone();
+        let free = held.tree.branches.values().all(|b| b.number != number);
+        let branch = held.tree.add(&name, tip.clone());
+        if free {
+            branch.number = number;
+        }
+        self.write_tree(&held.tree)?;
+        Ok((name, tip))
     }
 
     /// Change the folder to the branch `name`. Changes not in a save point yet become one on the
@@ -292,8 +376,7 @@ impl Loki {
         }
         let files = self.point(&branch.tip)?.files;
         self.check_can_apply(&files)?;
-        let about = About::named(format!("Before switching to {name}"));
-        let saved = self.save_current(&mut held.tree, &about)?;
+        let saved = self.save_current(&mut held.tree, &About::automatic())?;
         held.tree.switching = Some(name.to_owned());
         self.write_tree(&held.tree)?;
         self.finish_switch(&mut held.tree)?;
@@ -323,6 +406,53 @@ impl Loki {
             branch.pruned = pruned;
         }
         self.write_tree(&held.tree)
+    }
+
+    /// Make a save point on a branch the folder is not on. `edit` is given a folder that holds the
+    /// branch and changes it there. `None` when nothing changed.
+    pub fn commit<E: From<Error>>(
+        &self,
+        name: &str,
+        about: &About,
+        edit: impl FnOnce(&Path) -> std::result::Result<(), E>,
+    ) -> std::result::Result<Option<PointId>, E> {
+        let mut held = self.hold(&About::named("Start"))?;
+        let branch = held.tree.branch(name)?;
+        if held.tree.current == name {
+            return Err(Error::OnIt(name.to_owned()).into());
+        }
+        let parent = branch.tip.clone();
+        let before = self.point(&parent)?.files;
+        let folder = self.dir().join("tmp").join("edit.spool");
+        self.apply(&folder, &before)?;
+        edit(&folder)?;
+        let files = self.scan(&folder, true)?.files;
+        Ok(self.add_point(&mut held.tree, name, parent, &before, files, about)?)
+    }
+
+    /// The newest save point both `a` and `b` came from.
+    pub fn base(&self, a: &PointId, b: &PointId) -> Result<Option<PointId>> {
+        let behind = |id: &PointId| -> Result<BTreeMap<PointId, u64>> {
+            let mut found = BTreeMap::new();
+            let mut next = vec![id.clone()];
+            while let Some(id) = next.pop() {
+                if !found.contains_key(&id) {
+                    let point = self.point(&id)?;
+                    next.extend(point.parents);
+                    found.insert(id, point.time);
+                }
+            }
+            Ok(found)
+        };
+        let (a, b) = (behind(a)?, behind(b)?);
+        let mut shared: Vec<PointId> = a.into_keys().filter(|id| b.contains_key(id)).collect();
+        // One that another shared one came from is not the newest, whatever the clocks said.
+        let mut older = std::collections::BTreeSet::new();
+        for id in &shared {
+            older.extend(self.point(id)?.parents);
+        }
+        shared.retain(|id| !older.contains(id));
+        Ok(shared.into_iter().max_by_key(|id| b.get(id).copied()))
     }
 
     /// A branch's save points, newest first: the one the folder holds when `name` is `None`.
@@ -362,14 +492,12 @@ impl Loki {
                 _lock: lock,
             });
         }
-        let tip = self.write_point(&Point {
-            name: first.name.clone(),
-            time: now(),
-            by: first.by.clone(),
-            why: first.why.clone(),
-            parents: Vec::new(),
-            files: self.scan(true)?.files,
-        })?;
+        let mut first = first.clone();
+        if first.name.is_empty() {
+            first.name = "Start".to_owned();
+        }
+        let files = self.scan(&self.project, true)?.files;
+        let tip = self.write_point(&first.point(Vec::new(), files))?;
         let mut tree = Tree {
             version: VERSION,
             current: TRUNK.to_owned(),
@@ -389,19 +517,30 @@ impl Loki {
     fn save_current(&self, tree: &mut Tree, about: &About) -> Result<Option<PointId>> {
         let current = tree.current.clone();
         let parent = tree.branch(&current)?.tip.clone();
-        let files = self.scan(true)?.files;
-        if self.point(&parent)?.files == files {
+        let files = self.scan(&self.project, true)?.files;
+        let before = self.point(&parent)?.files;
+        self.add_point(tree, &current, parent, &before, files, about)
+    }
+
+    /// Move a branch on to a new save point holding `files`, unless they are what it holds.
+    fn add_point(
+        &self,
+        tree: &mut Tree,
+        branch: &str,
+        parent: PointId,
+        before: &Files,
+        files: Files,
+        about: &About,
+    ) -> Result<Option<PointId>> {
+        if *before == files && about.grafts.is_none() && !about.even_if_same {
             return Ok(None);
         }
-        let tip = self.write_point(&Point {
-            name: about.name.clone(),
-            time: now(),
-            by: about.by.clone(),
-            why: about.why.clone(),
-            parents: vec![parent],
-            files,
-        })?;
-        tree.add(&current, tip.clone());
+        let mut about = about.clone();
+        if about.name.is_empty() {
+            about.name = self.name_for(before, &files);
+        }
+        let tip = self.write_point(&about.point(vec![parent], files))?;
+        tree.add(branch, tip.clone());
         self.write_tree(tree)?;
         Ok(Some(tip))
     }
@@ -412,7 +551,7 @@ impl Loki {
             return Ok(());
         };
         let files = self.point(&tree.branch(&to)?.tip)?.files;
-        self.apply(&files)?;
+        self.apply(&self.project, &files)?;
         tree.current = to;
         tree.switching = None;
         self.write_tree(tree)
@@ -421,7 +560,7 @@ impl Loki {
     /// Before an interrupted switch is finished: files edited since it stopped are in no save
     /// point, and finishing would replace them. The folder then becomes a branch of its own.
     fn rescue_edits(&self, tree: &mut Tree) -> Result<()> {
-        let files = self.scan(true)?.files;
+        let files = self.scan(&self.project, true)?.files;
         let mut tips = Vec::new();
         for branch in tree.branches.values() {
             tips.push(self.point(&branch.tip)?.files);
@@ -432,18 +571,10 @@ impl Loki {
         if files.iter().all(known) {
             return Ok(());
         }
-        let name = (1..)
-            .map(|n| format!("rescued {n}"))
-            .find(|name| !tree.branches.contains_key(name))
-            .unwrap_or_default();
-        let tip = self.write_point(&Point {
-            name: "Edits made while a switch was interrupted".to_owned(),
-            time: now(),
-            by: None,
-            why: None,
-            parents: vec![tree.branch(&tree.current)?.tip.clone()],
-            files,
-        })?;
+        let name = tree.free_name("rescued");
+        let about = About::named("Edits made while a switch was interrupted");
+        let parent = tree.branch(&tree.current)?.tip.clone();
+        let tip = self.write_point(&about.point(vec![parent], files))?;
         tree.add(&name, tip);
         self.write_tree(tree)
     }

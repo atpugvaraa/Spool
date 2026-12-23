@@ -413,6 +413,11 @@ impl Document {
         id
     }
 
+    /// Hand out new ids from `next` on. Ids in use are skipped, also when they are above it.
+    pub fn count_ids_from(&mut self, next: NodeId) {
+        self.next_id.next = next.0;
+    }
+
     /// The id [`alloc_id`](Self::alloc_id) returns next.
     pub fn next_id(&self) -> NodeId {
         NodeId(self.next_id.next)

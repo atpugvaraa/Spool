@@ -62,19 +62,15 @@ pub fn open_documents(session: &Session, project: Option<(u64, &Path)>) -> Vec<O
     documents
         .map(|ds| {
             let folder = project.filter(|(uid, _)| *uid == ds.uid);
-            let branches = figcraft_engine::branches::current(session, ds.uid);
-            // Saving a project writes its source, which has no place for branches or named
-            // versions: those stay unsaved however often it is saved.
-            let unwritable = !branches.is_empty() || ds.versions.iter().any(|v| !v.auto);
             Open {
                 uid: ds.uid,
-                unsaved: ds.is_dirty() || (folder.is_some() && unwritable),
+                unsaved: figcraft_engine::branches::needs_copy(session, ds),
                 project: folder.map(|(_, root)| root.to_path_buf()),
                 name: ds.document_itself().name.clone(),
                 page: ds.page,
                 doc: ds.document_itself().clone(),
                 versions: ds.versions.clone(),
-                branches,
+                branches: figcraft_engine::branches::current(session, ds.uid),
             }
         })
         .collect()
@@ -480,9 +476,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// Saving a project writes its source, which has nowhere to put a branch.
     #[test]
-    fn a_projects_branch_is_kept_after_the_project_is_saved() {
+    fn a_projects_unsaved_branch_is_kept_with_the_project() {
         let root = root("branch");
         let mut recovery = Recovery::start(&root).expect("recovery");
         let mut session = edited();
@@ -496,9 +491,6 @@ mod tests {
                 &json!({"type": "ellipse", "width": 5, "height": 5}),
             )
             .expect("a layer on the branch");
-        if let Some(main) = session.docs.iter_mut().find(|ds| ds.uid == uid) {
-            main.mark_saved();
-        }
         let project = Path::new("/project.spool");
         let open = open_documents(&session, Some((uid, project)));
         let unsaved = open.iter().filter(|open| open.unsaved).count();

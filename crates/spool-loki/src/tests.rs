@@ -276,11 +276,11 @@ fn edits_made_after_an_interrupted_switch_are_rescued() {
         project.write("pages/index.html", "<main>edited since</main>");
         let edited = project.files();
         let status = project.loki().status().unwrap().unwrap();
-        if status.branches.contains_key("rescued 1") {
+        if status.branches.contains_key("rescued") {
             rescued += 1;
             assert_eq!(project.files(), loud, "the switch was finished");
             assert_eq!(status.branches.len(), 3);
-            project.loki().switch("rescued 1").unwrap();
+            project.loki().switch("rescued").unwrap();
         }
         assert_eq!(project.files(), edited, "stopped at change {at}");
     }
@@ -485,4 +485,200 @@ proptest! {
             prop_assert_eq!(&project.files(), files, "{}", name);
         }
     }
+}
+
+/// The project the app makes and tests with, as a scratch copy.
+fn landing() -> Project {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/fixtures/landing.spool");
+    let project = Project::new(&[]);
+    let mut folders = vec![(fixture, String::new())];
+    while let Some((folder, inside)) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap().flatten() {
+            let name = format!("{inside}{}", entry.file_name().to_str().unwrap());
+            if entry.path().is_dir() {
+                folders.push((entry.path(), format!("{name}/")));
+            } else {
+                project.write(&name, std::fs::read(entry.path()).unwrap());
+            }
+        }
+    }
+    project
+}
+
+const NOW: std::time::Duration = std::time::Duration::ZERO;
+
+#[test]
+fn an_agent_works_in_a_folder_of_its_own() {
+    let project = landing();
+    let before = project.files();
+    let loki = project.loki();
+    let work = loki
+        .start(None, "Make the hero, bolder.", Some("claude"))
+        .unwrap();
+    assert_eq!(work.branch, "Make the hero, bolder");
+    let page = work.folder.join("pages/index.html");
+    let html = std::fs::read_to_string(&page).unwrap();
+    assert!(loki.collect(NOW).unwrap().is_empty(), "nothing done yet");
+    std::fs::write(&page, html.replace("</h1>", " today</h1>")).unwrap();
+    let hour = std::time::Duration::from_secs(3600);
+    assert!(
+        loki.collect(hour).unwrap().is_empty(),
+        "it may still be writing"
+    );
+    // The folder works wherever a project does.
+    let inside = Loki::open(&work.folder).unwrap();
+    assert_eq!(inside.collect(NOW).unwrap()[0].branch, work.branch);
+    assert_eq!(
+        project.files(),
+        before,
+        "the project someone has open is untouched"
+    );
+    let log = loki.log(Some(&work.branch)).unwrap();
+    assert_eq!(
+        (log[0].1.by.as_deref(), log[0].1.auto),
+        (Some("claude"), true)
+    );
+    assert!(
+        log[0].1.name.contains("Headline"),
+        "named after what changed: {}",
+        log[0].1.name
+    );
+    loki.switch(&work.branch).unwrap();
+    assert!(project.files()["pages/index.html"]
+        .windows(5)
+        .any(|w| w == b"today"));
+}
+
+#[test]
+fn a_work_folder_follows_its_branch_and_keeps_its_own_changes() {
+    let project = Project::new(&[("a.css", "a"), ("b.css", "b")]);
+    let loki = project.loki();
+    let work = loki.start(Some("idea"), "", None).unwrap();
+    let commit = |text: &str| {
+        let write = |folder: &Path| std::fs::write(folder.join("a.css"), text).map_err(at(folder));
+        loki.commit("idea", &About::named("From the app"), write)
+            .unwrap()
+            .unwrap()
+    };
+    commit("app");
+    loki.collect(NOW).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(work.folder.join("a.css")).unwrap(),
+        "app"
+    );
+    // Now both.
+    commit("app again");
+    std::fs::write(work.folder.join("b.css"), "agent").unwrap();
+    let made = loki.collect(NOW).unwrap();
+    assert_eq!(made[0].branch, "idea 2");
+    assert!(loki.collect(NOW).unwrap().is_empty(), "once");
+    loki.switch("idea").unwrap();
+    assert_eq!(project.files()["a.css"], b"app again");
+    loki.switch("idea 2").unwrap();
+    assert_eq!(
+        (&project.files()["a.css"][..], &project.files()["b.css"][..]),
+        (&b"app"[..], &b"agent"[..])
+    );
+    assert_eq!(
+        std::fs::read_to_string(work.folder.join("b.css")).unwrap(),
+        "agent"
+    );
+}
+
+#[test]
+fn stopping_anywhere_while_collecting_loses_nothing_and_branches_once() {
+    for at_change in 0.. {
+        let project = Project::new(&[("a.css", "a"), ("b.css", "b")]);
+        let loki = project.loki();
+        let work = loki.start(Some("idea"), "", None).unwrap();
+        let write = |folder: &Path| std::fs::write(folder.join("a.css"), "app").map_err(at(folder));
+        loki.commit("idea", &About::named("App"), write).unwrap();
+        std::fs::write(work.folder.join("b.css"), "agent").unwrap();
+        LEFT.set(at_change);
+        let done = loki.collect(NOW);
+        LEFT.set(usize::MAX);
+        loki.collect(NOW).unwrap();
+        let status = loki.status().unwrap().unwrap();
+        let names: Vec<&String> = status.branches.keys().collect();
+        assert_eq!(
+            names,
+            ["idea", "idea 2", "trunk"],
+            "stopped at change {at_change}"
+        );
+        let tip = |name: &str| loki.point(&status.branches[name].tip).unwrap().files;
+        assert_ne!(tip("idea")["a.css"], tip("trunk")["a.css"]);
+        assert_ne!(tip("idea 2")["b.css"], tip("trunk")["b.css"]);
+        if done.is_ok() {
+            break;
+        }
+    }
+}
+
+#[test]
+fn numbers_are_never_shared_and_old_trees_get_them() {
+    let project = Project::new(&[("a.css", "a")]);
+    let loki = project.loki();
+    for name in ["b", "a", "c"] {
+        loki.branch(name, None).unwrap();
+    }
+    let path = project.0.join(".loki/tree.json");
+    let mut tree: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(tree["branches"]["c"]["number"], 3);
+    for (_, branch) in tree["branches"].as_object_mut().unwrap() {
+        branch.as_object_mut().unwrap().remove("number");
+    }
+    std::fs::write(&path, tree.to_string()).unwrap();
+    let branches = loki.status().unwrap().unwrap().branches;
+    let numbers: std::collections::BTreeSet<u32> = branches.values().map(|b| b.number).collect();
+    assert_eq!(numbers.len(), 4);
+}
+
+#[test]
+fn the_base_of_two_branches_is_where_they_parted() {
+    let project = Project::new(&[("a.css", "a")]);
+    let loki = project.loki();
+    save(&project, "One");
+    project.write("a.css", "b");
+    let parted = save(&project, "Two").unwrap();
+    loki.branch("other", None).unwrap();
+    project.write("a.css", "c");
+    let trunk = save(&project, "Three").unwrap();
+    loki.switch("other").unwrap();
+    project.write("a.css", "d");
+    let other = save(&project, "Four").unwrap();
+    assert_eq!(loki.base(&trunk, &other).unwrap(), Some(parted));
+    // A graft: from then on they share the other branch's newest save point.
+    loki.switch(TRUNK).unwrap();
+    let about = About {
+        grafts: Some(other.clone()),
+        ..About::named("Graft")
+    };
+    let graft = loki.save(&about).unwrap().unwrap();
+    assert_eq!(loki.base(&graft, &other).unwrap(), Some(other));
+}
+
+#[test]
+fn a_difference_is_a_picture_and_a_few_words() {
+    let project = landing();
+    let one = save(&project, "").unwrap();
+    assert_eq!(project.loki().log(None).unwrap()[0].1.name, "Start");
+    let page = String::from_utf8(project.files()["pages/index.html"].clone()).unwrap();
+    project.write("pages/index.html", page.replace("</h1>", " today</h1>"));
+    let two = save(&project, "").unwrap();
+    let loki = project.loki();
+    let (a, b) = (loki.design(&one).unwrap(), loki.design(&two).unwrap());
+    assert_eq!(changes_in_words(&a, &a), "Nothing you can see changed");
+    assert_eq!(loki.log(None).unwrap()[0].1.name, changes_in_words(&a, &b));
+    let png = picture(Some(&a), &b).expect("a picture");
+    let both = tiny_skia::Pixmap::decode_png(&png).unwrap();
+    let alone = tiny_skia::Pixmap::decode_png(&picture(None, &b).unwrap()).unwrap();
+    assert!(
+        both.width() > alone.width(),
+        "before and after, side by side"
+    );
+    assert!(
+        picture(Some(&a), &a).is_none(),
+        "nothing changed, nothing to show"
+    );
 }

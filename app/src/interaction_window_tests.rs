@@ -3671,7 +3671,9 @@ fn project_files(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
     let mut folders = vec![root.to_path_buf()];
     while let Some(folder) = folders.pop() {
         for entry in std::fs::read_dir(folder).expect("a folder").flatten() {
-            if entry.path().is_dir() {
+            if entry.file_name() == ".loki" {
+                // Save points, which come and go without the design changing.
+            } else if entry.path().is_dir() {
                 folders.push(entry.path());
             } else {
                 let bytes = std::fs::read(entry.path()).expect("a file");
@@ -3724,23 +3726,11 @@ fn saving_with_another_tab_in_front_leaves_the_project_alone(cx: &mut TestAppCon
         AppShell::new_with_project(Some(project), cx)
     });
     redraw(&shell, window);
-    for (id, params) in [
-        ("file.new", serde_json::json!({})),
-        ("doc.switch", serde_json::json!({"index": 0})),
-        ("branch.create", serde_json::json!({"name": "Bolder"})),
-    ] {
-        run(&shell, window, id, params);
-        if id == "doc.switch" {
-            continue;
-        }
-        save(&shell, window);
-        assert_eq!(project_files(&root), before, "after {id}");
-        let status = window.update(|_, cx| shell.read(cx).status_message());
-        assert!(
-            status.is_some_and(|(_, failed)| failed),
-            "it says so after {id}"
-        );
-    }
+    run(&shell, window, "file.new", serde_json::json!({}));
+    save(&shell, window);
+    assert_eq!(project_files(&root), before);
+    let status = window.update(|_, cx| shell.read(cx).status_message());
+    assert!(status.is_some_and(|(_, failed)| failed), "it says so");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -3819,5 +3809,227 @@ fn unsaved_project_work_is_offered_back_and_still_saves_to_the_project(cx: &mut 
     let offered = window.update(|_, cx| shell.read(cx).test_offered());
     assert!(offered.is_empty(), "saved work is not offered back");
     let _ = std::fs::remove_dir_all(&copies);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// ── Loki in the app: nobody saves, and nothing is lost ────────────────────────
+
+fn tend(shell: &Entity<AppShell>, window: &mut VisualTestContext) {
+    window.update(|_, cx| shell.update(cx, |shell, cx| shell.test_tend(cx)));
+    redraw(shell, window);
+}
+
+/// The front document's branches (name, state, layers) and its versions' names, oldest first.
+fn history(
+    shell: &Entity<AppShell>,
+    window: &mut VisualTestContext,
+) -> (Vec<(String, String, usize)>, Vec<String>) {
+    window.update(|_, cx| {
+        let canvas = shell.read(cx).engine_canvas().read(cx);
+        canvas.with_session(|session| {
+            let main = &session.docs[0];
+            let live = figcraft_engine::branches::current(session, main.uid);
+            let branches = live.iter().map(|b| {
+                let layers = b.head.nodes().count();
+                (b.name.clone(), format!("{:?}", b.state), layers)
+            });
+            let versions = main.versions.iter().map(|v| v.name.clone());
+            (branches.collect(), versions.collect())
+        })
+    })
+}
+
+fn open_project_shell<'a>(
+    root: &Path,
+    cx: &'a mut TestAppContext,
+) -> (Entity<AppShell>, &'a mut VisualTestContext) {
+    let project = root.to_path_buf();
+    let (shell, window) = crate::engine::ui::test_window(cx, move |_, cx| {
+        AppShell::new_with_project(Some(project), cx)
+    });
+    redraw(&shell, window);
+    (shell, window)
+}
+
+fn draw_rectangle(shell: &Entity<AppShell>, window: &mut VisualTestContext, name: &str) {
+    let layer = serde_json::json!({
+        "type": "rectangle", "name": name, "x": 10, "y": 10, "width": 40, "height": 30,
+    });
+    run(shell, window, "node.create", layer);
+}
+
+#[gpui::test]
+fn work_is_saved_and_named_by_itself(cx: &mut TestAppContext) {
+    let root = scratch_project("loki-auto");
+    let (shell, window) = open_project_shell(&root, cx);
+    let before = project_files(&root);
+    tend(&shell, window);
+    assert_eq!(project_files(&root), before);
+    assert!(
+        !root.join(".loki").exists(),
+        "looking at a project changes nothing"
+    );
+    draw_rectangle(&shell, window, "Badge");
+    tend(&shell, window);
+    let html = std::fs::read_to_string(root.join("pages/index.html")).expect("the page");
+    assert!(
+        html.contains("spool-node-1\""),
+        "the layer is in the source: {html}"
+    );
+    assert_eq!(history(&shell, window).1, ["Start", "Added Badge"]);
+    let title = window.window_title().unwrap_or_default();
+    assert!(!title.contains('•'), "nothing is left to save: {title}");
+    let saved = project_files(&root);
+    tend(&shell, window);
+    assert_eq!(history(&shell, window).1.len(), 2, "once");
+    assert_eq!(project_files(&root), saved);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A branch used to live only as long as the window.
+#[gpui::test]
+fn a_branch_is_there_after_a_restart_and_the_project_is_untouched(cx: &mut TestAppContext) {
+    let root = scratch_project("loki-restart");
+    let before = project_files(&root);
+    let (shell, window) = open_project_shell(&root, cx);
+    run(
+        &shell,
+        window,
+        "branch.create",
+        serde_json::json!({"name": "Bolder"}),
+    );
+    draw_rectangle(&shell, window, "Badge");
+    tend(&shell, window);
+    assert_eq!(
+        project_files(&root),
+        before,
+        "a branch is not in the project's files"
+    );
+    let made = history(&shell, window).0;
+    window.update(|window, _| window.remove_window());
+    drop(shell);
+
+    let (shell, window) = open_project_shell(&root, cx);
+    let (branches, _) = history(&shell, window);
+    assert_eq!(branches, made);
+    assert_eq!((&*branches[0].0, &*branches[0].1), ("Bolder", "Active"));
+    // Pruned, and back.
+    let id = window.update(|_, cx| {
+        let canvas = shell.read(cx).engine_canvas().read(cx);
+        canvas.with_session(|session| session.docs[0].branches[0].id.clone())
+    });
+    run(
+        &shell,
+        window,
+        "branch.archive",
+        serde_json::json!({ "id": id }),
+    );
+    tend(&shell, window);
+    assert_eq!(history(&shell, window).0[0].1, "Archived");
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            let canvas = shell.engine_canvas().clone();
+            canvas.update(cx, |canvas, cx| {
+                let id = serde_json::json!({ "id": id });
+                canvas.with_session_mut(cx, |session| session.request_ui("branch.regrow", id));
+            });
+            // Any command has the shell answer what is waiting.
+            shell.run_engine_command("select.none", serde_json::json!({}), cx);
+        });
+    });
+    redraw(&shell, window);
+    assert_eq!(history(&shell, window).0[0].1, "Active");
+    // And merged: the project gets the layer, the branch is put away.
+    run(
+        &shell,
+        window,
+        "branch.merge",
+        serde_json::json!({ "id": id }),
+    );
+    tend(&shell, window);
+    let html = std::fs::read_to_string(root.join("pages/index.html")).expect("the page");
+    assert_ne!(project_files(&root), before);
+    assert_eq!(history(&shell, window).0[0].1, "Merged");
+    window.update(|window, _| window.remove_window());
+    drop(shell);
+    let (shell, window) = open_project_shell(&root, cx);
+    assert_eq!(history(&shell, window).0[0].1, "Merged", "{html}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// What an agent does in its folder appears as a branch, and comparing it draws both designs.
+#[gpui::test]
+fn an_agents_work_appears_and_is_compared_as_pictures(cx: &mut TestAppContext) {
+    let root = scratch_project("loki-agent");
+    let (shell, window) = open_project_shell(&root, cx);
+    let loki = spool_loki::Loki::open(&root).expect("the project");
+    let work = loki
+        .start(None, "Warmer headline", Some("claude"))
+        .expect("a folder");
+    let page = work.folder.join("pages/index.html");
+    let html = std::fs::read_to_string(&page).expect("the page");
+    std::fs::write(&page, html.replace("</h1>", " today</h1>")).expect("the agent's edit");
+    loki.collect(std::time::Duration::ZERO).expect("collected");
+    tend(&shell, window);
+    let (branches, _) = history(&shell, window);
+    assert_eq!(branches[0].0, "Warmer headline");
+    let (id, by) = window.update(|_, cx| {
+        let canvas = shell.read(cx).engine_canvas().read(cx);
+        canvas.with_session(|session| {
+            let branch = &session.docs[0].branches[0];
+            let version = branch.versions.last().expect("a save point");
+            (branch.id.clone(), version.description.clone())
+        })
+    });
+    assert_eq!(by, "By claude");
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            let canvas = shell.engine_canvas().clone();
+            canvas.update(cx, |canvas, cx| {
+                let sides = serde_json::json!({ "from": id, "to": null });
+                canvas.with_session_mut(cx, |s| s.request_ui("view.versionCompare", sides));
+            });
+            shell.run_engine_command("select.none", serde_json::json!({}), cx);
+        });
+    });
+    redraw(&shell, window);
+    for side in ["version-compare-image-from", "version-compare-image-to"] {
+        let bounds = window
+            .debug_bounds(side)
+            .unwrap_or_else(|| panic!("no {side}"));
+        assert!(
+            bounds.size.width > px(100.0),
+            "{side} is a picture: {bounds:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// `spool-cli loki switch` under an open project: the unsaved work goes to the branch it was made
+/// on, and the window follows.
+#[gpui::test]
+fn the_window_follows_a_switch_made_elsewhere(cx: &mut TestAppContext) {
+    let root = scratch_project("loki-switch");
+    let (shell, window) = open_project_shell(&root, cx);
+    draw_rectangle(&shell, window, "Saved");
+    tend(&shell, window);
+    let loki = spool_loki::Loki::open(&root).expect("the project");
+    loki.branch("loud", None).expect("a branch");
+    draw_rectangle(&shell, window, "Not saved");
+    loki.switch("loud").expect("switched");
+    let there = project_files(&root);
+    tend(&shell, window);
+    assert_eq!(
+        project_files(&root),
+        there,
+        "the other branch is not overwritten"
+    );
+    let (branches, _) = history(&shell, window);
+    let (name, _, layers) = &branches[0];
+    assert_eq!(
+        (&**name, *layers),
+        ("trunk", 6),
+        "a page, the fixture's three, and both"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }

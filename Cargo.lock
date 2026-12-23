@@ -24,6 +24,7 @@ dependencies = [
  "image",
  "proptest",
  "serde_json",
+ "spool-loki",
  "spool-source",
  "swiftui-rs",
  "tiny-skia",
@@ -8130,12 +8131,18 @@ dependencies = [
 name = "spool-loki"
 version = "0.1.0"
 dependencies = [
+ "figcraft-doc",
+ "figcraft-engine",
+ "figcraft-geom",
+ "figcraft-render",
  "flate2",
  "proptest",
  "serde",
  "serde_json",
  "sha2",
+ "spool-source",
  "thiserror 2.0.21",
+ "tiny-skia",
 ]
 
 [[package]]

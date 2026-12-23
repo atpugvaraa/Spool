@@ -10,16 +10,20 @@
 //! window is a GPUI element.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use figcraft_doc::{Document, NodeId};
+use figcraft_engine::branches;
 use figcraft_engine::devcompare::{compare_docs, ChangeKind, Comparison};
+use figcraft_engine::Session;
 use gpui::{
     div, img, px, rgb, AnyElement, AppContext, Bounds, Context, InteractiveElement, IntoElement,
     ParentElement, Pixels, Point as GPoint, SharedString, StatefulInteractiveElement, Styled,
     Window,
 };
+use gpui_component::Selectable as _;
 use serde_json::Value;
 
 use super::dialog_branch::frame_of;
@@ -39,6 +43,9 @@ pub struct CompareView {
     selected: Option<NodeId>,
     /// The saved versions the pickers list, newest first.
     pub versions: Vec<VersionRow>,
+    /// The designs there are to compare, by id, and the one on screen.
+    designs: BTreeMap<String, Arc<Document>>,
+    current: Option<Arc<Document>>,
     /// The comparison shown, when both sides could be read.
     pub comparison: Option<Comparison>,
     /// The frame the images show, and its renderings in the `from` and `to` documents.
@@ -55,6 +62,8 @@ impl CompareView {
             split: 0.5,
             selected: None,
             versions: Vec::new(),
+            designs: BTreeMap::new(),
+            current: None,
             comparison: None,
             shots: None,
         }
@@ -92,6 +101,52 @@ impl CompareView {
             )
         });
         self.comparison = Some(cmp);
+    }
+
+    /// The view [`requested`](Self::requested), with the file's versions and branches to pick
+    /// from and the two sides drawn.
+    pub fn open(session: &Session, data: &Value) -> Self {
+        let mut view = Self::requested(data);
+        let Ok(front) = session.ds() else {
+            return view;
+        };
+        view.current = Some(Arc::clone(front.document_itself()));
+        let main = front
+            .branch_of
+            .as_ref()
+            .map_or(front.uid, |(main, _)| *main);
+        if let Some(main) = session.docs.iter().find(|ds| ds.uid == main) {
+            if main.uid != front.uid {
+                view.add("main", "Main", 0, Arc::clone(main.document_itself()));
+            }
+        }
+        for branch in branches::current(session, main) {
+            let name = format!("Branch: {}", branch.name);
+            view.add(&branch.id, &name, branch.time, branch.head);
+        }
+        for version in front.versions.iter().rev() {
+            if let Ok(design) = version.document() {
+                view.add(&version.id, &version.name, version.time, design);
+            }
+        }
+        view.refresh();
+        view
+    }
+
+    fn add(&mut self, id: &str, name: &str, time: u64, design: Arc<Document>) {
+        self.versions.push((id.to_owned(), name.to_owned(), time));
+        self.designs.insert(id.to_owned(), design);
+    }
+
+    /// Compare and draw the two sides as they are picked now.
+    fn refresh(&mut self) {
+        let side = |id: &Option<String>| match id {
+            Some(id) => self.designs.get(id).cloned(),
+            None => self.current.clone(),
+        };
+        if let (Some(from), Some(to)) = (side(&self.from), side(&self.to)) {
+            self.compared(&from, &to);
+        }
     }
 
     /// The frame the images show, and its two renderings.
@@ -247,6 +302,10 @@ impl Place {
     }
 }
 
+/// The room one design has in the compare and review windows, and how wide those are.
+pub(crate) const PANE: (f32, f32) = (500.0, 420.0);
+pub(crate) const WINDOW: f32 = PANE.0 * 2.0 + 16.0 + 28.0;
+
 /// The shot's image, or an empty box of its size when it has none.
 fn image_element(shot: &Shot, w: f32, h: f32) -> AnyElement {
     match shot.image() {
@@ -297,7 +356,7 @@ fn outlines(shot: &Shot, place: Place, side: &'static str) -> AnyElement {
 /// One version's image, fitted into a pane, with its label and its outlined layers.
 fn pane(shot: &Shot, label: &str, side: &'static str) -> AnyElement {
     let (w, h) = shot.size();
-    let scale = (240.0 / w).min(180.0 / h).min(2.0);
+    let scale = (PANE.0 / w).min(PANE.1 / h).min(2.0);
     let (w, h) = (w * scale, h * scale);
     let place = Place::fit((0.0, 0.0, w, h), shot.size());
     div()
@@ -352,7 +411,7 @@ fn overlay<T: VersionCompareHost>(
     cx: &mut Context<T>,
 ) -> AnyElement {
     let (w, h) = to.size();
-    let scale = (480.0 / w).min(360.0 / h).min(2.0);
+    let scale = ((PANE.0 * 2.0) / w).min(PANE.1 / h).min(2.0);
     let (w, h) = (w * scale, h * scale);
     let split = split.clamp(0.0, 1.0);
     let stack = div()
@@ -446,8 +505,8 @@ fn missing(label: &str, selector: &'static str) -> AnyElement {
         )
         .child(
             div()
-                .w(px(240.0))
-                .h(px(180.0))
+                .w(px(PANE.0))
+                .h(px(PANE.1))
                 .bg(rgb(theme::tokens_now().bg))
                 .border_1()
                 .border_color(rgb(theme::BORDER_SOFT))
@@ -476,7 +535,9 @@ fn picker_options<T: VersionCompareHost>(
         "version-option-0",
         "Current version",
         move |_: &mut T, cx| {
-            set_current(&mut current.borrow_mut(), None);
+            let mut view = current.borrow_mut();
+            set_current(&mut view, None);
+            view.refresh();
             cx.notify();
         },
     )
@@ -490,7 +551,9 @@ fn picker_options<T: VersionCompareHost>(
                 format!("version-option-{}", index + 1),
                 name.clone(),
                 move |_: &mut T, cx| {
-                    set_side(&mut shared.borrow_mut(), Some(chosen_id.clone()));
+                    let mut view = shared.borrow_mut();
+                    set_side(&mut view, Some(chosen_id.clone()));
+                    view.refresh();
                     cx.notify();
                 },
             )
@@ -500,11 +563,37 @@ fn picker_options<T: VersionCompareHost>(
     options
 }
 
-/// The compare window: the summary, every changed layer with its properties,
-/// the two version pickers and Close.
+/// Side by side, or over each other with a slider.
+fn mode_row<T: VersionCompareHost>(
+    mode: Mode,
+    state: &VersionCompareHandle,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let modes = [Mode::SideBySide, Mode::Overlay];
+    let next = Rc::clone(state);
+    let mut group = gpui_component::button::ButtonGroup::new("version-compare-mode").on_click(
+        cx.listener(move |_: &mut T, picked: &Vec<usize>, _, cx| {
+            if let Some(&index) = picked.last() {
+                next.borrow_mut().mode = modes[index];
+                cx.notify();
+            }
+        }),
+    );
+    for m in modes {
+        let button = ui::button(
+            format!("version-mode-{}", m.label()),
+            m.label(),
+            Tone::Quiet,
+        );
+        group = group.child(button.selected(mode == m));
+    }
+    div().flex().child(group).into_any_element()
+}
+
+/// The compare window: the two designs, the changed layers, the two pickers and Close.
 ///
-/// The side-by-side renderings are not drawn yet: they need a public
-/// constructor for Dev Mode's [`Shot`].
+/// A difference is shown, not described: the pictures are the window, and the list only says which
+/// layers to look at.
 pub fn version_compare_dialog<T: VersionCompareHost>(
     state: &VersionCompareHandle,
     cx: &mut Context<T>,
@@ -522,7 +611,7 @@ pub fn version_compare_dialog<T: VersionCompareHost>(
         .debug_selector(|| "version-compare-list".to_owned())
         .flex()
         .flex_col()
-        .max_h(px(420.0))
+        .max_h(px(200.0))
         .overflow_y_scroll()
         .child(
             div()
@@ -556,19 +645,12 @@ pub fn version_compare_dialog<T: VersionCompareHost>(
                     )
                     .child(format!("{}{}", "  ".repeat(depth), change.name))
                     .on_click(cx.listener(move |_: &mut T, _, _, cx| {
-                        pick_state.borrow_mut().selected = Some(id);
+                        let mut view = pick_state.borrow_mut();
+                        view.selected = Some(id);
+                        view.refresh();
                         cx.notify();
                     })),
             );
-            for line in &change.properties {
-                list = list.child(
-                    div()
-                        .pl(px(28.0))
-                        .text_xs()
-                        .text_color(rgb(theme::tokens_now().text_tertiary))
-                        .child(line.text.clone()),
-                );
-            }
         }
         if cmp.truncated {
             list = list.child(note(&format!(
@@ -603,7 +685,7 @@ pub fn version_compare_dialog<T: VersionCompareHost>(
         .debug_selector(|| "version-compare-window".to_owned())
         .flex()
         .flex_col()
-        .w(px(560.0))
+        .w(px(WINDOW))
         .gap(px(8.0))
         .p(px(14.0))
         .rounded_lg()
@@ -615,8 +697,9 @@ pub fn version_compare_dialog<T: VersionCompareHost>(
                 .text_sm()
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(rgb(theme::tokens_now().text))
-                .child("Compare versions"),
+                .child("Compare"),
         )
+        .child(mode_row(view.mode, state, cx))
         .child(match view.shots.as_ref() {
             Some((_, Some(from), Some(to))) if view.mode == Mode::Overlay => {
                 overlay(from, to, view.split, state, cx)

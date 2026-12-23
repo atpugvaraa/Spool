@@ -143,7 +143,7 @@ impl BranchRow {
         match self.state {
             BranchState::Active => "Active",
             BranchState::Merged => "Merged",
-            BranchState::Archived => "Archived",
+            BranchState::Archived => "Pruned",
         }
     }
 }
@@ -244,6 +244,9 @@ impl VersionCommand {
     }
 }
 
+/// What brings a pruned branch back. The engine has no command for it; the shell does it.
+pub const REGROW: &str = "branch.regrow";
+
 /// What the panel can ask for.
 ///
 /// One variant per click in figcraft's reference, including the clicks that
@@ -287,8 +290,10 @@ pub enum VersionAction {
     OpenBranch(String),
     /// Review a branch.
     ReviewBranch(String),
-    /// Archive a branch.
+    /// Put a branch away.
     ArchiveBranch(String),
+    /// Bring a pruned branch back.
+    RegrowBranch(String),
     /// Open or close a row's More menu.
     ToggleMenu(MenuTarget),
 }
@@ -314,6 +319,7 @@ impl VersionAction {
             Self::OpenBranch(id) => VersionCommand::new("branch.open", json!({ "id": id })),
             Self::ReviewBranch(id) => VersionCommand::new("branch.review", json!({ "id": id })),
             Self::ArchiveBranch(id) => VersionCommand::new("branch.archive", json!({ "id": id })),
+            Self::RegrowBranch(id) => VersionCommand::new(REGROW, json!({ "id": id })),
             Self::ToggleGroup(_)
             | Self::New
             | Self::NewBranch
@@ -518,7 +524,8 @@ impl VersionsPanelState {
             | VersionAction::Delete(_)
             | VersionAction::OpenBranch(_)
             | VersionAction::ReviewBranch(_)
-            | VersionAction::ArchiveBranch(_)) => {
+            | VersionAction::ArchiveBranch(_)
+            | VersionAction::RegrowBranch(_)) => {
                 self.menu = None;
                 if matches!(action, VersionAction::Delete(_)) {
                     self.confirm_delete = None;
@@ -861,11 +868,26 @@ fn branch_menu<T: VersionsHost>(
         state,
         rows,
     ));
+    menu.push(menu_item(
+        format!("branch-menu-{id}-compare"),
+        "Compare with current version",
+        VersionAction::Compare(id.clone(), None),
+        state,
+        rows,
+    ));
     if branch.is_active() {
         menu.push(menu_item(
             format!("branch-menu-{id}-archive"),
-            "Archive",
+            "Prune",
             VersionAction::ArchiveBranch(id),
+            state,
+            rows,
+        ));
+    } else {
+        menu.push(menu_item(
+            format!("branch-menu-{id}-regrow"),
+            "Regrow",
+            VersionAction::RegrowBranch(id),
             state,
             rows,
         ));
@@ -1206,16 +1228,21 @@ fn version_menu<T: VersionsHost>(
         ));
     }
     menu.push(menu_item(
-        format!("version-menu-{id}-rename"),
-        "Rename",
-        VersionAction::Edit(id.clone()),
-        state,
-        rows,
-    ));
-    menu.push(menu_item(
         format!("version-menu-{id}-duplicate"),
         "Duplicate",
         VersionAction::Duplicate(id.clone()),
+        state,
+        rows,
+    ));
+    // A project's save points are Loki's, which keeps every one as it was made. Their ids are
+    // hashes; the engine's own are short.
+    if id.len() == 64 {
+        return menu;
+    }
+    menu.push(menu_item(
+        format!("version-menu-{id}-rename"),
+        "Rename",
+        VersionAction::Edit(id.clone()),
         state,
         rows,
     ));

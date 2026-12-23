@@ -1016,6 +1016,11 @@ impl<'a> Builder<'a> {
         let roots = self.ordered_children(None);
         self.insert_node(&mut document, PAGE_ID, &roots, 0)?;
         self.apply_document_level(&mut document);
+        // New layers count on from the drawn ones. Without this they would count on from the
+        // authored ones, whose ids are large.
+        let ids = self.manifest.nodes.iter().map(|record| record.id);
+        let drawn = ids.filter(|id| *id < crate::manifest::AUTHORED_IDS).max();
+        document.count_ids_from(NodeId(drawn.unwrap_or(0) + 1));
         Ok(Read {
             document,
             unresolved: self.unresolved,

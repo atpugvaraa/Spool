@@ -1968,6 +1968,38 @@ mod tests {
         );
     }
 
+    /// The open document keeps its layers' ids while the project loses one. Ids counted by
+    /// position moved up on disk, so the next save took each layer for the one after it.
+    #[test]
+    fn deleting_a_layer_leaves_the_others_who_they_are_on_the_next_save() {
+        let root = scratch("landing.spool");
+        let (project, mut document) = project_and_document(&root);
+        let layers = || {
+            let project = read_project(&root).expect("the project reads");
+            let nodes = project.manifest.nodes;
+            let names = nodes.into_iter().map(|node| (node.key, node.name));
+            names.collect::<BTreeMap<String, String>>()
+        };
+        let mut expected = layers();
+        let gone = project
+            .manifest
+            .nodes
+            .iter()
+            .find(|node| node.parent.is_some() && node.children.is_empty())
+            .expect("a layer with nothing in it");
+        expected.remove(&gone.key);
+        document.remove(NodeId(gone.id));
+        save_engine_document(&root, &document).expect("the first save succeeds");
+        assert_eq!(layers(), expected);
+        let outcome = save_engine_document(&root, &document).expect("the second save succeeds");
+        assert_eq!(
+            outcome.written,
+            Vec::<PathBuf>::new(),
+            "nothing changed since"
+        );
+        assert_eq!(layers(), expected);
+    }
+
     #[test]
     fn a_second_save_writes_nothing() {
         // The baseline is the source as it stands now, so a save that has

@@ -545,6 +545,56 @@ impl Default for Manifest {
     }
 }
 
+/// What a layer drawn in the editor is called in the source: `spool-node-` and its id.
+pub const DRAWN_KEY: &str = "spool-node-";
+
+/// Ids below this are the ones the editor hands out. The ids of layers an author named are above.
+pub const AUTHORED_IDS: u64 = 1 << 24;
+
+/// The engine id of each source key.
+///
+/// The id comes from the key alone, so a layer is the same layer in the open document, in the
+/// file after another layer left it, in every save point and on every branch. Counting positions
+/// gave every later layer a new id when one was removed.
+///
+/// `spool-node-17` is 17, the id the editor drew it with. Any other key is hashed.
+pub fn ids_for<'a>(keys: impl Iterator<Item = &'a str>) -> BTreeMap<String, u64> {
+    let mut ids = BTreeMap::new();
+    let mut taken = std::collections::BTreeSet::new();
+    let mut authored: Vec<&str> = Vec::new();
+    for key in keys {
+        // JSON numbers are exact up to here.
+        let drawn = key
+            .strip_prefix(DRAWN_KEY)
+            .and_then(|n| n.parse::<u64>().ok())
+            .filter(|n| (1..1 << 53).contains(n) && key == format!("{DRAWN_KEY}{n}"));
+        match drawn {
+            Some(id) if taken.insert(id) => {
+                ids.insert(key.to_owned(), id);
+            }
+            _ => authored.push(key),
+        }
+    }
+    // In one order whatever the file's, so two keys that hash alike are told apart the same way.
+    // ponytail: that way changes if one of the two is removed; 1000 layers meet it 1 time in 4000.
+    authored.sort_unstable();
+    for key in authored {
+        let mut id = AUTHORED_IDS + fnv1a(key) % ((1 << 31) - AUTHORED_IDS);
+        while !taken.insert(id) {
+            id += 1;
+        }
+        ids.insert(key.to_owned(), id);
+    }
+    ids
+}
+
+/// A hash that is the same in every build, which the standard library's is not promised to be.
+fn fnv1a(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
 impl Manifest {
     /// Serialise to `lamine.yaml`.
     ///
@@ -676,12 +726,11 @@ impl Manifest {
         Ok(out)
     }
 
-    /// Upgrade a version 1 manifest by allocating model ids in document order.
+    /// Upgrade a version 1 manifest, giving each node the id [`ids_for`] makes of its key.
     ///
     /// Version 1 nodes carried only a string id and the six required fields. The
-    /// string becomes the `key`; a numeric `id` is allocated from 1 in file order.
-    /// That allocation is arbitrary and stable only for a given file, which is
-    /// sufficient because it is written back immediately.
+    /// string becomes the `key`. The file stays version 1 when it is saved, so the
+    /// numeric ids are worked out again every time it is read.
     fn from_v1(raw: &serde_json::Value) -> Result<Self, ManifestError> {
         #[derive(Deserialize)]
         struct V1Node {
@@ -705,10 +754,7 @@ impl Manifest {
         let v1: V1 =
             serde_json::from_value(raw.clone()).map_err(|e| ManifestError::Yaml(e.to_string()))?;
 
-        let mut index: BTreeMap<String, u64> = BTreeMap::new();
-        for (i, n) in v1.nodes.iter().enumerate() {
-            index.insert(n.id.clone(), i as u64 + 1);
-        }
+        let index = ids_for(v1.nodes.iter().map(|n| n.id.as_str()));
         let mut manifest = Manifest {
             version: MANIFEST_VERSION,
             ..Default::default()
@@ -1023,7 +1069,7 @@ mod tests {
     }
 
     #[test]
-    fn upgrades_version_1_by_allocating_ids_in_document_order() {
+    fn upgrades_version_1_with_an_id_for_each_key() {
         // Version 1 is the line-oriented format app/src/source_document.rs reads:
         // exact key order, quoted scalars, and flow lists for `children`.
         let v1 = "\
@@ -1050,11 +1096,37 @@ nodes:
 
         let root = m.node_by_key("spool-frame-root").expect("root");
         let head = m.node_by_key("spool-text-headline").expect("headline");
-        assert_eq!(root.id, 1);
-        assert_eq!(head.id, 2);
-        assert_eq!(head.parent, Some(1));
-        assert_eq!(root.children, vec![2]);
+        assert_ne!(root.id, head.id);
+        assert_eq!(head.parent, Some(root.id));
+        assert_eq!(root.children, vec![head.id]);
         assert_eq!(m.validate(), Ok(()), "an upgraded v1 must be valid");
+    }
+
+    #[test]
+    fn a_layer_keeps_its_id_whatever_else_the_file_holds() {
+        let ids = |keys: &[&str]| ids_for(keys.iter().copied());
+        let all = ids(&[
+            "hero",
+            "spool-node-17",
+            "button",
+            "spool-node-017",
+            "spool-node-0",
+        ]);
+        assert_eq!(all["spool-node-17"], 17);
+        let named = ["hero", "button", "spool-node-017", "spool-node-0"];
+        assert!(named.iter().all(|key| all[*key] >= AUTHORED_IDS), "{all:?}");
+        let fewer = ids(&["button", "spool-node-17"]);
+        assert_eq!(fewer["button"], all["button"]);
+        // Written down, because a saved recovery copy and other people's branches hold them.
+        assert_eq!(ids(&["hero"])["hero"], 2_103_594_489);
+        let many: Vec<String> = (0..50_000).map(|n| format!("layer {n}")).collect();
+        let many = ids_for(many.iter().map(String::as_str));
+        let distinct: std::collections::BTreeSet<u64> = many.values().copied().collect();
+        assert_eq!(
+            distinct.len(),
+            50_000,
+            "keys that hash alike are told apart"
+        );
     }
 
     #[test]

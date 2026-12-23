@@ -88,7 +88,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use figcraft_doc::Document;
-use spool_source::manifest::{Manifest, ManifestError, NodeRecord, SourceBinding};
+use spool_source::manifest::{ids_for, Manifest, ManifestError, NodeRecord, SourceBinding};
 use spool_source::reader::{self, ReadError};
 
 use crate::project_bundle::{ProjectBundle, METADATA_FILE};
@@ -595,8 +595,8 @@ pub fn structure_from_manifest(manifest: &Manifest) -> Result<LamineStructure, M
 /// Build the manifest records for one structure.
 ///
 /// The fallback: used when no metadata text is in hand, so it is the version 1
-/// path. Model ids are allocated from 1 in document order — the same allocation
-/// `Manifest::from_yaml` performs when it upgrades a version 1 file, so a
+/// path. Model ids come from [`ids_for`], as they do when
+/// `Manifest::from_yaml` upgrades a version 1 file, so a
 /// project converted here and a project read by `spool-source`'s own loader
 /// agree on which node is which.
 ///
@@ -604,14 +604,8 @@ pub fn structure_from_manifest(manifest: &Manifest) -> Result<LamineStructure, M
 /// is: a table of one row per node, with the id translation applied to every
 /// edge.
 fn manifest_from_structure(structure: &LamineStructure) -> Manifest {
-    // Model id per authored id. The allocation is positional, so the map is
-    // built in one pass before any edge is translated.
-    let model_ids: HashMap<&str, u64> = structure
-        .nodes
-        .iter()
-        .enumerate()
-        .map(|(index, node)| (node.id.as_str(), index as u64 + 1))
-        .collect();
+    // The ids `spool-source` gives the same keys when it reads the file itself.
+    let model_ids = ids_for(structure.nodes.iter().map(|node| node.id.as_str()));
     let model_id = |id: &SourceNodeId| model_ids[id.as_str()];
 
     let mut manifest = Manifest {
@@ -721,6 +715,11 @@ mod tests {
         root
     }
 
+    /// The engine id of a source key.
+    fn id_of(key: &str) -> u64 {
+        ids_for([key].into_iter())[key]
+    }
+
     fn single_frame_project(css: &str) -> std::path::PathBuf {
         let yaml = "version: 1\nnodes:\n  - id: \"spool-frame-root\"\n    name: \"Root\"\n    kind: \"frame\"\n    parent: null\n    file: \"index.html\"\n    selector: \"[data-spool-id=\\\"spool-frame-root\\\"]\"\n    children: []\n";
         let html = "<!doctype html>\n<html>\n  <head>\n    <link rel=\"stylesheet\" href=\"styles.css\" />\n  </head>\n  <body>\n    <main data-spool-id=\"spool-frame-root\">content</main>\n  </body>\n</html>\n";
@@ -746,13 +745,16 @@ mod tests {
         // Every managed node is present, hanging off that page.
         let root = compiled
             .document
-            .node(NodeId(1))
-            .expect("model id 1 is the root");
+            .node(NodeId(id_of("spool-frame-root")))
+            .expect("the root has its key's id");
         assert_eq!(root.name, "Landing Frame");
         assert_eq!(root.parent, Some(page));
         assert_eq!(
             root.children,
-            vec![NodeId(2), NodeId(3)],
+            vec![
+                NodeId(id_of("spool-text-headline")),
+                NodeId(id_of("spool-cta-primary"))
+            ],
             "the authored child order is preserved"
         );
     }
@@ -790,8 +792,13 @@ mod tests {
                 .into_iter()
                 .map(|node| node.id.0)
                 .collect::<Vec<_>>(),
-            vec![1, 2, 3],
-            "model ids are allocated from 1 in document order"
+            [
+                "spool-frame-root",
+                "spool-text-headline",
+                "spool-cta-primary"
+            ]
+            .map(id_of),
+            "model ids come from the authored keys"
         );
     }
 
@@ -906,7 +913,10 @@ mod tests {
             .find(|line| line.contains("spool-cta-primary") && line.contains("width"))
             .unwrap_or_else(|| panic!("no width report: {:?}", compiled.unresolved));
         assert!(
-            entry.starts_with("node 3 (spool-cta-primary) has no readable width: "),
+            entry.starts_with(&format!(
+                "node {} (spool-cta-primary) has no readable width: ",
+                id_of("spool-cta-primary")
+            )),
             "the report is a sentence, not a code: {entry}"
         );
     }
@@ -930,7 +940,10 @@ mod tests {
             .unwrap_or_else(|| panic!("no width report: {:?}", compiled.unresolved));
         assert_eq!(
             entry,
-            "node 1 (spool-frame-root) has no readable width: \"100%\" is not a length in px"
+            &format!(
+                "node {} (spool-frame-root) has no readable width: \"100%\" is not a length in px",
+                id_of("spool-frame-root")
+            )
         );
     }
 
@@ -950,7 +963,8 @@ mod tests {
         assert!(
             matches!(
                 error,
-                EngineProjectError::Read(ReadError::UnknownKind { id: 3, .. })
+                EngineProjectError::Read(ReadError::UnknownKind { id, .. })
+                    if id == id_of("spool-image-logo")
             ),
             "expected the unknown-kind refusal, got {error:?}"
         );
@@ -1049,7 +1063,7 @@ mod tests {
     }
 
     #[test]
-    fn model_ids_follow_document_order_and_keys_carry_the_authored_identity() {
+    fn model_ids_follow_the_keys_and_keys_carry_the_authored_identity() {
         let loaded = open_project(fixture_root("landing")).expect("landing opens");
         let (manifest, notes) = to_manifest(&loaded.document, None).expect("landing is a manifest");
         assert!(
@@ -1061,7 +1075,7 @@ mod tests {
         assert_eq!(manifest.nodes.len(), 3);
         for (index, record) in manifest.nodes.iter().enumerate() {
             let structure = &loaded.document.structure.nodes[index];
-            assert_eq!(record.id, index as u64 + 1, "model id from 1, in order");
+            assert_eq!(record.id, id_of(&record.key), "model id from the key");
             assert_eq!(record.key, structure.id.as_str());
             assert_eq!(record.name, structure.name);
             assert_eq!(record.kind, structure.kind);
@@ -1071,9 +1085,10 @@ mod tests {
         // Hierarchy is translated onto the model ids, not the string ids.
         let root = &manifest.nodes[0];
         assert_eq!(root.parent, None);
-        assert_eq!(root.children, vec![2, 3]);
-        assert_eq!(manifest.nodes[1].parent, Some(1));
-        assert_eq!(manifest.nodes[2].parent, Some(1));
+        let children = vec![id_of("spool-text-headline"), id_of("spool-cta-primary")];
+        assert_eq!(root.children, children);
+        assert_eq!(manifest.nodes[1].parent, Some(root.id));
+        assert_eq!(manifest.nodes[2].parent, Some(root.id));
 
         // No Owner B field was invented: everything `spool-source` defines beyond
         // identity, hierarchy, name, kind and binding is still the default, because
@@ -1081,12 +1096,12 @@ mod tests {
         assert_eq!(
             manifest.nodes[0],
             NodeRecord {
-                id: 1,
+                id: id_of("spool-frame-root"),
                 key: "spool-frame-root".to_string(),
                 name: "Landing Frame".to_string(),
                 kind: "frame".to_string(),
                 parent: None,
-                children: vec![2, 3],
+                children,
                 binding: SourceBinding {
                     file: "index.html".to_string(),
                     selector: "[data-spool-id=\"spool-frame-root\"]".to_string(),
@@ -1111,7 +1126,8 @@ mod tests {
         assert!(
             matches!(
                 error,
-                EngineProjectError::Manifest(ManifestError::NotAContainer { id: 2, .. })
+                EngineProjectError::Manifest(ManifestError::NotAContainer { id, .. })
+                    if id == id_of("spool-text-headline")
             ),
             "expected the container check, got {error:?}"
         );
