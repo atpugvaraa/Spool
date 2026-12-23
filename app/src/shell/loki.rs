@@ -195,6 +195,8 @@ impl Grove {
         if first && !main.is_dirty() {
             let mut doc = Arc::unwrap_or_clone(Arc::clone(&main.doc));
             self.number_from(&mut doc, own.number);
+            // As the designs it will be compared with are.
+            figcraft_engine::settle(&mut doc);
             main.doc = Arc::new(doc);
             main.mark_saved();
         }

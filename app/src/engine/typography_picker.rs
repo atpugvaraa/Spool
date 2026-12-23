@@ -815,7 +815,7 @@ pub fn font_picker<T: FontPickerHost>(
         .rounded_md()
         .bg(rgb(theme::tokens_now().panel))
         .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .text_xs()
         .text_color(rgb(if empty {
             theme::tokens_now().text_tertiary
@@ -911,7 +911,7 @@ pub fn font_picker<T: FontPickerHost>(
             .border_color(rgb(if filter_open {
                 theme::tokens_now().accent
             } else {
-                theme::BORDER_SOFT
+                theme::tokens_now().border
             }))
             .text_xs()
             .text_color(rgb(theme::tokens_now().text_secondary))
@@ -935,7 +935,7 @@ pub fn font_picker<T: FontPickerHost>(
             .flex_col()
             .rounded_md()
             .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
+            .border_color(rgb(theme::tokens_now().border))
             .bg(rgb(theme::tokens_now().panel));
         for (i, option) in FontFilter::OFFERED.iter().enumerate() {
             let current = *option == filter;

@@ -172,7 +172,7 @@ fn pane(shot: &Shot, label: &str, side: &'static str, hovered: Option<NodeId>) -
             .size_full()
             .bg(rgb(theme::tokens_now().bg))
             .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
+            .border_color(rgb(theme::tokens_now().border))
             .into_any_element(),
     });
     for (id, kind, b) in shot.boxes() {
@@ -236,7 +236,7 @@ fn missing_image(label: &str, side: &'static str) -> AnyElement {
                 .h(px(PANE.1))
                 .bg(rgb(theme::tokens_now().bg))
                 .border_1()
-                .border_color(rgb(theme::BORDER_SOFT))
+                .border_color(rgb(theme::tokens_now().border))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -286,7 +286,7 @@ fn shot_image(shot: &Shot, side: &'static str, w: f32, h: f32) -> AnyElement {
             .h(px(h))
             .bg(rgb(theme::tokens_now().bg))
             .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
+            .border_color(rgb(theme::tokens_now().border))
             .into_any_element(),
     };
     div()
@@ -395,7 +395,7 @@ fn overlay_panes<T: BranchHost>(
                 .bg(rgb(if chosen {
                     theme::tokens_now().accent
                 } else {
-                    theme::BORDER_SOFT
+                    theme::tokens_now().border
                 }))
                 .cursor_pointer()
                 .on_click(cx.listener(move |_: &mut T, _, _, cx| {
@@ -512,7 +512,7 @@ pub fn branch_review_dialog<T: BranchHost>(
             div()
                 .h(px(1.0))
                 .mx(px(16.0))
-                .bg(rgb(theme::BORDER_SOFT))
+                .bg(rgb(theme::tokens_now().border))
                 .into_any_element(),
         );
     }
@@ -617,7 +617,7 @@ pub fn branch_review_dialog<T: BranchHost>(
         .rounded_lg()
         .bg(rgb(theme::tokens_now().panel))
         .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .child(
             div()
                 .flex()
@@ -640,7 +640,8 @@ pub fn branch_review_dialog<T: BranchHost>(
         .child(mode_row(state, cx))
         .child(match view.shots.as_ref() {
             Some((_, Some(main), Some(branch))) if view.mode == Mode::Overlay => {
-                overlay_panes(main, branch, view.split, state, cx)
+                let both = overlay_panes(main, branch, view.split, state, cx);
+                div().flex().justify_center().child(both).into_any_element()
             }
             Some((_, Some(main), Some(branch))) => div()
                 .flex()
@@ -761,7 +762,7 @@ pub fn branch_banner<T: BranchHost>(banner: &Banner, cx: &mut Context<T>) -> Any
         .px(px(10.0))
         .bg(rgb(theme::tokens_now().field))
         .border_b_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .text_xs()
         .child(
             div()

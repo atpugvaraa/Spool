@@ -790,7 +790,7 @@ fn paint_row<T: PaintsHost>(
                 .rounded_sm()
                 .bg(rgb(theme::tokens_now().bg))
                 .border_1()
-                .border_color(rgb(theme::BORDER_SOFT))
+                .border_color(rgb(theme::tokens_now().border))
                 .text_xs()
                 .text_color(rgb(theme::tokens_now().text_secondary))
                 .cursor_text()

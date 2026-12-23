@@ -2739,10 +2739,10 @@ impl LayersPanel {
             .border_r_1()
             .border_color(rgb(theme::tokens_now().border));
         // Main menu (logo).
-        let logo = self.icon(LayerIcon::Logo, 18.0, theme::tokens_now().text);
         column = column.child(
             div()
                 .id("rail-logo")
+                .mx(px((RAIL_W - 36.0) / 2.0))
                 .w(px(36.0))
                 .h(px(32.0))
                 .mt(px(8.0))
@@ -2752,10 +2752,11 @@ impl LayersPanel {
                 .rounded(px(6.0))
                 .cursor_pointer()
                 .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
-                .child(logo),
+                .child(crate::brand::mark(26.0)),
         );
         column = column.child(
             div()
+                .mx(px(18.0))
                 .w(px(RAIL_W - 36.0))
                 .h(px(1.0))
                 .mt(px(12.0))
@@ -2893,12 +2894,19 @@ impl LayersPanel {
             // branches and version history behind it.
             .when(!assets && !icons, |head| {
                 let t = theme::tokens_now();
+                let branch = {
+                    let session = self.session.borrow();
+                    let front = session.ds().ok();
+                    let branch = front.filter(|ds| ds.branch_of.is_some());
+                    branch.map_or_else(|| "Main".to_owned(), |ds| ds.doc.name.clone())
+                };
                 head.child(
                     div()
                         .id("branch-menu-button")
                         .debug_selector(|| "branch-menu-button".to_owned())
                         .absolute()
                         .left(px(10.0))
+                        .max_w(px(200.0))
                         .top(px(35.0))
                         .h(px(24.0))
                         .px(px(6.0))
@@ -2915,7 +2923,7 @@ impl LayersPanel {
                             12.0,
                             rgb(t.icon_secondary).into(),
                         ))
-                        .child("Main")
+                        .child(div().truncate().child(branch))
                         .child(crate::engine::icons::icon(
                             crate::engine::icons::Icon::Chevron,
                             10.0,
@@ -3668,7 +3676,7 @@ impl LayersPanel {
                 if locked || !row.locked_above {
                     theme::tokens_now().text_tertiary
                 } else {
-                    theme::BORDER_SOFT
+                    theme::tokens_now().border
                 },
             );
             row_div = row_div.child(

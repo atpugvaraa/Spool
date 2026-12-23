@@ -649,7 +649,7 @@ fn header<T: 'static>(
         .flex()
         .flex_col()
         .border_b_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         // The title, and the search beside it.
         //
         // figcraft's dialog names itself, and a sheet that does not say what
@@ -752,7 +752,7 @@ fn search_field<T: 'static>(
         .rounded_md()
         .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .text_xs()
         .text_color(rgb(if empty {
             theme::tokens_now().text_tertiary
@@ -933,7 +933,7 @@ fn keycap(text: &str) -> AnyElement {
         .rounded_sm()
         .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .text_size(px(10.0))
         .text_color(rgb(theme::tokens_now().text_secondary))
         .child(text.to_owned())
@@ -951,7 +951,7 @@ fn legend() -> AnyElement {
         .px(px(14.0))
         .py(px(8.0))
         .border_t_1()
-        .border_color(rgb(theme::BORDER_SOFT));
+        .border_color(rgb(theme::tokens_now().border));
     for note in NOTES {
         notes = notes.child(
             div()

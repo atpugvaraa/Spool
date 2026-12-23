@@ -394,7 +394,7 @@ pub fn text_seg<T: 'static>(
                 theme::tokens_now().bg
             }))
             .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
+            .border_color(rgb(theme::tokens_now().border))
             .text_xs()
             .text_color(rgb(color))
             .cursor_pointer()

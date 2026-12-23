@@ -2361,7 +2361,7 @@ fn field_chrome(label: &str, value: &str, dimmed: bool) -> Div {
         .rounded_md()
         .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .text_xs()
         .child(
             div()
@@ -2430,7 +2430,7 @@ fn spacing_field<T: TypographyHost>(
             .rounded_md()
             .bg(rgb(theme::tokens_now().bg))
             .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
+            .border_color(rgb(theme::tokens_now().border))
             .text_xs()
             .child(
                 div()

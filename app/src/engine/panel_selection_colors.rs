@@ -564,7 +564,7 @@ fn field(id: &'static str, text: impl Into<SharedString>, live: bool) -> gpui::S
         .text_xs()
         .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .text_color(rgb(if live {
             theme::tokens_now().text_tertiary
         } else {
@@ -595,7 +595,7 @@ fn row_view<T: SelectionColorsHost>(
         .rounded_sm()
         .bg(swatch(&row.paint))
         .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .on_click(cx.listener(move |host, _, _, cx| {
             if live {
                 return;

@@ -262,7 +262,7 @@ pub fn design_map_section<T: DesignMapHost>(model: &DesignMap, cx: &mut Context<
                 .my(px(4.0))
                 .h(px(1.0))
                 .w_full()
-                .bg(rgb(theme::BORDER_SOFT)),
+                .bg(rgb(theme::tokens_now().border)),
         )
         .child(title(DEPENDENCIES, "design-map-dependencies-title"));
     for row in &model.dependencies {

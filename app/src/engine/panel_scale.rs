@@ -492,7 +492,7 @@ fn factor_field<T: ScaleHost>(
         .rounded_md()
         .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .text_size(px(11.0))
         .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_text()
@@ -606,7 +606,7 @@ fn anchor_grid<T: ScaleHost>(
         .rounded_md()
         .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .child(grid)
 }
 

@@ -283,7 +283,7 @@ pub fn section_panel<T: SectionHost>(
             .h(px(1.0))
             .w_full()
             .border_b_1()
-            .border_color(rgb(theme::BORDER_SOFT)),
+            .border_color(rgb(theme::tokens_now().border)),
     );
     Some(body.into_any_element())
 }
@@ -312,7 +312,7 @@ fn color_row<T: SectionHost>(panel: &SectionPanel, cx: &mut Context<T>) -> AnyEl
             .border_color(rgb(if selected {
                 theme::tokens_now().text
             } else {
-                theme::BORDER_SOFT
+                theme::tokens_now().border
             }))
             .cursor_pointer()
             .on_click(cx.listener(move |host, _, _, cx| {

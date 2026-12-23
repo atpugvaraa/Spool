@@ -73,9 +73,12 @@ iconset=$(mktemp -d)/Spool.iconset
 trap 'rm -rf "$(dirname -- "$iconset")"' EXIT
 mkdir -p "$iconset"
 for size in 16 32 128 256 512; do
-	sips -z "$size" "$size" "$resources_dir/icon-1024.png" \
+	# At 16 and 32 px the thread is noise, so those have artwork of their own.
+	art="$resources_dir/icon-1024.png"
+	[ "$size" -gt 32 ] || art="$resources_dir/icon-small.png"
+	sips -z "$size" "$size" "$art" \
 		--out "$iconset/icon_${size}x${size}.png" >/dev/null
-	sips -z "$((size * 2))" "$((size * 2))" "$resources_dir/icon-1024.png" \
+	sips -z "$((size * 2))" "$((size * 2))" "$art" \
 		--out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns "$iconset" -o "$contents/Resources/$app_name.icns"

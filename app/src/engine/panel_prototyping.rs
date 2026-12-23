@@ -2250,7 +2250,7 @@ fn flow_row<T: ProtoHost>(
             .border_color(rgb(if editing {
                 theme::tokens_now().accent
             } else {
-                theme::BORDER_SOFT
+                theme::tokens_now().border
             }))
             .rounded_sm()
             .px(px(6.0))
@@ -4252,7 +4252,7 @@ fn settings_section<T: ProtoHost>(
                     .border_color(rgb(if editing {
                         theme::tokens_now().accent
                     } else {
-                        theme::BORDER_SOFT
+                        theme::tokens_now().border
                     }))
                     .rounded_sm()
                     .px(px(6.0))
@@ -4703,7 +4703,7 @@ fn typed_field<T: ProtoHost>(
         .border_color(rgb(if editing {
             theme::tokens_now().accent
         } else {
-            theme::BORDER_SOFT
+            theme::tokens_now().border
         }))
         .rounded_sm()
         .px(px(6.0))
@@ -4780,7 +4780,7 @@ fn note(text: &str) -> Div {
 
 /// A rule between two parts of the panel.
 fn separator() -> Div {
-    div().h(px(1.0)).bg(rgb(theme::BORDER_SOFT))
+    div().h(px(1.0)).bg(rgb(theme::tokens_now().border))
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

@@ -207,7 +207,7 @@ fn sketch_pad<T: IconsHost>(state: &IconsHandle, cx: &mut Context<T>) -> AnyElem
         .rounded_md()
         .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .cursor_crosshair()
         .on_mouse_up(gpui::MouseButton::Left, {
             let up_state = Rc::clone(&pad_state);

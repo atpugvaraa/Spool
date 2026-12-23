@@ -244,6 +244,12 @@ impl VersionCommand {
     }
 }
 
+/// The Inspector's tab for the history, which the branch button opens in place of the others.
+pub const TAB_VERSIONS: usize = 4;
+
+/// What closes the history and any preview in it. The panel's host does it.
+pub const CLOSE: &str = "panel.closeVersions";
+
 /// What brings a pruned branch back. The engine has no command for it; the shell does it.
 pub const REGROW: &str = "branch.regrow";
 
@@ -305,9 +311,8 @@ impl VersionAction {
     /// builds its command from the form, in [`VersionsPanelState::apply`]).
     pub fn command(&self) -> Option<VersionCommand> {
         Some(match self {
-            Self::Close | Self::ExitPreview => {
-                VersionCommand::new("version.exitPreview", json!({}))
-            }
+            Self::Close => VersionCommand::new(CLOSE, json!({})),
+            Self::ExitPreview => VersionCommand::new("version.exitPreview", json!({})),
             Self::Preview(id) => VersionCommand::new("version.preview", json!({ "id": id })),
             Self::Restore(id) => VersionCommand::new("version.restore", json!({ "id": id })),
             Self::Compare(from, to) => VersionCommand::new(
@@ -452,7 +457,7 @@ impl VersionsPanelState {
         match action {
             VersionAction::Close => {
                 *self = Self::default();
-                VersionAction::ExitPreview.command()
+                VersionAction::Close.command()
             }
             VersionAction::ToggleGroup(id) => {
                 if !self.open_groups.remove(&id) {
@@ -871,7 +876,8 @@ fn branch_menu<T: VersionsHost>(
     menu.push(menu_item(
         format!("branch-menu-{id}-compare"),
         "Compare with current version",
-        VersionAction::Compare(id.clone(), None),
+        // The branch is the "after".
+        VersionAction::Compare("current".to_owned(), Some(id.clone())),
         state,
         rows,
     ));
@@ -1518,7 +1524,10 @@ fn empty_note() -> impl IntoElement {
 
 /// A hairline between two groups of rows.
 fn separator() -> Div {
-    div().h(px(1.0)).w_full().bg(rgb(theme::BORDER_SOFT))
+    div()
+        .h(px(1.0))
+        .w_full()
+        .bg(rgb(theme::tokens_now().border))
 }
 
 /// A plain vertical stack.
@@ -1933,7 +1942,7 @@ mod tests {
         let command = state
             .apply(VersionAction::Close, &rows())
             .expect("the close command");
-        assert_eq!(command.id, "version.exitPreview");
+        assert_eq!(command.id, CLOSE);
         assert_eq!(state, VersionsPanelState::default());
     }
 

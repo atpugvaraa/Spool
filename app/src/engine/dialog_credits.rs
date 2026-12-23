@@ -100,10 +100,18 @@ pub fn credits_dialog<T: CreditsHost>(state: &CreditsHandle, cx: &mut Context<T>
                         .justify_between()
                         .child(
                             div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(tokens.text))
-                                .child(concat!("Spool ", env!("CARGO_PKG_VERSION"))),
+                                .flex()
+                                .items_center()
+                                .gap(px(10.0))
+                                .child(crate::brand::mark(52.0))
+                                .child(crate::brand::wordmark(40.0))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(tokens.text_secondary))
+                                        .child(env!("CARGO_PKG_VERSION")),
+                                ),
                         )
                         .child(
                             ui::glyph("credits-close", "×")

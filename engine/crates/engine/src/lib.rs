@@ -118,6 +118,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 mod derived;
+pub use derived::settle;
 mod doc_state;
 mod error;
 mod file_views;

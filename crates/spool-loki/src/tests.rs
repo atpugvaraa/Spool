@@ -682,3 +682,18 @@ fn a_difference_is_a_picture_and_a_few_words() {
         "nothing changed, nothing to show"
     );
 }
+
+/// A design read from its files, against the same one after an edit somewhere else in it.
+#[test]
+fn a_layer_nobody_touched_is_not_a_change() {
+    let project = landing();
+    let point = save(&project, "").unwrap();
+    let design = project.loki().design(&point).unwrap();
+    let mut session = figcraft_engine::Session::with_document(design.clone());
+    let layer = serde_json::json!({"type": "rectangle", "name": "New", "width": 9, "height": 9});
+    session.execute("node.create", &layer).unwrap();
+    assert_eq!(
+        changes_in_words(&design, session.doc().unwrap()),
+        "Added New"
+    );
+}

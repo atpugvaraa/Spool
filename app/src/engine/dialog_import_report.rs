@@ -410,7 +410,7 @@ pub fn import_report_dialog<T: ImportReportHost>(
         .rounded_lg()
         .bg(rgb(theme::tokens_now().panel))
         .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .child(body)
         .child(
             div().flex().justify_end().child(

@@ -1497,7 +1497,7 @@ fn folder_row<T: ProjectsHost>(
         .px(px(8.0))
         .rounded_sm()
         .border_b_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .cursor_pointer()
         .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(move |host, _, _, cx| {
@@ -1781,7 +1781,7 @@ fn file_row<T: ProjectsHost>(
         .w_full()
         .cursor_pointer()
         .border_b_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .when(selected, |d| d.bg(rgb(theme::tokens_now().selected_row)))
         .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .on_click(cx.listener(move |host, event: &ClickEvent, _window, cx| {

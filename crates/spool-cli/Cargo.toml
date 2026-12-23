@@ -26,6 +26,8 @@ figcraft-format = { workspace = true }
 figcraft-pdf = { workspace = true }
 figcraft-render = { workspace = true }
 figcraft-svg = { workspace = true }
+# Only for the pictures `loki` draws, which have to look like the project does in Spool.
+figcraft-text = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 spool-loki = { path = "../spool-loki" }

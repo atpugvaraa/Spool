@@ -642,7 +642,7 @@ fn header<T: RecentsHost>(sort: Sort, with_created: bool, cx: &mut Context<T>) -
         .h(px(32.0))
         .w_full()
         .border_b_1()
-        .border_color(rgb(theme::BORDER_SOFT));
+        .border_color(rgb(theme::tokens_now().border));
     for (i, (key, label)) in columns.iter().enumerate() {
         let key = *key;
         let on = sort.key == key;

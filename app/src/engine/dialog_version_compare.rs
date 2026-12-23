@@ -315,7 +315,7 @@ fn image_element(shot: &Shot, w: f32, h: f32) -> AnyElement {
             .h(px(h))
             .bg(rgb(theme::tokens_now().bg))
             .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
+            .border_color(rgb(theme::tokens_now().border))
             .into_any_element(),
     }
 }
@@ -471,7 +471,7 @@ fn overlay<T: VersionCompareHost>(
                 .bg(rgb(if chosen {
                     theme::tokens_now().accent
                 } else {
-                    theme::BORDER_SOFT
+                    theme::tokens_now().border
                 }))
                 .cursor_pointer()
                 .on_click(cx.listener(move |_: &mut T, _, _, cx| {
@@ -509,7 +509,7 @@ fn missing(label: &str, selector: &'static str) -> AnyElement {
                 .h(px(PANE.1))
                 .bg(rgb(theme::tokens_now().bg))
                 .border_1()
-                .border_color(rgb(theme::BORDER_SOFT))
+                .border_color(rgb(theme::tokens_now().border))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -623,27 +623,37 @@ pub fn version_compare_dialog<T: VersionCompareHost>(
                 .child(summary_line),
         );
     if let Some(cmp) = &view.comparison {
+        let mut layers = div().flex().flex_wrap().gap(px(6.0)).px(px(16.0)).py_1();
         for change in &cmp.changes {
-            let depth = change.depth.saturating_sub(1);
             let chosen = view.selected == Some(change.id);
             let id = change.id;
             let pick_state = Rc::clone(state);
-            list = list.child(
-                ui::row(format!("version-change-{}", id.0), chosen)
-                    .px(px(16.0))
-                    .py_1()
+            layers = layers.child(
+                div()
+                    .id(SharedString::from(format!("version-change-{}", id.0)))
+                    .debug_selector(move || format!("version-change-{}", id.0))
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap(px(6.0))
+                    .px(px(8.0))
+                    .h(px(24.0))
+                    .rounded_full()
+                    .bg(rgb(if chosen {
+                        theme::tokens_now().selected_row
+                    } else {
+                        theme::tokens_now().bg
+                    }))
+                    .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
+                    .cursor_pointer()
                     .text_xs()
+                    .text_color(rgb(theme::tokens_now().text))
                     .child(
                         div()
-                            .w(px(6.0))
-                            .h(px(6.0))
+                            .size(px(6.0))
                             .rounded_full()
                             .bg(rgb(kind_color(change.change))),
                     )
-                    .child(format!("{}{}", "  ".repeat(depth), change.name))
+                    .child(change.name.clone())
                     .on_click(cx.listener(move |_: &mut T, _, _, cx| {
                         let mut view = pick_state.borrow_mut();
                         view.selected = Some(id);
@@ -652,6 +662,7 @@ pub fn version_compare_dialog<T: VersionCompareHost>(
                     })),
             );
         }
+        list = list.child(layers);
         if cmp.truncated {
             list = list.child(note(&format!(
                 "Only the first {} changed layers are listed.",
@@ -691,7 +702,7 @@ pub fn version_compare_dialog<T: VersionCompareHost>(
         .rounded_lg()
         .bg(rgb(theme::tokens_now().panel))
         .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .child(
             div()
                 .text_sm()
@@ -702,7 +713,8 @@ pub fn version_compare_dialog<T: VersionCompareHost>(
         .child(mode_row(view.mode, state, cx))
         .child(match view.shots.as_ref() {
             Some((_, Some(from), Some(to))) if view.mode == Mode::Overlay => {
-                overlay(from, to, view.split, state, cx)
+                let both = overlay(from, to, view.split, state, cx);
+                div().flex().justify_center().child(both).into_any_element()
             }
             Some((_, Some(from), Some(to))) => div()
                 .flex()

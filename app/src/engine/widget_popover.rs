@@ -171,7 +171,7 @@ impl PopoverCard {
             .pl(px(16.0))
             .pr(px(8.0))
             .border_b_1()
-            .border_color(rgb(theme::BORDER_SOFT))
+            .border_color(rgb(theme::tokens_now().border))
             .id("popover-header")
             // The header is the drag handle: it moves the card, not a value in it.
             .on_drag((), {

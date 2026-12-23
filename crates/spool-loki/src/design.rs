@@ -37,7 +37,9 @@ impl Loki {
         let design = design.map_err(|e| unreadable(e.to_string()))?;
         // Settled as an opened document is, or that would show up as changes against one.
         let opened = figcraft_engine::DocState::new(design, None);
-        Ok(std::sync::Arc::unwrap_or_clone(opened.doc))
+        let mut design = std::sync::Arc::unwrap_or_clone(opened.doc);
+        figcraft_engine::settle(&mut design);
+        Ok(design)
     }
 
     /// A name for a save point nobody named.

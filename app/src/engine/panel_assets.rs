@@ -711,7 +711,7 @@ fn fill_row<T: AssetsHost>(model: &AssetsModel, cx: &mut Context<T>) -> AnyEleme
         .rounded_md()
         .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .text_xs()
         .child(
             div()
@@ -761,7 +761,7 @@ fn scale_row<T: AssetsHost>(model: &AssetsModel, cx: &mut Context<T>) -> AnyElem
         .rounded_md()
         .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .text_xs()
         .child(
             div()
@@ -904,7 +904,7 @@ fn search_field<T: AssetsHost>(
         .rounded_md()
         .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .text_xs()
         .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_text()
@@ -987,7 +987,7 @@ fn tile<T: AssetsHost>(model: &AssetsModel, image: &AssetEntry, cx: &mut Context
                 .rounded_md()
                 .bg(rgb(theme::tokens_now().panel))
                 .border_1()
-                .border_color(rgb(theme::BORDER_SOFT))
+                .border_color(rgb(theme::tokens_now().border))
                 .child(
                     div()
                         .id(SharedString::from(size_selector.clone()))

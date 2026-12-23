@@ -24,6 +24,17 @@ fn test_panic() {
 #[cfg(not(test))]
 fn test_panic() {}
 
+/// Bring every layer to the state it has after an edit, as [`normalize`] does for the ones an edit
+/// touched. A document fresh from its source is not there yet, and compared with one that is, its
+/// text boxes and hugging frames would count as changed.
+pub fn settle(doc: &mut Document) {
+    let before = doc.clone();
+    for id in before.ids() {
+        doc.node_mut(id);
+    }
+    normalize(doc, &before);
+}
+
 /// Keep derived state consistent after edits: text boxes resize to their content, groups wrap
 /// their children, instances follow their main components, auto layout re-flows.
 pub fn normalize(doc: &mut Document, before: &Document) {

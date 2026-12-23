@@ -161,6 +161,8 @@ fn failed(error: spool_loki::Error) -> CliError {
 
 /// The design of a branch or a save point, or of the branch the project folder holds.
 fn design(loki: &Loki, name: Option<&str>) -> CliResult<Document> {
+    // A project names no font until its author does, and is then drawn in the system's.
+    figcraft_text::scan_system_fonts_on_demand();
     let status = loki.status().map_err(failed)?;
     let status = status.ok_or_else(|| CliError::Failed("there are no save points yet".into()))?;
     let name = name.unwrap_or(&status.current);

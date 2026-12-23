@@ -1135,7 +1135,7 @@ fn entry_row<T: MenuHost>(
             .h(px(1.0))
             .my(px(4.0))
             .mx(px(MENU_PAD))
-            .bg(rgb(theme::BORDER_SOFT))
+            .bg(rgb(theme::tokens_now().border))
             .into_any_element(),
         MenuEntry::Item(item) => item_row(id, hover_index, item, state, cx, path),
         MenuEntry::Submenu { label, .. } => submenu_row(id, hover_index, label, state, cx, path),

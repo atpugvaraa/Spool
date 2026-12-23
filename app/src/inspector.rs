@@ -1878,7 +1878,7 @@ impl Inspector {
             .px(px(12.0))
             .py(px(8.0))
             .border_t_1()
-            .border_color(rgb(theme::BORDER_SOFT))
+            .border_color(rgb(theme::tokens_now().border))
             .child(
                 div()
                     .text_xs()
@@ -3427,7 +3427,7 @@ impl Inspector {
                     .border_color(rgb(if editing {
                         theme::tokens_now().accent
                     } else {
-                        theme::BORDER_SOFT
+                        theme::tokens_now().border
                     }))
                     .text_xs()
                     .text_color(rgb(theme::tokens_now().text_secondary))
@@ -3803,7 +3803,14 @@ impl VersionsHost for Inspector {
         // command refuses, and the engine cannot bring a branch back.
         let request = match &*command.id {
             "version.compare" => "view.versionCompare",
+            // The engine answers with the review as data; the window is the shell's.
+            "branch.review" => "branch.review",
             panel_versions::REGROW => panel_versions::REGROW,
+            panel_versions::CLOSE => {
+                self.run("version.exitPreview", command.params, cx);
+                self.open_tab(0, cx);
+                return;
+            }
             _ => {
                 self.run(&command.id, command.params, cx);
                 return;
@@ -3840,6 +3847,7 @@ impl Render for Inspector {
             1 => self.prototype_body(cx),
             2 => self.dev_mode_body(cx),
             3 => ai_body(),
+            panel_versions::TAB_VERSIONS => self.versions_section(cx),
             // The Frame tool shows its presets instead of the Design rows, as the
             // reference's right panel does.
             _ if self
@@ -3911,7 +3919,7 @@ impl Render for Inspector {
             .flex_shrink_0()
             .bg(rgb(theme::tokens_now().panel))
             .border_l_1()
-            .border_color(rgb(theme::BORDER_SOFT))
+            .border_color(rgb(theme::tokens_now().border))
             .child(self.tabs(cx))
             .child(
                 div()
@@ -4231,7 +4239,7 @@ impl Inspector {
         let collapsed = self.sections.is_collapsed(slot);
         let mut section = column()
             .border_b_1()
-            .border_color(rgb(theme::BORDER_SOFT))
+            .border_color(rgb(theme::tokens_now().border))
             .child(
                 div()
                     .id(SharedString::from(format!("section-{}", slot.index())))
@@ -4694,7 +4702,7 @@ impl Inspector {
                 .px(px(14.0))
                 .py(px(13.0))
                 .border_b_1()
-                .border_color(rgb(theme::BORDER_SOFT))
+                .border_color(rgb(theme::tokens_now().border))
                 .child(
                     div()
                         .flex()
@@ -5311,7 +5319,7 @@ impl Inspector {
             .rounded_sm()
             .bg(rgb(theme::tokens_now().bg))
             .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
+            .border_color(rgb(theme::tokens_now().border))
             .text_xs()
             .text_color(rgb(theme::tokens_now().text_secondary))
             .child(word);
@@ -5377,7 +5385,7 @@ impl Inspector {
             .rounded_sm()
             .bg(rgb(theme::tokens_now().bg))
             .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
+            .border_color(rgb(theme::tokens_now().border))
             .text_xs()
             .text_color(rgb(theme::tokens_now().text_secondary))
             .child(SharedString::from(format!("{axis} {word}")));
@@ -5451,7 +5459,7 @@ impl Inspector {
             .rounded_sm()
             .bg(rgb(theme::tokens_now().bg))
             .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
+            .border_color(rgb(theme::tokens_now().border))
             .text_xs()
             .text_color(rgb(theme::tokens_now().text_secondary))
             .child(SharedString::from(format!("{axis} {word}")));
@@ -5553,7 +5561,7 @@ impl Inspector {
             .rounded_md()
             .bg(rgb(theme::tokens_now().bg))
             .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
+            .border_color(rgb(theme::tokens_now().border))
             .text_xs()
             .text_color(rgb(theme::tokens_now().text_secondary))
             .child(SharedString::from(label))
@@ -5748,7 +5756,7 @@ impl Inspector {
             .rounded_sm()
             .bg(rgb(theme::tokens_now().bg))
             .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
+            .border_color(rgb(theme::tokens_now().border))
             .text_xs()
             .text_color(rgb(theme::tokens_now().text_secondary))
             .child("Limits");
@@ -6331,7 +6339,7 @@ impl Inspector {
         let border = if dragging {
             theme::tokens_now().accent
         } else {
-            theme::BORDER_SOFT
+            theme::tokens_now().border
         };
 
         let field = field_chrome(
@@ -6484,7 +6492,7 @@ impl Inspector {
                 .rounded_sm()
                 .bg(rgb(theme::tokens_now().bg))
                 .border_1()
-                .border_color(rgb(theme::BORDER_SOFT))
+                .border_color(rgb(theme::tokens_now().border))
                 .text_xs()
                 .text_color(rgb(theme::tokens_now().text_secondary))
                 .child(*preset);
@@ -6597,7 +6605,7 @@ impl Inspector {
                     .rounded_sm()
                     .bg(rgb(theme::tokens_now().bg))
                     .border_1()
-                    .border_color(rgb(theme::BORDER_SOFT))
+                    .border_color(rgb(theme::tokens_now().border))
                     .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -6841,7 +6849,7 @@ fn text_block(content: &str) -> Div {
         .px(px(14.0))
         .py(px(13.0))
         .border_b_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .child(
             div()
                 .text_xs()

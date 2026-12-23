@@ -896,7 +896,7 @@ fn draft_field<T: ExportHost>(
         .border_color(rgb(if editing {
             theme::tokens_now().accent
         } else {
-            theme::BORDER_SOFT
+            theme::tokens_now().border
         }))
         .text_xs()
         .text_color(rgb(theme::tokens_now().text_secondary))

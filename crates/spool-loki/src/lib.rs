@@ -22,7 +22,7 @@ mod design;
 mod store;
 mod work;
 
-use std::collections::BTreeMap;
+use std::collections::btree_map::{BTreeMap, Entry};
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -436,10 +436,10 @@ impl Loki {
             let mut found = BTreeMap::new();
             let mut next = vec![id.clone()];
             while let Some(id) = next.pop() {
-                if !found.contains_key(&id) {
-                    let point = self.point(&id)?;
+                if let Entry::Vacant(new) = found.entry(id) {
+                    let point = self.point(new.key())?;
                     next.extend(point.parents);
-                    found.insert(id, point.time);
+                    new.insert(point.time);
                 }
             }
             Ok(found)

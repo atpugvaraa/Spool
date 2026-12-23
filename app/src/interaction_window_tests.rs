@@ -4002,6 +4002,17 @@ fn an_agents_work_appears_and_is_compared_as_pictures(cx: &mut TestAppContext) {
             "{side} is a picture: {bounds:?}"
         );
     }
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            let canvas = shell.engine_canvas().clone();
+            canvas.update(cx, |canvas, cx| {
+                let id = serde_json::json!({ "id": id });
+                canvas.with_session_mut(cx, |s| s.request_ui("branch.review", id));
+            });
+            shell.run_engine_command("select.none", serde_json::json!({}), cx);
+            assert!(shell.test_branch_review_open());
+        });
+    });
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -4032,4 +4043,34 @@ fn the_window_follows_a_switch_made_elsewhere(cx: &mut TestAppContext) {
         "a page, the fixture's three, and both"
     );
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[gpui::test]
+fn the_branch_button_opens_the_branches_with_nothing_selected(cx: &mut TestAppContext) {
+    let root = scratch_project("loki-button");
+    let (shell, window) = open_project_shell(&root, cx);
+    assert!(window.debug_bounds("version-current").is_none());
+    let button = window
+        .debug_bounds("branch-menu-button")
+        .expect("the branch button");
+    window.simulate_click(button.center(), Modifiers::none());
+    redraw(&shell, window);
+    redraw(&shell, window);
+    assert!(window.debug_bounds("version-current").is_some());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[gpui::test]
+fn about_opens_from_the_help_menu_and_closes(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    let help = window.debug_bounds("help-button").expect("the help button");
+    window.simulate_click(help.center(), Modifiers::none());
+    redraw(&shell, window);
+    let about = window.debug_bounds("shell-menu-4").expect("About");
+    window.simulate_click(about.center(), Modifiers::none());
+    redraw(&shell, window);
+    let close = window.debug_bounds("credits-close").expect("the window");
+    window.simulate_click(close.center(), Modifiers::none());
+    redraw(&shell, window);
+    assert!(window.debug_bounds("credits-close").is_none());
 }

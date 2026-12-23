@@ -1664,7 +1664,7 @@ impl EffectsPanel {
             .rounded_md()
             .bg(rgb(theme::tokens_now().bg))
             .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
+            .border_color(rgb(theme::tokens_now().border))
             .text_xs();
         let field = if label.is_empty() {
             field.justify_end().child(
@@ -1776,7 +1776,7 @@ impl EffectsPanel {
                     .rounded_md()
                     .bg(rgb(theme::tokens_now().bg))
                     .border_1()
-                    .border_color(rgb(theme::BORDER_SOFT))
+                    .border_color(rgb(theme::tokens_now().border))
                     .text_xs()
                     .cursor_text()
                     .child(
@@ -1807,7 +1807,7 @@ impl EffectsPanel {
                     .rounded_md()
                     .bg(rgb(theme::tokens_now().bg))
                     .border_1()
-                    .border_color(rgb(theme::BORDER_SOFT))
+                    .border_color(rgb(theme::tokens_now().border))
                     .text_xs()
                     .cursor_text()
                     .child(

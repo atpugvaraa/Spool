@@ -451,6 +451,19 @@ where
         .p(px(8.0))
         .border_r_1()
         .border_color(rgb(theme::tokens_now().border));
+    out = out.child(
+        div()
+            .id("home-brand")
+            .debug_selector(|| "home-brand".to_owned())
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(8.0))
+            .pt(px(4.0))
+            .pb(px(12.0))
+            .child(crate::brand::mark(34.0))
+            .child(crate::brand::wordmark(30.0)),
+    );
     out = out.child(top_bar(model, cx));
     out = out.child(div().h(px(12.0)));
     for (i, (section, icon, label)) in Section::ALL.into_iter().enumerate() {

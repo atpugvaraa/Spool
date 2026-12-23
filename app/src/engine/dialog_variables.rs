@@ -206,7 +206,7 @@ pub fn variables_dialog<T: VariablesDialogHost>(
         .h(px(36.0))
         .px(px(12.0))
         .border_b_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .child(
             div()
                 .text_sm()

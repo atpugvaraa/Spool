@@ -1835,7 +1835,7 @@ fn field_box<T: ColorHost>(
             .rounded_sm()
             .bg(rgb(theme::tokens_now().bg))
             .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
+            .border_color(rgb(theme::tokens_now().border))
             .text_xs()
             .text_color(rgb(theme::tokens_now().text_secondary))
             .cursor_text()
@@ -2815,7 +2815,10 @@ fn track_quad(bounds: Bounds<Pixels>, color: Hsla) -> PaintQuad {
 /// Paint one filter's track: the rail, and the part from the middle to the
 /// value, so a neutral adjustment shows nothing.
 fn paint_filter_track(window: &mut Window, bounds: Bounds<Pixels>, at: f32) {
-    window.paint_quad(track_quad(bounds, Hsla::from(rgb(theme::BORDER_SOFT))));
+    window.paint_quad(track_quad(
+        bounds,
+        Hsla::from(rgb(theme::tokens_now().border)),
+    ));
     let (low, high) = if at >= 0.5 { (0.5, at) } else { (at, 0.5) };
     let width = f32::from(bounds.size.width) * (high - low);
     if width <= 0.0 {
@@ -2836,7 +2839,10 @@ fn paint_filter_track(window: &mut Window, bounds: Bounds<Pixels>, at: f32) {
 
 /// Paint one level's track: the rail, and the part from the left to the value.
 fn paint_level_track(window: &mut Window, bounds: Bounds<Pixels>, at: f32) {
-    window.paint_quad(track_quad(bounds, Hsla::from(rgb(theme::BORDER_SOFT))));
+    window.paint_quad(track_quad(
+        bounds,
+        Hsla::from(rgb(theme::tokens_now().border)),
+    ));
     let width = f32::from(bounds.size.width) * at.clamp(0.0, 1.0);
     if width <= 0.0 {
         return;

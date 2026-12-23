@@ -2202,6 +2202,13 @@ impl AppShell {
                     .update(cx, |inspector, cx| inspector.toggle_dev_mode(cx)),
                 // The play button and the prototype panel's Present.
                 "present" => self.present_pending = true,
+                // The branch button, and File ▸ Show version history.
+                "panel.versionHistory" => {
+                    self.inspector.update(cx, |inspector, cx| {
+                        inspector.open_tab(crate::engine::panel_versions::TAB_VERSIONS, cx);
+                    });
+                }
+                "branch.review" => self.review_branch(&request.data, cx),
                 "branch.regrow" => {
                     if let Some(id) = request.data.get("id").and_then(serde_json::Value::as_str) {
                         self.regrow(id, cx);
@@ -2633,6 +2640,17 @@ impl AppShell {
         });
     }
 
+    /// Open the review of the branch `params` names, or of the one shown.
+    fn review_branch(&mut self, params: &serde_json::Value, cx: &mut Context<Self>) {
+        let id = params.get("id").and_then(serde_json::Value::as_str);
+        let opened = ReviewView::open(&self.session.borrow(), id);
+        if let Some(view) = opened {
+            *self.branch_review.borrow_mut() = view;
+            self.dialogs.open(Dialog::BranchReview);
+        }
+        cx.notify();
+    }
+
     /// Save the open project and report what actually happened.
     ///
     /// Save compares a document with the project's files and takes out of them whatever the
@@ -3034,7 +3052,7 @@ impl AppShell {
                         .px(px(14.0))
                         .py(px(8.0))
                         .border_t_1()
-                        .border_color(rgb(theme::BORDER_SOFT))
+                        .border_color(rgb(theme::tokens_now().border))
                         .text_xs()
                         .text_color(rgb(theme::tokens_now().text_secondary))
                         .cursor_pointer()
@@ -3127,7 +3145,7 @@ impl AppShell {
                             .px(px(14.0))
                             .py(px(10.0))
                             .border_b_1()
-                            .border_color(rgb(theme::BORDER_SOFT))
+                            .border_color(rgb(theme::tokens_now().border))
                             .text_sm()
                             .text_color(rgb(theme::tokens_now().text))
                             .child(format!("{}|", self.palette_query)),
@@ -3183,7 +3201,7 @@ impl AppShell {
                         .rounded_md()
                         .px(px(10.0))
                         .py(px(6.0))
-                        .bg(rgb(0x1b1e24))
+                        .bg(rgb(0x1b1c1a))
                         .text_color(rgb(if *failed { 0xff8a8a } else { 0xd8dbe2 }))
                         .text_xs()
                         .child(message.clone()),
@@ -3310,7 +3328,7 @@ impl AppShell {
                     .h(px(40.0))
                     .rounded_md()
                     .border_1()
-                    .border_color(rgb(theme::BORDER_SOFT))
+                    .border_color(rgb(theme::tokens_now().border))
                     .bg(rgb(if open {
                         theme::tokens_now().accent
                     } else {
@@ -3349,7 +3367,10 @@ impl crate::engine::panel_menu::MenuHost for AppShell {
             "help.shortcuts" => self.shortcuts.borrow_mut().show(),
             "help.page" => cx.open_url(crate::engine::dialog_credits::PROJECT_URL),
             "help.checkForUpdates" => self.dialogs.open(crate::engine::dialogs::Dialog::Updates),
-            "help.about" => self.dialogs.open(Dialog::Credits),
+            "help.about" => {
+                self.credits.borrow_mut().show();
+                self.dialogs.open(Dialog::Credits);
+            }
             _ => self.run_engine_command(&command.id, command.params, cx),
         }
         cx.notify();
@@ -4120,18 +4141,7 @@ impl Render for AppShell {
                     // for the review of the branch it names (or the shown one).
                     if id == "branch.review" {
                         shell.update(cx, |shell, cx| {
-                            let opened = {
-                                let session = shell.session.borrow();
-                                ReviewView::open(
-                                    &session,
-                                    params.get("id").and_then(serde_json::Value::as_str),
-                                )
-                            };
-                            if let Some(view) = opened {
-                                *shell.branch_review.borrow_mut() = view;
-                                shell.dialogs.open(Dialog::BranchReview);
-                            }
-                            cx.notify();
+                            shell.review_branch(&params, cx);
                         });
                         return;
                     }
@@ -4444,7 +4454,7 @@ pub(crate) fn agent_suggestion(icon: &'static str, label: &'static str) -> impl 
         .rounded_md()
         .bg(rgb(theme::tokens_now().field))
         .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .hover(|style| style.bg(rgb(theme::tokens_now().hover)))
         .text_xs()
         .text_color(rgb(theme::tokens_now().text_secondary))

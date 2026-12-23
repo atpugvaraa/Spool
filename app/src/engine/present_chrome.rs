@@ -939,7 +939,7 @@ fn menu_separator() -> Div {
         .h(px(1.0))
         .mx(px(8.0))
         .my(px(4.0))
-        .bg(rgb(theme::BORDER_SOFT))
+        .bg(rgb(theme::tokens_now().border))
 }
 
 /// A vertical rule inside the navigation pill.

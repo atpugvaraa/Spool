@@ -168,7 +168,7 @@ fn radio<T: SampledColorHost>(
                 .border_color(rgb(if on {
                     theme::tokens_now().accent
                 } else {
-                    theme::BORDER_SOFT
+                    theme::tokens_now().border
                 }))
                 .bg(rgb(if on {
                     theme::tokens_now().accent
@@ -332,7 +332,7 @@ pub fn sampled_color_dialog<T: SampledColorHost>(
         .rounded_lg()
         .bg(rgb(theme::tokens_now().panel))
         .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .child(
             div()
                 .text_sm()

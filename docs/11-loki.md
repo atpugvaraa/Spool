@@ -1,8 +1,8 @@
 # Loki: branches for designs
 
-Status, 2026-12-23: steps 1 and 2 are built (`crates/spool-loki`, `spool-cli loki`,
-`app/src/shell/loki.rs`). Step 2 is on `feature/loki-app`: its tests pass, and it has not been
-checked on screen. docs/01–03 still govern.
+Status, 2026-12-23: steps 1 to 3 are built (`crates/spool-loki`, `spool-cli loki`,
+`app/src/shell/loki.rs`). Grafting works in the app, where it is called merging, and not yet from
+the command line. docs/01–03 still govern.
 
 Loki is Spool's version control. A designer grows as many branches of a project as they like, looks
 at them side by side, keeps the ones that work and prunes the rest. The names come from Yggdrasil:
@@ -93,16 +93,17 @@ spool-cli loki status MyProject.spool
 spool-cli loki prune  MyProject.spool loud
 ```
 
-If the project is open in the app, reopen it after a switch and before saving there: the app still
-holds the branch it opened, and saving would write that one over the new one. Step 2 removes this.
+Without a name, a save point is called after what changed. `start` gives an agent a branch and a
+work folder in `.loki/work/`; whatever it does there becomes save points by itself. `compare` and
+`show` draw the designs as a PNG.
 
 ## Order of work
 
 | Step | Done when |
 |---|---|
 | 1. ✅ `crates/spool-loki`: save points, branches, switch, prune, regrow, and the same in `spool-cli` | Switching between two branches gives back every file byte for byte, and killing it at any write loses nothing |
-| 2. The app: save points and the branch list use Loki in projects | A branch made in a project is there after a restart |
-| 3. Graft | Edits to different layers of one file graft without a question; the same property asks |
+| 2. ✅ The app: save points and the branch list use Loki in projects | A branch made in a project is there after a restart |
+| 3. ✅ Graft, in the app | Edits to different layers of one file graft without a question; the same property asks |
 | 4. The tree view: every live branch as a picture, side by side | A designer can compare, prune and regrow without the command line |
 | 5. Collaboration: share branches | Two people see the same tree |
 

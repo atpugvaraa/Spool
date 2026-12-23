@@ -480,7 +480,7 @@ fn search_field<T: MissingFontsHost>(
         .rounded_md()
         .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .text_xs()
         .text_color(rgb(if empty {
             theme::tokens_now().text_tertiary
@@ -913,7 +913,7 @@ pub fn missing_fonts_dialog<T: MissingFontsHost>(
                 .rounded_md()
                 .bg(rgb(theme::tokens_now().bg))
                 .border_1()
-                .border_color(rgb(theme::BORDER_SOFT));
+                .border_color(rgb(theme::tokens_now().border));
             for (j, candidate) in candidates.iter().enumerate() {
                 let chosen = picked
                     .as_deref()

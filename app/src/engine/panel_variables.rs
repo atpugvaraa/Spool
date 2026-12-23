@@ -3544,7 +3544,7 @@ fn search_field<T: VariablesHost>(
         .rounded_md()
         .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .text_xs()
         .text_color(rgb(theme::tokens_now().text_secondary))
         .cursor_text()
@@ -3668,7 +3668,7 @@ fn modes_strip<T: VariablesHost>(
             .rounded_md()
             .bg(rgb(theme::tokens_now().bg))
             .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
+            .border_color(rgb(theme::tokens_now().border))
             .text_xs()
             .text_color(rgb(theme::tokens_now().text_secondary))
             .cursor_pointer()
@@ -3696,7 +3696,7 @@ fn modes_strip<T: VariablesHost>(
             .rounded_md()
             .bg(rgb(theme::tokens_now().bg))
             .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
+            .border_color(rgb(theme::tokens_now().border))
             .text_xs()
             .text_color(rgb(theme::tokens_now().text_secondary));
         let name = mode.name.clone();
@@ -3926,7 +3926,7 @@ fn variable_card<T: VariablesHost>(
             theme::tokens_now().bg
         }))
         .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .text_xs();
     // A click selects the row (Shift a range, Cmd/Ctrl one more), as the reference's table.
     {
@@ -4487,7 +4487,7 @@ fn value_cell<T: VariablesHost>(
                         .rounded_md()
                         .bg(rgb(theme::tokens_now().panel))
                         .border_1()
-                        .border_color(rgb(theme::BORDER_SOFT))
+                        .border_color(rgb(theme::tokens_now().border))
                         .text_color(rgb(theme::tokens_now().text_secondary))
                         .cursor_text()
                         .child(shown.clone())
@@ -4559,7 +4559,7 @@ fn value_cell<T: VariablesHost>(
                             .bg(rgb(if step as f32 / 10.0 <= color.a {
                                 theme::tokens_now().accent
                             } else {
-                                theme::BORDER_SOFT
+                                theme::tokens_now().border
                             }))
                             .cursor_pointer()
                             .on_click(cx.listener(move |host, _event, _window, cx| {
@@ -4627,7 +4627,7 @@ fn value_cell<T: VariablesHost>(
                     .rounded_md()
                     .bg(rgb(theme::tokens_now().panel))
                     .border_1()
-                    .border_color(rgb(theme::BORDER_SOFT))
+                    .border_color(rgb(theme::tokens_now().border))
                     .text_color(rgb(theme::tokens_now().text_secondary))
                     .cursor_text()
                     .child(shown.clone())
@@ -4755,7 +4755,7 @@ fn value_cell<T: VariablesHost>(
                     .rounded_md()
                     .bg(rgb(theme::tokens_now().panel))
                     .border_1()
-                    .border_color(rgb(theme::BORDER_SOFT))
+                    .border_color(rgb(theme::tokens_now().border))
                     .text_color(rgb(theme::tokens_now().text_secondary))
                     .cursor_text()
                     .child(shown.clone())
@@ -4792,7 +4792,7 @@ fn value_cell<T: VariablesHost>(
                     .rounded_md()
                     .bg(rgb(theme::tokens_now().panel))
                     .border_1()
-                    .border_color(rgb(theme::BORDER_SOFT))
+                    .border_color(rgb(theme::tokens_now().border))
                     .text_color(rgb(theme::tokens_now().text_secondary))
                     .cursor_pointer()
                     .child(if *flag { "True" } else { "False" })
@@ -4849,7 +4849,7 @@ fn value_cell<T: VariablesHost>(
                     .rounded_md()
                     .bg(rgb(theme::tokens_now().panel))
                     .border_1()
-                    .border_color(rgb(theme::BORDER_SOFT))
+                    .border_color(rgb(theme::tokens_now().border))
                     .text_color(rgb(theme::tokens_now().text_secondary))
                     .child(shown),
             );
@@ -5215,7 +5215,7 @@ fn bulk_details<T: VariablesHost>(
         .rounded_md()
         .bg(rgb(theme::tokens_now().panel))
         .border_1()
-        .border_color(rgb(theme::BORDER_SOFT));
+        .border_color(rgb(theme::tokens_now().border));
     column = column.child(
         div()
             .flex()
@@ -5497,7 +5497,7 @@ fn bind_variable_menu<T: VariablesHost>(
             .rounded_md()
             .bg(rgb(theme::tokens_now().bg))
             .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
+            .border_color(rgb(theme::tokens_now().border))
             .text_xs()
             .text_color(rgb(if query.is_empty() {
                 theme::tokens_now().text_tertiary
@@ -5632,7 +5632,7 @@ fn binding_row<T: VariablesHost>(
         .rounded_md()
         .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .text_xs();
     row = row.child(
         div()
@@ -5715,7 +5715,7 @@ fn collection_mode_row<T: VariablesHost>(
         .rounded_md()
         .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .text_xs();
     row = row.child(
         div()
@@ -5991,7 +5991,7 @@ fn label_field<T: VariablesHost>(
         .rounded_md()
         .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .text_xs()
         .child(
             div()

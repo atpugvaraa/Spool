@@ -979,7 +979,7 @@ fn print_row<T: ExportHost>(
             .rounded_md()
             .bg(rgb(theme::tokens_now().bg))
             .border_1()
-            .border_color(rgb(theme::BORDER_SOFT))
+            .border_color(rgb(theme::tokens_now().border))
             .text_xs()
             .text_color(rgb(theme::tokens_now().text_secondary))
             .cursor_pointer()
@@ -1241,7 +1241,7 @@ fn field_box(text: String, width: Option<f32>, value_selector: String) -> Div {
         .rounded_md()
         .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .text_xs()
         .child(value);
     match width {

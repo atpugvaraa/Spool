@@ -312,7 +312,7 @@ pub fn video_fill_controls<T: 'static>(
                 .bg(rgb(if i <= filled {
                     theme::tokens_now().accent
                 } else {
-                    theme::BORDER_SOFT
+                    theme::tokens_now().border
                 }))
                 .cursor_pointer()
                 .on_click(cx.listener(move |_: &mut T, _, _, cx| {

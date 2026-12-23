@@ -8122,6 +8122,7 @@ dependencies = [
  "figcraft-pdf",
  "figcraft-render",
  "figcraft-svg",
+ "figcraft-text",
  "serde",
  "serde_json",
  "spool-loki",

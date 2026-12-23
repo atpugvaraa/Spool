@@ -47,6 +47,10 @@ build tools. The [setup guide](docs/development/getting-started.md) has the deta
 
 ## What it looks like
 
+Try an idea on a branch, then see it next to the original:
+
+![Two branches of a landing page, side by side](docs/images/branches.png)
+
 | Start from a template | Link screens into a prototype |
 |---|---|
 | ![Home, with starter templates](docs/images/home.png) | ![A prototype, with links between screens](docs/images/prototype.png) |
@@ -61,6 +65,9 @@ build tools. The [setup guide](docs/development/getting-started.md) has the deta
   operations, alignment, snapping and guides.
 - **Auto layout** with direction, wrap, gap, padding, grid and size limits.
 - **Design systems:** components and variants, variables with modes, shared styles.
+- **Branches and history:** Spool saves as you work and names each save after what changed. Branch
+  a project, compare branches as pictures, merge what you like and prune the rest. Pruning never
+  deletes anything. This is [Loki](docs/11-loki.md), Spool's version control.
 - **Prototypes:** triggers, actions, transitions and a presentation view.
 - **Whiteboards:** stickies, connectors, stamps, mind maps and tables.
 - **Dev Mode:** inspect a layer and get code for the web, SwiftUI, UIKit, Compose, Flutter and more.
@@ -81,6 +88,16 @@ build tools. The [setup guide](docs/development/getting-started.md) has the deta
 The [roadmap](docs/04-implementation-roadmap.md) tracks what comes next.
 
 ## For AI agents
+
+An agent gets a branch and a folder of its own. It edits plain HTML and CSS there, and its work shows
+up in Spool as a branch you can compare and merge. Your open project is not touched.
+
+```sh
+cargo run -q -p spool-cli -- loki start MyProject.spool "make the hero bolder" --by claude
+
+# Before and after, as one picture
+cargo run -q -p spool-cli -- loki compare MyProject.spool trunk "make the hero bolder" --out diff.png
+```
 
 Every edit in Spool is a named command with JSON parameters. The interface, the command line and an
 agent all use the same 768 commands, so an agent can change one property without redrawing the page.
@@ -108,6 +125,7 @@ MyProject.spool/
 |---|---|
 | `app/` | The desktop app: canvas, panels and dialogs, in Rust with [GPUI](https://gpui.rs) |
 | `crates/spool-source` | Reads a `.spool` project into the editor and writes edits back |
+| `crates/spool-loki` | Save points and branches of a project |
 | `crates/spool-cli` | The command line |
 | `engine/` | Document model, layout, text, rendering, file formats, commands, collaboration |
 | `website/` | The website, in Next.js |

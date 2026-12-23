@@ -797,7 +797,7 @@ fn search_field<T: CommentsHost>(
         .rounded_md()
         .bg(rgb(theme::tokens_now().bg))
         .border_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .text_xs()
         .text_color(if empty {
             rgb(theme::tokens_now().text_tertiary)
@@ -902,7 +902,7 @@ fn thread_row<T: CommentsHost>(
         .gap_1()
         .py(px(8.0))
         .border_b_1()
-        .border_color(rgb(theme::BORDER_SOFT))
+        .border_color(rgb(theme::tokens_now().border))
         .cursor_pointer();
     // The line the author is on: the unread dot, the avatar, the name, the time.
     let mut head = swiftui_rs::prelude::HStack::new().spacing(8.0);

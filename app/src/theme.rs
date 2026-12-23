@@ -1,13 +1,12 @@
-//! The UI palette: the reference's design tokens as flat `0xRRGGBB` colours.
+//! The UI palette: the reference's design tokens, in Spool's own colours, as flat `0xRRGGBB`.
 //!
 //! The reference (`vendor/figcraft/crates/ui-egui/src/theme.rs`) keeps its palette in a
 //! [`Tokens`] struct of egui `Color32`s. Spool draws with `u32` colours, so the struct here keeps
-//! the reference's fields, with its light and dark values as `u32`, and [`tokens`] picks one by
+//! the reference's fields as `u32`, and [`tokens`] picks one by
 //! [`Appearance`].
 //!
 //! The named constants are views into the dark palette, so the call sites written before the
-//! port keep their names. A constant the reference has no role for keeps its Spool value until
-//! the audit names one; the port is byte-for-byte only when every row has.
+//! port keep their names.
 
 #![expect(
     dead_code,
@@ -79,98 +78,88 @@ pub enum Appearance {
     Dark,
 }
 
-/// The reference's light palette (`Tokens::light`).
+/// The light palette: Spool's warm ink and paper, with GDG blue. The tests hold its contrast.
 pub const LIGHT: Tokens = Tokens {
     dark: false,
     bg: 0xffffff,
     panel: 0xffffff,
-    canvas: 0xf5f5f5,
-    border: 0xe6e6e6,
-    border_strong: 0xd9d9d9,
-    text: 0x1e1e1e,
-    // 4.7:1 on fields and hovered rows (#F5F5F5), 4.6:1 on selected rows: WCAG AA.
-    text_secondary: 0x6e6e6e,
-    // Dim text: 3.2:1 on the selected component row (#F1E9FF, the tightest of the rows it lands
-    // on; #8A8A8A was 2.93:1 there), still dimmer than secondary text.
-    text_tertiary: 0x848484,
-    icon: 0x1e1e1e,
-    icon_secondary: 0x757575,
-    hover: 0xf5f5f5,
-    pressed: 0xe6e6e6,
-    field: 0xf5f5f5,
-    field_hover_border: 0xe6e6e6,
-    accent: 0x02da96,
-    accent_hover: 0x00ad78,
-    accent_on: 0x07352a,
-    // Darker green keeps links and labels legible on white and selected rows.
-    accent_text: 0x007a56,
-    selected_row: 0xe0fbf1,
-    selected_row_child: 0xf1fcf7,
-    // A shade darker than the canvas purple: 5.5:1 on white, 4.7:1 on the selected component row
-    // and 5.0:1 on a hovered row (the canvas purple reaches 3.8:1 and 4.1:1).
+    canvas: 0xf2efe8,
+    border: 0xe6e1d6,
+    border_strong: 0xd8d2c5,
+    text: 0x1e1d1a,
+    text_secondary: 0x65625b,
+    text_tertiary: 0x7f7b72,
+    icon: 0x1e1d1a,
+    icon_secondary: 0x6f6b63,
+    hover: 0xf4f1ea,
+    pressed: 0xe9e4d9,
+    field: 0xf4f1ea,
+    field_hover_border: 0xe6e1d6,
+    accent: 0x4285f4,
+    accent_hover: 0x5c9bff,
+    accent_on: 0x0b1a33,
+    accent_text: 0x1a67d2,
+    selected_row: 0xe3edfd,
+    selected_row_child: 0xf1f6fe,
     component: 0x8638f0,
     component_row: 0xf1e9ff,
     component_row_child: 0xf8f4ff,
-    danger: 0xf24822,
-    success: 0x087d4f,
-    warning: 0xffcd29,
+    danger: 0xd93025,
+    success: 0x188038,
+    warning: 0xfbbc04,
     guide: 0xf24822,
     padding_grip: 0xf2488c,
     padding_grip_border: 0xffffff,
-    tab_bar: 0xe8e8e8,
+    tab_bar: 0xebe7de,
     tab_active: 0xffffff,
     shadow: 0x000000,
-    menu: 0x1e1e1e,
+    menu: 0x1b1c1a,
     menu_text: 0xffffff,
-    menu_hover: 0x00875f,
-    menu_dim: 0x9a9a9a,
-    focus: 0x007a56,
+    menu_hover: 0x1a67d2,
+    menu_dim: 0xa8a397,
+    focus: 0x1a67d2,
 };
 
-/// The reference's dark palette (`Tokens::dark`).
+/// The dark palette: cream on the GDG TIET near-black.
 pub const DARK: Tokens = Tokens {
     dark: true,
-    bg: 0x2c2c2c,
-    panel: 0x2c2c2c,
-    canvas: 0x1e1e1e,
-    border: 0x444444,
-    border_strong: 0x555555,
-    text: 0xffffff,
-    // Labels and secondary icons: 7:1 or more (WCAG AAA) on panels, fields, hovered and selected
-    // rows (#B3B3B3 was 5.4:1 on a selected row), still greyer than text.
-    text_secondary: 0xd0d0d0,
-    text_tertiary: 0x888888,
-    // White, as the text beside them.
-    icon: 0xffffff,
-    icon_secondary: 0xd0d0d0,
-    hover: 0x383838,
-    pressed: 0x444444,
-    field: 0x383838,
-    field_hover_border: 0x4d4d4d,
-    accent: 0x02da96,
-    accent_hover: 0x52e9b7,
-    accent_on: 0x07352a,
-    accent_text: 0x52e9b7,
-    selected_row: 0x164236,
-    selected_row_child: 0x12372d,
-    // 5.4:1 on the panel, 4.6:1 on the selected component row, 4.5:1 on a hovered row.
+    bg: 0x1b1c1a,
+    panel: 0x1b1c1a,
+    canvas: 0x111210,
+    border: 0x343531,
+    border_strong: 0x4a4b46,
+    text: 0xf4efe5,
+    text_secondary: 0xc9c4b8,
+    text_tertiary: 0x8b877c,
+    icon: 0xf4efe5,
+    icon_secondary: 0xc9c4b8,
+    hover: 0x2a2b28,
+    pressed: 0x363733,
+    field: 0x2a2b28,
+    field_hover_border: 0x42433e,
+    accent: 0x4285f4,
+    accent_hover: 0x5c9bff,
+    accent_on: 0x0b1a33,
+    accent_text: 0x8ab6ff,
+    selected_row: 0x1c3558,
+    selected_row_child: 0x192a42,
     component: 0xd27cff,
-    component_row: 0x3e3052,
-    component_row_child: 0x362b47,
-    danger: 0xf24822,
-    success: 0x087d4f,
-    warning: 0xffcd29,
+    component_row: 0x33294a,
+    component_row_child: 0x2b2440,
+    danger: 0xea4335,
+    success: 0x34a853,
+    warning: 0xfbbc04,
     guide: 0xf24822,
     padding_grip: 0xf2488c,
     padding_grip_border: 0xffffff,
-    tab_bar: 0x1e1e1e,
-    tab_active: 0x2c2c2c,
+    tab_bar: 0x111210,
+    tab_active: 0x1b1c1a,
     shadow: 0x000000,
-    menu: 0x1e1e1e,
+    menu: 0x111210,
     menu_text: 0xffffff,
-    menu_hover: 0x00875f,
-    menu_dim: 0x9a9a9a,
-    focus: 0x02da96,
+    menu_hover: 0x1a67d2,
+    menu_dim: 0xa8a397,
+    focus: 0x4285f4,
 };
 
 /// The palette for `appearance`.
@@ -225,7 +214,6 @@ pub const DANGER: u32 = DARK.danger;
 
 // Spool-only for now: the reference has no role for these, so they keep their Spool values until
 // the audit names one.
-pub const BORDER_SOFT: u32 = 0x22262b;
 /// Alignment guides. Figma's magenta, and for the same reason: no document content is this
 /// colour, so a guide never reads as part of the artwork.
 pub const SNAP_GUIDE: u32 = 0xff4d8d;
@@ -235,11 +223,11 @@ pub const INK: u32 = 0x222522;
 pub const SAGE: u32 = 0x9da993;
 pub const SAND: u32 = 0xd7cbb5;
 
-/// The bright brand green for solid surfaces (the reference's `BRAND`): the `accent` of both
+/// The bright brand blue for solid surfaces (the reference's `BRAND`): the `accent` of both
 /// palettes.
 pub const BRAND: u32 = DARK.accent;
-/// The contrast-safe green for thin selection outlines and white-on-green labels (the reference's
-/// `ACCENT`; the Spool name [`ACCENT`] points at the bright green instead). It reaches 4.5:1 on
+/// The contrast-safe blue for thin selection outlines and white-on-blue labels (the reference's
+/// `ACCENT`; the Spool name [`ACCENT`] points at the bright blue instead). It reaches 4.5:1 on
 /// white and 3:1 on the dark canvas.
 pub const ACCENT_DEEP: u32 = DARK.menu_hover;
 
@@ -272,7 +260,7 @@ pub fn contrast(a: u32, b: u32) -> f32 {
     }
 }
 
-/// A fill under white text: the darker green stands in for the bright one.
+/// A fill under white text: the darker blue stands in for the bright one.
 pub fn under_white(color: u32) -> u32 {
     if color == BRAND {
         ACCENT_DEEP
@@ -281,7 +269,7 @@ pub fn under_white(color: u32) -> u32 {
     }
 }
 
-/// The green canvas overlays draw on a page of `page`: whichever of the brand green and the
+/// The canvas overlays draw on a page of `page`: whichever of the brand blue and the
 /// darker accent contrasts more with it (the reference's `canvas_accent` arithmetic, without the
 /// egui context that remembers the page).
 pub fn canvas_accent(page: u32) -> u32 {
@@ -344,6 +332,10 @@ pub fn sync_components(cx: &mut gpui::App) {
         colors.primary_hover = c(t.accent_hover);
         colors.primary_active = c(t.accent_hover);
         colors.primary_foreground = c(t.accent_on);
+        colors.button_primary = c(t.accent);
+        colors.button_primary_hover = c(t.accent_hover);
+        colors.button_primary_active = c(t.accent_hover);
+        colors.button_primary_foreground = c(t.accent_on);
         colors.secondary = c(t.field);
         colors.secondary_hover = c(t.hover);
         colors.secondary_active = c(t.pressed);
@@ -413,22 +405,54 @@ mod tests {
     use super::*;
 
     #[test]
-    fn canvas_overlays_take_the_green_that_stands_out_on_the_page() {
+    fn canvas_overlays_take_the_blue_that_stands_out_on_the_page() {
         assert_eq!(
             canvas_accent(DARK.canvas),
             BRAND,
-            "the bright green on a dark page"
+            "the bright blue on a dark page"
         );
         assert_eq!(
             canvas_accent(0xffffff),
             ACCENT_DEEP,
-            "the darker green on a light page"
+            "the darker blue on a light page"
         );
         assert_eq!(canvas_accent(LIGHT.canvas), ACCENT_DEEP);
-        // White text never sits on the bright green.
+        // White text never sits on the bright blue.
         assert_eq!(under_white(BRAND), ACCENT_DEEP);
         assert_eq!(under_white(ACCENT_DEEP), ACCENT_DEEP);
         assert_eq!(under_white(DARK.component), DARK.component);
+    }
+
+    /// What the fields of [`Tokens`] promise, for whoever changes a colour next.
+    #[test]
+    fn both_palettes_can_be_read() {
+        for t in [LIGHT, DARK] {
+            let rows = [
+                t.panel,
+                t.hover,
+                t.field,
+                t.selected_row,
+                t.selected_row_child,
+            ];
+            for row in rows {
+                assert!(contrast(t.text, row) >= 7.0, "text on {row:06x}");
+                assert!(
+                    contrast(t.text_secondary, row) >= 4.5,
+                    "labels on {row:06x}"
+                );
+                assert!(contrast(t.text_tertiary, row) >= 3.0, "hints on {row:06x}");
+                assert!(contrast(t.accent_text, row) >= 4.5, "links on {row:06x}");
+            }
+            for row in [t.panel, t.hover, t.component_row] {
+                assert!(contrast(t.component, row) >= 4.5, "components on {row:06x}");
+            }
+            assert!(contrast(t.accent_on, t.accent) >= 4.5);
+            assert!(contrast(t.menu_text, t.menu_hover) >= 4.5);
+            assert!(contrast(t.focus, t.panel) >= 3.0 && contrast(t.focus, t.canvas) >= 3.0);
+        }
+        assert!(
+            contrast(ACCENT_DEEP, 0xffffff) >= 4.5 && contrast(ACCENT_DEEP, DARK.canvas) >= 3.0
+        );
     }
 
     #[test]
@@ -448,7 +472,7 @@ mod tests {
         );
         assert!(
             contrast(BRAND, DARK.canvas) > contrast(BRAND, 0xffffff),
-            "the bright green reads better on the dark page"
+            "the bright blue reads better on the dark page"
         );
     }
 
