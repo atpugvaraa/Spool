@@ -514,10 +514,8 @@ fn tab_element<T: TabsHost>(
         .on_mouse_down(
             MouseButton::Middle,
             cx.listener(move |host, _event, _window, cx| {
-                let action = middle_state.borrow_mut().cancel_drag();
-                if action {
-                    host.run_tab_command(TabAction::Close(index).command(), cx);
-                }
+                middle_state.borrow_mut().cancel_drag();
+                host.run_tab_command(TabAction::Close(index).command(), cx);
             }),
         )
         .child(
@@ -573,10 +571,9 @@ fn tab_element<T: TabsHost>(
                 )
                 .on_click(cx.listener(move |host, _event, _window, cx| {
                     cx.stop_propagation();
-                    let action = close_state.borrow_mut().cancel_drag();
-                    if action {
-                        host.run_tab_command(TabAction::Close(index).command(), cx);
-                    }
+                    // A press here never starts a drag, so there is none to wait for.
+                    close_state.borrow_mut().cancel_drag();
+                    host.run_tab_command(TabAction::Close(index).command(), cx);
                 }))
                 .when(show_close, |close| {
                     close.child(crate::engine::icons::icon(

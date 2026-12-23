@@ -55,11 +55,15 @@ fn main() {
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     // The reference's inset title bar on macOS: the window buttons sit
-                    // in the tab bar, which leaves 68 pt for them.
+                    // in the tab bar, which leaves 68 pt for them. They are 14 pt high, so
+                    // this centres them in it.
                     titlebar: Some(TitlebarOptions {
                         title: Some("Spool".into()),
                         appears_transparent: true,
-                        ..Default::default()
+                        traffic_light_position: Some(gpui::point(
+                            px(14.0),
+                            px((engine::tabs::TAB_HEIGHT - 14.0) / 2.0),
+                        )),
                     }),
                     ..Default::default()
                 },

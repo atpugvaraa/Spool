@@ -60,7 +60,7 @@ pub(super) struct Grove {
 
 /// Anything that stopped a save, as the message to show.
 #[derive(Debug)]
-struct Failed(String);
+pub(super) struct Failed(String);
 
 impl From<spool_loki::Error> for Failed {
     fn from(error: spool_loki::Error) -> Self {
@@ -228,7 +228,7 @@ impl Grove {
 }
 
 /// What saving did: the project's own files, and how many branches.
-struct Saved {
+pub(super) struct Saved {
     outcome: SaveOutcome,
     branches: usize,
 }
@@ -374,7 +374,7 @@ impl AppShell {
     }
 
     /// Save the project and make save points of everything that changed in it and its branches.
-    fn keep(&mut self, about: &About) -> Result<Saved, Failed> {
+    pub(super) fn keep(&mut self, about: &About) -> Result<Saved, Failed> {
         let (Some(root), Some(uid)) = (self.project_root.clone(), self.project_document) else {
             return Err(Failed("no project is open".to_owned()));
         };

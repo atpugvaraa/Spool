@@ -2,6 +2,7 @@ use gpui::{
     div, prelude::*, px, rgb, App, Context, Entity, FocusHandle, Modifiers, Render, Role,
     SharedString, Subscription, Window,
 };
+mod close;
 mod loki;
 mod recovery;
 
@@ -2666,15 +2667,11 @@ impl AppShell {
                 Some(main) == self.project_document
             })
         };
-        let (status, failed) = if self.project_root.is_none() {
-            ("No project open".to_owned(), true)
-        } else if !ours {
-            let why =
-                "This tab is not part of the project. Use Save as to save it as its own file.";
-            (why.to_owned(), true)
-        } else {
-            self.save_and_tell()
-        };
+        if self.project_root.is_none() || !ours {
+            self.save_own_file(cx);
+            return;
+        }
+        let (status, failed) = self.save_and_tell();
         eprintln!("spool_save_command {status}");
         self.save_status = Some((status.into(), failed));
         cx.notify();
@@ -3637,6 +3634,11 @@ impl FindHost for AppShell {
 impl TabsHost for AppShell {
     /// Run a tab change through the engine.
     fn run_tab_command(&mut self, command: TabCommand, cx: &mut Context<Self>) {
+        if command.id == "file.close" {
+            // Closing a tab from Home stays there.
+            self.close_tab(&command.params, cx);
+            return;
+        }
         self.home_open = false;
         self.run_engine_command(command.id, command.params, cx);
     }
@@ -4089,17 +4091,18 @@ impl Render for AppShell {
                         });
                         return;
                     }
-                    // CLOSING A FILE IS THE ENGINE'S, and the window goes only
-                    // with the last one: the engine closes the tab, remembers it
-                    // for `file.reopenClosed`, and keeps the session. Cmd+W binds
-                    // both this and CloseWindow; while a file is left, the file's
-                    // meaning wins.
+                    // CLOSING A FILE takes its tab, and the last one leaves Home.
+                    // Cmd+W binds both this and CloseWindow: the window goes only
+                    // when there is no file left to close.
                     if id == "file.close" {
-                        let last = shell.update(cx, |shell, cx| {
-                            shell.run_engine_command("file.close", params, cx);
-                            shell.session.borrow().docs.is_empty()
+                        let none = shell.update(cx, |shell, cx| {
+                            let none = shell.session.borrow().docs.is_empty();
+                            if !none {
+                                shell.close_tab(&params, cx);
+                            }
+                            none
                         });
-                        if last {
+                        if none {
                             window.remove_window();
                         }
                         return;

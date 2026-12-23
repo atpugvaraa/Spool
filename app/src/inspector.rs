@@ -3918,8 +3918,17 @@ impl Render for Inspector {
             .w(px(self.width))
             .flex_shrink_0()
             .bg(rgb(theme::tokens_now().panel))
-            .border_l_1()
-            .border_color(rgb(theme::tokens_now().border))
+            // Not the root's own border: that is drawn over the Variables window, which hangs
+            // from this panel and reaches past its edge.
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .w(px(1.0))
+                    .h_full()
+                    .bg(rgb(theme::tokens_now().border)),
+            )
             .child(self.tabs(cx))
             .child(
                 div()

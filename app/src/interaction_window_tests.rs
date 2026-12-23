@@ -879,6 +879,16 @@ fn session_with_two_frames() -> (
     (session, vec![first, second])
 }
 
+/// Save the front file into a scratch one, which says where it went.
+fn raise_a_message(shell: &Entity<AppShell>, window: &mut VisualTestContext, name: &str) {
+    let to = std::env::temp_dir().join(format!("spool-{name}-{}.figcraft", std::process::id()));
+    window.simulate_keystrokes("cmd-s");
+    window.run_until_parked();
+    window.simulate_new_path_selection(|_| Some(to.clone()));
+    redraw(shell, window);
+    let _ = std::fs::remove_file(&to);
+}
+
 #[gpui::test]
 fn a_status_message_shows_then_expires(cx: &mut TestAppContext) {
     let (shell, window) = open_shell(cx);
@@ -888,16 +898,10 @@ fn a_status_message_shows_then_expires(cx: &mut TestAppContext) {
         .expect("the canvas is laid out");
     window.simulate_click(canvas.center(), Modifiers::none());
     window.run_until_parked();
-    // Saving with no project open raises the message.
-    window.simulate_keystrokes("cmd-s");
-    window.run_until_parked();
-    redraw(&shell, window);
+    raise_a_message(&shell, window, "status");
     let message = window.update(|_, cx| shell.read_with(cx, |shell, _| shell.status_message()));
-    assert_eq!(
-        message.map(|(message, _)| message),
-        Some("No project open".to_owned()),
-        "the status is raised"
-    );
+    let message = message.expect("the status is raised");
+    assert!(message.0.starts_with("Saved to "), "{message:?}");
     // Two draws: the frame it is raised in, then the one that starts its clock.
     redraw(&shell, window);
     redraw(&shell, window);
@@ -1334,9 +1338,7 @@ fn a_status_message_joins_the_notice_log(cx: &mut TestAppContext) {
         .expect("the canvas is laid out");
     window.simulate_click(canvas.center(), Modifiers::none());
     window.run_until_parked();
-    window.simulate_keystrokes("cmd-s");
-    window.run_until_parked();
-    redraw(&shell, window);
+    raise_a_message(&shell, window, "notice");
     let unread =
         window.update(|_, cx| shell.read_with(cx, |shell, _| shell.test_notices().unread()));
     assert_eq!(unread, 1, "the status message is kept in the log");
@@ -3729,8 +3731,19 @@ fn saving_with_another_tab_in_front_leaves_the_project_alone(cx: &mut TestAppCon
     run(&shell, window, "file.new", serde_json::json!({}));
     save(&shell, window);
     assert_eq!(project_files(&root), before);
-    let status = window.update(|_, cx| shell.read(cx).status_message());
-    assert!(status.is_some_and(|(_, failed)| failed), "it says so");
+    // It is saved as a file of its own instead, and there from then on.
+    assert!(window.did_prompt_for_new_path(), "it asks where");
+    let own = root.with_extension("figcraft");
+    window.simulate_new_path_selection(|_| Some(own.clone()));
+    redraw(&shell, window);
+    assert!(own.exists());
+    draw_rectangle(&shell, window, "Badge");
+    let first = std::fs::read(&own).expect("the file");
+    save(&shell, window);
+    assert!(!window.did_prompt_for_new_path(), "once");
+    assert_ne!(std::fs::read(&own).expect("the file"), first);
+    assert_eq!(project_files(&root), before);
+    let _ = std::fs::remove_file(&own);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -4073,4 +4086,67 @@ fn about_opens_from_the_help_menu_and_closes(cx: &mut TestAppContext) {
     window.simulate_click(close.center(), Modifiers::none());
     redraw(&shell, window);
     assert!(window.debug_bounds("credits-close").is_none());
+}
+
+fn close_front_tab(shell: &Entity<AppShell>, window: &mut VisualTestContext) {
+    let uid = window.update(|_, cx| {
+        let canvas = shell.read(cx).engine_canvas().read(cx);
+        canvas.with_session(|session| session.ds().expect("a tab").uid)
+    });
+    let close: &'static str = Box::leak(format!("tab-close-{uid}").into_boxed_str());
+    let close = window.debug_bounds(close).expect("the tab has an X");
+    window.simulate_click(close.center(), Modifiers::none());
+    redraw(shell, window);
+}
+
+fn open_tabs(shell: &Entity<AppShell>, window: &mut VisualTestContext) -> usize {
+    window.update(|_, cx| {
+        let canvas = shell.read(cx).engine_canvas().read(cx);
+        canvas.with_session(|session| session.docs.len())
+    })
+}
+
+/// The X used to close a tab only while the tab was being dragged, which it never is.
+#[gpui::test]
+fn the_x_closes_a_tab_and_the_last_one_leaves_home(cx: &mut TestAppContext) {
+    let root = scratch_project("close-x");
+    let (shell, window) = open_project_shell(&root, cx);
+    run(&shell, window, "file.new", serde_json::json!({}));
+    assert_eq!(open_tabs(&shell, window), 2);
+    close_front_tab(&shell, window);
+    assert_eq!(
+        open_tabs(&shell, window),
+        1,
+        "an untouched file just closes"
+    );
+    // The project's work is saved on the way out, without a question.
+    draw_rectangle(&shell, window, "Badge");
+    close_front_tab(&shell, window);
+    assert!(!window.has_pending_prompt());
+    assert_eq!(open_tabs(&shell, window), 0);
+    let html = std::fs::read_to_string(root.join("pages/index.html")).expect("the page");
+    assert!(html.contains("spool-node-1\""), "{html}");
+    assert!(
+        window.debug_bounds("home-sidebar").is_some(),
+        "Home is shown"
+    );
+    // And Home still works.
+    run(&shell, window, "file.new", serde_json::json!({}));
+    assert_eq!(open_tabs(&shell, window), 1);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[gpui::test]
+fn closing_an_unsaved_file_asks_first(cx: &mut TestAppContext) {
+    let (shell, window) = open_shell(cx);
+    draw_rectangle(&shell, window, "Badge");
+    close_front_tab(&shell, window);
+    assert_eq!(open_tabs(&shell, window), 1);
+    window.simulate_prompt_answer("Cancel");
+    redraw(&shell, window);
+    assert_eq!(open_tabs(&shell, window), 1, "Cancel keeps it");
+    close_front_tab(&shell, window);
+    window.simulate_prompt_answer("Don't save");
+    redraw(&shell, window);
+    assert_eq!(open_tabs(&shell, window), 0);
 }
