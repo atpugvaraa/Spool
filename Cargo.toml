@@ -10,6 +10,7 @@ members = [
   "app",
   "crates/spool-source",
   "crates/spool-cli",
+  "crates/spool-loki",
   "engine/crates/geom",
   "engine/crates/color",
   "engine/crates/doc",

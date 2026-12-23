@@ -1,0 +1,20 @@
+[package]
+name = "spool-loki"
+description = "Branches for designs: save points and branches of a .spool project"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+license = "MIT"
+
+[lints]
+workspace = true
+
+[dependencies]
+flate2 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
+thiserror = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }

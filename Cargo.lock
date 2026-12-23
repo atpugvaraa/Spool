@@ -8123,6 +8123,19 @@ dependencies = [
  "figcraft-svg",
  "serde",
  "serde_json",
+ "spool-loki",
+]
+
+[[package]]
+name = "spool-loki"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

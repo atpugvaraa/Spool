@@ -10,10 +10,11 @@
 //! registers its commands, but `Agents.md` defers the subsystem, so `list-commands` does not list
 //! them and `run`/`script` refuse them by name and by policy. See [`deferred`].
 //!
-//! What this is NOT: it does not open Spool projects. A `.spool` project is a *directory* of
+//! What this is NOT: it does not open Spool projects as documents. A `.spool` project is a *directory* of
 //! authored HTML/CSS/SVG plus `lamine.yaml`; this crate may only depend on the engine crates, so it
 //! reads and writes the engine's own `.figcraft` / `.json` documents and refuses `.spool` paths
-//! with [`document::SPOOL_UNSUPPORTED`] rather than pretending otherwise.
+//! with [`document::SPOOL_UNSUPPORTED`] rather than pretending otherwise. The exception is `loki`,
+//! which keeps a project's branches: it handles the project's files whole and reads none of them.
 
 #![forbid(unsafe_code)]
 #![deny(
@@ -29,6 +30,7 @@ mod args;
 mod deferred;
 mod document;
 mod export;
+mod loki;
 mod out;
 mod script;
 
@@ -52,6 +54,10 @@ USAGE:
   spool-cli inspect [--in <file>] [--depth N] [--all-pages] [--json]
   spool-cli export <file> --out <out> [--format png|jpg|svg|pdf|webp] [--scale N]
                             [--page NAME] [--node ID|NAME] [--json]
+  spool-cli loki status|log <project.spool> [branch] [--json]
+  spool-cli loki save <project.spool> <name> [--by WHO] [--why TEXT] [--json]
+  spool-cli loki branch <project.spool> <name> [--at SAVE-POINT] [--json]
+  spool-cli loki switch|prune|regrow <project.spool> <branch> [--json]
   spool-cli help | --help | -h | --version | -V
 
 COMMANDS
@@ -72,6 +78,11 @@ COMMANDS
                  auto layout). --depth limits the tree (default 3), --all-pages dives every page.
   export          Render to png, jpg, webp, svg or pdf. The format comes from --format or from
                  --out's extension; --scale multiplies the pixel size (vector formats ignore it).
+  loki            A project's branches. `save` makes a save point of the project folder, `branch`
+                 starts a branch from it (or from --at, an older save point) and `switch` makes
+                 the folder that branch. Changes you did not save are kept as a save point first.
+                 `prune` puts a branch away with everything in it; `regrow` brings it back.
+                 `log` lists save points, newest first.
 
 OUTPUT
   stdout is data: in --json mode it is one JSON value and nothing else. Diagnostics (import notes,
@@ -81,7 +92,7 @@ OUTPUT
 FILES
   .figcraft (the engine's native document) and .json. .svg and images are imported by `open`.
 
-  .spool PROJECTS ARE NOT SUPPORTED. A Spool project is a directory (lamine.yaml plus authored
+  .spool PROJECTS ARE NOT SUPPORTED, except by loki. A Spool project is a directory (lamine.yaml plus authored
   HTML/CSS/SVG), not a document file, and spool-cli cannot depend on the crates that load one.
   This tool reads and writes the engine's own documents; opening a .spool project is not
   implemented.
@@ -194,6 +205,10 @@ fn dispatch(argv: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
         "export" => {
             let a = parse(rest, SPEC_EXPORT)?;
             export_page(&mut out, &a)
+        }
+        "loki" => {
+            let a = parse(rest, loki::SPEC)?;
+            loki::run(&mut out, &a)
         }
         other => Err(CliError::Usage(format!("unknown subcommand `{other}`"))),
     }
@@ -592,6 +607,59 @@ mod tests {
         // A usage error prints the usage, on stderr.
         assert!(r.stderr.contains("USAGE:"));
         assert!(r.stderr.contains(".spool PROJECTS ARE NOT SUPPORTED"));
+    }
+
+    /// A scratch project, a branch of it, and back, as an agent would drive them.
+    #[test]
+    fn loki_branches_a_project_and_brings_it_back() {
+        let root =
+            std::env::temp_dir().join(format!("spool-cli-loki-{}.spool", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("lamine.yaml"), "version: 1\n").unwrap();
+        let page = root.join("index.html");
+        std::fs::write(&page, "calm").unwrap();
+        let project = root.to_str().unwrap();
+        let loki = |args: &[&str]| {
+            let mut all = vec!["loki", args[0], project];
+            all.extend_from_slice(&args[1..]);
+            all.push("--json");
+            let r = cli(&all);
+            assert_eq!(r.code, 0, "{args:?}: {}", r.stderr);
+            serde_json::from_str::<Value>(&r.stdout).expect("one JSON value")
+        };
+        assert_eq!(loki(&["status"]), Value::Null);
+        assert!(
+            loki(&["save", "Calm", "--by", "agent", "--why", "first pass"])["saved"].is_string()
+        );
+        loki(&["branch", "loud"]);
+        loki(&["switch", "loud"]);
+        std::fs::write(&page, "LOUD").unwrap();
+        assert_eq!(
+            loki(&["status"])["changes"]["changed"],
+            json!(["index.html"])
+        );
+        assert!(loki(&["switch", "trunk"])["saved"].is_string());
+        assert_eq!(std::fs::read_to_string(&page).unwrap(), "calm");
+        loki(&["prune", "loud"]);
+        assert_eq!(loki(&["status"])["branches"]["loud"]["pruned"], true);
+        loki(&["regrow", "loud"]);
+        loki(&["switch", "loud"]);
+        assert_eq!(std::fs::read_to_string(&page).unwrap(), "LOUD");
+        let log = loki(&["log", "trunk"]);
+        assert_eq!(
+            (&log[0]["by"], &log[0]["why"]),
+            (&json!("agent"), &json!("first pass"))
+        );
+
+        assert_eq!(cli(&["loki", "switch", project]).code, 2, "no name");
+        assert_eq!(cli(&["loki", "switch", project, "nope"]).code, 1);
+        assert_eq!(
+            cli(&["loki", "prune", project, "loud", "--by", "me"]).code,
+            2
+        );
+        assert_eq!(cli(&["loki", "status", "/nowhere.spool"]).code, 1);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

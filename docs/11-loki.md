@@ -1,6 +1,7 @@
 # Loki: branches for designs
 
-Status: proposal, 2026-12-23. Nothing here is built yet. docs/01–03 still govern.
+Status, 2026-12-23: step 1 is built (`crates/spool-loki`, `spool-cli loki`). The app does not use it
+yet. docs/01–03 still govern.
 
 Loki is Spool's version control. A designer grows as many branches of a project as they like, looks
 at them side by side, keeps the ones that work and prunes the rest. The names come from Yggdrasil:
@@ -45,18 +46,21 @@ MyProject.spool/
   lamine.yaml  pages/  styles/  assets/     the branch you are on
   .loki/
     objects/ab/cdef…    a file's bytes, compressed, named by their hash
-    points/<hash>.json  files (path -> hash), parents, name, time, author, reason
-    branches.json       name -> newest save point, colour, pruned or not
-    current             the branch the folder holds
+    points/<hash>.json  files (path -> hash), parents, name, time, by whom, why
+    tree.json           the branches, the one the folder holds, a switch under way
 ```
 
 - A file that did not change between save points is stored once, so a new branch costs almost
   nothing.
-- A save point is immutable and named by its hash. Only `branches.json` and `current` are ever
-  rewritten, each by one atomic rename and after the objects they point to. A crash leaves the
-  previous state.
-- `reason` carries the commands since the last save point. That is the intent journal docs/03 asks
-  for.
+- A save point is immutable and named by its hash. Only `tree.json` is ever rewritten, by one
+  atomic rename and after everything it points to. A crash leaves the previous state.
+- A switch replaces many files, so it is written into `tree.json` first and the next use of the
+  project finishes it. Files edited in between go to a branch called `rescued 1`.
+- `why` is one line of text today. The app can put the commands since the last save point there,
+  which is the intent journal docs/03 asks for.
+- Links, `.git` and Finder's files are not stored and stay where they are.
+- A project can come from anyone, so paths in a save point must stay inside the project, and Loki
+  never writes through a link.
 
 Git is not underneath. It merges by line, which breaks HTML and `lamine.yaml`, and it makes a
 designer learn an index, a HEAD and a detached one. The folder still works inside a git repository.
@@ -78,11 +82,24 @@ An agent works on a branch of its own. It can only change that branch, the perso
 as pictures, then grafts all of it, some of it, or prunes it. This is how "the AI changes only what
 I asked" becomes something you can check.
 
+## From the command line
+
+```sh
+spool-cli loki save   MyProject.spool "Calm hero" --by Asha --why "less noise above the fold"
+spool-cli loki branch MyProject.spool loud
+spool-cli loki switch MyProject.spool loud
+spool-cli loki status MyProject.spool
+spool-cli loki prune  MyProject.spool loud
+```
+
+If the project is open in the app, reopen it after a switch and before saving there: the app still
+holds the branch it opened, and saving would write that one over the new one. Step 2 removes this.
+
 ## Order of work
 
 | Step | Done when |
 |---|---|
-| 1. `crates/spool-loki`: save points, branches, switch, prune, regrow, and the same in `spool-cli` | Switching between two branches gives back every file byte for byte, and killing it at any write loses nothing |
+| 1. ✅ `crates/spool-loki`: save points, branches, switch, prune, regrow, and the same in `spool-cli` | Switching between two branches gives back every file byte for byte, and killing it at any write loses nothing |
 | 2. The app: save points and the branch list use Loki in projects | A branch made in a project is there after a restart |
 | 3. Graft | Edits to different layers of one file graft without a question; the same property asks |
 | 4. The tree view: every live branch as a picture, side by side | A designer can compare, prune and regrow without the command line |

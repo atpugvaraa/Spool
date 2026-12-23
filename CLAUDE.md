@@ -88,7 +88,8 @@ GPUI shell, canvas, panels (app/src/shell.rs, app/src/engine/**)
   `channel.rs` are the JSON control channel (design in `PENDING_ARCHITECTURE.md`).
 - `crates/spool-cli` is the headless surface over the engine: stdout is data, stderr diagnostics,
   one JSON value in `--json` mode. It reads/writes `.figcraft`/`.json` documents and refuses
-  `.spool` projects.
+  `.spool` projects, except in `spool-cli loki`, which keeps a project's branches
+  (`crates/spool-loki`, design in `docs/11-loki.md`).
 - Window-driven behaviour (focus, key dispatch, text input) is tested with GPUI's `test-support`
   (`VisualTestContext`), a dev-dependency only; see `app/src/interaction_window_tests.rs`.
 
