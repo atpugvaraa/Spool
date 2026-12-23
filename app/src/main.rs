@@ -11,6 +11,7 @@ mod lifecycle;
 pub mod project_bundle;
 mod project_open;
 mod project_save;
+mod recovery;
 mod shell;
 pub mod source_binding;
 pub mod source_document;

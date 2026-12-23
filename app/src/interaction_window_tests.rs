@@ -1476,8 +1476,8 @@ fn the_window_title_follows_the_document(cx: &mut TestAppContext) {
         shell.read_with(cx, |shell, cx| {
             shell.engine_canvas().read(cx).with_session(|session| {
                 session
-                    .doc()
-                    .map(|doc| (doc.name.clone(), !doc.dirty().is_empty()))
+                    .ds()
+                    .map(|ds| (ds.doc.name.clone(), ds.is_dirty()))
                     .unwrap_or_default()
             })
         })
@@ -1508,8 +1508,8 @@ fn the_window_title_follows_the_document(cx: &mut TestAppContext) {
         shell.read_with(cx, |shell, cx| {
             shell.engine_canvas().read(cx).with_session(|session| {
                 session
-                    .doc()
-                    .map(|doc| (doc.name.clone(), !doc.dirty().is_empty()))
+                    .ds()
+                    .map(|ds| (ds.doc.name.clone(), ds.is_dirty()))
                     .unwrap_or_default()
             })
         })
@@ -3661,4 +3661,163 @@ fn the_variables_window_opens_in_the_middle_of_the_app(cx: &mut TestAppContext) 
         "it sits {off_centre:?} from the middle: {dialog:?}"
     );
     assert!(dialog.right() <= window_size().width);
+}
+
+// ── Unsaved work: what a save must not touch, and what a crash must not lose ───
+
+/// Every file of a project, with its bytes.
+fn project_files(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).expect("a folder").flatten() {
+            if entry.path().is_dir() {
+                folders.push(entry.path());
+            } else {
+                let bytes = std::fs::read(entry.path()).expect("a file");
+                files.insert(entry.path(), bytes);
+            }
+        }
+    }
+    files
+}
+
+fn run(
+    shell: &Entity<AppShell>,
+    window: &mut VisualTestContext,
+    id: &str,
+    params: serde_json::Value,
+) {
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| shell.run_engine_command(id, params, cx));
+    });
+    redraw(shell, window);
+}
+
+/// Save from the keyboard, with the canvas focused as it is while designing.
+fn save(shell: &Entity<AppShell>, window: &mut VisualTestContext) {
+    let spot = empty_engine_point(shell, window);
+    window.simulate_click(spot, Modifiers::none());
+    window.simulate_keystrokes("cmd-s");
+    redraw(shell, window);
+}
+
+fn name_of(shell: &Entity<AppShell>, window: &mut VisualTestContext, id: u64) -> Option<String> {
+    window.update(|_, cx| {
+        let canvas = shell.read(cx).engine_canvas().read(cx);
+        canvas.with_session(|session| {
+            let node = session.doc().ok()?.node(figcraft_doc::NodeId(id))?;
+            Some(node.name.clone())
+        })
+    })
+}
+
+/// Save compares a document with the project's files and removes what the document
+/// lacks. With another tab in front it used to be handed that tab's document, which
+/// lacks all of it.
+#[gpui::test]
+fn saving_with_another_tab_in_front_leaves_the_project_alone(cx: &mut TestAppContext) {
+    let root = scratch_project("other-tab");
+    let before = project_files(&root);
+    let project = root.clone();
+    let (shell, window) = crate::engine::ui::test_window(cx, move |_, cx| {
+        AppShell::new_with_project(Some(project), cx)
+    });
+    redraw(&shell, window);
+    for (id, params) in [
+        ("file.new", serde_json::json!({})),
+        ("doc.switch", serde_json::json!({"index": 0})),
+        ("branch.create", serde_json::json!({"name": "Bolder"})),
+    ] {
+        run(&shell, window, id, params);
+        if id == "doc.switch" {
+            continue;
+        }
+        save(&shell, window);
+        assert_eq!(project_files(&root), before, "after {id}");
+        let status = window.update(|_, cx| shell.read(cx).status_message());
+        assert!(
+            status.is_some_and(|(_, failed)| failed),
+            "it says so after {id}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The whole chain: an edit nobody saved, the run ending, the next one offering it
+/// back, and the restored document still saving into the project it came from.
+#[gpui::test]
+fn unsaved_project_work_is_offered_back_and_still_saves_to_the_project(cx: &mut TestAppContext) {
+    let root = scratch_project("recovered");
+    let before = project_files(&root);
+    let copies = root.with_extension("recovery");
+    let _ = std::fs::remove_dir_all(&copies);
+    let start = || {
+        let (project, copies) = (root.clone(), copies.clone());
+        move |_: &mut gpui::Window, cx: &mut gpui::Context<AppShell>| {
+            let mut shell = AppShell::new_with_project(Some(project), cx);
+            shell.start_recovery(&copies, cx);
+            shell
+        }
+    };
+    let (shell, window) = crate::engine::ui::test_window(cx, start());
+    redraw(&shell, window);
+    let id = identities(&shell, window)[0];
+    run(
+        &shell,
+        window,
+        "node.set",
+        serde_json::json!({"id": id, "props": {"name": "Unsaved name"}}),
+    );
+    assert_eq!(name_of(&shell, window, id).as_deref(), Some("Unsaved name"));
+    // The clock writes the copy: nothing is asked to save on the way out of a crash.
+    window.executor().advance_clock(crate::recovery::EVERY);
+    window.run_until_parked();
+    let written = std::fs::read_dir(&copies)
+        .expect("the copies")
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .flat_map(|entry| std::fs::read_dir(entry.path()).expect("a run").flatten())
+        .any(|entry| {
+            entry
+                .path()
+                .extension()
+                .is_some_and(|ext| ext == "figcraft")
+        });
+    assert!(written, "a copy was written while the editor ran");
+    assert_eq!(project_files(&root), before, "the project was not");
+    window.update(|window, _| window.remove_window());
+    drop(shell);
+    window.run_until_parked();
+
+    let (shell, window) = crate::engine::ui::test_window(cx, start());
+    redraw(&shell, window);
+    assert_ne!(name_of(&shell, window, id).as_deref(), Some("Unsaved name"));
+    let offered = window.update(|_, cx| shell.read(cx).test_offered());
+    assert_eq!(offered.len(), 1);
+    assert!(
+        window.debug_bounds("recovery-restore-0").is_some(),
+        "the offer is on screen"
+    );
+    window.update(|_, cx| shell.update(cx, |shell, cx| shell.test_restore_first(cx)));
+    redraw(&shell, window);
+    assert_eq!(name_of(&shell, window, id).as_deref(), Some("Unsaved name"));
+    let offered = window.update(|_, cx| shell.read(cx).test_offered());
+    assert!(offered.is_empty(), "a restored copy is not offered again");
+
+    save(&shell, window);
+    let after = project_files(&root);
+    let manifest = String::from_utf8_lossy(&after[&root.join("lamine.yaml")]).into_owned();
+    assert!(manifest.contains("Unsaved name"), "{manifest}");
+    window.executor().advance_clock(crate::recovery::EVERY);
+    window.run_until_parked();
+    window.update(|window, _| window.remove_window());
+    drop(shell);
+    window.run_until_parked();
+    let (shell, window) = crate::engine::ui::test_window(cx, start());
+    redraw(&shell, window);
+    let offered = window.update(|_, cx| shell.read(cx).test_offered());
+    assert!(offered.is_empty(), "saved work is not offered back");
+    let _ = std::fs::remove_dir_all(&copies);
+    let _ = std::fs::remove_dir_all(&root);
 }

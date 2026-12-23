@@ -18,6 +18,8 @@ figcraft-layout = { workspace = true }
 # The engine's Session and command registry. The Layers panel reads its rows
 # through `Session` and acts only through `Session::execute`.
 figcraft-engine = { workspace = true }
+# Recovery copies are written in the engine's own file format (src/recovery.rs).
+figcraft-format = { workspace = true }
 # Spool's source-backed layer. It owns the lamine.yaml schema and the
 # source -> engine compile; app calls it rather than keeping a second one.
 spool-source = { path = "../crates/spool-source" }

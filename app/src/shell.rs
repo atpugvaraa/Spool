@@ -2,6 +2,8 @@ use gpui::{
     div, prelude::*, px, rgb, App, Context, Entity, FocusHandle, Modifiers, Render, Role,
     SharedString, Subscription, Window,
 };
+mod recovery;
+
 use gpui_component::Disableable as _;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -697,6 +699,12 @@ pub struct AppShell {
     /// document back to these files, so this is the one thing the shell must
     /// still know about the project on disk.
     project_root: Option<PathBuf>,
+    /// The tab that holds the open project: the one document Save writes to its files.
+    project_document: Option<u64>,
+    /// Copies of unsaved work, when there is somewhere to keep them.
+    recovery: Option<crate::recovery::Recovery>,
+    /// The copies being offered back.
+    offered: Vec<crate::recovery::Left>,
     /// The home screen's state, drawn while no project is open.
     home: HomeModel,
     /// The editor over the figcraft engine. This is the editor: the retired
@@ -1140,8 +1148,14 @@ impl AppShell {
         ];
         let mut home = HomeModel::new();
         home.now = now_seconds() as u64;
-        Self {
+        let project_document = root
+            .as_ref()
+            .and_then(|_| session.borrow().ds().map(|ds| ds.uid).ok());
+        let mut shell = Self {
             project_root: root,
+            project_document,
+            recovery: None,
+            offered: Vec::new(),
             home,
             engine_canvas,
             engine_layers,
@@ -1205,7 +1219,11 @@ impl AppShell {
             palette_toggle,
             status_clock: ToastClock::Raised,
             status_shown: None,
+        };
+        if let Some(folder) = recovery::folder() {
+            shell.start_recovery(&folder, cx);
         }
+        shell
     }
 
     /// Keep the UI preferences if they changed since they were last read or
@@ -1554,14 +1572,16 @@ impl AppShell {
         let session = self
             .engine_canvas
             .update(cx, |canvas, _| canvas.session_handle());
+        self.leave_documents();
         {
             let mut session = session.borrow_mut();
             session.docs.clear();
-            session
-                .docs
-                .push(figcraft_engine::DocState::new(document, None));
+            let opened = figcraft_engine::DocState::new(document, None);
+            self.project_document = Some(opened.uid);
+            session.docs.push(opened);
             session.active = 0;
         }
+        self.offer_recovery();
         self.engine_canvas.update(cx, |canvas, cx| {
             canvas.fit_on_next_paint();
             cx.notify();
@@ -2245,6 +2265,12 @@ impl AppShell {
         self.next_autosave = Some(now + crate::engine::clock::AUTOSAVE_SECS);
     }
 
+    /// The names of the copies being offered back, for the window tests.
+    #[cfg(test)]
+    pub fn test_offered(&self) -> Vec<String> {
+        self.offered.iter().map(|left| left.name.clone()).collect()
+    }
+
     /// Ages the autosave clock past its deadline, for the window tests.
     #[cfg(test)]
     pub fn test_age_autosave(&mut self, cx: &mut Context<Self>) {
@@ -2592,6 +2618,25 @@ impl AppShell {
         });
     }
 
+    /// The project's document, or why the tab in front has nothing to do with saving it.
+    ///
+    /// Save compares the document with the project's files and takes out of them whatever the
+    /// document lacks, so handing it any other tab's document empties the project.
+    fn document_to_save(&self) -> Result<Arc<figcraft_doc::Document>, &'static str> {
+        let session = self.session.borrow();
+        let front = session.ds().map_err(|_| "Save failed: no open document")?;
+        if Some(front.uid) == self.project_document {
+            return Ok(Arc::clone(front.document_itself()));
+        }
+        if front.branch_of.is_some() {
+            return Err(
+                "A project cannot store branches yet. Spool keeps this one as unsaved work \
+                 and offers it back when you reopen the project.",
+            );
+        }
+        Err("This tab is not part of the project. Use Save as to save it as its own file.")
+    }
+
     /// Save the open project and report what actually happened.
     ///
     /// Goes through the engine's document, so there is exactly one save path,
@@ -2605,16 +2650,18 @@ impl AppShell {
             cx.notify();
             return;
         };
-        let document = {
-            let canvas = self.engine_canvas.read(cx);
-            canvas.with_session(|session| session.doc().ok().cloned())
+        let document = match self.document_to_save() {
+            Ok(document) => document,
+            Err(message) => {
+                self.save_status = Some((message.into(), true));
+                cx.notify();
+                return;
+            }
         };
-        let Some(document) = document else {
-            self.save_status = Some(("Save failed: no open document".into(), true));
-            cx.notify();
-            return;
-        };
-        let status = match crate::engine::source_edits::save_engine_document(&root, &document) {
+        let saved = crate::engine::source_edits::save_engine_document(&root, &document);
+        // Anything the source could not hold is still unsaved work.
+        let whole = matches!(&saved, Ok(outcome) if outcome.unsupported.is_empty() && outcome.notes.is_empty());
+        let status = match saved {
             Ok(outcome)
                 if outcome.written.is_empty()
                     && outcome.unsupported.is_empty()
@@ -2649,6 +2696,13 @@ impl AppShell {
             Err(error) => format!("Save failed: {error}"),
         };
         let failed = status.starts_with("Save failed");
+        if whole {
+            let mut session = self.session.borrow_mut();
+            let mut tabs = session.docs.iter_mut();
+            if let Some(tab) = tabs.find(|tab| Some(tab.uid) == self.project_document) {
+                tab.mark_saved();
+            }
+        }
         eprintln!("spool_save_command {status}");
         self.save_status = Some((status.into(), failed));
         cx.notify();
@@ -3799,7 +3853,11 @@ impl Render for AppShell {
                 Ok(doc) => format!(
                     "{}{} – Spool",
                     doc.name,
-                    if doc.dirty().is_empty() { "" } else { " •" }
+                    if session.ds().is_ok_and(|ds| ds.is_dirty()) {
+                        " •"
+                    } else {
+                        ""
+                    }
                 ),
                 Err(_) => "Spool".to_owned(),
             };
@@ -4230,6 +4288,7 @@ impl Render for AppShell {
             })
             // The New Project dialog, over whatever opened it.
             .child(self.new_project_prompt(cx))
+            .child(self.recovery_prompt(cx))
             // The menu bar's popup, over whatever it opened on.
             .child(match self.menu.clone() {
                 Some(menu) => {
