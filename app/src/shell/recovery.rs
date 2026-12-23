@@ -48,6 +48,7 @@ impl AppShell {
         .detach();
         // A quit, or the window closing, with changes newer than the last copy.
         self.observations.push(cx.on_app_quit(|shell, _| {
+            shell.ask.stop();
             shell.write_recovery_now();
             async {}
         }));

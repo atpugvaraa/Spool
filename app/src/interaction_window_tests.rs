@@ -4181,3 +4181,70 @@ fn the_chat_button_opens_the_chats_beside_the_canvas(cx: &mut TestAppContext) {
     let after = window.debug_bounds("engine-canvas").expect("the canvas");
     assert_eq!(after.size.width, before.size.width);
 }
+
+/// Type `request` into the chat box and press Enter.
+fn ask(shell: &Entity<AppShell>, window: &mut VisualTestContext, request: &str) {
+    let field = window.debug_bounds("ask-field").expect("the chat box");
+    flush_frame(window, &field.center());
+    window.simulate_click(field.center(), Modifiers::none());
+    redraw(shell, window);
+    window.simulate_input(request);
+    redraw(shell, window);
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    redraw(shell, window);
+}
+
+/// Without a project there are no files to work on a copy of, and the box says so.
+#[gpui::test]
+fn the_chat_box_needs_a_project(cx: &mut TestAppContext) {
+    let (shell, window) =
+        crate::engine::ui::test_window(cx, |_, cx| AppShell::new_with_project(None, cx));
+    redraw(&shell, window);
+    assert!(window.debug_bounds("ask-trouble").is_none());
+    // Its letters are tool shortcuts everywhere else.
+    let tool = read_engine_tool(&shell, window);
+    ask(&shell, window, "crop the vector frame");
+    assert_eq!(read_engine_tool(&shell, window), tool);
+    assert!(window.debug_bounds("ask-trouble").is_some());
+}
+
+/// What an agent does is offered as a branch, and the open project stays as it was.
+#[cfg(unix)]
+#[gpui::test]
+fn asking_for_a_change_makes_a_branch_to_look_at(cx: &mut TestAppContext) {
+    let root = scratch_project("ask");
+    let tools = root.with_extension("tools");
+    std::fs::create_dir_all(&tools).expect("a folder");
+    let script = r##"cat > /dev/null
+sed -i.old 's/Start designing/Come on in/' pages/index.html && rm pages/index.html.old
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"Let me look."}}'
+echo '{"type":"item.completed","item":{"type":"file_change"}}'
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"Friendlier."}}'"##;
+    let agent = crate::agents::tests::stand_in(&tools, script);
+    let (shell, window) = open_project_shell(&root, cx);
+    let before = std::fs::read(root.join("pages/index.html")).expect("the page");
+    window.update(|_, cx| shell.update(cx, |shell, _| shell.test_agent(agent)));
+
+    ask(&shell, window, "Friendlier button");
+    window.update(|_, cx| shell.update(cx, |shell, cx| shell.test_hear(cx)));
+    redraw(&shell, window);
+
+    assert!(window.debug_bounds("ask-trouble").is_none(), "it worked");
+    let see = window
+        .debug_bounds("ask-see-1")
+        .expect("the change is offered");
+    let (branches, _) = history(&shell, window);
+    assert_eq!(branches.len(), 1);
+    assert_eq!(branches[0].0, "Friendlier button");
+    let after = std::fs::read(root.join("pages/index.html")).expect("the page");
+    assert_eq!(after, before, "the open project was not touched");
+
+    flush_frame(window, &see.center());
+    window.simulate_click(see.center(), Modifiers::none());
+    window.run_until_parked();
+    redraw(&shell, window);
+    assert!(window.debug_bounds("branch-review-window").is_some());
+    let _ = std::fs::remove_dir_all(&tools);
+    let _ = std::fs::remove_dir_all(&root);
+}

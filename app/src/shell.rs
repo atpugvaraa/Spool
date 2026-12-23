@@ -2,6 +2,7 @@ use gpui::{
     div, prelude::*, px, rgb, App, Context, Entity, FocusHandle, Modifiers, Render, Role,
     SharedString, Subscription, Window,
 };
+mod ask;
 mod chat;
 mod close;
 mod loki;
@@ -710,6 +711,8 @@ pub struct AppShell {
     grove: Option<loki::Grove>,
     /// The AI chats beside the canvas.
     chat: chat::Chat,
+    /// The chat box over the canvas.
+    ask: ask::Ask,
     /// The copies being offered back.
     offered: Vec<crate::recovery::Left>,
     /// The home screen's state, drawn while no project is open.
@@ -1218,6 +1221,7 @@ impl AppShell {
             control_waiting: Vec::new(),
             control_held: None,
             chat: chat::Chat::default(),
+            ask: ask::Ask::new(),
             home_open: false,
             present_pending: false,
             window_handle: None,
@@ -3165,7 +3169,8 @@ impl AppShell {
             .relative()
             .overflow_hidden()
             .bg(rgb(theme::tokens_now().canvas))
-            .child(self.engine_canvas.clone());
+            .child(self.engine_canvas.clone())
+            .child(self.ask_box(cx));
 
         // A new message starts the toast over and joins the session's log; one that has
         // shown its seconds goes.
@@ -3901,6 +3906,7 @@ impl Render for AppShell {
         }
         self.open_pending(cx);
         self.window_handle = Some(window.window_handle());
+        self.ready_ask(window, cx);
         self.serve_control(cx);
         self.play_control_input(window, cx);
         self.drain_control_replies();
@@ -4016,7 +4022,8 @@ impl Render for AppShell {
                     // would switch the tool and the character would never
                     // reach the field. Skipping the shortcut lets the key
                     // travel on to the field that wants it.
-                    if inspector.read(cx).has_text_field(window, cx)
+                    if (inspector.read(cx).has_text_field(window, cx)
+                        || crate::engine::ui::text_field_has_focus(window))
                         && !crate::engine::keymap::live_while_editing_text(&id)
                     {
                         cx.propagate();

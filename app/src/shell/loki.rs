@@ -16,7 +16,7 @@ use figcraft_engine::branches::{self, BranchState};
 use figcraft_engine::Session;
 use figcraft_format::{Branch, Version};
 use gpui::Context;
-use spool_loki::{About, Loki, PointId};
+use spool_loki::{About, Loki, PointId, Work};
 use spool_source::manifest::AUTHORED_IDS;
 
 use super::AppShell;
@@ -237,6 +237,8 @@ impl AppShell {
     /// Read the open project's save points and branches.
     pub(super) fn open_grove(&mut self) {
         self.grove = None;
+        // A chat is about the project it was started in.
+        self.ask.start_over();
         let Some(root) = self.project_root.as_ref() else {
             return;
         };
@@ -494,6 +496,72 @@ impl AppShell {
             outcome,
             branches: stored,
         })
+    }
+
+    /// A branch of the project as it is now, for an agent to work on, and its save point.
+    pub(super) fn start_work(&mut self, why: &str, by: &str) -> Result<(Work, PointId), String> {
+        if self.grove.is_none() {
+            return Err(
+                "Open or make a project first. An agent works on a copy of its files.".into(),
+            );
+        }
+        self.keep(&About::automatic())
+            .map_err(|Failed(error)| format!("The project could not be saved first: {error}"))?;
+        let Some(grove) = self.grove.as_ref() else {
+            return Err("The project was closed.".into());
+        };
+        let start = || {
+            let work = grove.loki.start(None, why, Some(by))?;
+            let status = grove.loki.status()?;
+            let tip =
+                status.and_then(|status| Some(status.branches.get(&work.branch)?.tip.clone()));
+            Ok((work, tip))
+        };
+        match start() {
+            Ok((work, Some(tip))) => Ok((work, tip)),
+            Ok((_, None)) => Err("The branch is gone.".into()),
+            Err(Failed(error)) => Err(format!("A branch could not be made: {error}")),
+        }
+    }
+
+    /// Whether `branch` is still being worked on: neither merged nor pruned.
+    pub(super) fn is_growing(&self, branch: &str) -> bool {
+        let mut kept = self.grove.iter().flat_map(|grove| grove.kept.values());
+        // One an agent has not changed yet was not read.
+        kept.find(|kept| kept.name == branch)
+            .is_none_or(|kept| !kept.pruned)
+    }
+
+    /// Take in what an agent did on `branch` since its save point `tip`: the engine's id for the
+    /// branch and its new save point, or nothing when it changed nothing.
+    pub(super) fn finish_work(
+        &mut self,
+        branch: &str,
+        tip: &PointId,
+    ) -> Result<Option<(String, PointId)>, String> {
+        let Some(grove) = self.grove.as_ref() else {
+            return Ok(None);
+        };
+        let look = || {
+            grove.loki.collect(Duration::ZERO)?;
+            let status = grove.loki.status()?;
+            let now = status.and_then(|status| Some(status.branches.get(branch)?.tip.clone()));
+            Ok(now)
+        };
+        let now =
+            look().map_err(|Failed(error)| format!("The changes could not be read: {error}"))?;
+        let Some(now) = now.filter(|now| now != tip) else {
+            return Ok(None);
+        };
+        if let Err(error) = grove.loki.design(&now) {
+            return Err(format!(
+                "The change cannot be shown: {error}\nAsk for it to be fixed, or start a new chat."
+            ));
+        }
+        self.read_grove();
+        let kept = self.grove.iter().flat_map(|grove| &grove.kept);
+        let id = kept.into_iter().find(|(_, kept)| kept.name == branch);
+        Ok(id.map(|(id, _)| (id.clone(), now)))
     }
 
     /// Save the project on request, and say what happened.
