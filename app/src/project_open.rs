@@ -158,7 +158,9 @@ pub fn open_project(root: impl AsRef<Path>) -> Result<LoadedProject, ProjectOpen
     // 3. Compile the same project into the engine's document model. Additive
     //    and non-fatal: a project the stages above accepted must not start
     //    failing because the engine compile cannot represent something in it.
-    let engine = crate::engine_project::compile_or_report(&document, manifest_yaml.as_deref());
+    let mut engine = crate::engine_project::compile_or_report(&document, manifest_yaml.as_deref());
+    // The source says how a flex container arranges its layers, not where that puts them.
+    figcraft_engine::settle(&mut engine.document);
 
     // 4. The nodes the engine has no kind for. Derived by asking the engine's
     //    own compile, so the answer is the engine's and not a second parser's

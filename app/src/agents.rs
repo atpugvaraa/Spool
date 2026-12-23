@@ -50,8 +50,11 @@ colours are hex.
 - Only these CSS properties are shown, so use no others: {}. There are no fonts, font weights, \
 shadows, gradients, grids, media queries, pseudo-classes, combinators or @rules. Write a border \
 as `border: 1px solid #rrggbb`.
-- Place every layer yourself with position: absolute; left; top; width and height, measured from \
-its parent. Nothing is laid out for you.
+- Arrange layers with display: flex, flex-direction, gap, padding, justify-content and \
+align-items on their parent, or place one yourself with position: absolute; left and top, measured \
+from its parent. Keep to the way the design already does it.
+- Text and flex layers without a width or height are as large as what is in them. Nothing \
+stretches: give a layer that should be wider a width. Every other layer needs both.
 - lamine.yaml lists every layer. When you add, remove or move a layer, change its record there \
 too, in the same shape as the records already in the file: an id of its own, a name no other \
 layer has, its parent, and its place in the parent's children.

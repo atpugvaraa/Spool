@@ -25,14 +25,54 @@ fn test_panic() {
 fn test_panic() {}
 
 /// Bring every layer to the state it has after an edit, as [`normalize`] does for the ones an edit
-/// touched. A document fresh from its source is not there yet, and compared with one that is, its
-/// text boxes and hugging frames would count as changed.
+/// touched. A document fresh from its source is not there yet: nothing in its auto layout frames is
+/// placed, and compared with one that is, its text boxes and hugging frames would count as changed.
 pub fn settle(doc: &mut Document) {
-    let before = doc.clone();
-    for id in before.ids() {
+    let fresh = doc.clone();
+    for id in fresh.ids() {
         doc.node_mut(id);
     }
-    normalize(doc, &before);
+    normalize(doc, &fresh);
+    if doc.nodes().any(|n| n.layout.is_some()) {
+        let before = doc.clone();
+        lay_out(doc);
+        // What sits around the frames follows, as after an edit.
+        normalize(doc, &before);
+    }
+    // Nobody changed anything: what is ready for development is not marked "Changed" for this.
+    doc.dev_snapshots.clone_from(&fresh.dev_snapshots);
+    for id in fresh.ids() {
+        if let Some(was) = fresh.node(id).map(|n| n.dev_changed)
+            && doc.node(id).is_some_and(|n| n.dev_changed != was)
+            && let Some(n) = doc.node_mut(id)
+        {
+            n.dev_changed = was;
+        }
+    }
+    doc.take_dirty();
+}
+
+/// Place everything in the auto layout frames of a document in which nothing was placed yet.
+fn lay_out(doc: &mut Document) {
+    let m = measure::TextMeasure;
+    let pages = doc.pages.clone();
+    let mut placed = doc.clone();
+    for page in &pages {
+        figcraft_layout::layout_page(&mut placed, *page, &m);
+    }
+    // The sizes first. A frame growing from nothing to its size would push the layers that ignore
+    // auto layout about by their constraints, and those are where they were put already.
+    for id in placed.ids() {
+        let Some((w, h)) = placed.node(id).filter(|n| n.kind.is_frame_like()).map(|n| (n.width, n.height)) else { continue };
+        if doc.node(id).is_some_and(|n| (n.width, n.height) != (w, h))
+            && let Some(n) = doc.node_mut(id)
+        {
+            (n.width, n.height) = (w, h);
+        }
+    }
+    for page in &pages {
+        figcraft_layout::layout_page(doc, *page, &m);
+    }
 }
 
 /// Keep derived state consistent after edits: text boxes resize to their content, groups wrap
@@ -420,5 +460,57 @@ fn mark_dev_changes(doc: &mut Document, before: &Document, touched: &BTreeSet<No
         for id in stale {
             doc.dev_snapshots.remove(&id);
         }
+    }
+}
+
+#[cfg(test)]
+mod settle_tests {
+    use super::*;
+    use figcraft_doc::{AutoLayout, Constraints, DevStatus, HConstraint, LayoutMode, NodeKind, Sizing};
+
+    fn place(doc: &Document, id: NodeId) -> (f64, f64, f64, f64) {
+        let n = doc.node(id).expect("the layer");
+        let at = figcraft_geom::translation(n.transform);
+        (at.x, at.y, n.width, n.height)
+    }
+
+    /// A column of two boxes around a row of two, as a document fresh from its source has them:
+    /// everything at the top left, and the frames without a size of their own empty.
+    #[test]
+    fn a_fresh_document_is_laid_out_once_and_for_all() {
+        let mut doc = Document::new("fresh");
+        let page = doc.pages[0];
+        let add = |doc: &mut Document, parent, name: &str, w, h| doc.create(parent, NodeKind::Frame, name, 0.0, 0.0, w, h).expect("added");
+        let column = add(&mut doc, page, "column", 200.0, 0.0);
+        let top = add(&mut doc, column, "top", 50.0, 30.0);
+        let row = add(&mut doc, column, "row", 0.0, 0.0);
+        let left = add(&mut doc, row, "left", 40.0, 20.0);
+        let right = add(&mut doc, row, "right", 60.0, 10.0);
+        let badge = add(&mut doc, column, "badge", 10.0, 10.0);
+        for (id, mode) in [(column, LayoutMode::Vertical), (row, LayoutMode::Horizontal)] {
+            let n = doc.node_mut(id).expect("a frame");
+            n.layout = Some(AutoLayout { mode, gap: 8.0, padding: [4.0; 4], ..AutoLayout::default() });
+            n.child_layout.sizing_v = Sizing::Hug;
+        }
+        doc.node_mut(row).expect("the row").child_layout.sizing_h = Sizing::Hug;
+        doc.node_mut(column).expect("the column").dev_status = DevStatus::ReadyForDev;
+        // It ignores the layout and keeps to the bottom right, where it was put.
+        let n = doc.node_mut(badge).expect("the badge");
+        n.child_layout.absolute = true;
+        n.constraints = Constraints { horizontal: HConstraint::Right, vertical: figcraft_doc::VConstraint::Bottom };
+        n.transform = figcraft_geom::kurbo::Affine::translate((180.0, 5.0));
+
+        settle(&mut doc);
+        assert_eq!(place(&doc, top), (4.0, 4.0, 50.0, 30.0));
+        assert_eq!(place(&doc, row), (4.0, 42.0, 116.0, 28.0), "around its boxes");
+        assert_eq!(place(&doc, left), (4.0, 4.0, 40.0, 20.0));
+        assert_eq!(place(&doc, right), (52.0, 4.0, 60.0, 10.0));
+        assert_eq!(place(&doc, column).3, 74.0, "around the row, which was sized first");
+        assert_eq!(place(&doc, badge), (180.0, 5.0, 10.0, 10.0), "not pushed about");
+        assert_eq!(doc.node(column).map(|n| n.dev_changed), Some(false), "opening is not a change");
+
+        let once = doc.clone();
+        settle(&mut doc);
+        assert!(changed_nodes(&doc, &once).iter().all(|id| doc.node(*id) == once.node(*id)), "again changes nothing");
     }
 }

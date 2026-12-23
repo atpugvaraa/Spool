@@ -73,7 +73,7 @@ use figcraft_doc::geom::Affine;
 use figcraft_doc::proto::ScrollPosition;
 use figcraft_doc::{
     AutoLayout, ChildLayout, Corners, CrossAlign, Document, LayoutMode, MainAlign, Node, NodeId,
-    NodeKind, Shared, StrokeProps, TextAlignH, TextData,
+    NodeKind, Shared, Sizing, StrokeProps, TextAlignH, TextData,
 };
 
 use crate::css::{Cascade, Stylesheet};
@@ -1899,6 +1899,17 @@ fn apply_child_layout(
     node.child_layout = child;
 }
 
+/// A flex container that says nothing but `display: flex`: no gap and no padding, as CSS has it.
+/// The engine's own default is what its editor gives a new auto layout.
+pub fn unstated_layout() -> AutoLayout {
+    AutoLayout {
+        gap: 0.0,
+        cross_gap: 0.0,
+        padding: [0.0; 4],
+        ..AutoLayout::default()
+    }
+}
+
 /// `display: flex` compiled to [`AutoLayout`].
 fn apply_layout(
     record: &NodeRecord,
@@ -1931,7 +1942,18 @@ fn apply_layout(
         node.layout = record.layout.clone();
         return;
     }
-    let mut layout: AutoLayout = record.layout.clone().unwrap_or_default();
+    let mut layout: AutoLayout = record.layout.clone().unwrap_or_else(unstated_layout);
+
+    // A box with no size of its own is as large as what is in it. Worked out, so never saved;
+    // sizing `lamine.yaml` states is Owner B and stands.
+    if record.child_layout.is_none() {
+        if !declarations.contains_key("width") {
+            node.child_layout.sizing_h = Sizing::Hug;
+        }
+        if !declarations.contains_key("height") {
+            node.child_layout.sizing_v = Sizing::Hug;
+        }
+    }
 
     match declared(declarations, "flex-direction") {
         Some(value) => match read_layout_mode(&value) {
@@ -3005,6 +3027,25 @@ mod tests {
                 entry.detail
             );
         }
+    }
+
+    #[test]
+    fn a_flex_container_that_says_no_more_is_what_css_makes_of_it() {
+        let (mut manifest, sources) =
+            styled(".row { display: flex; width: 90px; }", "row", "Frame");
+        let read = read_with_diagnostics(&manifest, &sources).expect("compiles");
+        let row = node_of(&read.document, 1);
+        let layout = row.layout.clone().expect("layout");
+        assert_eq!((layout.gap, layout.cross_gap), (0.0, 0.0));
+        assert_eq!(layout.padding, [0.0; 4]);
+        assert_eq!(row.child_layout.sizing_h, Sizing::Fixed, "it has a width");
+        assert_eq!(row.child_layout.sizing_v, Sizing::Hug, "and no height");
+
+        // Sizing the metadata states is not worked out again.
+        manifest.nodes[0].child_layout = Some(ChildLayout::default());
+        let read = read_with_diagnostics(&manifest, &sources).expect("compiles");
+        let stated = node_of(&read.document, 1);
+        assert_eq!(stated.child_layout.sizing_v, Sizing::Fixed);
     }
 
     #[test]

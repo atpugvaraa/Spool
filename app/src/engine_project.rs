@@ -1500,7 +1500,9 @@ mod tests {
         // change existed.
         let opened = open_project(fixture_root("landing")).expect("landing opens");
         let bundle = ProjectBundle::load(fixture_root("landing")).expect("landing loads");
-        let with_text = compile_bundle(&bundle).expect("landing compiles");
+        let mut with_text = compile_bundle(&bundle).expect("landing compiles");
+        // Opening also lays it out.
+        figcraft_engine::settle(&mut with_text.document);
         assert_eq!(
             with_text.document, opened.engine.document,
             "the metadata text changes nothing for a version 1 project"

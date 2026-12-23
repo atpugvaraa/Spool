@@ -1020,16 +1020,15 @@ fn element_for(live: &Document, node: &Node) -> Result<NewElement, String> {
             format!("{}px", project_save::css_length(at.y as f32)),
         ));
     }
-    // The size, for the same reason.
-    if !size_is_layout_owned(live, node) {
-        declarations.push((
-            "width".to_owned(),
-            format!("{}px", project_save::css_length(node.width as f32)),
-        ));
-        declarations.push((
-            "height".to_owned(),
-            format!("{}px", project_save::css_length(node.height as f32)),
-        ));
+    // The size, for the same reason: only the sides the layout does not work out.
+    for (property, sizing, length) in [
+        ("width", node.child_layout.sizing_h, node.width),
+        ("height", node.child_layout.sizing_v, node.height),
+    ] {
+        if sizing == Sizing::Fixed {
+            let length = project_save::css_length(length as f32);
+            declarations.push((property.to_owned(), format!("{length}px")));
+        }
     }
     // The fill.
     if node.fills.len() > 1 {
@@ -1347,26 +1346,40 @@ impl Comparison<'_> {
 
     /// The size and the position that changed.
     ///
-    /// A size or a position the *layout* owns is not compared at all: the
-    /// layout computes it, the source never said it, and writing a computed
+    /// A position the *layout* owns, or a side it sizes, is not compared at all:
+    /// the layout computes it, the source never said it, and writing a computed
     /// value into the source would pin a box the author never sized.
     fn geometry(&mut self, key: &SourceNodeId, live_node: &Node, base_node: &Node) {
-        let mut width = None;
-        let mut height = None;
-        if !size_is_layout_owned(self.live, live_node) {
-            // Not gated on `source_owns`. A size the source never stated has no
-            // authored owner, and a write to it becomes a local declaration
-            // rather than a change to a shared rule -- which is exactly what
-            // `source_owns` says a write should do. Gating on it dropped the
-            // resize entirely: the box was drawn, the save said nothing, and
-            // the next open had the old size.
-            if (live_node.width - base_node.width).abs() > LENGTH_EPSILON {
-                width = Some(live_node.width as f32);
-            }
-            if (live_node.height - base_node.height).abs() > LENGTH_EPSILON {
-                height = Some(live_node.height as f32);
-            }
-        }
+        // Not gated on `source_owns`. A size the source never stated has no
+        // authored owner, and a write to it becomes a local declaration
+        // rather than a change to a shared rule -- which is exactly what
+        // `source_owns` says a write should do. Gating on it dropped the
+        // resize entirely: the box was drawn, the save said nothing, and
+        // the next open had the old size.
+        //
+        // Each side on its own: a box as tall as its contents still has the
+        // width someone gave it.
+        let child = &live_node.child_layout;
+        let resized = |sizing: Sizing, live: f64, base: f64, min: Option<f64>, max: Option<f64>| {
+            // A size its own limits changed was not changed by anyone.
+            let base = figcraft_layout::clamp_size(base, min, max);
+            let changed = sizing == Sizing::Fixed && (live - base).abs() > LENGTH_EPSILON;
+            changed.then_some(live as f32)
+        };
+        let width = resized(
+            child.sizing_h,
+            live_node.width,
+            base_node.width,
+            child.min_w,
+            child.max_w,
+        );
+        let height = resized(
+            child.sizing_v,
+            live_node.height,
+            base_node.height,
+            child.min_h,
+            child.max_h,
+        );
 
         let mut placement = None;
         if !position_is_layout_owned(self.live, live_node) {
@@ -1497,8 +1510,11 @@ impl Comparison<'_> {
             (Some(live), None) => {
                 self.style(key, "display", "flex");
                 // What the source will hold once it is a flex container: the
-                // manifest's half of the layout, or the engine's own default.
-                let base = record.layout.clone().unwrap_or_default();
+                // manifest's half of the layout, or what CSS gives one that says no more.
+                let base = record
+                    .layout
+                    .clone()
+                    .unwrap_or_else(reader::unstated_layout);
                 self.layout_properties(record, key, live, &base, true);
             }
             (Some(live), Some(base)) => self.layout_properties(record, key, live, base, false),
@@ -1644,19 +1660,6 @@ impl Comparison<'_> {
             value: value.to_owned(),
         });
     }
-}
-
-/// Whether the layout, rather than the source, decides a node's size.
-///
-/// A node that hugs or fills gets its size from the layout, and so does a
-/// node the layout places: the layout computes it and the source never said
-/// it.
-fn size_is_layout_owned(live: &Document, node: &Node) -> bool {
-    if node.child_layout.sizing_h != Sizing::Fixed || node.child_layout.sizing_v != Sizing::Fixed {
-        // A node that hugs or fills gets its size from the layout.
-        return true;
-    }
-    in_auto_layout_flow(live, node)
 }
 
 /// Whether the layout, rather than the source, decides a node's place.
@@ -2898,6 +2901,68 @@ color_profile: srgb
             .and_then(|node| node.layout.clone())
             .expect("the recompiled frame has an auto layout");
         assert_eq!(recompiled, live_layout(&live, NodeId(1)));
+    }
+
+    /// The layout fixture with its label in the flow, and no height on the frame.
+    const FLOW_CSS: &str = "\
+#hero { display: flex; flex-direction: column; padding: 16px; width: 320px; }
+#label { width: 80px; height: 40px; }
+";
+
+    /// The project as the app opens it.
+    fn opened(root: &Path) -> (SourceProject, Document) {
+        let project = read_project(root).expect("the project reads");
+        let opened = crate::project_open::open_project(root).expect("it opens");
+        (project, opened.engine.document)
+    }
+
+    #[test]
+    fn an_opened_flex_page_is_laid_out_and_saves_nothing() {
+        let root = layout_project("opened", FLOW_CSS);
+        let (project, document) = opened(&root);
+        let hero = document.node(engine_id(&project, "spool-frame-hero"));
+        let label = document.node(engine_id(&project, "spool-frame-label"));
+        let (hero, label) = (hero.expect("the frame"), label.expect("the label"));
+        let at = figcraft_geom::translation(label.transform);
+        assert_eq!((at.x, at.y), (16.0, 16.0), "inside the padding");
+        assert_eq!((hero.width, hero.height), (320.0, 72.0), "around the label");
+
+        let edits = edits(&document, &project);
+        assert!(edits.edits.is_empty(), "{:?}", edits.edits);
+        assert!(edits.unsupported.is_empty(), "{:?}", edits.unsupported);
+        let outcome = save_engine_document(&root, &document).expect("saves");
+        assert!(outcome.written.is_empty(), "{:?}", outcome.written);
+    }
+
+    #[test]
+    fn a_resize_is_saved_on_the_side_the_layout_does_not_work_out() {
+        let root = layout_project("resized", FLOW_CSS);
+        let (project, document) = opened(&root);
+        let hero = engine_id(&project, "spool-frame-hero");
+        let label = engine_id(&project, "spool-frame-label");
+        let mut session = figcraft_engine::Session::with_document(document);
+        for (id, props) in [
+            (hero, serde_json::json!({ "width": 400.0 })),
+            (label, serde_json::json!({ "height": 60.0 })),
+        ] {
+            let params = serde_json::json!({ "ids": [id], "props": props });
+            session.execute("node.set", &params).expect("resized");
+        }
+        let live = session.doc().expect("the document").clone();
+        assert_eq!(live.node(hero).map(|n| n.height), Some(92.0), "it follows");
+        save_engine_document(&root, &live).expect("saves");
+        let css = std::fs::read_to_string(root.join("styles.css")).expect("the stylesheet");
+        let html = std::fs::read_to_string(root.join("index.html")).expect("the page");
+        let source = format!("{css}{html}");
+        assert!(source.contains("400px"), "{source}");
+        assert!(source.contains("60px"), "{source}");
+        assert!(!source.contains("92px"), "worked out, not saved: {source}");
+
+        let (_, again) = opened(&root);
+        for id in [hero, label] {
+            let size = |doc: &Document| doc.node(id).map(|n| (n.width, n.height));
+            assert_eq!(size(&again), size(&live));
+        }
     }
 
     #[test]
