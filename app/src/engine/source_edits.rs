@@ -561,6 +561,10 @@ struct Planned {
     stroke: Option<figcraft_doc::StrokeProps>,
     /// The corner smoothing, which CSS cannot say.
     corners: Option<figcraft_doc::Corners>,
+    /// The parts of its auto layout CSS cannot say, for a node the editor made.
+    layout: Option<AutoLayout>,
+    /// Its sizing in its parent's, when it fills it.
+    child_layout: Option<figcraft_doc::ChildLayout>,
 }
 
 /// What a save will do with the editor's document.
@@ -650,6 +654,8 @@ impl Plan {
                 element: None,
                 stroke: None,
                 corners: None,
+                layout: None,
+                child_layout: None,
             });
         }
         plan.nodes.extend(drawn);
@@ -778,6 +784,8 @@ impl Plan {
                         },
                         stroke: planned.stroke.clone(),
                         corners: planned.corners,
+                        layout: planned.layout.clone(),
+                        child_layout: planned.child_layout.clone(),
                         ..NodeRecord::default()
                     });
                 }
@@ -824,6 +832,8 @@ fn plan_drawn(
         element: Some(element),
         stroke: stroke_facts(node),
         corners: corners_facts(node),
+        layout: layout_facts(node),
+        child_layout: sizing_facts(node),
     })
 }
 
@@ -1030,6 +1040,43 @@ fn element_for(live: &Document, node: &Node) -> Result<NewElement, String> {
             declarations.push((property.to_owned(), format!("{length}px")));
         }
     }
+    let limits = [
+        ("min-width", node.child_layout.min_w),
+        ("max-width", node.child_layout.max_w),
+        ("min-height", node.child_layout.min_h),
+        ("max-height", node.child_layout.max_h),
+    ];
+    for (property, limit) in limits {
+        if let Some(limit) = limit {
+            declarations.push((property.to_owned(), css_px(limit)));
+        }
+    }
+    // How it arranges what is in it. A grid is the metadata's.
+    let layout = node.layout.as_ref();
+    if let Some(layout) = layout.filter(|layout| layout.mode != LayoutMode::Grid) {
+        let unstated = reader::unstated_layout();
+        let mut say = |property: &str, value: &str| {
+            declarations.push((property.to_owned(), value.to_owned()));
+        };
+        say("display", "flex");
+        let vertical = layout.mode == LayoutMode::Vertical;
+        say("flex-direction", if vertical { "column" } else { "row" });
+        if layout.wrap {
+            say("flex-wrap", "wrap");
+        }
+        let (column, row) = css_gaps(layout);
+        if column == row {
+            say("gap", &css_px(column));
+        } else {
+            say("column-gap", &css_px(column));
+            say("row-gap", &css_px(row));
+        }
+        if layout.padding != unstated.padding {
+            say("padding", &padding_value(layout.padding));
+        }
+        say("justify-content", main_align_keyword(layout.main_align));
+        say("align-items", cross_align_keyword(layout.cross_align));
+    }
     // The fill.
     if node.fills.len() > 1 {
         return Err(
@@ -1037,7 +1084,9 @@ fn element_for(live: &Document, node: &Node) -> Result<NewElement, String> {
                 .to_owned(),
         );
     }
-    if let Some(paint) = node.fills.first() {
+    // A text's fill is its colour, below.
+    let boxed = node.kind.text().is_none();
+    if let Some(paint) = node.fills.first().filter(|_| boxed) {
         let Some(color) = solid(Some(paint)) else {
             return Err(
                 "a fill that is not one solid colour has no CSS spelling this editor can write \
@@ -1091,8 +1140,16 @@ fn element_for(live: &Document, node: &Node) -> Result<NewElement, String> {
                 project_save::css_length(data.style.font_size as f32)
             ),
         ));
-        if let Some(color) = text_color(data) {
+        if let Some(color) = text_color(data).or_else(|| solid(node.fills.first())) {
             declarations.push(("color".to_owned(), css_color(color)));
+        }
+        let align = match data.align_h {
+            figcraft_doc::TextAlignH::Center => Some("center"),
+            figcraft_doc::TextAlignH::Right => Some("right"),
+            _ => None,
+        };
+        if let Some(align) = align {
+            declarations.push(("text-align".to_owned(), align.to_owned()));
         }
     }
 
@@ -1101,6 +1158,24 @@ fn element_for(live: &Document, node: &Node) -> Result<NewElement, String> {
         text,
         declarations,
     })
+}
+
+/// A layout CSS cannot say all of: a grid, or a flex container with facts of the engine's own.
+fn layout_facts(node: &Node) -> Option<AutoLayout> {
+    let layout = node.layout.as_ref()?;
+    let usual = AutoLayout::default();
+    let said = layout.mode != LayoutMode::Grid
+        && layout.content_align == usual.content_align
+        && layout.strokes_included == usual.strokes_included
+        && layout.reverse_z == usual.reverse_z;
+    (!said).then(|| layout.clone())
+}
+
+/// Filling the parent has no CSS here. Hugging needs none: it is having no size.
+fn sizing_facts(node: &Node) -> Option<figcraft_doc::ChildLayout> {
+    let child = &node.child_layout;
+    let fills = child.sizing_h == Sizing::Fill || child.sizing_v == Sizing::Fill;
+    fills.then(|| child.clone())
 }
 
 /// The records whose nodes the editor deleted.

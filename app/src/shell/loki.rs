@@ -407,6 +407,7 @@ impl AppShell {
         let mut whole = true;
         let mut stored = 0;
         let mut grafts = Vec::new();
+        let mut grafted = false;
         let mut write = |folder: &Path, doc: &Document| -> Result<SaveOutcome, Failed> {
             let outcome = save_engine_document(folder, doc)?;
             // Anything the source could not hold is still unsaved work.
@@ -449,12 +450,19 @@ impl AppShell {
                     }
                 }
                 if branch.state == BranchState::Merged && !kept.pruned {
-                    grafts.push(kept.tip.clone());
+                    grafts.push((kept.name.clone(), kept.tip.clone()));
                 }
             }
         }
+        // Merged into a design nobody touched since: the branch's own files are the result.
+        // Writing the document into the old ones would put them another way.
+        if let ([(name, tip)], Some(grove)) = (grafts.as_slice(), self.grove.as_mut()) {
+            if dirty && super::to_project::same(&*grove.design(tip)?, &doc) {
+                grafted = grove.loki.graft(name, &about)?.is_some();
+            }
+        }
         // Without unsaved changes there is nothing to write, and nothing is read either.
-        let outcome = if dirty || self.grove.is_none() {
+        let outcome = if (dirty && !grafted) || self.grove.is_none() {
             write(&root, &doc)?
         } else {
             SaveOutcome {
@@ -464,10 +472,12 @@ impl AppShell {
             }
         };
         if let Some(grove) = self.grove.as_mut() {
-            grove.loki.save(&About {
-                grafts: grafts.pop(),
-                ..about
-            })?;
+            if !grafted {
+                grove.loki.save(&About {
+                    grafts: grafts.pop().map(|(_, tip)| tip),
+                    ..about
+                })?;
+            }
             for branch in &live {
                 let Some(kept) = grove.kept.get_mut(&branch.id) else {
                     continue;

@@ -42,9 +42,13 @@ design: change its files to do what the person asks, then say in one or two shor
 you changed. Talk about the design, never about files or code. If the request is a question, \
 answer it and change nothing.
 
+Change the files with your own file reading, writing and editing tools only. Do not run commands \
+and do not write scripts, not even to check your work: they are refused, and end it half done. To \
+change much of a file, write the whole file again.
+
 How a design is stored:
-- HTML files hold the layers. Every layer is one element with its own data-spool-id. Text goes in \
-a layer of its own.
+- HTML files hold the layers. Every layer is one element with a data-spool-id no other layer has, \
+such as hero-title. Text goes in a layer of its own. There are no pictures: no img and no svg.
 - CSS files hold how layers look. A selector is one class, id or tag. Lengths are plain px and \
 colours are hex.
 - Only these CSS properties are shown, so use no others: {}. There are no fonts, font weights, \
@@ -53,15 +57,20 @@ as `border: 1px solid #rrggbb`.
 - Arrange layers with display: flex, flex-direction, gap, padding, justify-content and \
 align-items on their parent, or place one yourself with position: absolute; left and top, measured \
 from its parent. Keep to the way the design already does it.
+- A design that is one empty frame is a blank page: design on that frame, and make it as tall as \
+what you put in it.
 - Text and flex layers without a width or height are as large as what is in them. Nothing \
 stretches: give a layer that should be wider a width. Every other layer needs both.
-- lamine.yaml lists every layer. When you add, remove or move a layer, change its record there \
-too, in the same shape as the records already in the file: an id of its own, a name no other \
-layer has, its parent, and its place in the parent's children.
+- Leave lamine.yaml alone: Spool keeps it.
 ",
         spool_source::reader::OWNER_A_APPLIED.join(", ")
     )
 }
+
+/// What an agent that stopped at something it may not do is told.
+pub const GO_ON: &str = "That was refused: commands and scripts are not allowed here. Make the \
+whole change with your file reading, writing and editing tools only, and then say in one or two \
+short sentences what you changed.";
 
 /// Where command line programs are. An app opened from the Finder is given almost no `PATH`.
 fn places() -> Vec<PathBuf> {
@@ -98,6 +107,10 @@ pub enum News {
     Conversation(String),
     /// It is changing the design, rather than reading it.
     Changing,
+    /// It wanted to do something it may not, and stopped there.
+    Refused,
+    /// A piece of what it is saying.
+    Saying(String),
     /// Its answer.
     Said(String),
     Failed(String),
@@ -213,12 +226,23 @@ fn listen(kind: Kind, out: impl Read, mut errors: impl Read + Send + 'static, se
         String::from_utf8_lossy(&text).trim().to_owned()
     });
     let mut answered = false;
+    let mut saying = String::new();
     for line in BufReader::new(out).split(b'\n').map_while(Result::ok) {
         let Ok(line) = serde_json::from_slice::<Value>(&line) else {
             continue;
         };
-        for news in read(kind, &line) {
-            answered |= matches!(news, News::Said(_) | News::Failed(_));
+        for mut news in read(kind, &line) {
+            // Antigravity can end with no answer when it gave it piece by piece before.
+            match &mut news {
+                News::Saying(part) => {
+                    saying.push_str(part);
+                    continue;
+                }
+                News::Changing => saying.clear(),
+                News::Said(text) if text.is_empty() => saying.trim().clone_into(text),
+                _ => {}
+            }
+            answered |= matches!(news, News::Said(_) | News::Failed(_) | News::Refused);
             let _ = send.send(news);
         }
     }
@@ -265,6 +289,10 @@ fn read(kind: Kind, line: &Value) -> Vec<News> {
         },
         Kind::Antigravity => match line["event"].as_str() {
             Some("init") => conversation(&line["conversation_id"]),
+            Some("step_update") if line["step_update"]["text_delta"].is_string() => {
+                let part = line["step_update"]["text_delta"].as_str();
+                part.map(|part| News::Saying(part.to_owned()))
+            }
             Some("step_update") => {
                 let tool = line["step_update"]["tool_name"]
                     .as_str()
@@ -279,7 +307,13 @@ fn read(kind: Kind, line: &Value) -> Vec<News> {
                 let good = result["status"] == "SUCCESS";
                 let said = [&result["response"], &result["error"]].map(text);
                 let said = said.into_iter().find(|said| !said.is_empty());
-                Some(answer(good, said.unwrap_or_default()))
+                let refused = result["denied_actions"].as_array();
+                match said {
+                    None if refused.is_some_and(|refused| !refused.is_empty()) => {
+                        Some(News::Refused)
+                    }
+                    said => Some(answer(good, said.unwrap_or_default())),
+                }
             }
             _ => None,
         },
@@ -352,6 +386,39 @@ pub(crate) mod tests {
             News::Said("Done.".into()),
         ];
         assert_eq!(all(Kind::Antigravity, &lines), expected);
+    }
+
+    #[test]
+    fn stopping_at_something_refused_is_not_an_answer() {
+        let line = json!({"event": "result", "result": {"status": "SUCCESS", "response": "",
+            "denied_actions": [{"action": "command", "display_name": "Bash"}]}});
+        assert_eq!(all(Kind::Antigravity, &[line]), [News::Refused]);
+    }
+
+    #[test]
+    fn an_answer_given_piece_by_piece_is_an_answer() {
+        let lines = [
+            r#"{"event":"step_update","step_update":{"text_delta":"Let me look."}}"#,
+            r#"{"event":"step_update","step_update":{"tool_name":"edit_file"}}"#,
+            r#"{"event":"step_update","step_update":{"text_delta":"I added "}}"#,
+            r#"{"event":"step_update","step_update":{"text_delta":"an FAQ.\n"}}"#,
+            r#"{"event":"result","result":{"status":"SUCCESS","response":""}}"#,
+        ];
+        let (send, news) = channel();
+        let output = lines.join("\n");
+        listen(
+            Kind::Antigravity,
+            output.as_bytes(),
+            std::io::empty(),
+            &send,
+        );
+        let news: Vec<News> = news.try_iter().collect();
+        let expected = [
+            News::Changing,
+            News::Said("I added an FAQ.".into()),
+            News::Over,
+        ];
+        assert_eq!(news, expected);
     }
 
     /// A stand-in for Codex: a program that writes what it does.

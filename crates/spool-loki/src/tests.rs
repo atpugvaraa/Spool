@@ -550,6 +550,57 @@ fn an_agent_works_in_a_folder_of_its_own() {
 }
 
 #[test]
+fn a_branch_grafts_as_it_is_where_nothing_else_happened() {
+    let project = landing();
+    let loki = project.loki();
+    let work = loki.start(None, "Rewrite it", Some("claude")).unwrap();
+    std::fs::write(work.folder.join("notes.html"), "<p  class=odd>as typed").unwrap();
+    std::fs::remove_file(work.folder.join("styles/styles.css")).unwrap_or_default();
+    loki.collect(NOW).unwrap();
+    let theirs = loki.log(Some(&work.branch)).unwrap()[0].1.files.clone();
+
+    // Something changed here since: left for a real merge.
+    let page = project.0.join("pages/index.html");
+    let html = std::fs::read_to_string(&page).unwrap();
+    std::fs::write(&page, html.replace("</h1>", " now</h1>")).unwrap();
+    assert_eq!(loki.graft(&work.branch, &About::automatic()).unwrap(), None);
+    std::fs::write(&page, html).unwrap();
+
+    let made = loki.graft(&work.branch, &About::named("Merged")).unwrap();
+    assert!(made.is_some());
+    let status = loki.status().unwrap().unwrap();
+    assert_eq!(loki.log(None).unwrap()[0].1.files, theirs);
+    assert_eq!(
+        loki.save(&About::automatic()).unwrap(),
+        None,
+        "the folder has it"
+    );
+    assert_eq!(project.files()["notes.html"], b"<p  class=odd>as typed");
+    let base = loki.base(&status.branches[&work.branch].tip, &made.unwrap());
+    assert_eq!(
+        base.unwrap(),
+        Some(status.branches[&work.branch].tip.clone())
+    );
+}
+
+#[test]
+fn an_agent_does_not_have_to_list_the_layers_it_adds() {
+    let project = landing();
+    let loki = project.loki();
+    let work = loki.start(None, "Say more", Some("claude")).unwrap();
+    let page = work.folder.join("pages/index.html");
+    let html = std::fs::read_to_string(&page).unwrap();
+    let more = "</h1><p data-spool-id=\"small-print\">Terms &amp; conditions</p>";
+    std::fs::write(&page, html.replace("</h1>", more)).unwrap();
+    let made = loki.collect(NOW).unwrap();
+    let design = loki.design(&made[0].point).unwrap();
+    let added = design.find_by_name("Small print", None);
+    let text = design.node(added[0]).and_then(|node| node.kind.text());
+    assert_eq!(text.unwrap().characters, "Terms & conditions");
+    assert!(loki.collect(NOW).unwrap().is_empty(), "and that is all");
+}
+
+#[test]
 fn a_work_folder_follows_its_branch_and_keeps_its_own_changes() {
     let project = Project::new(&[("a.css", "a"), ("b.css", "b")]);
     let loki = project.loki();

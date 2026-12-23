@@ -13,9 +13,9 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use gpui_component::Disableable as _;
-use spool_loki::PointId;
+use spool_loki::{About, PointId};
 
-use super::AppShell;
+use super::{to_project, AppShell};
 use crate::agents::{self, Agent, News, Run};
 use crate::engine::ui::{self, Tone};
 use crate::theme;
@@ -54,6 +54,13 @@ pub(super) struct Ask {
     conversation: Option<String>,
     run: Option<Run>,
     changing: bool,
+    /// The design had nothing in it when it was asked about.
+    blank: bool,
+    /// The agent stopped at something it may not do, and whether it was told to go on without.
+    refused: bool,
+    told: bool,
+    /// The conversation is put away, to see the design behind it.
+    folded: bool,
 }
 
 impl Ask {
@@ -74,6 +81,10 @@ impl Ask {
             conversation: None,
             run: None,
             changing: false,
+            blank: false,
+            refused: false,
+            told: false,
+            folded: false,
         }
     }
 
@@ -92,6 +103,7 @@ impl Ask {
     }
 
     fn add(&mut self, turn: Turn) {
+        self.folded = false;
         self.turns.push(turn);
         self.scroll.scroll_to_bottom();
     }
@@ -127,10 +139,18 @@ impl AppShell {
         }
         field.update(cx, |field, cx| field.set_value("", window, cx));
         self.ask.choosing = false;
+        // Before the request is in the chat: another project opening starts the chat over. Without
+        // an agent there is no reason to make one.
+        let ready = match self.ask.agents.is_empty() {
+            true => Ok(()),
+            false => self.ready_project(cx),
+        };
         self.ask.add(Turn::Asked(request.clone()));
-        match self.start_ask(&request) {
+        match ready.and_then(|()| self.start_ask(&request)) {
             Ok(run) => {
                 self.ask.changing = false;
+                self.ask.refused = false;
+                self.ask.told = false;
                 self.ask.run = Some(run);
                 self.listen_to_agent(cx);
             }
@@ -144,6 +164,12 @@ impl AppShell {
             "No agent was found on this computer. Install Claude Code, Codex or Antigravity, \
              then open Spool again.",
         )?;
+        // What was merged just now has to be known below.
+        self.keep(&About::automatic())
+            .map_err(|error| format!("The design could not be saved first: {error:?}"))?;
+        self.ask.blank = self
+            .project_design()
+            .is_some_and(|doc| to_project::is_blank(&doc));
         // Merged or put away: what comes next starts from the design as it is now.
         let place = self.ask.place.as_ref();
         if place.is_some_and(|place| !self.is_growing(&place.branch)) {
@@ -228,26 +254,58 @@ impl AppShell {
                      in a terminal, sign in there and ask again."
                 )));
             }
+            News::Saying(_) => {}
+            News::Refused => self.ask.refused = true,
             News::Over => {
                 self.ask.run = None;
-                self.look_at_work();
+                if std::mem::take(&mut self.ask.refused) {
+                    if !std::mem::replace(&mut self.ask.told, true) && self.go_on() {
+                        cx.notify();
+                        return;
+                    }
+                    self.ask.add(Turn::Trouble(
+                        "It wanted to run a program on your computer, which Spool does not \
+                         allow, and stopped there. Ask again, or with another agent."
+                            .to_owned(),
+                    ));
+                }
+                self.look_at_work(cx);
             }
         }
         cx.notify();
     }
 
+    /// Have the agent go on where it stopped. The clock that listens to it is still running.
+    fn go_on(&mut self) -> bool {
+        let agent = self.ask.agents.get(self.ask.agent);
+        let parts = agent.zip(self.ask.place.as_ref());
+        let Some(((agent, place), conversation)) = parts.zip(self.ask.conversation.as_deref())
+        else {
+            return false;
+        };
+        let run = agent.ask(agents::GO_ON, &place.folder, Some(conversation));
+        self.ask.run = run.ok();
+        self.ask.run.is_some()
+    }
+
     /// Bring in what the agent changed, and offer to show it under its answer.
-    fn look_at_work(&mut self) {
+    ///
+    /// On a blank page there is nothing to look at it beside, so it goes straight onto the canvas.
+    fn look_at_work(&mut self, cx: &mut Context<Self>) {
         let place = self.ask.place.as_ref();
         let Some((branch, tip)) = place.map(|place| (place.branch.clone(), place.tip.clone()))
         else {
             return;
         };
         match self.finish_work(&branch, &tip) {
-            Ok(None) => {}
+            Ok(None) => self.say_if_silent("It finished without changing the design."),
             Ok(Some((id, tip))) => {
+                self.say_if_silent("Done.");
                 if let Some(place) = self.ask.place.as_mut() {
                     place.tip = tip;
+                }
+                if self.ask.blank && self.put_on_canvas(&id, cx) {
+                    return;
                 }
                 let last = self.ask.turns.last_mut();
                 if let Some(Turn::Answered { changed, .. }) = last {
@@ -256,6 +314,41 @@ impl AppShell {
             }
             Err(why) => self.ask.add(Turn::Trouble(why)),
         }
+    }
+
+    /// An answer of no words still gets one.
+    fn say_if_silent(&mut self, words: &str) {
+        if let Some(Turn::Answered { text, .. }) = self.ask.turns.last_mut() {
+            if text.is_empty() {
+                words.clone_into(text);
+            }
+        }
+    }
+
+    /// Merge the branch into the open design and show all of it.
+    fn put_on_canvas(&mut self, branch: &str, cx: &mut Context<Self>) -> bool {
+        let params = serde_json::json!({ "id": branch, "resolutions": {} });
+        let merged = self.session.borrow_mut().execute("branch.merge", &params);
+        if let Err(error) = merged {
+            eprintln!("spool_ask could not merge onto a blank page: {error}");
+            return false;
+        }
+        if let Err(error) = self.keep(&About::automatic()) {
+            self.save_status = Some((format!("Not saved: {error:?}").into(), true));
+        }
+        self.engine_canvas.update(cx, |canvas, cx| {
+            canvas.fit_on_next_paint();
+            cx.notify();
+        });
+        self.engine_layers.update(cx, |_, cx| cx.notify());
+        true
+    }
+
+    fn project_design(&self) -> Option<std::sync::Arc<figcraft_doc::Document>> {
+        let session = self.session.borrow();
+        let mut tabs = session.docs.iter();
+        let tab = tabs.find(|tab| Some(tab.uid) == self.project_document)?;
+        Some(std::sync::Arc::clone(tab.document_itself()))
     }
 
     /// The chat box, over the foot of the canvas and above the toolbar.
@@ -337,11 +430,18 @@ impl AppShell {
                 },
             ))
         });
+        let fold = (!ask.turns.is_empty()).then(|| {
+            let label = if ask.folded { "Show chat" } else { "Hide chat" };
+            ui::button("ask-fold", label, Tone::Quiet).on_click(cx.listener(|this, _, _, cx| {
+                this.ask.folded = !this.ask.folded;
+                cx.notify();
+            }))
+        });
         let send = if working {
             ui::button("ask-stop", "Stop", Tone::Quiet).on_click(cx.listener(|this, _, _, cx| {
                 this.ask.stop();
                 this.ask.add(Turn::Trouble("Stopped.".to_owned()));
-                this.look_at_work();
+                this.look_at_work(cx);
                 cx.notify();
             }))
         } else {
@@ -373,7 +473,7 @@ impl AppShell {
                     .border_color(rgb(t.border))
                     .shadow_lg()
                     .text_color(rgb(t.text))
-                    .children((!ask.turns.is_empty()).then(|| self.ask_turns(cx)))
+                    .children((!ask.turns.is_empty() && !ask.folded).then(|| self.ask_turns(cx)))
                     .child(
                         div()
                             .debug_selector(|| "ask-field".to_owned())
@@ -389,6 +489,7 @@ impl AppShell {
                             .p(px(8.0))
                             .child(picker)
                             .child(div().flex_1())
+                            .children(fold)
                             .children(new_chat)
                             .child(send),
                     ),
@@ -457,6 +558,10 @@ impl AppShell {
 #[cfg(test)]
 impl AppShell {
     /// Ask with an agent that is `program`, for the window tests.
+    pub(crate) fn test_project_root(&self) -> Option<PathBuf> {
+        self.project_root.clone()
+    }
+
     pub(crate) fn test_agent(&mut self, agent: Agent) {
         self.ask.agents = vec![agent];
     }

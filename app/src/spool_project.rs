@@ -230,6 +230,9 @@ const NEW_ROOT_ID: &str = "spool-frame-root";
 /// impose one.
 const NEW_SOURCE_FILE: &str = "index.html";
 
+/// A blank page of a desktop's size: a frame with no size is nothing on the canvas.
+const NEW_ROOT_STYLE: &str = "width: 1440px; height: 1024px; background-color: #ffffff";
+
 /// Why a new project could not be written.
 #[derive(Debug)]
 pub enum ProjectCreateError {
@@ -327,7 +330,7 @@ pub fn create(path: impl AsRef<Path>) -> Result<SpoolProject, ProjectCreateError
     // The authored file first. If the manifest were written first and this
     // failed, the project would be a manifest pointing at nothing.
     let document_html = format!(
-        "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <title>Spool</title>\n  </head>\n  <body>\n    <main data-spool-id=\"{NEW_ROOT_ID}\"></main>\n  </body>\n</html>\n"
+        "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <title>Spool</title>\n  </head>\n  <body>\n    <main data-spool-id=\"{NEW_ROOT_ID}\" style=\"{NEW_ROOT_STYLE}\"></main>\n  </body>\n</html>\n"
     );
     std::fs::write(root.join(NEW_SOURCE_FILE), &document_html).map_err(|source| {
         ProjectCreateError::Io {

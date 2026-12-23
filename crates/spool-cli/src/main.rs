@@ -85,6 +85,8 @@ COMMANDS
                  AGENTS: run `start` with what you are about to try. It makes a branch and prints
                  a folder; edit the files in it. There is nothing to save or finish: your changes
                  are kept on your branch and show up in Spool, and the open project is untouched.
+                 A layer is an HTML element with a data-spool-id of its own; Spool lists it in
+                 lamine.yaml for you.
                  `compare` and `show` draw designs, so look at the picture you changed.
                  `save` makes a save point of the project folder, named after what changed unless
                  you name it. `branch`

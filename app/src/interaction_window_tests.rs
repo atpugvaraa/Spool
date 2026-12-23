@@ -4195,9 +4195,9 @@ fn ask(shell: &Entity<AppShell>, window: &mut VisualTestContext, request: &str) 
     redraw(shell, window);
 }
 
-/// Without a project there are no files to work on a copy of, and the box says so.
+/// Without an agent there is nobody to ask, and the box says so.
 #[gpui::test]
-fn the_chat_box_needs_a_project(cx: &mut TestAppContext) {
+fn the_chat_box_says_when_it_cannot_ask(cx: &mut TestAppContext) {
     let (shell, window) =
         crate::engine::ui::test_window(cx, |_, cx| AppShell::new_with_project(None, cx));
     redraw(&shell, window);
@@ -4247,4 +4247,73 @@ echo '{"type":"item.completed","item":{"type":"agent_message","text":"Friendlier
     assert!(window.debug_bounds("branch-review-window").is_some());
     let _ = std::fs::remove_dir_all(&tools);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A new design has no page and no files. Asking for one makes it a project, and with nothing to
+/// compare the result with, it goes straight onto the canvas.
+#[cfg(unix)]
+#[gpui::test]
+fn asking_in_a_new_design_makes_it_a_project_and_fills_the_canvas(cx: &mut TestAppContext) {
+    let tools = std::env::temp_dir().join(format!("spool-blank-tools-{}", std::process::id()));
+    std::fs::create_dir_all(&tools).expect("a folder");
+    let script = r##"cat > /dev/null
+cat > index.html <<'END'
+<!doctype html>
+<html><body>
+<main data-spool-id="page" style="width: 800px; height: 600px; background-color: #ffeedd"><p data-spool-id="hello" style="position: absolute; left: 40px; top: 30px; font-size: 30px">Hello</p></main>
+</body></html>
+END
+cat > lamine.yaml <<'END'
+version: 1
+nodes:
+  - id: "page"
+    name: "Page"
+    kind: "frame"
+    parent: null
+    file: "index.html"
+    selector: "[data-spool-id=\"page\"]"
+    children: ["hello"]
+  - id: "hello"
+    name: "Hello"
+    kind: "text"
+    parent: "page"
+    file: "index.html"
+    selector: "[data-spool-id=\"hello\"]"
+    children: []
+END
+echo '{"type":"item.completed","item":{"type":"agent_message","text":""}}'"##;
+    let agent = crate::agents::tests::stand_in(&tools, script);
+    let (shell, window) =
+        crate::engine::ui::test_window(cx, |_, cx| AppShell::new_with_project(None, cx));
+    run(&shell, window, "file.new", serde_json::json!({}));
+    window.update(|_, cx| shell.update(cx, |shell, _| shell.test_agent(agent)));
+    redraw(&shell, window);
+
+    ask(&shell, window, "A page that says hello");
+    window.update(|_, cx| shell.update(cx, |shell, cx| shell.test_hear(cx)));
+    redraw(&shell, window);
+
+    assert!(window.debug_bounds("ask-trouble").is_none(), "it worked");
+    let root = window.update(|_, cx| shell.read(cx).test_project_root());
+    let root = root.expect("the design is a project now");
+    assert!(root.extension().is_some_and(|ending| ending == "spool"));
+    let shown = window.update(|_, cx| {
+        let canvas = shell.read(cx).engine_canvas().read(cx);
+        canvas.with_session(|session| {
+            let doc = session.doc().expect("a design");
+            doc.find_by_name("Hello", None).len()
+        })
+    });
+    assert_eq!(shown, 1, "it is on the canvas");
+    assert!(
+        window.debug_bounds("ask-see-1").is_none(),
+        "nothing to compare"
+    );
+    let page = std::fs::read_to_string(root.join("index.html")).expect("the page");
+    assert!(
+        page.contains("<main data-spool-id=\"page\" style=\"width: 800px;"),
+        "and in the project's files as the agent wrote it: {page}"
+    );
+    let _ = std::fs::remove_dir_all(&tools);
+    let _ = std::fs::remove_dir_all(root);
 }

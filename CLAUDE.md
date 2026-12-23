@@ -93,6 +93,11 @@ GPUI shell, canvas, panels (app/src/shell.rs, app/src/engine/**)
 - The chat box over the canvas (`app/src/shell/ask.rs`) runs an agent the person already has
   (`app/src/agents.rs`: Claude Code, Codex or Antigravity, by its own command line program) in a Loki
   work folder, so its edits arrive as a branch to compare and merge, never in the open design.
+  Agents write HTML and CSS only: Loki lists the layers in `lamine.yaml` from the markup
+  (`spool_source::reader::adopt`). They may not run commands. On a blank page the result goes
+  straight onto the canvas.
+- A design saved for the first time becomes a `.spool` project (`app/src/shell/to_project.rs`): it is
+  written, read back and compared, and a `.figcraft` file is offered when something would be lost.
 - `crates/gpuwry` puts a web page in a GPUI window (macOS and Windows; Linux returns an error). The
   app's chat panel (`app/src/shell/chat.rs`) uses it to show ChatGPT, Gemini and Z.ai beside the
   canvas. People use those pages by hand: Spool never reads, fills in or scrapes them.

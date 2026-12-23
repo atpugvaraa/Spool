@@ -430,6 +430,33 @@ impl Loki {
         Ok(self.add_point(&mut held.tree, name, parent, &before, files, about)?)
     }
 
+    /// Make the folder what the branch `name` holds, as a save point of the branch it is on.
+    ///
+    /// Only where nothing happened here since `name` was started: the result is then its files as
+    /// they are, down to the byte. `None`, with nothing done, when something did.
+    pub fn graft(&self, name: &str, about: &About) -> Result<Option<PointId>> {
+        let mut held = self.hold(about)?;
+        let from = held.tree.branch(name)?.tip.clone();
+        let current = held.tree.current.clone();
+        let here = held.tree.branch(&current)?.tip.clone();
+        let before = self.point(&here)?.files;
+        let level = self.base(&from, &here)?.as_ref() == Some(&here);
+        if current == name || !level || self.scan(&self.project, true)?.files != before {
+            return Ok(None);
+        }
+        let files = self.point(&from)?.files;
+        self.check_can_apply(&files)?;
+        let about = About {
+            grafts: Some(from),
+            ..about.clone()
+        };
+        // Stored together with the save point: if this stops here, the next use finishes it.
+        held.tree.switching = Some(current.clone());
+        let made = self.add_point(&mut held.tree, &current, here, &before, files, &about)?;
+        self.finish_switch(&mut held.tree)?;
+        Ok(made)
+    }
+
     /// The newest save point both `a` and `b` came from.
     pub fn base(&self, a: &PointId, b: &PointId) -> Result<Option<PointId>> {
         let behind = |id: &PointId| -> Result<BTreeMap<PointId, u64>> {

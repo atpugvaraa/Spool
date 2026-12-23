@@ -52,8 +52,8 @@
 //! # Scope, stated so it can be widened deliberately
 //!
 //! - Markup is scanned for the facts the cascade matches on — tag, classes,
-//!   `id`, `data-spool-id`, an inline `style`, and the element's own text. No
-//!   HTML entity is decoded, so `&amp;` stays as authored.
+//!   `id`, `data-spool-id`, an inline `style`, and the element's own text. The
+//!   usual character references are decoded (`&amp;`, `&#8217;`); any other stays as authored.
 //! - Only the `[data-spool-id="key"]` binding form is supported. Any other
 //!   selector is *reported*, never approximated.
 //! - Inherited properties (`color`, `font-size`) cascade down the **managed**
@@ -73,7 +73,7 @@ use figcraft_doc::geom::Affine;
 use figcraft_doc::proto::ScrollPosition;
 use figcraft_doc::{
     AutoLayout, ChildLayout, Corners, CrossAlign, Document, LayoutMode, MainAlign, Node, NodeId,
-    NodeKind, Shared, Sizing, StrokeProps, TextAlignH, TextData,
+    NodeKind, Shared, Sizing, StrokeProps, TextAlignH, TextAutoResize, TextData,
 };
 
 use crate::css::{Cascade, Stylesheet};
@@ -385,6 +385,8 @@ struct Element {
     inline: BTreeMap<String, String>,
     /// The element's own text: its direct text, not a descendant's.
     text: String,
+    /// The element it is in, by its place in the file's list.
+    parent: Option<usize>,
 }
 
 /// One stylesheet the document names, in the order it names it.
@@ -523,6 +525,7 @@ fn scan_markup<'a>(file: &str, source: &'a str) -> Result<Scanned<'a>, ReadError
                 .and_then(|values| values.first().map(|value| (*value).to_owned())),
             inline: inline_declarations(inline),
             text: String::new(),
+            parent: stack.last().copied(),
         });
         let open_after = close + 1;
         content_start.push(open_after);
@@ -625,6 +628,136 @@ fn scan_markup<'a>(file: &str, source: &'a str) -> Result<Scanned<'a>, ReadError
         elements,
         stylesheets: sheets,
     })
+}
+
+/// Elements that are no layer, with everything in them: the engine has no kind for a picture yet.
+const NOT_LAYERS: &[&str] = &[
+    "canvas", "iframe", "img", "picture", "script", "style", "svg", "video",
+];
+
+/// The layer list as the markup has it: a record for every element with a `data-spool-id`, in the
+/// markup's own hierarchy.
+///
+/// For source that was written without Spool. The markup says which layers there are and what is
+/// in what, so nobody has to say it twice. A layer that had a record keeps it, with its name and
+/// everything CSS cannot say; one whose element is gone loses it.
+pub fn adopt(
+    manifest: &Manifest,
+    sources: &BTreeMap<String, String>,
+) -> Result<Manifest, ReadError> {
+    struct Found {
+        key: String,
+        file: String,
+        text: bool,
+        parent: Option<usize>,
+        children: Vec<usize>,
+    }
+    let mut found: Vec<Found> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let is_page = |file: &str| file.ends_with(".html") || file.ends_with(".htm");
+    for (file, source) in sources.iter().filter(|(file, _)| is_page(file)) {
+        let elements = scan_markup(file, source)?.into_elements();
+        // For each element, the layer it is, or the one it is in; none inside what is no layer.
+        let mut within: Vec<Option<Option<usize>>> = Vec::with_capacity(elements.len());
+        for element in &elements {
+            let around = match element.parent {
+                Some(parent) => within.get(parent).copied().flatten(),
+                None => Some(None),
+            };
+            let Some(parent) = around.filter(|_| !NOT_LAYERS.contains(&element.tag.as_str()))
+            else {
+                within.push(None);
+                continue;
+            };
+            let key = element.spool_id.clone().filter(|key| !key.is_empty());
+            // An id used twice is reported when the project is read.
+            let Some(key) = key.filter(|key| seen.insert(key.clone())) else {
+                within.push(Some(parent));
+                continue;
+            };
+            let at = found.len();
+            if let Some(parent) = parent.and_then(|parent| found.get_mut(parent)) {
+                parent.children.push(at);
+            }
+            found.push(Found {
+                key,
+                file: file.clone(),
+                text: !element.text.trim().is_empty(),
+                parent,
+                children: Vec::new(),
+            });
+            within.push(Some(Some(at)));
+        }
+    }
+
+    let mut next = manifest.clone();
+    next.nodes.retain(|record| seen.contains(&record.key));
+    let mut taken: BTreeSet<u64> = next.nodes.iter().map(|record| record.id).collect();
+    let mut names: BTreeSet<String> = next.nodes.iter().map(|r| r.name.clone()).collect();
+    let fresh = crate::manifest::ids_for(found.iter().map(|layer| layer.key.as_str()));
+    let ids: Vec<u64> = found
+        .iter()
+        .map(|layer| match manifest.node_by_key(&layer.key) {
+            Some(record) => record.id,
+            None => {
+                let mut id = fresh.get(&layer.key).copied().unwrap_or(1);
+                while !taken.insert(id) {
+                    id += 1;
+                }
+                id
+            }
+        })
+        .collect();
+    for (layer, id) in found.iter().zip(&ids) {
+        let parent = layer.parent.and_then(|parent| ids.get(parent)).copied();
+        let children = layer.children.iter();
+        let children: Vec<u64> = children.filter_map(|at| ids.get(*at)).copied().collect();
+        let known = next.nodes.iter_mut().find(|record| record.id == *id);
+        if let Some(record) = known {
+            if !children.is_empty() && !crate::manifest::is_container_kind(&record.kind) {
+                record.kind = "frame".to_owned();
+            }
+            record.parent = parent;
+            record.children = children;
+            record.binding.file.clone_from(&layer.file);
+            continue;
+        }
+        let kind = match layer.text && children.is_empty() {
+            true => "text",
+            false => "frame",
+        };
+        next.nodes.push(NodeRecord {
+            id: *id,
+            key: layer.key.clone(),
+            name: free_name(&layer.key, &mut names),
+            kind: kind.to_owned(),
+            parent,
+            children,
+            binding: crate::manifest::SourceBinding {
+                file: layer.file.clone(),
+                selector: format!("[data-spool-id=\"{}\"]", layer.key),
+            },
+            ..NodeRecord::default()
+        });
+    }
+    Ok(next)
+}
+
+/// A name no other layer has, made of the key: `hero-title` is "Hero title".
+fn free_name(key: &str, names: &mut BTreeSet<String>) -> String {
+    let words = key.replace(['-', '_'], " ");
+    let mut letters = words.trim().chars();
+    let name = match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => "Layer".to_owned(),
+    };
+    let numbered = (2..).map(|number| format!("{name} {number}"));
+    let mut free = std::iter::once(name.clone()).chain(numbered);
+    let name = free
+        .find(|name| !names.contains(name))
+        .unwrap_or_else(|| name.clone());
+    names.insert(name.clone());
+    name
 }
 
 /// Settle one element's own text now that its content range is known.
@@ -1625,6 +1758,75 @@ fn node_kind(
     })
 }
 
+/// Characters HTML has names for that turn up in the text of a page.
+const NAMED: &[(&str, char)] = &[
+    ("amp", '&'),
+    ("lt", '<'),
+    ("gt", '>'),
+    ("quot", '"'),
+    ("apos", '\''),
+    ("nbsp", '\u{a0}'),
+    ("copy", '©'),
+    ("reg", '®'),
+    ("trade", '™'),
+    ("middot", '·'),
+    ("bull", '•'),
+    ("hellip", '…'),
+    ("ndash", '–'),
+    ("mdash", '—'),
+    ("lsquo", '‘'),
+    ("rsquo", '’'),
+    ("ldquo", '“'),
+    ("rdquo", '”'),
+    ("larr", '←'),
+    ("rarr", '→'),
+    ("times", '×'),
+    ("check", '✓'),
+    ("star", '☆'),
+    ("euro", '€'),
+    ("pound", '£'),
+    ("deg", '°'),
+];
+
+/// The text an element shows: `&amp;` is written for `&`. A name not in [`NAMED`] stays as it is.
+fn decoded(source: &str) -> String {
+    let mut text = String::with_capacity(source.len());
+    let mut rest = source;
+    while let Some(start) = rest.find('&') {
+        let (before, from) = rest.split_at(start);
+        text.push_str(before);
+        let reference = from[1..].split_once(';').and_then(|(name, after)| {
+            let character = match name.strip_prefix('#') {
+                Some(number) => {
+                    let hex = number.strip_prefix(['x', 'X']);
+                    let code = match hex {
+                        Some(hex) => u32::from_str_radix(hex, 16),
+                        None => number.parse(),
+                    };
+                    code.ok().and_then(char::from_u32)
+                }
+                None => {
+                    let named = NAMED.iter().find(|(known, _)| *known == name);
+                    named.map(|(_, character)| *character)
+                }
+            };
+            character.map(|character| (character, after))
+        });
+        match reference {
+            Some((character, after)) => {
+                text.push(character);
+                rest = after;
+            }
+            None => {
+                text.push('&');
+                rest = &from[1..];
+            }
+        }
+    }
+    text.push_str(rest);
+    text
+}
+
 /// A text node's content, sized and coloured by the cascade.
 fn text_data(
     record: &NodeRecord,
@@ -1632,7 +1834,7 @@ fn text_data(
     declarations: &BTreeMap<String, String>,
     unresolved: &mut Vec<Unresolved>,
 ) -> TextData {
-    let mut data = TextData::new(element.text.clone());
+    let mut data = TextData::new(decoded(&element.text));
     let mut style = data.style.clone();
     if let Some(value) = declarations.get("font-size") {
         match read_length_value(value) {
@@ -1667,6 +1869,13 @@ fn text_data(
             )),
         }
     }
+    // Text wraps in the width it is given, and is only as wide as itself when it is given none.
+    let given = |property| declarations.contains_key(property);
+    data.auto_resize = match (given("width"), given("height")) {
+        (true, true) => TextAutoResize::None,
+        (true, false) => TextAutoResize::Height,
+        (false, _) => TextAutoResize::WidthAndHeight,
+    };
     data.style = style;
     data
 }
@@ -1768,6 +1977,9 @@ fn apply_paint(
                 format!("{value:?} is not a solid colour"),
             )),
         },
+        // What is behind a box without a background shows through it. The outermost keeps the
+        // engine's white, as the page itself is in a browser.
+        None if record.parent.is_some() && node.kind.is_frame_like() => node.fills = Vec::new(),
         None => unresolved.push(Unresolved::new(
             record.node_id(),
             &record.key,
@@ -3026,6 +3238,82 @@ mod tests {
                 "{property}: {}",
                 entry.detail
             );
+        }
+    }
+
+    #[test]
+    fn the_markup_says_which_layers_there_are() {
+        let html = r#"<main data-spool-id="page">
+              <div><h1 data-spool-id="hero-title">Hello <b>you</b></h1></div>
+              <section data-spool-id="cards"><p data-spool-id="card">One</p></section>
+              <svg data-spool-id="logo"><g data-spool-id="mark"></g></svg>
+              <img data-spool-id="photo">
+            </main>"#;
+        let mut kept = record(7, "page", None, vec![9]);
+        kept.name = "My page".to_owned();
+        kept.locked = true;
+        let manifest = Manifest {
+            nodes: vec![kept, record(9, "gone", Some(7), vec![])],
+            ..Default::default()
+        };
+        let sources = files(&[("index.html", html)]);
+        let next = adopt(&manifest, &sources).expect("adopts");
+        let outline: Vec<(&str, &str, &str, usize)> = next
+            .nodes
+            .iter()
+            .map(|n| {
+                (
+                    n.key.as_str(),
+                    n.name.as_str(),
+                    n.kind.as_str(),
+                    n.children.len(),
+                )
+            })
+            .collect();
+        let expected = [
+            ("page", "My page", "Frame", 2),
+            ("hero-title", "Hero title", "text", 0),
+            ("cards", "Cards", "frame", 1),
+            ("card", "Card", "text", 0),
+        ];
+        assert_eq!(outline, expected);
+        assert!(next.nodes[0].locked, "what CSS cannot say is kept");
+        assert_eq!(next.nodes[1].parent, Some(7), "past the unnamed div");
+        next.validate().expect("a project");
+        read_with_diagnostics(&next, &sources).expect("opens");
+        assert_eq!(adopt(&next, &sources).expect("again"), next);
+    }
+
+    #[test]
+    fn a_box_without_a_background_is_see_through_and_text_wraps_in_its_width() {
+        let html = r#"<style>#a { width: 90px; } #b { width: 90px; height: 20px; }</style>
+            <main data-spool-id="page"><div data-spool-id="box"><p id="a" data-spool-id="wraps">A</p>
+            <p id="b" data-spool-id="fixed">B</p><p data-spool-id="free">C</p></div></main>"#;
+        let sources = files(&[("index.html", html)]);
+        let manifest = adopt(&Manifest::default(), &sources).expect("adopts");
+        let read = read_with_diagnostics(&manifest, &sources).expect("compiles");
+        let layer = |name: &str| {
+            let id = read.document.find_by_name(name, None)[0];
+            node_of(&read.document, id.0)
+        };
+        assert_eq!(layer("Page").fills.len(), 1, "the page itself is white");
+        assert!(layer("Box").fills.is_empty());
+        let resize = |name: &str| layer(name).kind.text().map(|text| text.auto_resize);
+        assert_eq!(resize("Wraps"), Some(TextAutoResize::Height));
+        assert_eq!(resize("Fixed"), Some(TextAutoResize::None));
+        assert_eq!(resize("Free"), Some(TextAutoResize::WidthAndHeight));
+    }
+
+    #[test]
+    fn text_shows_the_characters_its_references_stand_for() {
+        for (source, shown) in [
+            ("Coffee &amp; cake", "Coffee & cake"),
+            ("&copy; 2026 &middot; it&#39;s &#x2713;", "© 2026 · it's ✓"),
+            ("&amp;lt;", "&lt;"),
+            ("R&D; &nosuch; &", "R&D; &nosuch; &"),
+            ("&#99999999;", "&#99999999;"),
+        ] {
+            assert_eq!(decoded(source), shown);
         }
     }
 

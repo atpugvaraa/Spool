@@ -4,10 +4,12 @@
 //! Nobody has to say when they are done. [`Loki::collect`] makes save points of whatever changed
 //! in the work folders, and brings a folder up to date when its branch moved on without it.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
+use spool_source::manifest::Manifest;
 
 use super::store::{damaged, json, make_folder};
 use super::{at, checked_name, About, Loki, PointId, Result};
@@ -97,6 +99,7 @@ impl Loki {
                 continue;
             }
             let branch = held.tree.branch(&note.branch)?.clone();
+            list_layers(&folder);
             let files = self.scan(&folder, true)?.files;
             let tip = self.point(&branch.tip)?.files;
             if files == tip {
@@ -207,6 +210,50 @@ impl Loki {
         let path = place.join("work.json");
         self.write_whole(&path, &json(&note, &path)?)
     }
+}
+
+/// Bring `lamine.yaml` in line with the markup, which says what layers there are: whoever writes
+/// a page does not have to list them too.
+///
+/// A folder this cannot be done for is left as it is, and reading the design says what is wrong.
+fn list_layers(folder: &Path) {
+    let Some(sources) = pages(folder, folder) else {
+        return;
+    };
+    let path = folder.join("lamine.yaml");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let Ok(listed) = Manifest::from_yaml(&text) else {
+        return;
+    };
+    let Ok(next) = spool_source::reader::adopt(&listed, &sources) else {
+        return;
+    };
+    if next == listed || next.nodes.is_empty() {
+        return;
+    }
+    let written = Manifest::merge_into(&text, &next).or_else(|_| next.to_yaml());
+    if let Ok(written) = written {
+        // Its own copy of the design: if this is cut short, the next look does it again.
+        let _ = std::fs::write(&path, written);
+    }
+}
+
+/// The HTML files in `folder`, by their path from `root`.
+fn pages(root: &Path, folder: &Path) -> Option<BTreeMap<String, String>> {
+    let mut found = BTreeMap::new();
+    for entry in std::fs::read_dir(folder).ok()? {
+        let entry = entry.ok()?;
+        let (path, kind) = (entry.path(), entry.file_type().ok()?);
+        if kind.is_dir() && entry.file_name() != ".loki" {
+            found.append(&mut pages(root, &path)?);
+        } else if kind.is_file() && path.extension().is_some_and(|e| e == "html" || e == "htm") {
+            let name = path.strip_prefix(root).ok()?.to_str()?.replace('\\', "/");
+            found.insert(name, std::fs::read_to_string(&path).ok()?);
+        }
+    }
+    Some(found)
 }
 
 /// The project a work folder is part of, or `path` when it is not one.

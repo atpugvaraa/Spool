@@ -7,6 +7,7 @@ mod chat;
 mod close;
 mod loki;
 mod recovery;
+mod to_project;
 
 use gpui_component::Disableable as _;
 use std::cell::Cell;
