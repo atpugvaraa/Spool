@@ -28,6 +28,13 @@ impl Loki {
                 }
             }
         }
+        for name in spool_source::drawing::pictures(&sources) {
+            if let Some(stored) = files.get(&name) {
+                if let Some(picture) = spool_source::drawing::picture(&self.get(stored)?) {
+                    sources.insert(name, picture);
+                }
+            }
+        }
         let unreadable = |why: String| Error::Unreadable(why);
         let manifest = sources
             .get("lamine.yaml")

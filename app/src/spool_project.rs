@@ -878,6 +878,7 @@ mod tests {
                     tag: "div".to_owned(),
                     text: None,
                     declarations: vec![],
+                    drawing: None,
                 },
             }],
         )

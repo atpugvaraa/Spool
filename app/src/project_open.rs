@@ -158,7 +158,17 @@ pub fn open_project(root: impl AsRef<Path>) -> Result<LoadedProject, ProjectOpen
     // 3. Compile the same project into the engine's document model. Additive
     //    and non-fatal: a project the stages above accepted must not start
     //    failing because the engine compile cannot represent something in it.
-    let mut engine = crate::engine_project::compile_or_report(&document, manifest_yaml.as_deref());
+    //    The pictures in its drawings are only read for this: they are not the project's text.
+    let mut whole = document.clone();
+    for name in spool_source::drawing::pictures(&sources) {
+        let picture = crate::project_bundle::resolve_within_root(&root, &name)
+            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|bytes| spool_source::drawing::picture(&bytes));
+        if let Some(picture) = picture {
+            whole.sources.insert(name, picture);
+        }
+    }
+    let mut engine = crate::engine_project::compile_or_report(&whole, manifest_yaml.as_deref());
     // The source says how a flex container arranges its layers, not where that puts them.
     figcraft_engine::settle(&mut engine.document);
 

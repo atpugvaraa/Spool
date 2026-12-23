@@ -8835,9 +8835,12 @@ dependencies = [
 name = "spool-source"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "figcraft-color",
  "figcraft-doc",
  "figcraft-geom",
+ "figcraft-svg",
+ "figcraft-text",
  "noyalib-serde-yaml",
  "serde",
  "serde_json",

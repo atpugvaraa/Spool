@@ -34,6 +34,10 @@ const KNOWN: [(Kind, &str, &str); 3] = [
     (Kind::Antigravity, "Antigravity", "agy"),
 ];
 
+/// How to design well with what Spool can show. Written for Spool after reading
+/// emilkowalski/skills and Devilkil/social-media-ad-design-skill (both MIT).
+const DESIGN: &str = include_str!("agents/design.md");
+
 /// What an agent is told before the first request.
 pub fn rules() -> String {
     format!(
@@ -48,7 +52,16 @@ change much of a file, write the whole file again.
 
 How a design is stored:
 - HTML files hold the layers. Every layer is one element with a data-spool-id no other layer has, \
-such as hero-title. Text goes in a layer of its own. There are no pictures: no img and no svg.
+such as hero-title. Text goes in a layer of its own.
+- A drawing is one layer: an inline svg with a data-spool-id, a viewBox, and a width and height in \
+the CSS. Everything curved, tilted, outlined, patterned or cut to shape goes in one, and so does \
+lettering with a font, a weight, a slant or letter spacing: font-family, font-weight, font-style \
+and letter-spacing work there. Inside it use path, rect, circle, ellipse, line, polygon, text, g, \
+transform, defs, linearGradient, radialGradient, clipPath, mask and use, with plain attributes: no \
+CSS, no script and no animation. Give its parts an id that names them. Make a rich picture from \
+several drawings on top of each other, each a layer of its own.
+- A picture that is in the design's folder is shown with <image href=\"assets/name.png\"> inside a \
+drawing, and cut out by putting a clipPath on it. There is no img. Never link to a picture on the web.
 - CSS files hold how layers look. A selector is one class, id or tag. Lengths are plain px and \
 colours are hex.
 - Only these CSS properties are shown, so use no others: {}. There are no fonts, font weights, \
@@ -62,7 +75,8 @@ what you put in it.
 - Text and flex layers without a width or height are as large as what is in them. Nothing \
 stretches: give a layer that should be wider a width. Every other layer needs both.
 - Leave lamine.yaml alone: Spool keeps it.
-",
+
+{DESIGN}",
         spool_source::reader::OWNER_A_APPLIED.join(", ")
     )
 }

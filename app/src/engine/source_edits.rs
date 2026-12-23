@@ -173,6 +173,7 @@ use std::path::{Path, PathBuf};
 
 use figcraft_doc::color::{Color, Paint};
 use figcraft_doc::{AutoLayout, CrossAlign, Document, LayoutMode, MainAlign, Node, NodeId, Sizing};
+use spool_source::drawing::{drawing_around, markup_of};
 use spool_source::manifest::{Manifest, ManifestError, NodeRecord};
 use spool_source::reader::{self, Read, ReadError};
 
@@ -613,6 +614,10 @@ impl Plan {
             if project.manifest.node(id).is_some() {
                 continue;
             }
+            // A shape in a drawing: the drawing's own markup has it.
+            if drawing_around(live, id).is_some() {
+                continue;
+            }
             if refused.contains(&id) {
                 // Its parent could not be authored, so it cannot be either:
                 // there is no element for it to live in.
@@ -983,7 +988,9 @@ fn unique_names(
         let Some(node) = live.node(id) else {
             continue;
         };
-        if matches!(node.kind, figcraft_doc::NodeKind::Page { .. }) {
+        if matches!(node.kind, figcraft_doc::NodeKind::Page { .. })
+            || drawing_around(live, id).is_some()
+        {
             continue;
         }
         out.insert(id, take_name(&node.name, &mut taken));
@@ -1157,6 +1164,7 @@ fn element_for(live: &Document, node: &Node) -> Result<NewElement, String> {
         tag: "div".to_owned(),
         text,
         declarations,
+        drawing: markup_of(live, node.id).map(str::to_owned),
     })
 }
 
@@ -1287,6 +1295,7 @@ impl Comparison<'_> {
                 tag: "div".to_owned(),
                 text,
                 declarations,
+                drawing: markup_of(self.live, live_node.id).map(str::to_owned),
             },
         });
     }
@@ -1316,6 +1325,44 @@ impl Comparison<'_> {
         self.text(&key, live_node, base_node);
         self.geometry(&key, live_node, base_node);
         self.layout(&key, record, live_node, base_node);
+        if markup_of(self.live, id).is_some() && self.redrawn(live_node, base_node) {
+            self.report(
+                record,
+                "drawing",
+                "a shape in this drawing was changed, and only the drawing as a whole can be saved \
+                 yet",
+            );
+        }
+    }
+
+    /// Whether a shape in a drawing is not as its markup has it. Its pictures are not looked at:
+    /// they are not read for a save.
+    fn redrawn(&self, live_node: &Node, base_node: &Node) -> bool {
+        let shapes = |doc: &Document, id| doc.subtree(id).len();
+        if shapes(self.live, live_node.id) != shapes(self.base, base_node.id) {
+            return true;
+        }
+        // A drawing made larger has larger shapes.
+        let resized = (live_node.width - base_node.width).abs() > LENGTH_EPSILON
+            || (live_node.height - base_node.height).abs() > LENGTH_EPSILON;
+        self.base
+            .subtree(base_node.id)
+            .into_iter()
+            .skip(1)
+            .any(|id| {
+                let (Some(live), Some(base)) = (self.live.node(id), self.base.node(id)) else {
+                    return true;
+                };
+                let words = |node: &Node| node.kind.text().map(|text| text.characters.clone());
+                let at = |node: &Node| figcraft_geom::translation(node.transform);
+                // The engine places a text by its measure, and a group by what is in it.
+                let placed = !resized && live.kind.text().is_none() && live.children.is_empty();
+                let moved = (at(live) - at(base)).hypot() > 0.01;
+                words(live) != words(base)
+                    || solid(live.fills.first()) != solid(base.fills.first())
+                    || live.visible != base.visible
+                    || (placed && moved)
+            })
     }
 
     /// A change that could not be written, named after the node it is about.
@@ -1970,6 +2017,64 @@ mod tests {
             document.node(NodeId(1)).map(|node| node.name.clone()),
             Some("Hero".to_owned())
         );
+    }
+
+    #[test]
+    fn a_drawing_is_saved_as_a_whole_and_its_shapes_are_no_layers() {
+        const PAGE: &str = r##"<main data-spool-id="page" style="width: 400px; height: 300px">
+  <svg data-spool-id="art" style="position: absolute; left: 20px; top: 10px; width: 200px; height: 100px" viewBox="0 0 100 50">
+    <path id="page" d="M0 0 C 20 40 60 40 90 0 Z" fill="#0044ff"/>
+    <text x="10" y="40" font-size="8" transform="rotate(-8)">Blue</text>
+  </svg>
+</main>
+"##;
+        let root = std::env::temp_dir().join(format!("spool-drawing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("a folder");
+        let sources = [("index.html".to_owned(), PAGE.to_owned())].into();
+        let manifest = reader::adopt(&Manifest::default(), &sources).expect("layers");
+        std::fs::write(root.join("index.html"), PAGE).expect("written");
+        let yaml = manifest.to_yaml().expect("a list");
+        std::fs::write(root.join("lamine.yaml"), &yaml).expect("written");
+        let open = || crate::project_open::open_project(&root).expect("opens");
+        let html = || std::fs::read_to_string(root.join("index.html")).expect("there");
+
+        let mut live = open().engine.document;
+        let saved = save_engine_document(&root, &live).expect("saves");
+        assert!(saved.unsupported.is_empty(), "{:?}", saved.unsupported);
+        assert_eq!(html(), PAGE);
+        let listed = std::fs::read_to_string(root.join("lamine.yaml")).expect("there");
+        assert_eq!(listed, yaml);
+
+        // Moved and copied, as when a branch is merged into another design.
+        let art = live.nodes().find(|node| node.name == "Art").expect("art");
+        let (id, parent) = (art.id, art.parent.expect("in the page"));
+        let mut copy = art.clone();
+        let art = live.node_mut(id).expect("art");
+        art.transform = figcraft_doc::geom::Affine::translate((44.0, 10.0));
+        copy.id = NodeId(900);
+        copy.name = "Copy".to_owned();
+        copy.children.clear();
+        live.insert(copy, parent, None).expect("copied");
+        let saved = save_engine_document(&root, &live).expect("saves");
+        assert!(saved.unsupported.is_empty(), "{:?}", saved.unsupported);
+        assert!(html().contains("left: 44px"));
+        let back = open().engine.document;
+        let copy = back.nodes().find(|node| node.name == "Copy");
+        let copy = copy.expect("the copy");
+        assert_eq!(copy.width, 200.0);
+        assert_eq!(back.subtree(copy.id).len(), back.subtree(id).len());
+
+        // A change in one is said, not lost without a word.
+        let mut live = back.clone();
+        let shapes = back.subtree(id).into_iter();
+        let shape = shapes.max_by_key(|id| back.node(*id).is_some_and(|node| node.name == "page"));
+        let shape = live.node_mut(shape.expect("a shape")).expect("a shape");
+        shape.fills = vec![Paint::solid(Color::BLACK)];
+        let saved = save_engine_document(&root, &live).expect("saves");
+        let said: Vec<&str> = saved.unsupported.iter().map(|edit| edit.kind).collect();
+        assert_eq!(said, ["drawing"]);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

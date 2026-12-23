@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use figcraft_doc::geom::Affine;
 use figcraft_doc::{Document, FileKind, Node};
 use gpui::Context;
 use spool_loki::About;
@@ -58,6 +59,10 @@ fn lost(design: &Document, project: &Document) -> Vec<String> {
         }
         // The page is another one: a project makes its own.
         node.parent = node.parent.filter(|p| !doc.node(*p).is_none_or(is_page));
+        // Laying out what is already laid out can move it by less than anyone can see.
+        let seen = |length: f64| (length * 1e6).round() / 1e6;
+        node.transform = Affine::new(node.transform.as_coeffs().map(seen));
+        (node.width, node.height) = (seen(node.width), seen(node.height));
         node
     };
     let layers = design.nodes().filter(|node| !is_page(node));
@@ -298,6 +303,24 @@ mod tests {
         assert!(why.contains("Sparkle"), "{why}");
         assert!(!path.exists());
         let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_layer_moved_by_a_rounding_is_the_same_layer() {
+        let frame =
+            json!({ "type": "frame", "name": "Page", "x": 0, "y": 0, "width": 300, "height": 200 });
+        let design = drawn(&[("node.create", frame)]);
+        let moved = |by: f64| {
+            let mut moved = design.clone();
+            let page = moved.find_by_name("Page", None);
+            let page = moved
+                .node_mut(*page.first().expect("a page"))
+                .expect("there");
+            page.transform = Affine::translate((by, 0.0));
+            moved
+        };
+        assert!(same(&design, &moved(1e-14)));
+        assert!(!same(&design, &moved(0.01)));
     }
 
     #[test]

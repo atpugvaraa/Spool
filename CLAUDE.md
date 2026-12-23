@@ -71,6 +71,9 @@ GPUI shell, canvas, panels (app/src/shell.rs, app/src/engine/**)
 - **Save** (`app/src/project_save.rs`) rewrites authored files only where an edit changed them, byte
   for byte elsewhere; `lamine.yaml` only when structure changed; a no-op save writes nothing.
   `lamine.yaml` is `version: 1` and parsed strictly (unknown fields refused).
+- An `<svg>` with a `data-spool-id` is one layer, a drawing (`crates/spool-source/src/drawing.rs`): its
+  shapes are compiled from the markup by the engine's SVG import, have no record in `lamine.yaml` and
+  are locked. Pictures in it are files in the project, cut out with a `clipPath`.
 - Project loading: `spool_project.rs` (the `.spool` contract, CLI arg vs `SPOOL_PROJECT`),
   `project_open.rs`, `source_document.rs` / `source_binding.rs` (bindings = file + selector that
   must match exactly one element), `cascade.rs` (deliberately bounded CSS, not a cascade engine).

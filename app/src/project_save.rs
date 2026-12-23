@@ -154,6 +154,8 @@ pub struct NewElement {
     /// class would write a stylesheet rule that the author's stylesheet never
     /// asked for.
     pub declarations: Vec<(String, String)>,
+    /// The `<svg>` it is, when it is a drawing. It is written as it is, and `tag` is not.
+    pub drawing: Option<String>,
 }
 
 /// How a moved element's new position is expressed in source.
@@ -4616,6 +4618,7 @@ mod tests {
                 tag: "div".to_owned(),
                 text: None,
                 declarations: vec![("width".to_owned(), "10px".to_owned())],
+                drawing: None,
             },
         }
     }
@@ -5212,6 +5215,14 @@ fn render_new_element(node: &NodeId, element: &NewElement) -> String {
 /// empty for an element that holds nothing but its own text.
 fn render_element(node: &NodeId, element: &NewElement, content: &str, indent: &str) -> String {
     let style = merge_inline_declarations("", &element.declarations);
+    if let Some(drawn) = element
+        .drawing
+        .as_deref()
+        .and_then(|d| d.strip_prefix("<svg"))
+    {
+        let id = node.as_str();
+        return format!("<svg data-spool-id=\"{id}\" style=\"{style}\"{drawn}");
+    }
     let mut markup = format!(
         "<{tag} data-spool-id=\"{id}\"",
         tag = element.tag,

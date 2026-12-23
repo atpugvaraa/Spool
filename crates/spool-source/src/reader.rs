@@ -77,6 +77,7 @@ use figcraft_doc::{
 };
 
 use crate::css::{Cascade, Stylesheet};
+use crate::drawing::{drawing, Drawing};
 use crate::manifest::{Manifest, ManifestError, NodeRecord};
 
 /// The identity of the page every compiled node hangs from.
@@ -387,6 +388,8 @@ struct Element {
     text: String,
     /// The element it is in, by its place in the file's list.
     parent: Option<usize>,
+    /// What an `<svg>` draws.
+    drawing: Option<Drawing>,
 }
 
 /// One stylesheet the document names, in the order it names it.
@@ -526,6 +529,7 @@ fn scan_markup<'a>(file: &str, source: &'a str) -> Result<Scanned<'a>, ReadError
             inline: inline_declarations(inline),
             text: String::new(),
             parent: stack.last().copied(),
+            drawing: None,
         });
         let open_after = close + 1;
         content_start.push(open_after);
@@ -558,6 +562,19 @@ fn scan_markup<'a>(file: &str, source: &'a str) -> Result<Scanned<'a>, ReadError
                     }
                 }
             }
+        }
+
+        // What is in a drawing is the drawing's: its shapes are no elements of the page, and its
+        // styles are not the page's either.
+        if tag == "svg" && !self_closing {
+            let end = raw_text_end(source, open_after, "svg").unwrap_or(source.len());
+            if let Some(element) = elements.get_mut(at) {
+                element.drawing = Some(drawing(file, source, index, open_after, end)?);
+            }
+            ends_by_open.insert(open_after, end);
+            stack.pop();
+            index = find_outside(source, end, b'>').map_or(source.len(), |end| end + 1);
+            continue;
         }
 
         if RAW_TEXT_ELEMENTS.contains(&tag.as_str()) {
@@ -632,7 +649,7 @@ fn scan_markup<'a>(file: &str, source: &'a str) -> Result<Scanned<'a>, ReadError
 
 /// Elements that are no layer, with everything in them: the engine has no kind for a picture yet.
 const NOT_LAYERS: &[&str] = &[
-    "canvas", "iframe", "img", "picture", "script", "style", "svg", "video",
+    "canvas", "iframe", "img", "picture", "script", "style", "video",
 ];
 
 /// The layer list as the markup has it: a record for every element with a `data-spool-id`, in the
@@ -869,7 +886,7 @@ fn tag_extent(source: &str, at: usize) -> Option<(usize, bool)> {
 
 /// Parse the attributes of one open tag body (everything between the tag name
 /// and the closing `>`).
-fn parse_attributes(
+pub(crate) fn parse_attributes(
     file: &str,
     inner: &str,
     tag_at: usize,
@@ -936,7 +953,10 @@ fn parse_attributes(
 }
 
 /// Every value authored for one attribute of an open tag.
-fn attribute<'a>(attributes: &'a [(String, String)], name: &str) -> Option<Vec<&'a str>> {
+pub(crate) fn attribute<'a>(
+    attributes: &'a [(String, String)],
+    name: &str,
+) -> Option<Vec<&'a str>> {
     let found: Vec<&str> = attributes
         .iter()
         .filter(|(key, _)| key == name)
@@ -1030,7 +1050,7 @@ fn parse_identity_selector(selector: &str) -> Option<&str> {
 }
 
 /// The project-relative key an `href` authored in `page` resolves to.
-fn source_key_for(page: &str, href: &str) -> Option<String> {
+pub(crate) fn source_key_for(page: &str, href: &str) -> Option<String> {
     let directory = page.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("");
     let mut segments: Vec<&str> = if directory.is_empty() {
         Vec::new()
@@ -1050,7 +1070,11 @@ fn source_key_for(page: &str, href: &str) -> Option<String> {
 }
 
 /// The `>` that closes a tag, ignoring any inside a quoted attribute value.
-fn find_tag_end(file: &str, source: &str, from: usize) -> Result<Option<usize>, ReadError> {
+pub(crate) fn find_tag_end(
+    file: &str,
+    source: &str,
+    from: usize,
+) -> Result<Option<usize>, ReadError> {
     let bytes = source.as_bytes();
     let mut index = from;
     while index < bytes.len() {
@@ -1148,6 +1172,7 @@ impl<'a> Builder<'a> {
         // Roots are the nodes no parent names; they hang directly off the page.
         let roots = self.ordered_children(None);
         self.insert_node(&mut document, PAGE_ID, &roots, 0)?;
+        self.draw(&mut document);
         self.apply_document_level(&mut document);
         // New layers count on from the drawn ones. Without this they would count on from the
         // authored ones, whose ids are large.
@@ -1329,6 +1354,14 @@ impl<'a> Builder<'a> {
         for (property, value) in &element.inline {
             out.insert(property.clone(), value.clone());
         }
+        if let Some(drawing) = &element.drawing {
+            for (property, size) in ["width", "height"].into_iter().zip(&drawing.size) {
+                if let Some(size) = size {
+                    out.entry(property.to_owned())
+                        .or_insert_with(|| size.clone());
+                }
+            }
+        }
         Ok(out)
     }
 
@@ -1484,6 +1517,28 @@ impl<'a> Builder<'a> {
             self.insert_node(document, record.node_id(), &children, 0)?;
         }
         Ok(())
+    }
+
+    /// What each `<svg>` draws, once every layer with an id of its own is in.
+    fn draw(&mut self, document: &mut Document) {
+        for record in &self.manifest.nodes {
+            let element = self.elements.get(&record.id);
+            let Some(drawing) = element.and_then(|element| element.drawing.as_ref()) else {
+                continue;
+            };
+            let file = &record.binding.file;
+            let notes = crate::drawing::draw(
+                document,
+                record.node_id(),
+                file,
+                &drawing.markup,
+                self.sources,
+            );
+            let notes = notes.into_iter();
+            self.unresolved.extend(
+                notes.map(|note| Unresolved::new(record.node_id(), &record.key, "svg", note)),
+            );
+        }
     }
 
     /// Copy the manifest's document-level Owner B fields onto the document.
@@ -3271,10 +3326,11 @@ mod tests {
             })
             .collect();
         let expected = [
-            ("page", "My page", "Frame", 2),
+            ("page", "My page", "Frame", 3),
             ("hero-title", "Hero title", "text", 0),
             ("cards", "Cards", "frame", 1),
             ("card", "Card", "text", 0),
+            ("logo", "Logo", "frame", 0),
         ];
         assert_eq!(outline, expected);
         assert!(next.nodes[0].locked, "what CSS cannot say is kept");

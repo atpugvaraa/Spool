@@ -48,6 +48,7 @@
 //! [`Agents.md`]: ../../Agents.md
 
 pub mod css;
+pub mod drawing;
 pub mod manifest;
 pub mod reader;
 

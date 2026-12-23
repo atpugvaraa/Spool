@@ -4260,7 +4260,7 @@ fn asking_in_a_new_design_makes_it_a_project_and_fills_the_canvas(cx: &mut TestA
 cat > index.html <<'END'
 <!doctype html>
 <html><body>
-<main data-spool-id="page" style="width: 800px; height: 600px; background-color: #ffeedd"><p data-spool-id="hello" style="position: absolute; left: 40px; top: 30px; font-size: 30px">Hello</p></main>
+<main data-spool-id="page" style="width: 800px; height: 600px; background-color: #ffeedd"><p data-spool-id="hello" style="position: absolute; left: 40px; top: 30px; font-size: 30px">Hello</p><svg data-spool-id="art" class="art" style="position: absolute; left: 0; top: 0; width: 400px; height: 300px" viewBox="0 0 200 150"><g transform="translate(9 80) skewX(-12)"><text font-family="Hiragino Mincho ProN, serif" font-weight="600" font-size="20" fill="#0a0c14">Blue <tspan fill="#1839b8" font-size="28">sky</tspan></text></g><path d="M5 5 C 40 60 80 60 90 9 Z" fill="none" stroke="#1839b8" stroke-width="3"/></svg></main>
 </body></html>
 END
 cat > lamine.yaml <<'END'
