@@ -25,6 +25,8 @@ figcraft-format = { workspace = true }
 spool-source = { path = "../crates/spool-source" }
 # A project's save points and branches (src/shell/loki.rs).
 spool-loki = { path = "../crates/spool-loki" }
+# The AI chats beside the canvas (src/shell/chat.rs).
+gpuwry = { path = "../crates/gpuwry" }
 image = { workspace = true }
 tiny-skia = { workspace = true }
 # GPUI from crates.io at an exact version. gpui-component, gpui-kit, Ely and swiftui-rs all

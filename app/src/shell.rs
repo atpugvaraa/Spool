@@ -2,6 +2,7 @@ use gpui::{
     div, prelude::*, px, rgb, App, Context, Entity, FocusHandle, Modifiers, Render, Role,
     SharedString, Subscription, Window,
 };
+mod chat;
 mod close;
 mod loki;
 mod recovery;
@@ -707,6 +708,8 @@ pub struct AppShell {
     recovery: Option<crate::recovery::Recovery>,
     /// The open project's save points and branches.
     grove: Option<loki::Grove>,
+    /// The AI chats beside the canvas.
+    chat: chat::Chat,
     /// The copies being offered back.
     offered: Vec<crate::recovery::Left>,
     /// The home screen's state, drawn while no project is open.
@@ -1214,6 +1217,7 @@ impl AppShell {
             control_server,
             control_waiting: Vec::new(),
             control_held: None,
+            chat: chat::Chat::default(),
             home_open: false,
             present_pending: false,
             window_handle: None,
@@ -2877,6 +2881,8 @@ impl AppShell {
             )
             .child(div().w(px(1.0)).h_full().bg(rgb(t.border)))
             .child(div().flex_1().min_w_0().h_full().child(tabs))
+            // The chats sit beside the canvas, so Home has no button for them.
+            .children((!home).then(|| self.chat_button(cx)))
             .child(self.notices_button(cx))
             .child(
                 div()
@@ -3905,7 +3911,9 @@ impl Render for AppShell {
         // Both panels are fitted to the window: they give way before the canvas
         // does. A window too narrow for both shows one at a time instead, with
         // the strip of buttons beside it.
-        let avail = f32::from(window.viewport_size().width);
+        let full = f32::from(window.viewport_size().width);
+        let chat_width = self.chat.width(full);
+        let avail = full - chat_width;
         self.narrow = avail < crate::engine::state::NARROW_WIDTH;
         if self.narrow {
             let (left, right) = crate::engine::state::narrow_widths(avail, self.mobile_panel);
@@ -4252,7 +4260,13 @@ impl Render for AppShell {
                     .collect();
                 crate::engine::home::home(&self.home, cx).into_any_element()
             } else {
-                self.render_body(cx).into_any_element()
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.render_body(cx))
+                    .children(self.chat_panel(chat_width, cx))
+                    .into_any_element()
             })
             // The New Project dialog, over whatever opened it.
             .child(self.new_project_prompt(cx))
@@ -4282,7 +4296,7 @@ impl Render for AppShell {
                 div()
                     .absolute()
                     .left(px(0.0))
-                    .right(px(0.0))
+                    .right(px(chat_width))
                     .bottom(px(16.0))
                     .flex()
                     .justify_center()

@@ -4150,3 +4150,34 @@ fn closing_an_unsaved_file_asks_first(cx: &mut TestAppContext) {
     redraw(&shell, window);
     assert_eq!(open_tabs(&shell, window), 0);
 }
+
+/// The AI chats open beside the canvas, which gives up exactly the room they take.
+#[gpui::test]
+fn the_chat_button_opens_the_chats_beside_the_canvas(cx: &mut TestAppContext) {
+    let (shell, window) =
+        crate::engine::ui::test_window(cx, |_, cx| AppShell::new_with_project(None, cx));
+    redraw(&shell, window);
+    let click = |window: &mut VisualTestContext, selector: &'static str| {
+        let target = window.debug_bounds(selector).expect(selector).center();
+        window.simulate_click(target, Modifiers::none());
+        window.run_until_parked();
+        redraw(&shell, window);
+    };
+    let before = window.debug_bounds("engine-canvas").expect("the canvas");
+    assert!(window.debug_bounds("chat-panel").is_none());
+
+    click(window, "chat-button");
+    let canvas = window.debug_bounds("engine-canvas").expect("the canvas");
+    let panel = window.debug_bounds("chat-panel").expect("the chats");
+    assert_eq!(canvas.size.width + panel.size.width, before.size.width);
+    assert!(canvas.right() <= panel.left(), "the chats cover the canvas");
+    // A chat that cannot open says so in its place.
+    assert!(window.debug_bounds("chat-error").is_some());
+
+    click(window, "chat-1");
+    assert!(window.debug_bounds("chat-panel").is_some());
+    click(window, "chat-button");
+    assert!(window.debug_bounds("chat-panel").is_none());
+    let after = window.debug_bounds("engine-canvas").expect("the canvas");
+    assert_eq!(after.size.width, before.size.width);
+}

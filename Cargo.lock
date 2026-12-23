@@ -21,6 +21,7 @@ dependencies = [
  "gpui-component",
  "gpui-kit-assets",
  "gpui_platform",
+ "gpuwry",
  "image",
  "proptest",
  "serde_json",

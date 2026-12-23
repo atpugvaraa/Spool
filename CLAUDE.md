@@ -91,7 +91,8 @@ GPUI shell, canvas, panels (app/src/shell.rs, app/src/engine/**)
   `.spool` projects, except in `spool-cli loki`, which keeps a project's branches
   (`crates/spool-loki`, design in `docs/11-loki.md`).
 - `crates/gpuwry` puts a web page in a GPUI window (macOS and Windows; Linux returns an error). The
-  app does not use it yet; try it with `cargo run -p gpuwry --example chats`.
+  app's chat panel (`app/src/shell/chat.rs`) uses it to show ChatGPT, Gemini and Z.ai beside the
+  canvas. People use those pages by hand: Spool never reads, fills in or scrapes them.
 - Window-driven behaviour (focus, key dispatch, text input) is tested with GPUI's `test-support`
   (`VisualTestContext`), a dev-dependency only; see `app/src/interaction_window_tests.rs`.
 
